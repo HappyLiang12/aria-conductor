@@ -151,6 +151,68 @@ test.describe('UI refresh acceptance', () => {
     await expect(page.locator('body')).not.toHaveClass(/light/);
   });
 
+  test('shell surfaces use solid token paint in both themes', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('.panel').first()).toBeVisible();
+
+    for (const theme of ['dark', 'light'] as const) {
+      if (theme === 'light') {
+        await page.getByRole('button', { name: 'Toggle theme' }).click();
+        await expect(page.locator('body')).toHaveClass(/light/);
+      }
+      for (const selector of ['body', '.panel', '.rail', '.rail-btn.active']) {
+        const backgroundImage = await page.locator(selector).first().evaluate(
+          (element) => getComputedStyle(element).backgroundImage,
+        );
+        expect(backgroundImage, `${theme} ${selector}`).toBe('none');
+      }
+    }
+  });
+
+  test('knowledge submission accepts input and closes from the token dialog', async ({ page }) => {
+    await page.goto('/knowledge');
+    await page.getByRole('button', { name: '+ Submit New' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Submit New Knowledge' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('Title').fill('QA regression title');
+    await expect(dialog.getByLabel('Title')).toHaveValue('QA regression title');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('provider probes open without a page error', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/');
+    await page.getByRole('button', { name: /Providers/ }).click();
+
+    await expect(page.getByText('Provider probes')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+  test('light System Config inputs do not keep the dark inline background', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Toggle theme' }).click();
+    await page.getByRole('button', { name: 'Open configuration' }).click();
+    await page.getByRole('tab', { name: /System Config/ }).click();
+
+    const input = page.getByLabel('Run Deadline');
+    await expect(input).toBeVisible();
+    const background = await input.evaluate((element) => getComputedStyle(element).backgroundColor);
+    expect(background).not.toBe('rgba(0, 0, 0, 0.25)');
+  });
+
+  test('Scheduled Jobs create form exposes dialog semantics and a named close control', async ({ page }) => {
+    await page.goto('/scheduled-jobs');
+    await page.getByRole('button', { name: '+ New Job' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'New Job' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveAttribute('aria-modal', 'true');
+    await expect(dialog.getByRole('button', { name: 'Close job form' })).toBeVisible();
+  });
+
   test('body text and rail controls meet AA in both themes', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('main')).toBeVisible();

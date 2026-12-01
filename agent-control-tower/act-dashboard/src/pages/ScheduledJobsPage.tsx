@@ -275,10 +275,17 @@ export function ScheduledJobsPage() {
       {/* Create/Edit Modal */}
       {modalOpen && (
         <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div className="modal-dialog" onClick={e => e.stopPropagation()} style={{ maxWidth: 520 }}>
+          <div
+            className="modal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="scheduled-job-form-title"
+            onClick={e => e.stopPropagation()}
+            style={{ maxWidth: 520 }}
+          >
             <div className="modal-header">
-              <h3>{editingJob ? 'Edit Job' : 'New Job'}</h3>
-              <button className="close" onClick={() => setModalOpen(false)}>✕</button>
+              <h3 id="scheduled-job-form-title">{editingJob ? 'Edit Job' : 'New Job'}</h3>
+              <button type="button" className="close" aria-label="Close job form" onClick={() => setModalOpen(false)}>✕</button>
             </div>
           <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
             <div className="modal-body flex flex-col gap-3">

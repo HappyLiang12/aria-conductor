@@ -138,21 +138,29 @@ export async function streamMessage(
     attachments?: AriaAttachmentPayload[];
   },
 ): Promise<void> {
-  const response = await fetch('/api/v1/aria/chat/stream', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify({
-      conversationId,
-      message,
-      history,
-      ...(options?.skillId ? { skillId: options.skillId } : {}),
-      ...attachmentBody(options?.attachments),
-    }),
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetch('/api/v1/aria/chat/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        conversationId,
+        message,
+        history,
+        ...(options?.skillId ? { skillId: options.skillId } : {}),
+        ...attachmentBody(options?.attachments),
+      }),
+      signal,
+    });
+  } catch (err) {
+    if ((err as DOMException)?.name === 'AbortError') return;
+    const msg = err instanceof Error ? err.message : String(err);
+    callbacks.onError?.(msg);
+    return;
+  }
 
   if (!response.ok) {
     // The refusal is JSON (`{"error": "..."}`) and carries no attachment payload,

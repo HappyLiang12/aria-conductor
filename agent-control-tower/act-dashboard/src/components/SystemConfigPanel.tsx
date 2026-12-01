@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listConfig, updateConfig, resetConfig, type SystemConfig } from '../api/systemConfig';
 import { apiErrorMessage } from '../api/operatorSession';
 import { RUN_DEADLINE } from '../utils/runDeadline';
+import { Input } from './ui/input';
 
 /* ── category metadata ── */
 
@@ -267,7 +268,7 @@ export function SystemConfigPanel() {
 
                   {/* input */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <input
+                    <Input
                       type="number"
                       min={meta.min}
                       max={meta.max}
@@ -279,17 +280,6 @@ export function SystemConfigPanel() {
                       onChange={(e) => handleChange(meta.key, e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !invalidValue) handleSave(meta.key);
-                      }}
-                      style={{
-                        width: '100%',
-                        padding: '6px 8px',
-                        borderRadius: 7,
-                        background: 'rgba(0,0,0,.25)',
-                        color: 'var(--text)',
-                        border: '1px solid var(--line-2)',
-                        font: 'inherit',
-                        fontSize: 12,
-                        outline: 'none',
                       }}
                     />
                     {meta.unit && (

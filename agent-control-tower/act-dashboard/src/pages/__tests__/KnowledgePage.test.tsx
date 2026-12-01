@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KnowledgePage, formatVersion } from '../KnowledgePage';
 import type { KnowledgeItem } from '../../types';
@@ -22,7 +23,7 @@ vi.mock('../../components/Layout', () => ({
   }),
 }));
 
-import { listKnowledge, updateKnowledge, batchReviewKnowledge } from '../../api/knowledge';
+import { listKnowledge, createKnowledge, updateKnowledge, batchReviewKnowledge } from '../../api/knowledge';
 import { listAgents } from '../../api/agents';
 
 function mkItem(over: Partial<KnowledgeItem> = {}): KnowledgeItem {
@@ -53,6 +54,7 @@ function ui() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listKnowledge).mockResolvedValue([mkItem()]);
+  vi.mocked(createKnowledge).mockResolvedValue(mkItem({ name: 'New Skill' }));
   vi.mocked(updateKnowledge).mockResolvedValue(mkItem());
   vi.mocked(batchReviewKnowledge).mockResolvedValue(
     [mkItem()].map((r) => ({ status: 'fulfilled' as const, value: r })),
@@ -68,6 +70,32 @@ describe('KnowledgePage token surfaces (Wave 2 C1)', () => {
     // Promotion path, per-agent spaces, review queue and library.
     expect(document.querySelectorAll('[data-slot="card"]').length).toBeGreaterThanOrEqual(4);
     expect(document.querySelector('[data-slot="badge"]')).not.toBeNull();
+  });
+});
+
+describe('KnowledgePage submission', () => {
+  it('opens an interactive token dialog and submits the entered knowledge', async () => {
+    const user = userEvent.setup();
+    ui();
+    await user.click(await screen.findByRole('button', { name: '+ Submit New' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Submit New Knowledge' });
+    expect(dialog).toHaveClass('bg-card');
+    expect(dialog).not.toHaveClass('knowledge-pop');
+
+    await user.type(screen.getByLabelText('Title'), 'New Skill');
+    await user.type(screen.getByLabelText('Description'), 'Summary');
+    await user.type(screen.getByLabelText('Content'), 'Body');
+    await user.click(screen.getByRole('button', { name: 'Submit for Review' }));
+
+    await waitFor(() => expect(createKnowledge).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(createKnowledge).mock.calls[0][0]).toEqual({
+      name: 'New Skill',
+      type: 'SKILL',
+      description: 'Summary',
+      content: 'Body',
+      sensitivity: 'INTERNAL',
+    });
   });
 });
 

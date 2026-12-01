@@ -57,7 +57,10 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
 
     await page.fill('.ai-compose-input', 'Test message');
     await page.click('.ai-clear-btn');
-    await page.waitForTimeout(100);
+    await expect.poll(async () => {
+      const id = await page.locator('.ai-conversation-id').getAttribute('title');
+      return !!id && id !== initialConversationId;
+    }).toBe(true);
 
     const newConversationId = await page.locator('.ai-conversation-id').getAttribute('title');
     expect(newConversationId).toBeTruthy();
@@ -97,7 +100,10 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     const resumedId = await waitForConversationId(page);
 
     await page.click('.ai-clear-btn');
-    await page.waitForTimeout(100);
+    await expect.poll(async () => {
+      const id = await page.locator('.ai-conversation-id').getAttribute('title');
+      return !!id && id !== resumedId;
+    }).toBe(true);
 
     const freshConversationId = await page.locator('.ai-conversation-id').getAttribute('title');
     expect(freshConversationId).toBeTruthy();

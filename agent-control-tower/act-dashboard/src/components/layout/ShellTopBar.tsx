@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -221,20 +222,22 @@ export function ShellTopBar() {
             <ChevronDown aria-hidden="true" className="size-3 opacity-60" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
-            <DropdownMenuLabel>Provider probes</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {providers && providers.length > 0 ? (
-              providers.map((provider) => (
-                <DropdownMenuItem key={provider.id} disabled className="justify-between gap-4">
-                  <span className="truncate">{provider.displayName}</span>
-                  <span className="text-xs text-muted-foreground">{providerEvidence(provider)}</span>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Provider probes</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {providers && providers.length > 0 ? (
+                providers.map((provider) => (
+                  <DropdownMenuItem key={provider.id} disabled className="justify-between gap-4">
+                    <span className="truncate">{provider.displayName}</span>
+                    <span className="text-xs text-muted-foreground">{providerEvidence(provider)}</span>
+                  </DropdownMenuItem>
+                ))
+              ) : (
+                <DropdownMenuItem disabled>
+                  {providers === undefined ? 'Checking providers…' : 'No providers registered'}
                 </DropdownMenuItem>
-              ))
-            ) : (
-              <DropdownMenuItem disabled>
-                {providers === undefined ? 'Checking providers…' : 'No providers registered'}
-              </DropdownMenuItem>
-            )}
+              )}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

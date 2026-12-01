@@ -6,9 +6,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -31,19 +33,29 @@ class QwenLiveBridgeProcessTest {
     private static final String REALTIME_URL = "wss://dashscope-intl.aliyuncs.com/api-ws/v1/realtime";
     private static final Path SCRIPT = Path.of("src/test/resources/live/fake-bridge.mjs").toAbsolutePath();
 
-    /**
-     * macOS injects {@code __CF_USER_TEXT_ENCODING} into every child it execs, even with an
-     * empty environment ({@code env -i PATH=… node} shows it too), so it is the one key that
-     * can appear without the Java side putting it there. Everything else is chosen: PATH,
-     * the two credentials and LIVE_SESSION_ID.
-     */
-    private static final int EXPECTED_ENV_KEYS =
-            4 + (System.getenv("__CF_USER_TEXT_ENCODING") == null ? 0 : 1);
-
     private final ObjectMapper json = new ObjectMapper();
     private final RecordingListener listener = new RecordingListener();
     private final List<String> stderrLines = new CopyOnWriteArrayList<>();
     private QwenLiveBridgeProcess bridge;
+
+    private static void assertChosenEnvironment(JsonNode env, boolean realtimeUrlExpected) {
+        Set<String> keys = new HashSet<>();
+        env.path("envKeys").forEach(key -> {
+            String name = key.asText();
+            if (name.equalsIgnoreCase("SystemRoot") || name.equals("__CF_USER_TEXT_ENCODING")) {
+                return;
+            }
+            keys.add(name.equalsIgnoreCase("PATH") ? "PATH" : name);
+        });
+        Set<String> expected = new HashSet<>(List.of(
+                "PATH", "DASHSCOPE_API_KEY", "DASHSCOPE_WORKSPACE", "LIVE_SESSION_ID"));
+        if (realtimeUrlExpected) {
+            expected.add("QWEN_REALTIME_URL");
+        }
+        assertThat(keys)
+                .as("only the explicitly chosen environment plus OS-mandated keys")
+                .containsExactlyInAnyOrderElementsOf(expected);
+    }
 
     @AfterEach
     void reap() {
@@ -66,12 +78,10 @@ class QwenLiveBridgeProcessTest {
         assertThat(env.path("liveSessionIdPresent").asBoolean()).isTrue();
         assertThat(env.path("argvLeaks").asBoolean()).isFalse();
         // The parent environment is cleared, not filtered: HOME is gone and the child
-        // holds exactly PATH, the two credentials and LIVE_SESSION_ID.
+        // holds only the chosen keys plus variables mandated by the host OS.
         assertThat(env.path("homePresent").asBoolean())
                 .as("the parent environment must not reach the child").isFalse();
-        assertThat(env.path("envKeyCount").asInt())
-                .as("PATH + DASHSCOPE_API_KEY + DASHSCOPE_WORKSPACE + LIVE_SESSION_ID")
-                .isEqualTo(EXPECTED_ENV_KEYS);
+        assertChosenEnvironment(env, false);
         assertThat(env.path("realtimeUrlPresent").asBoolean()).isFalse();
     }
 
@@ -144,7 +154,7 @@ class QwenLiveBridgeProcessTest {
 
         assertThat(env.path("realtimeUrlPresent").asBoolean()).isTrue();
         assertThat(env.path("realtimeUrlLength").asInt()).isEqualTo(REALTIME_URL.length());
-        assertThat(env.path("envKeyCount").asInt()).isEqualTo(EXPECTED_ENV_KEYS + 1);
+        assertChosenEnvironment(env, true);
         assertThat(env.path("homePresent").asBoolean()).isFalse();
     }
 
@@ -156,7 +166,7 @@ class QwenLiveBridgeProcessTest {
         JsonNode env = awaitEnvReport();
 
         assertThat(env.path("realtimeUrlPresent").asBoolean()).isFalse();
-        assertThat(env.path("envKeyCount").asInt()).isEqualTo(EXPECTED_ENV_KEYS);
+        assertChosenEnvironment(env, false);
     }
 
     @Test

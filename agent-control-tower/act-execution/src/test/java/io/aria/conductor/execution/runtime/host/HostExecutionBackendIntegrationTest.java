@@ -252,8 +252,17 @@ class HostExecutionBackendIntegrationTest {
         LaunchProfile profile = new LaunchProfile(
                 List.of(nodeExecutable(), runtimeScript.toString(), pidFile.toString(), childPidFile.toString()),
                 Map.of(), workspace.toString(), controlSecretFile.toString());
-        cleanups.add(() -> ProcessHandle.of(readPidQuietly(pidFile)).ifPresent(ProcessHandle::destroyForcibly));
-        cleanups.add(() -> ProcessHandle.of(readPidQuietly(childPidFile)).ifPresent(ProcessHandle::destroyForcibly));
+        // The earlier deleteTree cleanup removes these pid files. readPidQuietly then returns
+        // 0, and on macOS ProcessHandle.of(0) is live: destroyForcibly() would signal the
+        // caller's process group. Only a recorded positive pid is ours to kill.
+        cleanups.add(() -> {
+            long pid = readPidQuietly(pidFile);
+            if (pid > 0) ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly);
+        });
+        cleanups.add(() -> {
+            long pid = readPidQuietly(childPidFile);
+            if (pid > 0) ProcessHandle.of(pid).ifPresent(ProcessHandle::destroyForcibly);
+        });
 
         assertThatThrownBy(() -> backend.launch(environment, profile))
                 .as("a listener that does not hold the run's control secret must never be declared ready")

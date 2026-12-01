@@ -85,16 +85,16 @@ const FAILED_TURN_RECHECK_WAIT_MS = 1500;
  * failed-turn detail (A4 enrichment covers only the stream service's catch; the
  * engine's own `{"message": ...}` events stay plain). The failed turn still
  * leaves its synthetic entry in the conversation timeline, so re-read it: when
- * the last entry is that failure the panel reports the real reason instead of
- * the misleading approvals copy. Returns null when the timeline is unreadable
- * or the failure entry has not landed — after ONE bounded re-check.
+ * the last entry is that run's failure the panel reports the real reason instead
+ * of the misleading approvals copy. Returns null when the timeline is unreadable
+ * or the active run's failure entry has not landed — after ONE bounded re-check.
  */
-async function readFailedTurnEntry(conversationId: string): Promise<TimelineEntry | null> {
+async function readFailedTurnEntry(conversationId: string, runId: string | null): Promise<TimelineEntry | null> {
   const readLastEntry = async (): Promise<TimelineEntry | null> => {
     try {
       const timeline = await getConversationTimeline(conversationId);
       const last = timeline[timeline.length - 1];
-      return last?.error === true ? last : null;
+      return runId && last?.error === true && last.runId === runId ? last : null;
     } catch {
       return null; // unreadable timeline = no evidence: keep the approvals copy
     }
@@ -963,7 +963,7 @@ export function AriaPanel() {
       // deliberately excluded — it never proves the run died, so it keeps
       // today's copy without this read.
       if (origin === 'stream-error') {
-        const failedEntry = await readFailedTurnEntry(eventConversationId);
+        const failedEntry = await readFailedTurnEntry(eventConversationId, activeRunIdRef.current);
         if (failedEntry) {
           const reason = failedEntry.content.startsWith(FAILED_TURN_CONTENT_PREFIX)
             ? failedEntry.content.slice(FAILED_TURN_CONTENT_PREFIX.length)
@@ -1045,7 +1045,7 @@ export function AriaPanel() {
       // its DELETE reads the runs, drives the verified stops and then detaches by
       // conversation, so a turn sent into that window would be written against a
       // conversation the operator is clearing (T50 F-2).
-      if (!text || busy || gated || clearingRef.current) return;
+      if (!text || busy || gated || clearingRef.current || loading) return;
 
       const skillId = options?.skillId ?? pendingSkillId;
 
@@ -1218,7 +1218,7 @@ export function AriaPanel() {
         void reportRunUncertain(conversationId, 'timeout');
       }, CLIENT_TIMEOUT_MS);
     },
-    [busy, gated, items, conversationId, pendingSkillId, reportRunUncertain, hydrateApprovalArgs],
+    [busy, gated, items, conversationId, loading, pendingSkillId, reportRunUncertain, hydrateApprovalArgs],
   );
 
   // One-click synthesis (Feature B2): the batch-completion notification composes
@@ -1546,7 +1546,7 @@ export function AriaPanel() {
   const refusedReadsActionLabel = refusedReads.length > 0
     ? refusedReadsLabel(refusedReads.map((failure) => failure.action))
     : null;
-  const composerDisabled = busy || gated || clearing;
+  const composerDisabled = busy || gated || clearing || loading;
 
   return (
     <>
@@ -1607,6 +1607,7 @@ export function AriaPanel() {
               busy={busy}
               gated={gated}
               clearing={clearing}
+              loading={loading}
               pendingImages={pendingImages}
               attachmentError={attachmentError}
               slash={slash}

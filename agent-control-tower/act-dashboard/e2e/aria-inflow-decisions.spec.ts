@@ -215,6 +215,9 @@ test.describe('Aria in-flow decisions (deterministic harness)', () => {
     await expect(page.locator('.ai-panel .ai-decision-card')).toHaveCount(0);
     await expect(page.locator('.ai-panel .ai-gate-hint')).toHaveCount(0);
     await expect(idEl).not.toHaveText('...');
-    expect(await idEl.getAttribute('title')).not.toBe(firstConversation);
+    await expect.poll(async () => {
+      const id = await idEl.getAttribute('title');
+      return !!id && id !== firstConversation;
+    }).toBe(true);
   });
 });

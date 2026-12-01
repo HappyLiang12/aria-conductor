@@ -118,6 +118,10 @@ const write = (object) => {
 
 // --- environment report (Task 2) ----------------------------------------------------------
 
+// Windows injects SystemRoot even after ProcessBuilder.environment().clear(). Simulate it on
+// every host so the portability assertion is exercised by the regular test suite.
+process.env.SystemRoot ??= 'C:\\Windows';
+
 write({
   type: 'control',
   event: {
@@ -130,10 +134,11 @@ write({
     liveSessionIdPresent: (process.env.LIVE_SESSION_ID || '') !== '',
     realtimeUrlPresent: realtimeUrl !== '',
     realtimeUrlLength: realtimeUrl.length,
-    // The parent environment must not be inherited: HOME is the simplest witness, and
-    // the key count is the exact size of what the Java side chose to hand over.
+    // HOME is the simplest witness that the parent environment was cleared; envKeys lets
+    // the test distinguish the chosen keys from variables mandated by the host OS.
     homePresent: (process.env.HOME || '') !== '',
     envKeyCount: Object.keys(process.env).length,
+    envKeys: Object.keys(process.env).sort(),
   },
 });
 

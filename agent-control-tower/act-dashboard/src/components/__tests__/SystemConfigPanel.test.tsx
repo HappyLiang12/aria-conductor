@@ -42,6 +42,14 @@ beforeEach(() => {
 });
 
 describe('SystemConfigPanel run deadline validation', () => {
+  it('uses the shared token input surface so light theme stays readable', async () => {
+    renderPanel();
+    const input = await screen.findByLabelText('Run Deadline');
+
+    expect(input).toHaveAttribute('data-slot', 'input');
+    expect(input.style.background).toBe('');
+  });
+
   it('blocks saving a value outside the documented range', async () => {
     renderPanel();
     const input = await screen.findByLabelText('Run Deadline');

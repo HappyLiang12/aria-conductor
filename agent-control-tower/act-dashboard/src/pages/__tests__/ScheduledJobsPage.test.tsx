@@ -131,14 +131,15 @@ describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
     expect(header?.querySelector('h2')).toHaveTextContent('Scheduled Jobs');
   });
 
-  it('opens the create form on the token dialog surface', async () => {
+  it('opens the create form with accessible modal semantics', async () => {
     ui();
 
     await userEvent.click(screen.getByRole('button', { name: '+ New Job' }));
 
-    const dialog = document.querySelector('.modal-dialog');
-    expect(dialog).not.toBeNull();
-    expect(dialog!.querySelector('h3')).toHaveTextContent('New Job');
-    expect(dialog!.querySelector('input[data-slot="input"]')).not.toBeNull();
+    const dialog = screen.getByRole('dialog', { name: 'New Job' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog.querySelector('h3')).toHaveTextContent('New Job');
+    expect(dialog.querySelector('input[data-slot="input"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Close job form' })).toBeInTheDocument();
   });
 });

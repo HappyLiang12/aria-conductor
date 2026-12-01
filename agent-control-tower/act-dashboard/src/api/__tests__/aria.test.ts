@@ -58,6 +58,15 @@ describe('aria streamMessage terminal error detail', () => {
 
     expect(onError).toHaveBeenCalledWith('stream timed out');
   });
+
+  it('a fetch rejection reaches onError instead of escaping as an unhandled rejection', async () => {
+    fetchMock.mockRejectedValue(new Error('Failed to fetch'));
+    const onError = vi.fn();
+
+    await expect(streamMessage('conv-1', 'hi', [], { onError })).resolves.toBeUndefined();
+
+    expect(onError).toHaveBeenCalledWith('Failed to fetch');
+  });
 });
 
 // ---------------------------------------------------------------------------

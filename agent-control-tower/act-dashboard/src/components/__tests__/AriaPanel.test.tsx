@@ -484,6 +484,55 @@ describe('AriaPanel run-uncertain reporting (timeout / dropped stream)', () => {
     expect(screen.getByText(/Conversation ID/)).toBeInTheDocument();
   });
 
+  it('does not reuse an older failed turn for a new silent stream close', async () => {
+    mockListApprovals.mockResolvedValue([pendingAsk('a1')]);
+    mockGetTimeline.mockResolvedValue([
+      {
+        role: 'assistant',
+        content: '回合執行失敗：old relay dead',
+        timestamp: '2026-09-30T10:01:00Z',
+        runId: 'r-old',
+        error: true,
+        retryPrompt: 'old prompt',
+      },
+    ]);
+    mockStream.mockImplementation(async (...args: StreamArgs) => {
+      args[3]?.onThinking?.('r-new');
+      args[3]?.onError?.('Connection closed unexpectedly. Please try again.');
+    });
+    renderPanel();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Open Aria panel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Brief me on overnight runs' }));
+
+    expect(
+      await screen.findByText(/1 pending ask in the Review Queue/, undefined, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/old relay dead/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Send disabled until the resumed conversation id is loaded', async () => {
+    let resolveLatest!: (value: unknown) => void;
+    mockGetLatest.mockReturnValue(new Promise((resolve) => { resolveLatest = resolve; }));
+    renderPanel();
+    const input = await openPanel();
+    fireEvent.change(input, { target: { value: 'hello after load' } });
+
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeDisabled();
+    expect(mockStream).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveLatest({ conversationId: 'conv-loaded', lastMessageAt: '2026-09-30T10:01:00Z', runCount: 0 });
+    });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
+    expect(mockStream.mock.calls[0][0]).toBe('conv-loaded');
+  });
+
   it('an ordinary successful stream neither consults the approvals API nor adds a wait message', async () => {
     mockStream.mockImplementation(async (...args: StreamArgs) => {
       args[3]?.onMessage?.('All systems nominal.');
@@ -665,6 +714,7 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
     mockStream.mockImplementation(async (...args: StreamArgs) => {
       // The engine's own legacy error event: a plain message, no turnFailed
       // payload — the misreporting case this reconcile exists for.
+      args[3]?.onThinking?.('r1');
       args[3]?.onError?.('legacy engine error');
     });
     renderPanel();

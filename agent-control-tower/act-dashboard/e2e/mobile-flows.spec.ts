@@ -217,14 +217,31 @@ test.describe('mobile flows', () => {
     await noHorizontalOverflow(page);
   });
 
-  test('ops stacks to a single column and fits the viewport', async ({ page }) => {
+  test('ops stacks to a single column and fits the viewport with run data', async ({ page }) => {
     await stubWebSocket(page);
-    await stubApi(page, {});
+    await stubApi(page, {
+      runs: [{
+        ...run('1111aaaa-0000'),
+        promptSeed: 'Review the governance evidence and produce a concise release decision.',
+      }],
+    });
     await page.goto('/');
     await page.getByRole('link', { name: 'Ops' }).click();
 
     const grid = page.locator('.ops-grid-2');
     await expect(grid).toBeVisible();
+    await expect(page.locator('.ops-grid-2 [role="table"]')).toBeVisible();
+    const table = page.locator('.ops-grid-2 [role="table"]');
+    const scroller = table.locator('..');
+    const overflow = await scroller.evaluate((element) => ({
+      clientWidth: element.clientWidth,
+      scrollWidth: element.scrollWidth,
+      overflowX: getComputedStyle(element).overflowX,
+    }));
+    expect(overflow.overflowX).toBe('auto');
+    expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth);
+    await table.getByRole('columnheader', { name: 'When' }).scrollIntoViewIfNeeded();
+    await expect(table.getByRole('columnheader', { name: 'When' })).toBeInViewport();
     const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns);
     expect(columns.trim().split(/\s+/)).toHaveLength(1);
 

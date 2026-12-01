@@ -345,7 +345,7 @@ export default function OpsPage() {
       <HousekeepingPanel />
       <div className="ops-grid-2 grid grid-cols-1 gap-4 min-[1100px]:grid-cols-2">
         {/* =================== LEFT COLUMN =================== */}
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           {/* ----- Approval Queue ----- */}
           <section className="panel" aria-labelledby="ops-approvals-h">
             <Card className="gap-0">
@@ -501,7 +501,8 @@ export default function OpsPage() {
                 )}
 
                 {runs.length > 0 && (
-                  <div role="table" className="flex flex-col text-xs">
+                  <div className="min-w-0 overflow-x-auto">
+                    <div role="table" className="flex min-w-max flex-col text-xs">
                     <div role="row" className="flex border-b border-border bg-muted/50">
                       <div role="columnheader" className="min-w-0 flex-[1.1] px-3 py-2.5 text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Agent</div>
                       <div role="columnheader" className="min-w-0 flex-[2.4] px-3 py-2.5 text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Prompt</div>
@@ -555,6 +556,7 @@ export default function OpsPage() {
                         </div>
                       );
                     })}
+                    </div>
                   </div>
                 )}
               </CardContent>
@@ -563,7 +565,7 @@ export default function OpsPage() {
         </div>
 
         {/* =================== RIGHT COLUMN =================== */}
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
           {/* ----- Activity Timeline ----- */}
           <section className="panel" aria-labelledby="ops-activity-h">
             <Card className="gap-0">

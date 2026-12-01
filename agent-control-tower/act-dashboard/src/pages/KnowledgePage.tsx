@@ -808,11 +808,11 @@ export function KnowledgePage() {
       {showSubmit && (
         <>
           <div
-            className="knowledge-pop-scrim open fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
             onClick={() => setShowSubmit(false)}
           />
           <div
-            className="knowledge-pop fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-foreground/10"
+            className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-foreground/10"
             role="dialog"
             aria-modal="true"
             aria-label="Submit New Knowledge"

@@ -19,6 +19,7 @@ export function AriaComposer({
   busy,
   gated,
   clearing,
+  loading,
   pendingImages,
   attachmentError,
   slash,
@@ -37,6 +38,7 @@ export function AriaComposer({
   busy: boolean;
   gated: boolean;
   clearing: boolean;
+  loading: boolean;
   pendingImages: PendingImage[];
   attachmentError: string | null;
   slash: SlashCommandState;
@@ -119,7 +121,7 @@ export function AriaComposer({
         onPaste={onPaste}
         placeholder="Ask Aria anything…  (type / for skills)"
         rows={2}
-        disabled={busy || gated || clearing}
+        disabled={busy || gated || clearing || loading}
         aria-controls={slash.open ? 'slash-command-listbox' : undefined}
         aria-activedescendant={slash.open && slash.items[slash.activeIndex] ? `slash-opt-${slash.items[slash.activeIndex].id}` : undefined}
       />
@@ -128,7 +130,7 @@ export function AriaComposer({
           type="button"
           className="ai-attach-btn inline-flex size-8 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
           onClick={() => fileInputRef.current?.click()}
-          disabled={busy || gated || clearing}
+          disabled={busy || gated || clearing || loading}
           aria-label="Attach images"
           title="Attach images (JPEG, PNG or WebP; up to 5, 4 MB each)"
         >
@@ -149,7 +151,7 @@ export function AriaComposer({
             type="button"
             className="ai-action-btn ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
             onClick={onSend}
-            disabled={!input.trim() || gated || clearing}
+            disabled={!input.trim() || gated || clearing || loading}
             aria-label="Send message"
           >
             <span className="ai-action-glyph" aria-hidden="true">↗</span>

@@ -117,6 +117,19 @@ describe('ShellTopBar health signals', () => {
     expect(document.body.textContent).not.toContain('Providers Unavailable');
     expect(document.body.textContent).not.toContain('Providers Healthy');
   });
+
+  it('opens the provider probes menu without a group-context error', async () => {
+    const user = userEvent.setup();
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    renderShellTopBar();
+    await waitFor(() => expect(document.body.textContent).toContain('1 of 1 Providers Healthy'));
+
+    await user.click(screen.getByRole('button', { name: /1 of 1 Providers Healthy/ }));
+
+    expect(await screen.findByText('Provider probes')).toBeVisible();
+    expect(screen.getByText('OpenCode')).toBeVisible();
+    expect(screen.getByText('Healthy')).toBeVisible();
+  });
 });
 
 describe('ShellTopBar KPI honesty', () => {

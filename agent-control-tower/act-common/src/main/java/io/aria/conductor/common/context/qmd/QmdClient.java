@@ -21,10 +21,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Minimal qmd REST client for the verified memory/knowledge vault. */
 @Component
@@ -35,6 +38,12 @@ public class QmdClient {
     private static final String FILE_PREFIX = "qmd://";
     private static final Set<String> ALLOWED_COLLECTIONS = Set.of("memory-verified", "knowledge-verified");
     private static final long MAX_VAULT_BODY_BYTES = 64_000L;
+    private static final int MAX_VAULT_SNIPPET_CHARS = 600;
+    private static final Pattern SENTENCE_BOUNDARY =
+            Pattern.compile("(?<=[?？!！。;；\\n])|(?<=\\.)\\s+(?=[A-Z])");
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_./:#-]{3,64}");
+    private static final int MAX_QUERY_PARTS = 6;
+    private static final int MAX_EXACT_TOKENS = 4;
 
     private final HttpClient http;
 
@@ -84,8 +93,16 @@ public class QmdClient {
     private static ObjectNode requestBody(QmdQuery query) {
         ObjectNode body = JSON.createObjectNode();
         ArrayNode searches = body.putArray("searches");
-        searches.addObject().put("type", "lex").put("query", query.text());
-        searches.addObject().put("type", "vec").put("query", query.text());
+        // qmd's lex search ANDs every term, so a full natural-language turn returns
+        // nothing relevant; its vec search also dilutes a multi-question turn. Search
+        // each question on its own, and keep exact identifiers as lex searches.
+        for (String part : queryParts(query.text())) {
+            searches.addObject().put("type", "vec").put("query", part);
+        }
+        for (String token : exactTokens(query.text())) {
+            searches.addObject().put("type", "lex").put("query", token);
+        }
+        body.put("intent", query.text());
         ArrayNode collections = body.putArray("collections");
         query.collections().forEach(collections::add);
         body.put("limit", Math.max(1, query.limit()));
@@ -93,6 +110,52 @@ public class QmdClient {
         body.put("rerank", false);
         body.set("filter", filter(query.scope(), query.ceiling()));
         return body;
+    }
+
+    static List<String> queryParts(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        List<String> parts = new ArrayList<>();
+        for (String raw : SENTENCE_BOUNDARY.split(text.strip())) {
+            String part = raw.strip();
+            if (part.isEmpty()) {
+                continue;
+            }
+            parts.add(part.length() > 1_000 ? part.substring(0, 1_000) : part);
+            if (parts.size() == MAX_QUERY_PARTS) {
+                break;
+            }
+        }
+        if (parts.isEmpty()) {
+            String fallback = text.strip();
+            parts.add(fallback.length() > 1_000 ? fallback.substring(0, 1_000) : fallback);
+        }
+        return parts;
+    }
+
+    static List<String> exactTokens(String text) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        Set<String> tokens = new LinkedHashSet<>();
+        Matcher matcher = TOKEN.matcher(text);
+        while (matcher.find() && tokens.size() < MAX_EXACT_TOKENS) {
+            String token = matcher.group().replaceAll("^[.:#-]+|[.:#-]+$", "");
+            if (token.length() < 4 || token.chars().noneMatch(Character::isLetter)) {
+                continue;
+            }
+            boolean codeLike = token.indexOf('_') >= 0
+                    || token.indexOf('/') >= 0
+                    || token.indexOf('.') >= 0
+                    || token.indexOf('#') >= 0
+                    || token.matches(".*[a-z][A-Z].*")
+                    || token.matches("[A-Z][a-z0-9]+[A-Z].*");
+            if (codeLike) {
+                tokens.add(token);
+            }
+        }
+        return List.copyOf(tokens);
     }
 
     private static ObjectNode filter(String scope, Sensitivity ceiling) {
@@ -188,7 +251,8 @@ public class QmdClient {
             if (Files.size(candidate) > MAX_VAULT_BODY_BYTES) {
                 return "";
             }
-            return compact(stripFrontmatter(Files.readString(candidate, StandardCharsets.UTF_8)), 300);
+            return compact(stripFrontmatter(Files.readString(candidate, StandardCharsets.UTF_8)),
+                    MAX_VAULT_SNIPPET_CHARS);
         } catch (IOException e) {
             return "";
         }

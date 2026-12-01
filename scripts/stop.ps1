@@ -23,6 +23,20 @@ Write-Host "Stopping Aria Conductor services..." -ForegroundColor Cyan
 
 # Set when a recorded pid resisted taskkill: .run/ must then survive so the retry can find it.
 $killFailed = $false
+# Task 1 preserves WeKnora markers when a scoped stop cannot be verified; keep
+# .run/ in that case too, or the next stop would lose the only ownership record.
+$weKnoraStopFailed = $false
+
+# Load the same project/run-directory contract even when container cleanup is
+# skipped, so marker preservation never depends on an uninitialized selector.
+Load-DotEnv $ProjectRoot
+$weKnoraProject = if ($env:WEKNORA_COMPOSE_PROJECT) { $env:WEKNORA_COMPOSE_PROJECT } else { "aria-weknora" }
+$weKnoraRunDir = if ($env:WEKNORA_RUN_DIR) { $env:WEKNORA_RUN_DIR } else { $RunDir }
+$weKnoraRuntime = Join-Path $PSScriptRoot "weknora-runtime/start-weknora.ps1"
+$weKnoraMarkerRoots = @($RunDir)
+if ($weKnoraRunDir -and $weKnoraMarkerRoots -cnotcontains $weKnoraRunDir) {
+    $weKnoraMarkerRoots += $weKnoraRunDir
+}
 
 foreach ($name in @('backend', 'frontend')) {
     $pidFile = Join-Path $RunDir "$name.pid"
@@ -52,7 +66,46 @@ foreach ($name in @('backend', 'frontend')) {
     }
 }
 
-if (-not $SkipContainers) {
+if ($SkipContainers) {
+    # No scoped stop was attempted. Deleting .run here would orphan every marker
+    # for any still-running WeKnora project, including the selected one.
+    $weKnoraStopFailed = $true
+    Write-Host "  WARNING: container cleanup was skipped; WeKnora markers and .run/ were preserved" -ForegroundColor Yellow
+} else {
+    # WeKnora project and marker scope come from the same environment contract as
+    # start-backend.ps1. Never stop a default or global stack from an unvalidated name.
+    if ($weKnoraProject -cnotmatch '^[a-z0-9][a-z0-9_-]*$') {
+        Write-Host "  WARNING: WEKNORA_COMPOSE_PROJECT is invalid; no WeKnora stack was stopped" -ForegroundColor Yellow
+    } else {
+        $weKnoraStartedMarker = Join-Path $weKnoraRunDir "weknora-$weKnoraProject.started"
+        $weKnoraReadyMarker = Join-Path $weKnoraRunDir "weknora-$weKnoraProject.ready"
+        if (Test-Path -LiteralPath $weKnoraStartedMarker -PathType Leaf) {
+            $startedProject = (Get-Content -LiteralPath $weKnoraStartedMarker -Raw).Trim()
+            if ($startedProject -cne $weKnoraProject) {
+                $weKnoraStopFailed = $true
+                Write-Host "  WARNING: WeKnora started marker does not match project $weKnoraProject; markers preserved" -ForegroundColor Yellow
+            } elseif (-not (Test-Path -LiteralPath $weKnoraRuntime -PathType Leaf)) {
+                $weKnoraStopFailed = $true
+                Write-Host "  WARNING: WeKnora runtime script not found; project $weKnoraProject was NOT stopped and markers were preserved" -ForegroundColor Yellow
+            } else {
+                $env:WEKNORA_COMPOSE_PROJECT = $weKnoraProject
+                try {
+                    & $weKnoraRuntime stop
+                    if ($LASTEXITCODE -ne 0) { throw "WeKnora runtime exited with code $LASTEXITCODE." }
+                    foreach ($marker in @($weKnoraStartedMarker, $weKnoraReadyMarker)) {
+                        if (Test-Path -LiteralPath $marker -PathType Leaf) {
+                            Remove-Item -LiteralPath $marker -Force -ErrorAction Stop
+                        }
+                    }
+                    Write-Host "  stopped WeKnora project $weKnoraProject" -ForegroundColor DarkGray
+                } catch {
+                    $weKnoraStopFailed = $true
+                    Write-Host "  WARNING: could not stop WeKnora project $weKnoraProject; markers were preserved" -ForegroundColor Yellow
+                }
+            }
+        }
+    }
+
     $memoryHubMarker = Join-Path $RunDir "memory-hub.started"
     if (Test-Path -LiteralPath $memoryHubMarker) {
         $qmdRuntime = Join-Path $ProjectRoot "scripts/qmd-runtime/start-qmd.ps1"
@@ -72,7 +125,6 @@ if (-not $SkipContainers) {
     # Resolved exactly as start.ps1 phase 1 resolves it - .env first, then podman when its CLI
     # is present, docker otherwise. Any other rule here would target a different engine than
     # the one that started the sandbox, and the stop would silently miss it.
-    Load-DotEnv $ProjectRoot
     if (-not $env:CONTAINER_RUNTIME) {
         if (Get-Command podman -ErrorAction SilentlyContinue) {
             $env:CONTAINER_RUNTIME = 'podman'
@@ -126,9 +178,35 @@ if (-not $SkipContainers) {
     }
 }
 
+# Never recursively delete .run while any project still has an ownership marker.
+# Scan both the launcher's .run and an operator-selected marker directory; a
+# non-selected project, invalid selector, or ready-only orphan is preservation state.
+$remainingWeKnoraMarkers = @()
+$weKnoraMarkerScanFailed = $false
+try {
+    $remainingWeKnoraMarkers = @(
+        foreach ($markerRoot in ($weKnoraMarkerRoots | Select-Object -Unique)) {
+            if (Test-Path -LiteralPath $markerRoot -PathType Container -ErrorAction Stop) {
+                Get-ChildItem -LiteralPath $markerRoot -File -Filter 'weknora-*.started' -ErrorAction Stop
+                Get-ChildItem -LiteralPath $markerRoot -File -Filter 'weknora-*.ready' -ErrorAction Stop
+            }
+        }
+    )
+} catch {
+    # Failure to prove that no markers remain is itself a preservation condition.
+    $weKnoraMarkerScanFailed = $true
+    Write-Host "  WARNING: could not inspect WeKnora marker directories; preserving .run/" -ForegroundColor Yellow
+}
+if ($remainingWeKnoraMarkers.Count -gt 0 -or $weKnoraMarkerScanFailed) {
+    if (-not $weKnoraStopFailed -and -not $weKnoraMarkerScanFailed) {
+        Write-Host "  WARNING: WeKnora markers remain; preserving .run/ for a later scoped stop" -ForegroundColor Yellow
+    }
+    $weKnoraStopFailed = $true
+}
+
 # A pid that survived taskkill is still recorded here, so the retry needs these files.
-if ($killFailed) {
-    Write-Host "  keeping .run/ - a recorded process could not be stopped, retry this script" -ForegroundColor Yellow
+if ($killFailed -or $weKnoraStopFailed) {
+    Write-Host "  keeping .run/ - process or WeKnora cleanup was skipped, failed, or still has markers; retry this script" -ForegroundColor Yellow
 } else {
     Remove-Item $RunDir -Recurse -Force -ErrorAction SilentlyContinue
 }

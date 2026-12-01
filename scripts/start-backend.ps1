@@ -4,7 +4,8 @@ param(
     [switch]$SkipBuild,
     [string]$AdkProvider = "opencode",
     [switch]$SkipSandbox,
-    [switch]$WithMemoryHub
+    [switch]$WithMemoryHub,
+    [switch]$WithWeKnora
 )
 
 $ErrorActionPreference = "Stop"
@@ -270,6 +271,95 @@ if ($WithMemoryHub) {
     New-Item -ItemType Directory -Path (Join-Path $ProjectRoot ".run") -Force | Out-Null
     Set-Content -Path (Join-Path $ProjectRoot ".run/memory-hub.started") -Value "aria-qmd"
     Write-Host "  qmd memory hub: enabled (project $memoryHubProject)" -ForegroundColor DarkGray
+}
+
+# WeKnora is an independent opt-in sidecar. Its runtime owns marker creation and
+# MCP readiness; this parent only consumes the project-scoped markers and derives
+# the same loopback URL for Spring. Every failure path leaves Aria available.
+if ($WithWeKnora) {
+    $weknoraProject = if ($env:WEKNORA_COMPOSE_PROJECT) { $env:WEKNORA_COMPOSE_PROJECT } else { "aria-weknora" }
+    $weknoraRunDir = if ($env:WEKNORA_RUN_DIR) { $env:WEKNORA_RUN_DIR } else { Join-Path $ProjectRoot ".run" }
+    $weknoraRuntime = Join-Path $PSScriptRoot "weknora-runtime/start-weknora.ps1"
+    $weknoraOptionalTimeout = 120
+    $weknoraOptionalTimeoutValid = $true
+    if ($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS) {
+        $parsedTimeout = 0
+        if ($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS -cnotmatch '^[1-9][0-9]*$' -or
+            -not [int]::TryParse($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS, [ref]$parsedTimeout)) {
+            $weknoraOptionalTimeoutValid = $false
+        } else {
+            $weknoraOptionalTimeout = $parsedTimeout
+        }
+    }
+    $env:ARIA_KNOWLEDGE_WEKNORA_ENABLED = "false"
+    $env:ARIA_KNOWLEDGE_WEKNORA_URL = ""
+    $env:ARIA_KNOWLEDGE_WEKNORA_TOKEN = ""
+    $env:WEKNORA_MCP_URL = ""
+
+    function Write-WeKnoraDegrade([string]$Message) {
+        Write-Warning "$Message Aria will start without WeKnora; qmd/database fallback remains."
+    }
+
+    if ($weknoraProject -cnotmatch '^[a-z0-9][a-z0-9_-]*$') {
+        Write-WeKnoraDegrade "WEKNORA_COMPOSE_PROJECT is invalid."
+    } elseif (-not $weknoraOptionalTimeoutValid) {
+        Write-WeKnoraDegrade "WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS must be a positive integer."
+    } elseif (-not (Test-Path -LiteralPath $weknoraRuntime -PathType Leaf)) {
+        Write-WeKnoraDegrade "The WeKnora runtime script is missing."
+    } else {
+        $env:WEKNORA_COMPOSE_PROJECT = $weknoraProject
+        Write-Host "  WeKnora optional start timeout: $weknoraOptionalTimeout seconds" -ForegroundColor DarkGray
+        Write-Host "Starting optional WeKnora sidecar (project $weknoraProject)..." -ForegroundColor Cyan
+        $weknoraProcess = $null
+        try {
+            # Run the runtime as a child so its internal health/MCP retry loops can
+            # be terminated at the parent-owned deadline instead of blocking Aria.
+            $weknoraProcess = Start-Process -FilePath "pwsh" `
+                -ArgumentList @('-NoProfile', '-File', $weknoraRuntime, 'start') `
+                -NoNewWindow -PassThru
+            $weknoraStopwatch = [System.Diagnostics.Stopwatch]::StartNew()
+            while (-not $weknoraProcess.HasExited -and
+                $weknoraStopwatch.Elapsed.TotalSeconds -lt $weknoraOptionalTimeout) {
+                $null = $weknoraProcess.WaitForExit(250)
+            }
+            if (-not $weknoraProcess.HasExited) {
+                try { $weknoraProcess.Kill($true) } catch { }
+                $null = $weknoraProcess.WaitForExit(5000)
+                Write-WeKnoraDegrade "the optional sidecar did not finish within $weknoraOptionalTimeout seconds; its runtime was stopped."
+            } else {
+                $weknoraProcess.Refresh()
+                if ($weknoraProcess.ExitCode -ne 0) { throw "WeKnora runtime exited with code $($weknoraProcess.ExitCode)." }
+
+                $weknoraStartedMarker = Join-Path $weknoraRunDir "weknora-$weknoraProject.started"
+                $weknoraReadyMarker = Join-Path $weknoraRunDir "weknora-$weknoraProject.ready"
+                if (-not (Test-Path -LiteralPath $weknoraStartedMarker -PathType Leaf) -or
+                    -not (Test-Path -LiteralPath $weknoraReadyMarker -PathType Leaf)) {
+                    throw "The project-specific started and ready markers were not both created."
+                }
+                $startedProject = (Get-Content -LiteralPath $weknoraStartedMarker -Raw).Trim()
+                $readyProject = (Get-Content -LiteralPath $weknoraReadyMarker -Raw).Trim()
+                if ($startedProject -cne $weknoraProject -or $readyProject -cne $weknoraProject) {
+                    throw "The project-specific markers do not match WEKNORA_COMPOSE_PROJECT."
+                }
+                if ([string]::IsNullOrEmpty($env:WEKNORA_MCP_ENDPOINT_ID) -or
+                    [string]::IsNullOrEmpty($env:WEKNORA_MCP_TOKEN)) {
+                    throw "The MCP endpoint id or token is empty."
+                }
+
+                $weknoraPort = if ($env:WEKNORA_PORT) { $env:WEKNORA_PORT } else { "18088" }
+                $weknoraUrl = "http://127.0.0.1:$weknoraPort/mcp/$($env:WEKNORA_MCP_ENDPOINT_ID)"
+                $env:ARIA_KNOWLEDGE_WEKNORA_ENABLED = "true"
+                $env:ARIA_KNOWLEDGE_WEKNORA_URL = $weknoraUrl
+                $env:ARIA_KNOWLEDGE_WEKNORA_TOKEN = $env:WEKNORA_MCP_TOKEN
+                $env:WEKNORA_MCP_URL = $weknoraUrl
+                Write-Host "  WeKnora: ready ($weknoraUrl)" -ForegroundColor DarkGray
+            }
+        } catch {
+            Write-WeKnoraDegrade "The optional sidecar failed to start or its MCP readiness probe failed."
+        } finally {
+            if ($null -ne $weknoraProcess) { $weknoraProcess.Dispose() }
+        }
+    }
 }
 
 Write-Host "Starting Aria Conductor backend..." -ForegroundColor Cyan

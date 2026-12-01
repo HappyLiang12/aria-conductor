@@ -16,6 +16,7 @@ ADK_PROVIDER="${ADK_PROVIDER:-}"
 SKIP_SANDBOX="${SKIP_SANDBOX:-false}"
 SKIP_BUILD="${SKIP_BUILD:-false}"
 WITH_MEMORY_HUB="${WITH_MEMORY_HUB:-false}"
+WITH_WEKNORA="${WITH_WEKNORA:-false}"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -24,6 +25,7 @@ while [[ $# -gt 0 ]]; do
         --skip-sandbox) SKIP_SANDBOX="true"; shift ;;
         --skip-build) SKIP_BUILD="true"; shift ;;
         --with-memory-hub) WITH_MEMORY_HUB="true"; shift ;;
+        --with-weknora) WITH_WEKNORA="true"; shift ;;
         *) shift ;;
     esac
 done
@@ -258,6 +260,85 @@ if [ "$WITH_MEMORY_HUB" = "true" ]; then
     mkdir -p "$PROJECT_ROOT/.run"
     printf 'aria-qmd\n' > "$PROJECT_ROOT/.run/memory-hub.started"
     echo "  qmd memory hub: enabled (project $memory_hub_project)"
+fi
+
+# WeKnora is an independent opt-in sidecar. Its runtime owns marker creation and
+# MCP readiness; this parent only consumes the project-scoped markers and derives
+# the same loopback URL for Spring. Every failure path leaves Aria available.
+if [ "$WITH_WEKNORA" = "true" ]; then
+    weknora_project="${WEKNORA_COMPOSE_PROJECT:-aria-weknora}"
+    weknora_run_dir="${WEKNORA_RUN_DIR:-$PROJECT_ROOT/.run}"
+    weknora_runtime="$SCRIPT_DIR/weknora-runtime/start-weknora.sh"
+    weknora_optional_timeout="${WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS:-120}"
+    export ARIA_KNOWLEDGE_WEKNORA_ENABLED=false
+    export ARIA_KNOWLEDGE_WEKNORA_URL=""
+    export ARIA_KNOWLEDGE_WEKNORA_TOKEN=""
+    export WEKNORA_MCP_URL=""
+
+    weknora_degrade() {
+        echo "WARNING: $* Aria will start without WeKnora; qmd/database fallback remains." >&2
+    }
+
+    # The runtime has its own long health/MCP retry loops. Bound the whole optional
+    # invocation from the parent so those loops can never consume Aria's startup budget.
+    weknora_terminate_runtime() {
+        local pid="$1" child parent
+        while read -r child parent; do
+            if [ "$parent" = "$pid" ]; then
+                weknora_terminate_runtime "$child"
+            fi
+        done < <(ps -eo pid=,ppid=)
+        kill -KILL "$pid" 2>/dev/null || true
+    }
+
+    if [[ ! "$weknora_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+        weknora_degrade "WEKNORA_COMPOSE_PROJECT is invalid."
+    elif [[ ! "$weknora_optional_timeout" =~ ^[1-9][0-9]*$ ]]; then
+        weknora_degrade "WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS must be a positive integer."
+    elif [ ! -f "$weknora_runtime" ]; then
+        weknora_degrade "the WeKnora runtime script is missing."
+    else
+        export WEKNORA_COMPOSE_PROJECT="$weknora_project"
+        echo "  WeKnora optional start timeout: $weknora_optional_timeout seconds"
+        echo "Starting optional WeKnora sidecar (project $weknora_project)..."
+        bash "$weknora_runtime" start &
+        weknora_runtime_pid=$!
+        weknora_wait_started=$SECONDS
+        weknora_timed_out=false
+        while kill -0 "$weknora_runtime_pid" 2>/dev/null; do
+            if (( SECONDS - weknora_wait_started >= weknora_optional_timeout )); then
+                weknora_timed_out=true
+                weknora_terminate_runtime "$weknora_runtime_pid"
+                wait "$weknora_runtime_pid" 2>/dev/null || true
+                break
+            fi
+            sleep 0.2
+        done
+
+        if [ "$weknora_timed_out" = "true" ]; then
+            weknora_degrade "the optional sidecar did not finish within $weknora_optional_timeout seconds; its runtime was stopped."
+        elif wait "$weknora_runtime_pid"; then
+            weknora_started_marker="$weknora_run_dir/weknora-$weknora_project.started"
+            weknora_ready_marker="$weknora_run_dir/weknora-$weknora_project.ready"
+            if [ ! -f "$weknora_started_marker" ] || [ ! -f "$weknora_ready_marker" ]; then
+                weknora_degrade "the project-specific started and ready markers were not both created."
+            elif [ "$(<"$weknora_started_marker")" != "$weknora_project" ] \
+                || [ "$(<"$weknora_ready_marker")" != "$weknora_project" ]; then
+                weknora_degrade "the project-specific markers do not match WEKNORA_COMPOSE_PROJECT."
+            elif [ -z "${WEKNORA_MCP_ENDPOINT_ID:-}" ] || [ -z "${WEKNORA_MCP_TOKEN:-}" ]; then
+                weknora_degrade "the MCP endpoint id or token is empty."
+            else
+                weknora_url="http://127.0.0.1:${WEKNORA_PORT:-18088}/mcp/$WEKNORA_MCP_ENDPOINT_ID"
+                export ARIA_KNOWLEDGE_WEKNORA_ENABLED=true
+                export ARIA_KNOWLEDGE_WEKNORA_URL="$weknora_url"
+                export ARIA_KNOWLEDGE_WEKNORA_TOKEN="$WEKNORA_MCP_TOKEN"
+                export WEKNORA_MCP_URL="$weknora_url"
+                echo "  WeKnora: ready ($weknora_url)"
+            fi
+        else
+            weknora_degrade "the optional sidecar failed to start or its MCP readiness probe failed."
+        fi
+    fi
 fi
 
 cd "$BACKEND_DIR"

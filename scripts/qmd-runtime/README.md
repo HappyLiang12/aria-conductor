@@ -29,8 +29,11 @@ pwsh -File scripts/qmd-runtime/start-qmd.ps1 start
 ```
 
 The HTTP MCP endpoint is `http://127.0.0.1:8181/mcp`; health is
-`http://127.0.0.1:8181/health`. qmd is unauthenticated, so only the loopback
-address is published. Do not change the published address to `0.0.0.0`.
+`http://127.0.0.1:8181/health`. After health, `start` runs a vector warm-up
+query: the embedding model is loaded lazily, and without the warm-up the first
+Aria turn can exceed the backend's 5-second qmd timeout. qmd is unauthenticated,
+so only the loopback address is published. Do not change the published address
+to `0.0.0.0`.
 
 ## Aria startup flag
 

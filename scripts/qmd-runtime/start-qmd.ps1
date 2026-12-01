@@ -63,10 +63,28 @@ switch ($Command) {
       try {
         Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8181/health | Out-Null
         Write-Host "qmd MCP healthy at http://127.0.0.1:8181/mcp"
-        return
+        break
       } catch { Start-Sleep -Seconds 1 }
     }
-    throw "qmd did not become healthy; check: $PSCommandPath logs"
+    if ($i -ge 30) { throw "qmd did not become healthy; check: $PSCommandPath logs" }
+
+    # Health returns before the embedding model is loaded. A first vec query can
+    # then exceed the backend's 5s query timeout, so load the model here while the
+    # operator is still waiting for startup.
+    $warmBody = '{"searches":[{"type":"vec","query":"warmup"}],"limit":1}'
+    $warm = $false
+    for ($i = 0; $i -lt 120; $i++) {
+      try {
+        Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8181/query `
+          -ContentType 'application/json' -Body $warmBody -TimeoutSec 120 | Out-Null
+        $warm = $true
+        Write-Host "qmd query model warm"
+        break
+      } catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $warm) {
+      throw "qmd did not answer a warm-up query; the first Aria turn would time out. Check: $PSCommandPath logs"
+    }
   }
   "stop" {
     & $rt rm -f $Container *> $null

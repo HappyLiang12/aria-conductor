@@ -186,6 +186,9 @@ public class ToolRiskResolver {
             case WORKER_READ -> RiskTier.READ;
             case WORKER_WRITE -> RiskTier.WRITE_LOCAL;
             case OPERATOR_ONLY, GATED -> RiskTier.PUSH;
+            // A per-call operator approval is the same blast radius as the other gate
+            // classes: the card must show a push-tier decision, never a read.
+            case APPROVAL_REQUIRED -> RiskTier.PUSH;
         };
     }
 

@@ -18,6 +18,7 @@ param(
     [switch]$DryRun,
     [switch]$NonInteractive,
     [switch]$WithMemoryHub,
+    [switch]$WithWeKnora,
     # Test seam: defaults to the repository root.
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
 )
@@ -45,7 +46,7 @@ function Get-EnvValue([string]$Name, [string]$Default) {
 }
 
 function Write-ModeSummary([string]$Topology, [string]$Provider, [string]$RuntimeLine,
-                          [string]$OpenSandboxUrl, [hashtable]$Checks) {
+                          [string]$OpenSandboxUrl, [hashtable]$Checks, [switch]$WithWeKnora) {
     Write-Host ""
     Write-Host "=========================================================" -ForegroundColor Green
     Write-Host "  Aria Conductor - READY" -ForegroundColor Green
@@ -54,6 +55,7 @@ function Write-ModeSummary([string]$Topology, [string]$Provider, [string]$Runtim
     Write-Host "  Provider : $Provider"
     Write-Host "  Runtime  : $RuntimeLine"
     if ($OpenSandboxUrl) { Write-Host "  OpenSandbox: $OpenSandboxUrl" }
+    if ($WithWeKnora) { Write-Host "  WeKnora  : optional (degradation allowed)" -ForegroundColor Yellow }
     Write-Host "  Database : h2 (file)"
     Write-Host "---------------------------------------------------------"
     foreach ($k in $Checks.Keys) {
@@ -168,7 +170,7 @@ $sandboxPort = [int](Get-EnvValue 'OPENSANDBOX_PORT' '8090')
 if ($DryRun) {
     Write-ModeSummary -Topology $topology -Provider $provider `
         -RuntimeLine "$runtime ($($runtimeInfo.Mode))" `
-        -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks @{}
+        -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks @{} -WithWeKnora:$WithWeKnora
     Write-Host ""
     Write-Host "-DryRun: environment OK, nothing started." -ForegroundColor Yellow
     exit 0
@@ -212,6 +214,7 @@ $backendArgs = @(
     '-AdkProvider', 'opencode'
 )
 if ($WithMemoryHub) { $backendArgs += '-WithMemoryHub' }
+if ($WithWeKnora) { $backendArgs += '-WithWeKnora' }
 $backend = Start-Process pwsh -ArgumentList $backendArgs -NoNewWindow -PassThru `
     -RedirectStandardOutput (Join-Path $RunDir 'backend.log') `
     -RedirectStandardError (Join-Path $RunDir 'backend.err.log')
@@ -227,10 +230,24 @@ Set-Content -Path (Join-Path $RunDir 'frontend.pid') -Value $frontend.Id
 # ── Phase 6: health verification ─────────────────────────────────────────────
 Write-Phase 6 $phaseTotal "Waiting for health"
 $checks = [ordered]@{}
-# 900s, not 300s: start-backend.ps1 runs `mvn install -DskipTests` on a cold checkout before
-# Spring Boot can even start, and that build has to fit inside this budget.
+# Keep the original 900s cold-build budget and add only the parent-bounded optional
+# sidecar wait. A slow or degraded WeKnora runtime therefore cannot consume the Aria
+# health budget, and WeKnora readiness is deliberately not part of $allOk below.
+$backendHealthTimeoutSeconds = 900
+if ($WithWeKnora) {
+    $weKnoraOptionalTimeoutSeconds = 120
+    if ($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS) {
+        $parsedTimeout = 0
+        if ($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS -cmatch '^[1-9][0-9]*$' -and
+            [int]::TryParse($env:WEKNORA_OPTIONAL_START_TIMEOUT_SECONDS, [ref]$parsedTimeout) -and
+            $parsedTimeout -gt 0) {
+            $weKnoraOptionalTimeoutSeconds = $parsedTimeout
+        }
+    }
+    $backendHealthTimeoutSeconds = [int][Math]::Min([int]::MaxValue, 900L + [long]$weKnoraOptionalTimeoutSeconds)
+}
 $backendOk = Wait-HttpHealthy -Url "http://localhost:$backendPort/actuator/health" `
-    -TimeoutSeconds 900 -ExpectBodyMatch '"status"\s*:\s*"UP"'
+    -TimeoutSeconds $backendHealthTimeoutSeconds -ExpectBodyMatch '"status"\s*:\s*"UP"'
 $dashboardOk = Wait-HttpHealthy -Url "http://localhost:$frontendPort" -TimeoutSeconds 120
 $sandboxOk = Wait-HttpHealthy -Url "http://localhost:$sandboxPort/health" -TimeoutSeconds 120
 $checks['Dashboard'] = @{ Url = "http://localhost:$frontendPort"; Result = $(if ($dashboardOk) { 'OK' } else { 'FAIL' }) }
@@ -242,7 +259,7 @@ $allOk = $backendOk -and $dashboardOk -and $sandboxOk
 Write-Phase 7 $phaseTotal "Reporting"
 Write-ModeSummary -Topology $topology -Provider $provider `
     -RuntimeLine "$runtime ($($runtimeInfo.Mode))" `
-    -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks $checks
+    -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks $checks -WithWeKnora:$WithWeKnora
 if ($allOk) {
     Start-Process "http://localhost:$frontendPort" | Out-Null
 }

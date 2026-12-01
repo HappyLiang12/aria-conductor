@@ -86,6 +86,25 @@ class ContextManifestServiceTest extends DataJpaTestBase {
     }
 
     @Test
+    void persistsSectionDegradationReportedDuringAssembly() {
+        UUID runId = UUID.randomUUID();
+        ContextManifestService service = new ContextManifestService(manifests, mapper);
+        ProviderCeilingResolver ceilings = mock(ProviderCeilingResolver.class);
+        when(ceilings.ceilingFor(null)).thenReturn(Sensitivity.INTERNAL);
+        ContextSection section = new ContextSection("knowledge:weknora", "Knowledge", "",
+                Sensitivity.INTERNAL, List.of(), false, "knowledge-recall-degraded");
+        ContextAssembler assembler = new ContextAssembler(List.of(new FakeContributor("knowledge", 50,
+                true, false, List.of(section), null)), ceilings, new ContextProperties());
+        ContextRequest request = request(runId, 0);
+
+        service.record(request, assembler.assemble(request, List.of()));
+        flushAndClear();
+
+        ContextManifest row = manifests.findByRunIdOrderByTurnNumberAsc(runId).get(0);
+        assertThat(row.getDegradedJson()).contains("knowledge:weknora:knowledge-recall-degraded");
+    }
+
+    @Test
     void aDroppedHistoryMessageIsPersistedAsAContentFreeMarker() {
         UUID runId = UUID.randomUUID();
         ContextManifestService service = new ContextManifestService(manifests, mapper);

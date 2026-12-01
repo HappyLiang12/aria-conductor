@@ -182,6 +182,24 @@ class ContextAssemblerTest {
     }
 
     @Test
+    void promotesSectionDegradationWithoutDuplicatingItAcrossAssemblies() {
+        when(ceilings.ceilingFor(null)).thenReturn(Sensitivity.INTERNAL);
+        ContextContributor knowledge = fake("knowledge", 50, true, false,
+                List.of(new ContextSection("knowledge:weknora", "Knowledge", "",
+                        Sensitivity.INTERNAL, List.of(), false, "knowledge-recall-degraded")));
+        ContextAssembler assembler = assembler(knowledge);
+        ContextRequest request = request(1_000);
+
+        AssembledContext assembled = assembler.assemble(request, List.of());
+        AssembledContext repeated = assembler.assemble(request, List.of());
+
+        assertThat(assembled.degraded()).containsExactly(
+                "knowledge:weknora:knowledge-recall-degraded");
+        assertThat(repeated.degraded()).containsExactly(
+                "knowledge:weknora:knowledge-recall-degraded");
+    }
+
+    @Test
     void rendersHeadingPerSectionAndKeepsHistoryOutOfSystemText() {
         when(ceilings.ceilingFor(null)).thenReturn(Sensitivity.INTERNAL);
         ContextContributor goal = fake("goal", 30, true, true,

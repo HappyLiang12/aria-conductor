@@ -1,5 +1,6 @@
 package io.aria.conductor;
 
+import io.aria.conductor.common.context.weknora.WeKnoraRetrievalProperties;
 import io.aria.conductor.dashboard.report.ReportProperties;
 import io.aria.conductor.execution.llm.LlmProperties;
 import org.springframework.boot.SpringApplication;
@@ -15,7 +16,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableConfigurationProperties({
         LlmProperties.class,
-        ReportProperties.class
+        ReportProperties.class,
+        WeKnoraRetrievalProperties.class
 })
 public class ActApplication {
 

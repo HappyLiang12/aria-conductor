@@ -8,12 +8,17 @@ import io.aria.conductor.common.config.SystemConfigKeys;
 import io.aria.conductor.common.context.ContextAdapter;
 import io.aria.conductor.common.context.ContextContributor;
 import io.aria.conductor.common.context.ContextRequest;
+import io.aria.conductor.common.context.weknora.WeKnoraAliasLoader;
+import io.aria.conductor.common.context.weknora.WeKnoraQueryPlanner;
+import io.aria.conductor.common.context.weknora.WeKnoraRetrievalProperties;
+import io.aria.conductor.common.context.weknora.WeKnoraRetriever;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.Sensitivity;
+import io.aria.conductor.execution.approval.McpApprovalGate;
 import io.aria.conductor.execution.context.AssembledContext;
 import io.aria.conductor.execution.context.ContextAssembler;
 import io.aria.conductor.execution.context.ContextManifest;
@@ -24,6 +29,7 @@ import io.aria.conductor.execution.housekeeping.HousekeepingModel.Exclusions;
 import io.aria.conductor.execution.housekeeping.HousekeepingModel.HousekeepingReceipt;
 import io.aria.conductor.execution.housekeeping.HousekeepingModel.HousekeepingRequest;
 import io.aria.conductor.execution.housekeeping.HousekeepingService;
+import io.aria.conductor.mcp.tools.AskKnowledgeTools;
 import io.aria.conductor.memory.model.EntityStatus;
 import io.aria.conductor.memory.model.FactStatus;
 import io.aria.conductor.memory.model.MemoryAction;
@@ -39,9 +45,16 @@ import io.aria.conductor.memory.repository.MemoryFactRepository;
 import io.aria.conductor.memory.service.MemoryContextContributor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.env.YamlPropertySourceLoader;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.context.TestPropertySource;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -70,6 +83,23 @@ import static org.mockito.Mockito.verify;
  * The profile is the repository's shared test H2 ({@code jdbc:h2:mem:act_test}, MODE=MySQL,
  * Flyway-migrated), the same database every other app-context test uses.
  */
+@TestPropertySource(properties = {
+        "ARIA_KNOWLEDGE_WEKNORA_ENABLED=false",
+        "ARIA_KNOWLEDGE_WEKNORA_URL=",
+        "ARIA_KNOWLEDGE_WEKNORA_TOKEN=",
+        "ARIA_KNOWLEDGE_WEKNORA_TIMEOUT_MS=5000",
+        "ARIA_KNOWLEDGE_WEKNORA_MAX_RESULTS=4",
+        "ARIA_KNOWLEDGE_WEKNORA_QUERY_ALIASES=classpath:weknora-query-aliases.yml",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_AGENT_ID=",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_MODEL_ID=",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_VERIFIED_KB_ID=",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_SESSION_TTL_SECONDS=900",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_RATE_LIMIT_PER_MINUTE=6",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_REQUIRED=true",
+        "ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_TIMEOUT_SECONDS=300",
+        "WEKNORA_MCP_URL=",
+        "WEKNORA_MCP_TOKEN="
+})
 class MemoryContextWiringTest extends BaseH2IntegrationTest {
 
     @Autowired
@@ -107,6 +137,121 @@ class MemoryContextWiringTest extends BaseH2IntegrationTest {
 
     @Autowired
     MemoryAssertionRepository memoryAssertions;
+
+    @Autowired
+    WeKnoraRetrievalProperties weKnoraProperties;
+
+    /**
+     * The application context must bind the documented WeKnora defaults without any
+     * endpoint: disabled, no credentials, the packaged alias dictionary and a pinned
+     * ask block that still requires a per-call approval.
+     */
+    @Test
+    void weknoraPropertiesBindTheDocumentedDisabledDefaults() {
+        assertThat(weKnoraProperties.enabled()).isFalse();
+        assertThat(weKnoraProperties.timeoutMs()).isEqualTo(5_000L);
+        assertThat(weKnoraProperties.maxResults()).isEqualTo(4);
+        assertThat(weKnoraProperties.queryAliases()).isEqualTo(WeKnoraAliasLoader.DEFAULT_LOCATION);
+        assertThat(weKnoraProperties.url().isEmpty())
+                .as("the WeKnora URL binds blank; the value itself is never rendered")
+                .isTrue();
+        assertThat(weKnoraProperties.token().isEmpty())
+                .as("the WeKnora token binds blank; the value itself is never rendered")
+                .isTrue();
+
+        WeKnoraRetrievalProperties.Ask ask = weKnoraProperties.ask();
+        assertThat(ask.agentId().isEmpty() && ask.modelId().isEmpty() && ask.verifiedKbId().isEmpty())
+                .as("blank pins refuse the ask tool before approval instead of falling back")
+                .isTrue();
+        assertThat(ask.approvalRequired())
+                .as("every ask needs an operator decision, and no partial block may disable it")
+                .isTrue();
+        assertThat(ask.sessionTtlSeconds()).isEqualTo(900);
+        assertThat(ask.rateLimitPerMinute()).isEqualTo(6);
+        assertThat(ask.approvalTimeoutSeconds()).isEqualTo(300);
+    }
+
+    /**
+     * A disabled WeKnora must not remove its collaborators: the retriever, planner and
+     * alias loader stay singleton beans so the contributor, {@code query_knowledge} and
+     * {@code ask_knowledge} are always constructible and degrade at call time instead of
+     * at startup.
+     */
+    @Test
+    void weknoraRetrievalBeansExistOnceWhileDisabled() {
+        assertThat(context.getBeanNamesForType(WeKnoraAliasLoader.class))
+                .as("exactly one alias loader, fed by the configured dictionary")
+                .hasSize(1);
+        assertThat(context.getBeanNamesForType(WeKnoraQueryPlanner.class))
+                .as("exactly one planner shared by context, search and ask")
+                .hasSize(1);
+        assertThat(context.getBeanNamesForType(WeKnoraRetriever.class))
+                .as("exactly one retriever shared by the tools")
+                .hasSize(1);
+        assertThat(context.getBeanNamesForType(AskKnowledgeTools.class))
+                .as("the gated ask tool is present even with WeKnora disabled")
+                .isNotEmpty();
+        assertThat(context.getBeanNamesForType(McpApprovalGate.class))
+                .as("the per-call approval gate the ask tool waits on is present")
+                .isNotEmpty();
+        assertThat(context.getBean(WeKnoraAliasLoader.class).rules())
+                .as("the packaged seed dictionary resolves at startup")
+                .isNotEmpty();
+    }
+
+    /**
+     * Loads only the committed YAML into a mock environment. Unlike the Spring test
+     * context, this property source cannot inherit operator credentials or JVM
+     * properties, so the assertions really exercise the declared defaults.
+     */
+    static MockEnvironment isolatedApplicationEnvironment() throws IOException {
+        MockEnvironment isolated = new MockEnvironment();
+        ClassPathResource yaml = new ClassPathResource("application.yml");
+        for (PropertySource<?> source : new YamlPropertySourceLoader().load("application", yaml)) {
+            isolated.getPropertySources().addLast(source);
+        }
+        return isolated;
+    }
+
+    @Test
+    void weknoraDefaultsToDisabledWithoutEndpointCredentials() throws IOException {
+        MockEnvironment isolated = isolatedApplicationEnvironment();
+        assertThat(isolated.getProperty("aria.knowledge.weknora.enabled", Boolean.class)).isFalse();
+        String url = isolated.getProperty("aria.knowledge.weknora.url", String.class);
+        String token = isolated.getProperty("aria.knowledge.weknora.token", String.class);
+        assertThat(url != null && url.isEmpty())
+                .as("WeKnora URL must resolve to an empty value; value intentionally not rendered")
+                .isTrue();
+        assertThat(token != null && token.isEmpty())
+                .as("WeKnora token must resolve to an empty value; value intentionally not rendered")
+                .isTrue();
+        assertThat(isolated.getProperty("aria.knowledge.weknora.timeout-ms", Long.class)).isEqualTo(5_000L);
+        assertThat(isolated.getProperty("aria.knowledge.weknora.max-results", Integer.class)).isEqualTo(4);
+
+        // The keys below are read from the committed YAML only. The @TestPropertySource
+        // pins make the Spring-context test above green even if this block vanished, so
+        // these assertions are what actually protect the declared defaults.
+        assertThat(isolated.getProperty("aria.knowledge.weknora.query-aliases", String.class))
+                .as("the operator alias dictionary defaults to the packaged classpath seed")
+                .isEqualTo(WeKnoraAliasLoader.DEFAULT_LOCATION);
+
+        String askAgentId = isolated.getProperty("aria.knowledge.weknora.ask.agent-id", String.class);
+        String askModelId = isolated.getProperty("aria.knowledge.weknora.ask.model-id", String.class);
+        String askVerifiedKbId = isolated.getProperty("aria.knowledge.weknora.ask.verified-kb-id", String.class);
+        assertThat(askAgentId != null && askModelId != null && askVerifiedKbId != null
+                && askAgentId.isEmpty() && askModelId.isEmpty() && askVerifiedKbId.isEmpty())
+                .as("every ask pin declares an empty default, so the tool refuses instead of falling back")
+                .isTrue();
+        assertThat(isolated.getProperty("aria.knowledge.weknora.ask.approval-required", Boolean.class))
+                .as("Ruling 10: the approval latch is declared true in the committed YAML")
+                .isTrue();
+        assertThat(isolated.getProperty("aria.knowledge.weknora.ask.session-ttl-seconds", Long.class))
+                .isEqualTo(900L);
+        assertThat(isolated.getProperty("aria.knowledge.weknora.ask.rate-limit-per-minute", Integer.class))
+                .isEqualTo(6);
+        assertThat(isolated.getProperty("aria.knowledge.weknora.ask.approval-timeout-seconds", Long.class))
+                .isEqualTo(300L);
+    }
 
     @Test
     void theRealContextCollectsIdentityPolicyKnowledgeMemoryAndToolContributors() {
@@ -251,5 +396,39 @@ class MemoryContextWiringTest extends BaseH2IntegrationTest {
                 .as("governed memory is never a housekeeping target").isPresent();
         assertThat(memoryAssertions.findById(assertion.getId()))
                 .as("the append-only assertion audit is never a housekeeping target").isPresent();
+    }
+}
+
+/** Synthetic alias coverage, isolated from the process environment and credentials. */
+class MemoryContextWeKnoraAliasPrecedenceTest {
+
+    private static final String ALIAS_URL = "http://127.0.0.1:18088/mcp/synthetic-alias";
+    private static final String ALIAS_TOKEN = "synthetic-alias-token";
+    private static final String CANONICAL_URL = "http://127.0.0.1:18088/mcp/synthetic-canonical";
+    private static final String CANONICAL_TOKEN = "synthetic-canonical-token";
+
+    @Test
+    void weknoraAliasesSupplyUrlAndTokenWhenCanonicalValuesAreAbsent() throws IOException {
+        MockEnvironment isolated = MemoryContextWiringTest.isolatedApplicationEnvironment();
+        isolated.getPropertySources().addFirst(new MapPropertySource("synthetic-weknora-aliases", Map.of(
+                "WEKNORA_MCP_URL", ALIAS_URL,
+                "WEKNORA_MCP_TOKEN", ALIAS_TOKEN)));
+
+        assertThat(isolated.getProperty("aria.knowledge.weknora.url", String.class)).isEqualTo(ALIAS_URL);
+        assertThat(isolated.getProperty("aria.knowledge.weknora.token", String.class)).isEqualTo(ALIAS_TOKEN);
+    }
+
+    @Test
+    void canonicalWeKnoraValuesTakePrecedenceOverSyntheticAliases() throws IOException {
+        MockEnvironment isolated = MemoryContextWiringTest.isolatedApplicationEnvironment();
+        isolated.getPropertySources().addLast(new MapPropertySource("synthetic-weknora-aliases", Map.of(
+                "WEKNORA_MCP_URL", ALIAS_URL,
+                "WEKNORA_MCP_TOKEN", ALIAS_TOKEN)));
+        isolated.getPropertySources().addFirst(new MapPropertySource("synthetic-weknora-canonical", Map.of(
+                "ARIA_KNOWLEDGE_WEKNORA_URL", CANONICAL_URL,
+                "ARIA_KNOWLEDGE_WEKNORA_TOKEN", CANONICAL_TOKEN)));
+
+        assertThat(isolated.getProperty("aria.knowledge.weknora.url", String.class)).isEqualTo(CANONICAL_URL);
+        assertThat(isolated.getProperty("aria.knowledge.weknora.token", String.class)).isEqualTo(CANONICAL_TOKEN);
     }
 }

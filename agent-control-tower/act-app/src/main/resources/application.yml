@@ -138,7 +138,7 @@ aria:
       collections: ${ARIA_MEMORY_QMD_COLLECTIONS:memory-verified}
       project: ${ARIA_MEMORY_QMD_PROJECT:}
       vault-dir: ${ARIA_MEMORY_QMD_VAULT_DIR:}
-      timeout-ms: ${ARIA_MEMORY_QMD_TIMEOUT_MS:1500}
+      timeout-ms: ${ARIA_MEMORY_QMD_TIMEOUT_MS:5000}
       max-results: ${ARIA_MEMORY_QMD_MAX_RESULTS:4}
       min-score: ${ARIA_MEMORY_QMD_MIN_SCORE:0.15}
   knowledge:
@@ -148,9 +148,32 @@ aria:
       collections: ${ARIA_KNOWLEDGE_QMD_COLLECTIONS:knowledge-verified}
       project: ${ARIA_KNOWLEDGE_QMD_PROJECT:}
       vault-dir: ${ARIA_KNOWLEDGE_QMD_VAULT_DIR:}
-      timeout-ms: ${ARIA_KNOWLEDGE_QMD_TIMEOUT_MS:1500}
+      timeout-ms: ${ARIA_KNOWLEDGE_QMD_TIMEOUT_MS:5000}
       max-results: ${ARIA_KNOWLEDGE_QMD_MAX_RESULTS:4}
       min-score: ${ARIA_KNOWLEDGE_QMD_MIN_SCORE:0.15}
+    weknora:
+      enabled: ${ARIA_KNOWLEDGE_WEKNORA_ENABLED:false}
+      url: ${ARIA_KNOWLEDGE_WEKNORA_URL:${WEKNORA_MCP_URL:}}
+      token: ${ARIA_KNOWLEDGE_WEKNORA_TOKEN:${WEKNORA_MCP_TOKEN:}}
+      timeout-ms: ${ARIA_KNOWLEDGE_WEKNORA_TIMEOUT_MS:5000}
+      max-results: ${ARIA_KNOWLEDGE_WEKNORA_MAX_RESULTS:4}
+      # Ordered alias dictionary for the deterministic retrieval planner. The packaged
+      # seed (act-common) is enough for the reviewed corpus; point this at a mounted
+      # file to extend the vocabulary. A missing or malformed file never fails startup:
+      # the planner degrades to the original and stopword-stripped forms.
+      query-aliases: ${ARIA_KNOWLEDGE_WEKNORA_QUERY_ALIASES:classpath:weknora-query-aliases.yml}
+      # Pinned WeKnora quick-answer agent of the gated ask_knowledge tool. A blank pin
+      # refuses every ask before approval; it never falls back to another agent, model
+      # or KB. approval-required must stay true (R3 Ruling 10): a partial block cannot
+      # disable the per-call operator approval, and the tool refuses a false value.
+      ask:
+        agent-id: ${ARIA_KNOWLEDGE_WEKNORA_ASK_AGENT_ID:}
+        model-id: ${ARIA_KNOWLEDGE_WEKNORA_ASK_MODEL_ID:}
+        verified-kb-id: ${ARIA_KNOWLEDGE_WEKNORA_ASK_VERIFIED_KB_ID:}
+        session-ttl-seconds: ${ARIA_KNOWLEDGE_WEKNORA_ASK_SESSION_TTL_SECONDS:900}
+        rate-limit-per-minute: ${ARIA_KNOWLEDGE_WEKNORA_ASK_RATE_LIMIT_PER_MINUTE:6}
+        approval-required: ${ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_REQUIRED:true}
+        approval-timeout-seconds: ${ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_TIMEOUT_SECONDS:300}
   # Per-core launch configuration. The Qoder bridge refuses a `--cli` that is not
   # an absolute existing executable and must be told files that exist, so a
   # configured value is resolved at launch and an unresolvable one refuses the

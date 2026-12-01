@@ -28,6 +28,10 @@ import java.util.Set;
  *       run-scoped worker credential is never sufficient.</li>
  *   <li>{@code GATED} — unclassified: the answer for every tool name that is not
  *       in the reviewed map, including names the registry has never seen.</li>
+ *   <li>{@code APPROVAL_REQUIRED} — a reviewed tool an operator must approve for
+ *       every call. It is neither an auto-approved read nor an operator-only
+ *       bypass: an authenticated worker or operator proceeds to the approval gate,
+ *       and the gate makes the per-call decision.</li>
  * </ul>
  */
 @Component
@@ -76,6 +80,12 @@ public class ToolPolicyRegistry {
             case WORKER_READ, WORKER_WRITE -> {
                 // Worker authority is transport-enforced; a write additionally
                 // consumes a one-use grant at the execution boundary.
+            }
+            // The caller is authenticated, so it may reach the approval gate: the
+            // per-call operator decision is the gate's authority, not this registry's.
+            // A null actor was already refused and an unknown name stays GATED.
+            case APPROVAL_REQUIRED -> {
+                // no-op: a gate that fails closed owns the decision
             }
             case GATED -> throw new SecurityException("Tool '" + toolName
                     + "' is not classified by the reviewed tool policy; unknown tools stay gated");

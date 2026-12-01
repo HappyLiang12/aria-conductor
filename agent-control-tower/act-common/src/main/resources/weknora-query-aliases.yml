@@ -1,0 +1,18 @@
+# Seed alias dictionary for the deterministic WeKnora retrieval planner.
+#
+# aria.knowledge.weknora.query-aliases defaults to this classpath resource; an operator may
+# point that property at a mounted filesystem file instead. The planner searches the original
+# question first and then every query of every rule whose trigger occurs in the question, so
+# keep triggers as lowercase phrases a user would actually type and queries as the focused
+# vocabulary the verified corpus uses.
+#
+# A missing, unreadable or malformed file degrades to the original and stopword-stripped
+# forms with one warning; it never fails startup. Rules with no trigger or no query are
+# ignored individually.
+rules:
+  - triggers: ["full unit test tier", "full unit tests"]
+    queries: ["Maven clean test h2 profile"]
+  - triggers: ["install backend dependencies skipping tests"]
+    queries: ["Maven clean install skipTests"]
+  - triggers: ["run api initial prompt field", "initial prompt field"]
+    queries: ["promptSeed run API"]

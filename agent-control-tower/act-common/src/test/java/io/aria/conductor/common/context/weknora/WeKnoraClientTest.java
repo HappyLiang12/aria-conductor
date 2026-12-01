@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -292,6 +293,9 @@ class WeKnoraClientTest {
     void oversizedChunkedResponseDegradesAndAbortsBeforeTheWholeBodyArrives() throws Exception {
         int totalBytes = 4_000_000;
         AtomicLong bytesWritten = new AtomicLong();
+        AtomicBoolean pausedAtAbortPoint = new AtomicBoolean();
+        CountDownLatch reachedAbortPoint = new CountDownLatch(1);
+        CountDownLatch releaseHandler = new CountDownLatch(1);
         CountDownLatch handlerFinished = new CountDownLatch(1);
         server.createContext("/mcp/verified", exchange -> {
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -302,11 +306,20 @@ class WeKnoraClientTest {
                     int length = Math.min(chunk.length, totalBytes - sent);
                     body.write(chunk, 0, length);
                     body.flush();
-                    bytesWritten.addAndGet(length);
+                    long written = bytesWritten.addAndGet(length);
                     sent += length;
+                    // Pause the producer as soon as the client's 2 MB cap has certainly
+                    // been crossed, so the assertion proves the client aborted while
+                    // the server still had bytes left, independent of socket buffering.
+                    if (written >= 2_000_000 && pausedAtAbortPoint.compareAndSet(false, true)) {
+                        reachedAbortPoint.countDown();
+                        releaseHandler.await(5, TimeUnit.SECONDS);
+                    }
                 }
             } catch (IOException expectedWhenClientCancels) {
                 // The bounded subscriber should close an oversized response before the final write.
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
             } finally {
                 exchange.close();
                 handlerFinished.countDown();
@@ -316,10 +329,12 @@ class WeKnoraClientTest {
         WeKnoraResult result = new WeKnoraClient().search(new WeKnoraQuery(
                 baseUrl + "/mcp/verified", TOKEN, QUERY, 2, 10_000));
 
-        assertThat(handlerFinished.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(reachedAbortPoint.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(result.hits()).isEmpty();
         assertThat(result.degradedReason()).isEqualTo("weknora-response");
         assertThat(bytesWritten.get()).isLessThan((long) totalBytes);
+        releaseHandler.countDown();
+        assertThat(handlerFinished.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test

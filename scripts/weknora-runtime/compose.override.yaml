@@ -1,0 +1,59 @@
+# Aria-owned overlay for the cached upstream WeKnora v0.9.0 Compose file.
+# !override replaces inherited sequences: !reset would discard these values.
+# Core container names include the validated Compose project so default and live
+# stacks can coexist without upstream's fixed WeKnora-* names colliding.
+services:
+  app:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-app
+    ports: !override
+      - "127.0.0.1:${WEKNORA_PORT:-18088}:8080"
+    volumes: !override
+      - data-files:/data/files
+      - docreader-tmp:/tmp/docreader:ro
+    environment:
+      WEKNORA_VERSION: v0.9.0
+      GIN_MODE: release
+      OLLAMA_BASE_URL: http://ollama:11434
+      # start-weknora computes this as ollama plus the selected chat URL host.
+      SSRF_WHITELIST_EXTRA: ${SSRF_WHITELIST_EXTRA:-ollama}
+    networks:
+      - WeKnora-network
+
+  frontend:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-frontend
+    ports: !override
+      - "127.0.0.1:${WEKNORA_UI_PORT:-18089}:80"
+    networks:
+      - WeKnora-network
+
+  ollama:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-ollama
+    image: docker.io/ollama/ollama:0.12.11
+    ports:
+      - "127.0.0.1:${WEKNORA_EMBEDDING_PORT:-18434}:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+
+  # These services have no host ports. Keep their upstream internal network
+  # explicit so a future overlay cannot accidentally detach them.
+  postgres:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-postgres
+    networks:
+      - WeKnora-network
+  redis:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-redis
+    volumes:
+      - redis-data:/data
+    networks:
+      - WeKnora-network
+  docreader:
+    container_name: ${WEKNORA_COMPOSE_PROJECT:-aria-weknora}-docreader
+    networks:
+      - WeKnora-network
+
+volumes:
+  ollama-models:
+  redis-data:

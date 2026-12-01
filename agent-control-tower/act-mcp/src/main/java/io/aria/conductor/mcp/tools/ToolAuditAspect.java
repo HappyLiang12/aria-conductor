@@ -5,6 +5,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Component;
 
@@ -39,11 +40,16 @@ public class ToolAuditAspect {
 
     private static final String REDACTED = "[redacted]";
 
+    /** The R3 ask surface: its parameters are hashed rather than rendered. */
+    private static final String ASK_TOOL = "ask_knowledge";
+
+    private static final String TOOL_CONTEXT_HIDDEN = "[hidden]";
+
     @Around("@annotation(tool)")
     public Object audit(ProceedingJoinPoint joinPoint, Tool tool) throws Throwable {
         long start = System.nanoTime();
         String toolName = tool.name();
-        String args = renderArgs(joinPoint);
+        String args = renderArgs(joinPoint, toolName);
         try {
             Object result = joinPoint.proceed();
             log.info("MCP tool '{}' args={} durationMs={} outcome=ok", toolName, args,
@@ -61,8 +67,13 @@ public class ToolAuditAspect {
      * Parameter names come from the compiled method ({@code -parameters}); if they are
      * unavailable (null or misaligned with the argument list) there is no way to tell which
      * value is a secret, so the whole list is hidden instead of logged raw.
+     *
+     * <p>{@code ask_knowledge} carries untrusted operator text: its {@code question} is
+     * rendered as {@code [question sha256=..., len=...]}, its {@code sessionId} as
+     * {@code [session sha256=...]} and its {@link ToolContext} as {@code [hidden]}. All three
+     * go through {@link ToolRedaction}, the same renderer the approval payload uses.
      */
-    private static String renderArgs(ProceedingJoinPoint joinPoint) {
+    private static String renderArgs(ProceedingJoinPoint joinPoint, String toolName) {
         Object[] args = joinPoint.getArgs();
         String[] names = ((MethodSignature) joinPoint.getSignature()).getParameterNames();
         if (names == null || names.length != args.length) {
@@ -70,9 +81,25 @@ public class ToolAuditAspect {
         }
         Object[] rendered = new Object[args.length];
         for (int i = 0; i < args.length; i++) {
-            rendered[i] = isSensitive(names[i]) ? REDACTED : args[i];
+            rendered[i] = renderArgument(toolName, names[i], args[i]);
         }
         return Arrays.toString(rendered);
+    }
+
+    private static Object renderArgument(String toolName, String parameterName, Object value) {
+        if (ASK_TOOL.equals(toolName)) {
+            if (value instanceof ToolContext) {
+                return TOOL_CONTEXT_HIDDEN;
+            }
+            String text = value instanceof String string ? string : null;
+            if ("question".equalsIgnoreCase(parameterName)) {
+                return ToolRedaction.describeQuestion(text);
+            }
+            if ("sessionid".equalsIgnoreCase(parameterName)) {
+                return ToolRedaction.describeSession(text);
+            }
+        }
+        return isSensitive(parameterName) ? REDACTED : value;
     }
 
     private static boolean isSensitive(String parameterName) {

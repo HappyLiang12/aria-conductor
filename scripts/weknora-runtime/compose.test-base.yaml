@@ -1,0 +1,60 @@
+# Minimal upstream-shaped fixture for the no-container Compose merge contract.
+# This is not the upstream deployment file; start-weknora uses the cached v0.9.0
+# docker-compose.yml. The fixture preserves the merge inputs that Task 1 owns.
+services:
+  app:
+    image: wechatopenai/weknora-app:${WEKNORA_VERSION:-latest}
+    container_name: WeKnora-app
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - data-files:/data/files
+      - docreader-tmp:/tmp/docreader:ro
+      - ./config/config.yaml:/app/config/config.yaml
+    environment:
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
+    networks:
+      - WeKnora-network
+
+  frontend:
+    image: wechatopenai/weknora-ui:${WEKNORA_VERSION:-latest}
+    container_name: WeKnora-frontend
+    ports:
+      - "${FRONTEND_PORT:-80}:80"
+    networks:
+      - WeKnora-network
+
+  postgres:
+    image: paradedb/paradedb:v0.25.11-pg17
+    container_name: WeKnora-postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - WeKnora-network
+
+  redis:
+    image: redis:7.0-alpine
+    container_name: WeKnora-redis
+    networks:
+      - WeKnora-network
+
+  docreader:
+    image: wechatopenai/weknora-docreader:${WEKNORA_VERSION:-latest}
+    container_name: WeKnora-docreader
+    expose:
+      - "50051"
+    volumes:
+      - docreader-tmp:/tmp/docreader
+    environment:
+      - SSRF_WHITELIST_EXTRA=${SSRF_WHITELIST_EXTRA:-}
+    networks:
+      - WeKnora-network
+
+networks:
+  WeKnora-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  data-files:
+  docreader-tmp:

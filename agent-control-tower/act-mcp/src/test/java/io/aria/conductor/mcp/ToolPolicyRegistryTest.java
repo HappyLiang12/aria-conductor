@@ -90,6 +90,34 @@ class ToolPolicyRegistryTest {
         assertThat(registry.requiresOperator("decide_approval")).isTrue();
     }
 
+    /**
+     * R3 Task 3. {@code ask_knowledge} needs an operator decision for every call, so it is none of
+     * the three existing classes: not an auto-approved read, not an operator-only bypass and not an
+     * unclassified name. Folding it into any of them would either skip the gate or refuse the
+     * caller before the gate could ask the operator.
+     */
+    @Test
+    void askIsApprovalRequiredNotAutoApprovedAndNotOperatorOnly() {
+        assertThat(registry.policyOf("ask_knowledge")).isEqualTo(ToolPolicy.APPROVAL_REQUIRED);
+        assertThat(registry.isAutomaticallyAllowed("ask_knowledge")).isFalse();
+        assertThat(registry.requiresOperator("ask_knowledge")).isFalse();
+    }
+
+    /**
+     * The registry is the authority check, not the approval gate: an authenticated worker of a run
+     * reaches the gate exactly like the operator does, and the per-call decision is the gate's. A
+     * null actor (no transport credential) is still refused here.
+     */
+    @Test
+    void aWorkerCanReachTheGateWithoutBeingDeniedByTheRegistry() {
+        registry.requireAuthority("ask_knowledge", WORKER);
+        registry.requireAuthority("ask_knowledge", OPERATOR);
+
+        assertThatThrownBy(() -> registry.requireAuthority("ask_knowledge", null))
+                .isInstanceOf(SecurityException.class)
+                .hasMessage("Missing actor for tool 'ask_knowledge'");
+    }
+
     @Test
     void readAndWriteToolsAcceptAWorkerAndAGatedToolRefuses() {
         registry.requireAuthority("list_runs", WORKER);

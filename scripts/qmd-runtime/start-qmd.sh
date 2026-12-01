@@ -43,6 +43,23 @@ wait_health() {
   return 1
 }
 
+# Health returns before the embedding model is loaded. A first vec query can then
+# exceed the backend's 5s query timeout, so load the model here while the operator
+# is still waiting for startup.
+warm_query_model() {
+  local body='{"searches":[{"type":"vec","query":"warmup"}],"limit":1}'
+  for _ in $(seq 1 120); do
+    if curl -fsS --max-time 120 -X POST http://127.0.0.1:8181/query \
+        -H 'Content-Type: application/json' -d "$body" >/dev/null 2>&1; then
+      echo "qmd query model warm"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "qmd did not answer a warm-up query; the first Aria turn would time out. Check: $0 logs" >&2
+  return 1
+}
+
 cmd="${1:-start}"
 
 case "$cmd" in
@@ -69,6 +86,7 @@ case "$cmd" in
       -w /vault \
       "$IMAGE" mcp --http --host 0.0.0.0 >/dev/null
     wait_health
+    warm_query_model
     ;;
   stop)
     "$RT" rm -f "$CONTAINER" >/dev/null 2>&1 || true

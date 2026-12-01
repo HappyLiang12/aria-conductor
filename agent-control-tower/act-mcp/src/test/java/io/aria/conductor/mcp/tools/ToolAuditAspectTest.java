@@ -8,9 +8,13 @@ import org.aspectj.lang.reflect.MethodSignature;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.aspectj.annotation.AspectJProxyFactory;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -58,6 +62,15 @@ class ToolAuditAspectTest {
         @Tool(name = "fixture_tool_failing_with_token")
         public String failWithToken(String token) {
             throw new IllegalStateException("boom");
+        }
+
+        /**
+         * The R3 ask surface: the question is untrusted operator data, the session id is an
+         * upstream handle and the tool context carries the transport actor. None may be logged.
+         */
+        @Tool(name = "ask_knowledge")
+        public String ask(String question, String sessionId, ToolContext context) {
+            return ToolResponses.ok("asked");
         }
     }
 
@@ -203,7 +216,107 @@ class ToolAuditAspectTest {
         }
     }
 
+    // ---- R3 ask redaction ----
+
+    private static final String ASK_QUESTION = "How do I run the full unit test tier?";
+    private static final String ASK_SESSION = "synthetic-session-777";
+
+    /**
+     * R3 Task 5: {@code ask_knowledge} parameters are audited as hashes, never raw. The record
+     * must carry the question digest and length, the session digest and a hidden tool context,
+     * and it must not contain either raw value.
+     */
+    @Test
+    void audit_askToolHashesTheQuestionAndSessionAndHidesTheToolContext() {
+        AuditedFixture proxied = proxiedFixture();
+        ListAppender<ILoggingEvent> appender = attachToAspectLogger();
+        try {
+            assertThat(proxied.ask(ASK_QUESTION, ASK_SESSION,
+                    new ToolContext(Map.of("aria.actor", "synthetic-actor"))))
+                    .isEqualTo(ToolResponses.ok("asked"));
+
+            String record = singleToolRecord(appender);
+            assertThat(record).contains("MCP tool 'ask_knowledge'", "outcome=ok");
+            assertThat(record).contains("[question sha256=" + sha256(ASK_QUESTION)
+                    + ", len=" + ASK_QUESTION.length() + "]");
+            assertThat(record).contains("[session sha256=" + sha256(ASK_SESSION) + "]");
+            assertThat(record).contains("[hidden]");
+            assertThat(record).doesNotContain(ASK_QUESTION);
+            assertThat(record).doesNotContain(ASK_SESSION);
+            assertThat(record).doesNotContain("synthetic-actor");
+        } finally {
+            detach(appender);
+        }
+    }
+
+    /** A first call has no session; the record must say so instead of hashing nothing. */
+    @Test
+    void audit_askToolRendersAnAbsentSessionAsNone() {
+        AuditedFixture proxied = proxiedFixture();
+        ListAppender<ILoggingEvent> appender = attachToAspectLogger();
+        try {
+            proxied.ask(ASK_QUESTION, null, new ToolContext(Map.of()));
+
+            assertThat(singleToolRecord(appender)).contains("[session none]");
+        } finally {
+            detach(appender);
+        }
+    }
+
+    /**
+     * The aspect and the approval payload share one renderer, so its exact shape is pinned here:
+     * a change to the helper changes both surfaces at once and this test names it.
+     */
+    @Test
+    void theSharedRedactionHelperPinsTheQuestionAndSessionShape() {
+        assertThat(ToolRedaction.describeQuestion(ASK_QUESTION))
+                .isEqualTo("[question sha256=" + sha256(ASK_QUESTION)
+                        + ", len=" + ASK_QUESTION.length() + "]");
+        assertThat(ToolRedaction.describeQuestion(null)).isEqualTo("[question sha256=" + sha256("")
+                + ", len=0]");
+        assertThat(ToolRedaction.describeSession(ASK_SESSION))
+                .isEqualTo("[session sha256=" + sha256(ASK_SESSION) + "]");
+        assertThat(ToolRedaction.describeSession("  ")).isEqualTo("[session none]");
+        assertThat(ToolRedaction.sha256("abc"))
+                .isEqualTo("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /**
+     * R3 Task 5 I2: the approval card shows a bounded masked preview of the question. Every
+     * alphanumeric run - letters, digits and non-Latin scripts alike - becomes one fixed
+     * placeholder, so no token, key, identifier or corpus term survives; punctuation and spacing
+     * stay, which is the preview's whole value to the operator.
+     */
+    @Test
+    void theMaskedPreviewRevealsNoAlphanumericRun() {
+        assertThat(ToolRedaction.maskedPreview("Is the  acme-prod bearer token rotated?"))
+                .isEqualTo("*** ***  ***-*** *** *** ***?");
+        assertThat(ToolRedaction.maskedPreview("憑證 token /api/v1/runs"))
+                .isEqualTo("*** *** /***/***/***");
+        assertThat(ToolRedaction.maskedPreview(null)).isEmpty();
+        assertThat(ToolRedaction.maskedPreview("   ")).isEmpty();
+        assertThat(ToolRedaction.maskedPreview("word ".repeat(60)))
+                .as("bounded, and the truncation marker says so")
+                .hasSize(ToolRedaction.PREVIEW_MAX_CHARS + 1)
+                .endsWith("…");
+    }
+
     // ---- helpers ----
+
+    private static String sha256(String text) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16))
+                        .append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static AuditedFixture proxiedFixture() {
         AspectJProxyFactory factory = new AspectJProxyFactory(new AuditedFixture());

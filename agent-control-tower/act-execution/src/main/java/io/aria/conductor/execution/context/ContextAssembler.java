@@ -69,6 +69,10 @@ public class ContextAssembler {
                     dropped.add(section.id() + ":sensitivity");
                 } else {
                     sections.add(section);
+                    String degradedReason = section.degradedReason();
+                    if (degradedReason != null && !degradedReason.isBlank()) {
+                        degraded.add(section.id() + ":" + degradedReason);
+                    }
                 }
             }
         }

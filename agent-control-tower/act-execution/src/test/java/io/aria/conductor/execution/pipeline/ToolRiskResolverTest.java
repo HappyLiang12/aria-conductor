@@ -192,6 +192,26 @@ class ToolRiskResolverTest {
         assertThat(resolver.policyOf("gated_tool")).isEqualTo(ToolPolicy.GATED);
     }
 
+    /**
+     * R3 Task 3: a tool that requires a fresh operator approval for every call is the same blast
+     * radius as the other gate classes, so it must never surface as a read. The catalog is the
+     * only place the new policy reaches this resolver.
+     */
+    @Test
+    void approvalRequiredMapsToPushThroughTheCatalog() {
+        ToolCatalogProvider catalog = () -> List.of(
+                new ToolDescriptor("ask_knowledge", "d", ToolPolicy.APPROVAL_REQUIRED, false));
+        ToolRiskResolver resolver = new ToolRiskResolver(toolRepo, catalog);
+        when(toolRepo.findByName("mcp__aria-conductor__ask_knowledge")).thenReturn(Optional.empty());
+        when(toolRepo.findByName("ask_knowledge")).thenReturn(Optional.empty());
+
+        assertThat(resolver.resolve("mcp__aria-conductor__ask_knowledge")).isEqualTo(RiskTier.PUSH);
+        assertThat(resolver.resolve("ask_knowledge")).isEqualTo(RiskTier.PUSH);
+        assertThat(resolver.requiresApproval("mcp__aria-conductor__ask_knowledge")).isTrue();
+        assertThat(resolver.policyOf("mcp__aria-conductor__ask_knowledge"))
+                .isEqualTo(ToolPolicy.APPROVAL_REQUIRED);
+    }
+
     /** A configured row is the operator's explicit override, so it still outranks the catalog. */
     @Test
     void aConfiguredRowStillWinsOverTheCatalog() {

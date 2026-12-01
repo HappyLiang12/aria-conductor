@@ -48,7 +48,7 @@ public class QmdMemoryContextContributor implements ContextContributor {
             @Value("${aria.memory.qmd.collections:memory-verified}") String collections,
             @Value("${aria.memory.qmd.project:}") String projectOverride,
             @Value("${aria.memory.qmd.vault-dir:}") String vaultDir,
-            @Value("${aria.memory.qmd.timeout-ms:1500}") long timeoutMillis,
+            @Value("${aria.memory.qmd.timeout-ms:5000}") long timeoutMillis,
             @Value("${aria.memory.qmd.max-results:4}") int maxResults,
             @Value("${aria.memory.qmd.min-score:0.15}") double minScore) {
         this.client = client;

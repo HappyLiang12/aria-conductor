@@ -159,9 +159,9 @@ function textarea() {
   return screen.getByPlaceholderText(/Message Aria/);
 }
 
-/** The FULL conversation id: the header truncates the visible text, `title` carries it whole. */
+/** The FULL conversation id: the header shows only "Session"; the id stays in a data attribute. */
 function conversationIdOf(container: HTMLElement): string {
-  return (container.querySelector('.ai-conversation-id') as HTMLElement | null)?.title ?? '';
+  return (container.querySelector('.ai-conversation-id') as HTMLElement | null)?.dataset.conversationId ?? '';
 }
 
 async function openPanel() {
@@ -2317,7 +2317,7 @@ describe('AriaPanel retry transcript shape', () => {
 
 describe('AriaPanel cleared-conversation guard on the REST plane', () => {
   function conversationIdText(container: HTMLElement): string {
-    return (container.querySelector('.ai-conversation-id') as HTMLElement | null)?.title ?? '';
+    return (container.querySelector('.ai-conversation-id') as HTMLElement | null)?.dataset.conversationId ?? '';
   }
 
   it('drops a mount load that resolves after the operator cleared the conversation', async () => {

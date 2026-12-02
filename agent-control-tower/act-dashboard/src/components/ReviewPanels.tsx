@@ -47,6 +47,19 @@ function AskMeta({ ask, permission }: { ask: Approval; permission: ReturnType<ty
   );
 }
 
+/**
+ * Accessible name for the answer box: the question/reason being answered,
+ * never the ask id ("Answer for ask <uuid>" leaked the full id to assistive
+ * tech and to anyone inspecting the field).
+ */
+function answerFieldLabel(ask: Approval): string {
+  const text = sanitizeTechnicalText(ask.content ?? ask.reason ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (text === '' || text === '[id]') return 'Answer decision';
+  return `Answer: ${text.length > 80 ? `${text.slice(0, 80)}…` : text}`;
+}
+
 /** Ask decision surface - used by the collapsed drawer and the ReviewWorkspace rail. */
 export function DecisionPanel({ item, pendingAsks }: PanelProps) {
   const queryClient = useQueryClient();
@@ -173,7 +186,7 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
               <Textarea
                 className="min-h-0"
                 rows={2}
-                aria-label={`Answer for ask ${ask.id}`}
+                aria-label={answerFieldLabel(ask)}
                 placeholder="Answer / feedback (optional)"
                 value={answers[ask.id] ?? ''}
                 onChange={(e) => setAnswers((prev) => ({ ...prev, [ask.id]: e.target.value }))}

@@ -254,6 +254,17 @@ describe('AgentDrawer backlog replay + stub removal (Task 6)', () => {
     vi.mocked(getRunProgress).mockResolvedValue([]);
   });
 
+  it('drawer_untitledRun_showsHumanLabel_notTheRunId', async () => {
+    // QA residual: the active-run heading used to fall back to the full run id.
+    const runId = '3f2a9c1e-7b4d-4c8a-9e6f-1a2b3c4d5e6f';
+    vi.mocked(listRuns).mockResolvedValue([{ ...runningRun, id: runId, promptSeed: '' }]);
+    const { container } = ui();
+
+    expect(await screen.findByText(/Untitled run · started/)).toBeInTheDocument();
+    expect(container.textContent).not.toContain(runId);
+    expect(container.textContent).not.toContain(runId.slice(0, 8));
+  });
+
   it('drawer_showsBacklogHistory_onOpen', async () => {
     vi.mocked(listRuns).mockResolvedValue([runningRun]);
     vi.mocked(getRunProgress).mockResolvedValue(backlog);

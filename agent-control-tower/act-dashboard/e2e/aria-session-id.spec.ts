@@ -7,17 +7,18 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
   });
 
   /**
-   * The header carries the current conversation id in its `title` (the visible
-   * label is just "Session"), and the id only resolves after the backend resume
+   * The header carries the current conversation id in a `data-conversation-id`
+   * attribute (the visible label is just "Session", no tooltip), and the id only
+   * resolves after the backend resume
    * (GET /aria/conversations/latest + timeline — slow on a loaded/dirty stack).
    * Poll the attribute so every read waits for it to populate. Returns the id.
    */
   async function waitForConversationId(page: Page): Promise<string> {
     const el = page.locator('.ai-conversation-id');
     await expect
-      .poll(async () => (await el.getAttribute('title')) ?? '', { timeout: 15_000 })
+      .poll(async () => (await el.getAttribute('data-conversation-id')) ?? '', { timeout: 15_000 })
       .not.toBe('');
-    const id = await el.getAttribute('title');
+    const id = await el.getAttribute('data-conversation-id');
     expect(id, 'conversation id must populate once the panel leaves its placeholder').toBeTruthy();
     return id as string;
   }
@@ -29,10 +30,12 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     const conversationId = await waitForConversationId(page);
     const header = page.locator('.ai-conversation-id');
 
-    // No-visible-ID contract: the header reads "Session"; the id stays on the
-    // title (tooltip) and behind the copy control, never in rendered text.
+    // No-visible-ID contract: the header reads "Session"; the id stays in a
+    // data attribute (addressable for the copy control and tests) and behind the
+    // copy action, never in rendered text or a hover tooltip.
     await expect(header).toHaveText('Session');
-    await expect(header).toHaveAttribute('title', conversationId);
+    await expect(header).not.toHaveAttribute('title');
+    await expect(header).toHaveAttribute('data-conversation-id', conversationId);
     await expect(page.locator('.ai-panel')).not.toContainText(conversationId.slice(0, 8));
   });
 
@@ -64,11 +67,11 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     await page.fill('.ai-compose-input', 'Test message');
     await page.click('.ai-clear-btn');
     await expect.poll(async () => {
-      const id = await page.locator('.ai-conversation-id').getAttribute('title');
+      const id = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
       return !!id && id !== initialConversationId;
     }).toBe(true);
 
-    const newConversationId = await page.locator('.ai-conversation-id').getAttribute('title');
+    const newConversationId = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
     expect(newConversationId).toBeTruthy();
     expect(newConversationId).not.toBe(initialConversationId);
 
@@ -86,7 +89,7 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     // Conversation ownership is backend-backed (no localStorage): the panel
     // resumes GET /aria/conversations/latest, which on a shared/dirty DB may
     // carry a non-UUID id minted by an API client (e.g. another spec's unique
-    // conversation). The id stays addressable as reference data (title/copy)
+    // conversation). The id stays addressable as reference data (data attribute/copy)
     // even when it was not freshly minted. Fresh-mint UUID format is asserted
     // deterministically after Clear below.
     const conversationId = await waitForConversationId(page);
@@ -107,11 +110,11 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
 
     await page.click('.ai-clear-btn');
     await expect.poll(async () => {
-      const id = await page.locator('.ai-conversation-id').getAttribute('title');
+      const id = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
       return !!id && id !== resumedId;
     }).toBe(true);
 
-    const freshConversationId = await page.locator('.ai-conversation-id').getAttribute('title');
+    const freshConversationId = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
     expect(freshConversationId).toBeTruthy();
     expect(freshConversationId).not.toBe(resumedId);
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

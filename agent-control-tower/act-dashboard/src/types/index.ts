@@ -56,6 +56,11 @@ export interface Agent {
   pickupIneligibleReasons?: string[];
   /** Null until the health reconciler has probed the runtime; absent on an older backend. */
   lastProbedAt?: string | null;
+  /**
+   * Who created the agent (e.g. `E2E` for test fixtures). Optional: absent on
+   * an older backend, in which case the name prefix is the fallback signal.
+   */
+  origin?: string;
 }
 
 export interface Run {

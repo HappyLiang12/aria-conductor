@@ -55,6 +55,22 @@ production gates, explicitly not current work (see
 - Dist-only: `pnpm build` in `packages/qwen-live-bridge`; new sockets load it; no Java
   restart. Existing children keep the old instructions until they reconnect.
 
+## Late addition (2026-12-02, dist-only, no restart)
+
+Approved after the first post-window smoke found the model announcing the line and then not
+calling the tool:
+
+- **Instruction (a)**: same response (say the line, then call `start_agent_run`), never ask
+  the user for an agent id, default agent `00000000-0000-0000-0000-000000000001` (Aria), and
+  admit a failed call instead of pretending.
+- **Stall watchdog (d)**: after the first output/audio delta, a 10 s liveness timer resets on
+  every delta; if it expires with no new delta, no `response.done` and no outstanding tool
+  call, the bridge sends `turn_timeout` (retryable:false) and clears the turn. It never fires
+  while an approval is pending (an outstanding tool call clears it). The phone's 20 s local
+  watchdog stays the last resort.
+- Deployed as a dist swap: `session.js` `f7b85e814241fb58`, dist tree
+  `f569187d2f262271`. New connections only; no Java restart.
+
 ## Steps
 
 1. Build: `mvn -pl act-aria install -DskipTests` then `mvn -f agent-control-tower/act-app/pom.xml clean package -DskipTests`; verify the boot jar embeds the fresh act-aria (unzip `BOOT-INF/lib/act-aria-*.jar` and `javap` the changed class — the stale-SNAPSHOT trap).

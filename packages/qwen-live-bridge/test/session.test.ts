@@ -12,6 +12,7 @@ import {
   AR_UPDATE_SETTLE_MS,
   MAX_PENDING_AUDIO,
   TURN_CREATED_MS,
+  TURN_STALL_MS,
   TURN_TOTAL_MS,
   startSession,
   type SessionAction,
@@ -201,6 +202,11 @@ describe('session: config and handshake', () => {
     expect(config.instructions).toContain('就叫 start_agent_run 派一個合適嘅 agent 去查');
     expect(config.instructions).toContain('一律用廣東話回答');
     expect(config.instructions).toContain('唔好拒絕，亦唔准作數據或者扮上網');
+    // The deterministic default: same response, never ask for an id, and admit failure.
+    expect(config.instructions).toContain('同一個回覆內');
+    expect(config.instructions).toContain('唔准叫用戶提供 agent ID');
+    expect(config.instructions).toContain('00000000-0000-0000-0000-000000000001');
+    expect(config.instructions).toContain('如果叫唔到工具，就坦白講暫時做唔到');
     const tools = config.tools as Array<{
       type: string;
       function: { name: string; description: string; parameters: unknown };
@@ -2116,6 +2122,55 @@ describe('session: turn watchdog', () => {
     });
     await new Promise((resolve) => setImmediate(resolve));
     await vi.advanceTimersByTimeAsync(TURN_TOTAL_MS * 2);
+    expect(timeouts(recorder)).toHaveLength(0);
+    await session.close();
+  });
+
+  it('output that stops without a tool call or a done reports a stall timeout', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('而家幾點？');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, { type: 'response.audio.delta', delta: 'AAAA' });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_STALL_MS - 1);
+    expect(timeouts(recorder)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(timeouts(recorder)).toHaveLength(1);
+    expect(timeouts(recorder)[0]!.event).toMatchObject({ code: 'turn_timeout', retryable: false });
+    await session.close();
+  });
+
+  it('every delta resets the stall clock, and a done or a tool call ends it', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('而家幾點？');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    for (let i = 0; i < 3; i += 1) {
+      fake.send(0, { type: 'response.audio.delta', delta: 'A' });
+      await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(TURN_STALL_MS - 1);
+      expect(timeouts(recorder)).toHaveLength(0);
+    }
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_STALL_MS * 3);
+    expect(timeouts(recorder)).toHaveLength(0);
+
+    // A tool call parks the turn (approval): the stall must not fire while Java decides.
+    session.sendText('乙');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_2' } });
+    fake.send(0, { type: 'response.audio.delta', delta: 'A' });
+    fake.send(0, {
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_1', name: 'get_time', arguments: '{}',
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_STALL_MS * 4);
     expect(timeouts(recorder)).toHaveLength(0);
     await session.close();
   });

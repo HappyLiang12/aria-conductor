@@ -103,6 +103,13 @@ export const AR_EOS_SILENCE_MS = 600;
  */
 export const TURN_CREATED_MS = 5_000;
 export const TURN_TOTAL_MS = 15_000;
+/**
+ * A response that produced output and then goes quiet is a stall: the timer resets on
+ * every delta and fires only when nothing else is imminent (no outstanding tool call, no
+ * response.done). 10 s, so a slow generation is not cut and the phone's 20 s local
+ * watchdog stays the last resort.
+ */
+export const TURN_STALL_MS = 10_000;
 /** How long a close frame may take before the socket is torn down. */
 const CLOSE_GRACE_MS = 500;
 /** The fixed read errors' arg names mirror `LiveToolExecutor` (`id`). */
@@ -306,6 +313,7 @@ const INSTRUCTIONS = [
   '如果你要用 start_agent_run 或者 run_skill（要你批准嘅工具），先用一句廣東話講「呢一步要你批准」，然後即刻叫工具，講完唔好停低等。',
   '用戶問即時或要上網先攞到嘅資料（天氣、新聞、價格、匯率、賽果等），而現有工具冇答案，就叫 start_agent_run 派一個合適嘅 agent 去查；唔知揀邊個就用 list_agents。批准之後講一句「已經叫 agent 查緊」，唔好拒絕，亦唔准作數據或者扮上網。',
   '叫完 agent 之後唔好講已完成；完成或者失敗會另外通知。無論用戶用英文、普通話定廣東話，一律用廣東話回答。',
+  '需要即時或上網資料時，同一個回覆內先用一句廣東話講「呢一步要你批准」，然後即刻叫 start_agent_run；唔准叫用戶提供 agent ID。用戶冇指定就用預設 agent 00000000-0000-0000-0000-000000000001（Aria）。如果叫唔到工具，就坦白講暫時做唔到，唔好扮完成。',
   '有圖嘅時候，用戶講『睇下／邊度／邊個』，先叫 highlight_target，再用一句最多 15 字講出答案。冇圖或者唔肯定，就講睇唔到，唔准估框。',
 ].join('\n');
 
@@ -438,6 +446,8 @@ export function startSession(options: SessionOptions): LiveSession {
   let lastTurnText: string | null = null;
   let pendingTextReplay: string | null = null;
   let turnReplayUsed = false;
+  /** The response produced output and has not produced anything else for TURN_STALL_MS. */
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
   /** TOWER texts that asked for idle: injected one at a time whenever nothing is speaking. */
   let pendingTowers: string[] = [];
   let pendingAudio = 0;
@@ -460,6 +470,20 @@ export function startSession(options: SessionOptions): LiveSession {
     }
   };
 
+  const clearStall = () => {
+    if (stallTimer !== null) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  };
+
+  /** Every output/audio delta proves the model is still producing; reset the stall clock. */
+  const noteStall = () => {
+    clearStall();
+    stallTimer = setTimeout(failTurn, TURN_STALL_MS);
+    stallTimer.unref?.();
+  };
+
   /** One `turn_timeout` per watched turn; the next turn arms a fresh watch. */
   const clearTurnWatch = () => {
     if (watchNoCreated !== null) {
@@ -473,10 +497,11 @@ export function startSession(options: SessionOptions): LiveSession {
   };
 
   const failTurn = () => {
-    if (watchNoCreated === null && watchTotal === null) {
+    if (watchNoCreated === null && watchTotal === null && stallTimer === null) {
       return;
     }
     clearTurnWatch();
+    clearStall();
     lastTurnText = null;
     emit({
       kind: 'control',
@@ -496,6 +521,7 @@ export function startSession(options: SessionOptions): LiveSession {
    */
   const armTurnWatch = () => {
     clearTurnWatch();
+    clearStall();
     watchNoCreated = setTimeout(failTurn, TURN_CREATED_MS);
     watchNoCreated.unref?.();
     watchTotal = setTimeout(failTurn, TURN_TOTAL_MS);
@@ -717,6 +743,7 @@ export function startSession(options: SessionOptions): LiveSession {
       turnReplayUsed = true;
       lastTurnText = null;
       clearTurnWatch();
+      clearStall();
     } else {
       failTurn();
     }
@@ -1017,8 +1044,10 @@ export function startSession(options: SessionOptions): LiveSession {
     if (event.type === 'response.audio.delta' || event.type === 'response.audio_transcript.delta'
         || event.type === 'response.text.delta' || event.type === 'response.function_call_arguments.delta'
         || event.type === 'response.function_call_arguments.done') {
-      // A producing response is not a hung one; the phone's own watchdog covers a mid-reply stall.
+      // A producing response is not a hung one, but output that stops without a tool call
+      // or a response.done is: the stall clock resets on every delta.
       clearTurnWatch();
+      noteStall();
     }
     if (event.type === 'input_audio_buffer.committed') {
       // The provider's buffer is empty: a switch it held back may go now.
@@ -1053,6 +1082,7 @@ export function startSession(options: SessionOptions): LiveSession {
         continue;
       }
       if (translation.kind === 'tool_call') {
+        clearStall();
         if (translation.name === HIGHLIGHT_TOOL) {
           // Display only: the bridge answers it; Java must never see the call.
           answerHighlight(translation.id, translation.arguments);
@@ -1091,6 +1121,7 @@ export function startSession(options: SessionOptions): LiveSession {
       lastTurnText = null;
       turnReplayUsed = false;
       clearTurnWatch();
+      clearStall();
       flushIdleTowers();
     }
   };

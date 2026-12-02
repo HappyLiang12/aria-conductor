@@ -11,6 +11,7 @@ import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.exception.ActionableIllegalStateException;
 import io.aria.conductor.common.exception.ErrorSurface;
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.AgentSkillId;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
@@ -32,6 +33,8 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -250,6 +253,50 @@ class AgentServiceTest {
 
         assertThat(response.getName()).isEqualTo("renamed");
         verifyNoInteractions(executionPolicy);
+    }
+
+    // ---- Test-data lifecycle (PR1): origin + expiry on the create path ----
+
+    @Test
+    void createAgent_defaultsToUserOriginWithNoExpiry() {
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("operator-worker").agentType(AgentType.ADK).build());
+
+        ArgumentCaptor<Agent> saved = ArgumentCaptor.forClass(Agent.class);
+        verify(agentRepository).save(saved.capture());
+        assertThat(saved.getValue().getOrigin()).isEqualTo(AgentOrigin.USER);
+        assertThat(saved.getValue().getExpiresAt()).isNull();
+        assertThat(response.getOrigin()).isEqualTo(AgentOrigin.USER);
+        assertThat(response.getExpiresAt()).isNull();
+    }
+
+    @Test
+    void createAgent_persistsE2eOriginAndSuppliedExpiry() {
+        Instant expiresAt = Instant.now().plus(Duration.ofHours(24));
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("e2e-agent-1").agentType(AgentType.ADK)
+                .origin(AgentOrigin.E2E).expiresAt(expiresAt).build());
+
+        ArgumentCaptor<Agent> saved = ArgumentCaptor.forClass(Agent.class);
+        verify(agentRepository).save(saved.capture());
+        assertThat(saved.getValue().getOrigin()).isEqualTo(AgentOrigin.E2E);
+        assertThat(saved.getValue().getExpiresAt()).isEqualTo(expiresAt);
+        assertThat(response.getOrigin()).isEqualTo(AgentOrigin.E2E);
+        assertThat(response.getExpiresAt()).isEqualTo(expiresAt);
+    }
+
+    @Test
+    void createAgent_rejectsE2eOriginWithoutExpiry() {
+        assertThatThrownBy(() -> service.createAgent(CreateAgentRequest.builder()
+                .name("leaky-test-agent").agentType(AgentType.ADK).origin(AgentOrigin.E2E).build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("E2E")
+                .hasMessageContaining("expiresAt");
+        verify(agentRepository, never()).save(any());
     }
 
     // ---- Fleet runtime governance (2026-10-11): the fleet runs ONE (core, mode) pair ----

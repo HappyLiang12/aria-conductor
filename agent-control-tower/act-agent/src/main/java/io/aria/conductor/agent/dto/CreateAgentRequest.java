@@ -1,8 +1,10 @@
 package io.aria.conductor.agent.dto;
 
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.runtime.WorkspaceMode;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -10,6 +12,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
 import java.util.Map;
 
 @Data
@@ -47,4 +50,25 @@ public class CreateAgentRequest {
     private String workspaceBaseRef;
 
     private Map<String, Object> config;
+
+    /**
+     * Who owns this agent (V84). Omitted = {@code USER}; the operator create path
+     * never needs to send it. Automated suites send {@code E2E} together with an
+     * expiry so the row is recognisable as ephemeral test data.
+     */
+    private AgentOrigin origin;
+
+    /**
+     * Ephemeral lifetime of an {@code E2E} agent. Required when {@code origin} is
+     * {@code E2E}: without it housekeeping could never tell when the row became
+     * leftover test data.
+     */
+    private Instant expiresAt;
+
+    /** Split-brain guard: an E2E agent without an expiry is refused with a 400. */
+    @AssertTrue(message = "expiresAt is required when origin is E2E")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isExpiryPresentForTestOrigin() {
+        return origin != AgentOrigin.E2E || expiresAt != null;
+    }
 }

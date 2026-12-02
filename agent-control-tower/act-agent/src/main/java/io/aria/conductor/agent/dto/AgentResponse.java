@@ -1,5 +1,6 @@
 package io.aria.conductor.agent.dto;
 
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.runtime.ExecutionMode;
@@ -33,6 +34,9 @@ public class AgentResponse {
     private String workspaceBaseRef;
     private String config;
     private HealthStatus healthStatus;
+    /** Provenance (V84): {@code USER} for operator-owned rows, {@code E2E} for test data. */
+    private AgentOrigin origin;
+    private Instant expiresAt;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant retiredAt;

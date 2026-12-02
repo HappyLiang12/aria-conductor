@@ -13,6 +13,7 @@ import io.aria.conductor.common.exception.ActionableIllegalStateException;
 import io.aria.conductor.common.exception.ErrorSurface;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.AgentSkill;
 import io.aria.conductor.common.model.AgentSkillId;
@@ -91,6 +92,14 @@ public class AgentService {
         // defaults inside the guard (the row itself is still stored as supplied below).
         assertNoRuntimeMix(request.getAdkProvider(), request.getExecutionMode());
 
+        // Test-data provenance (V84): omitted means operator-owned. An E2E row without
+        // an expiry would never become collectable, so it is refused here as well as by
+        // bean validation (defense in depth for non-web callers).
+        AgentOrigin origin = request.getOrigin() != null ? request.getOrigin() : AgentOrigin.USER;
+        if (origin == AgentOrigin.E2E && request.getExpiresAt() == null) {
+            throw new IllegalArgumentException("An E2E agent requires expiresAt");
+        }
+
         Agent agent = Agent.builder()
                 .name(request.getName())
                 .description(request.getDescription())
@@ -109,6 +118,8 @@ public class AgentService {
                 .config(serializeConfig(request.getConfig()))
                 .healthStatus(HealthStatus.HEALTHY)
                 .pickupEnabled(Boolean.TRUE)
+                .origin(origin)
+                .expiresAt(origin == AgentOrigin.E2E ? request.getExpiresAt() : null)
                 .build();
 
         // Write-time admission (Task 18 fix round 1): a selection the policy refuses
@@ -422,6 +433,8 @@ public class AgentService {
                 .workspaceBaseRef(agent.getWorkspaceBaseRef())
                 .config(agent.getConfig())
                 .healthStatus(agent.getHealthStatus())
+                .origin(agent.getOrigin() != null ? agent.getOrigin() : AgentOrigin.USER)
+                .expiresAt(agent.getExpiresAt())
                 .createdAt(agent.getCreatedAt())
                 .updatedAt(agent.getUpdatedAt())
                 .retiredAt(agent.getRetiredAt())

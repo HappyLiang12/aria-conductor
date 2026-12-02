@@ -4,9 +4,11 @@ import io.aria.conductor.agent.dto.AgentResponse;
 import io.aria.conductor.agent.dto.AgentTemplateDTO;
 import io.aria.conductor.agent.dto.ApplyRuntimeRequest;
 import io.aria.conductor.agent.dto.ApplyRuntimeResult;
+import io.aria.conductor.agent.dto.CreateAgentRequest;
 import io.aria.conductor.agent.service.AgentService;
 import io.aria.conductor.agent.service.AgentTemplateService;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.ToolDefinition;
@@ -18,10 +20,12 @@ import io.aria.conductor.execution.security.OperatorSessionService;
 import io.aria.conductor.test.WebMvcTestBase;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +34,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.closeTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -76,6 +83,7 @@ class AgentControllerCrudTest extends WebMvcTestBase {
                 .model("ali-copilot")
                 .provider("alibaba")
                 .healthStatus(HealthStatus.HEALTHY)
+                .origin(AgentOrigin.USER)
                 .skills(List.of("triage"))
                 .build();
     }
@@ -109,6 +117,58 @@ class AgentControllerCrudTest extends WebMvcTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("name", "no-type"))))
                 .andExpect(status().isBadRequest());
+    }
+
+    // --------------------------- test-data provenance (V84 / PR1)
+
+    @Test
+    void createAgent_defaultResponseIsUserOriginWithoutExpiry() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(agentService.createAgent(any())).thenReturn(sampleAgent(id));
+
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.origin").value("USER"))
+                .andExpect(jsonPath("$.expiresAt").value(nullValue()));
+    }
+
+    @Test
+    void createAgent_acceptsE2eOriginAndExpiry() throws Exception {
+        UUID id = UUID.randomUUID();
+        Instant expiresAt = Instant.parse("2026-12-03T10:00:00Z");
+        AgentResponse e2e = sampleAgent(id);
+        e2e.setName("e2e-agent-1");
+        e2e.setOrigin(AgentOrigin.E2E);
+        e2e.setExpiresAt(expiresAt);
+        when(agentService.createAgent(any())).thenReturn(e2e);
+
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "e2e-agent-1", "agentType", "ADK",
+                                "origin", "E2E", "expiresAt", expiresAt.toString()))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.origin").value("E2E"))
+                // This slice's ObjectMapper writes instants as epoch seconds; the
+                // exact Instant is asserted on the captured request below.
+                .andExpect(jsonPath("$.expiresAt").value(closeTo(
+                        BigDecimal.valueOf(expiresAt.getEpochSecond()), BigDecimal.ONE)));
+
+        ArgumentCaptor<CreateAgentRequest> body = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(agentService).createAgent(body.capture());
+        assertThat(body.getValue().getOrigin()).isEqualTo(AgentOrigin.E2E);
+        assertThat(body.getValue().getExpiresAt()).isEqualTo(expiresAt);
+    }
+
+    @Test
+    void createAgent_e2eOriginWithoutExpiry_returns400() throws Exception {
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "leaky", "agentType", "ADK", "origin", "E2E"))))
+                .andExpect(status().isBadRequest());
+
+        verify(agentService, never()).createAgent(any());
     }
 
     @Test

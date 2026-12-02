@@ -81,6 +81,14 @@ aria:
   # are unchanged.
   host:
     files: ${ARIA_HOST_FILES:GATED}
+  # Test-data lifecycle (V84): the scheduled sweep retires only expired E2E agents
+  # and expires the PENDING review cards of their runs. OFF by default -- enabling
+  # it is a deliberate operator action on a stack that runs the E2E suites. The
+  # one-shot cleanup of legacy (pre-V84) test rows stays the Housekeeping execute.
+  housekeeping:
+    test-data:
+      enabled: ${ARIA_HOUSEKEEPING_TEST_DATA_ENABLED:false}
+      cron: ${ARIA_HOUSEKEEPING_TEST_DATA_CRON:0 17 3 * * *}
   mcp:
     enabled: ${ARIA_MCP_ENABLED:true}
     auth-mode: ${ARIA_MCP_AUTH_MODE:none}

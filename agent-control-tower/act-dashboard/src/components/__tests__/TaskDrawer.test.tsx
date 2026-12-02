@@ -160,7 +160,7 @@ describe('TaskDrawer linked run result (D4)', () => {
     const runSection = document.querySelector('.run-result') as HTMLElement;
     expect(runSection).not.toBeNull();
     // The run query resolves asynchronously: wait for the status pill, scoped to
-    // the run section — the short view also renders a COMPLETED outcome chip.
+    // the run section — the result view also renders a COMPLETED outcome chip.
     expect(await within(runSection).findByText('COMPLETED')).toBeInTheDocument();
     expect(mockedGetRun).toHaveBeenCalledWith('run-7');
     // Status pill + effort counters + completion time, scoped to the run
@@ -277,6 +277,11 @@ describe('TaskDrawer review decision zone', () => {
     expect(screen.getByText(/spec v2/)).toBeInTheDocument();
     expect(screen.getByText(/UTF-8 or BOM\?/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /expand/i })).toBeInTheDocument();
+    // Decision drawer: the panel keeps Approve/Deny and Request changes.
+    const zone = document.querySelector('.decision-zone') as HTMLElement;
+    expect(within(zone).getAllByRole('button', { name: 'Approve' }).length).toBeGreaterThan(0);
+    expect(within(zone).getAllByRole('button', { name: 'Deny' }).length).toBeGreaterThan(0);
+    expect(within(zone).getByRole('button', { name: /request changes/i })).toBeInTheDocument();
   });
 
   it('shows the decision zone on an IN_PROGRESS card when it has pending asks', async () => {
@@ -291,7 +296,7 @@ describe('TaskDrawer review decision zone', () => {
   });
 
   it('renders the linked run outcome chip on an ask-ful REVIEW card (Task 7)', async () => {
-    // Ask-ful REVIEW cards render DecisionPanel instead of the ShortApprovalView:
+    // Ask-ful REVIEW cards render DecisionPanel instead of the result view:
     // the outcome chip must still be visible or a FAILED run reads as a normal review.
     mockedGetKanbanItem.mockResolvedValue(mkItem({ pendingAskCount: 1, runOutcome: 'FAILED' }));
     mockedListAsks.mockResolvedValue([
@@ -521,41 +526,43 @@ describe('TaskDrawer review decision zone', () => {
     expect(mockedRejectApproval).not.toHaveBeenCalled();
   });
 
-  it('Request changes (short view) sends the card back to TODO with the typed feedback', async () => {
-    const user = userEvent.setup();
-    // Ask-less Review card: the short approval view carries the Request-changes affordance.
-    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'REVIEW', runOutcome: 'COMPLETED' }));
+  it('result drawer shows details but no Approve/Deny/Request-changes controls', async () => {
+    // A REVIEW card without an open ask is a result: it keeps its run
+    // result/details and offers no decision control anywhere in the drawer.
+    mockedGetKanbanItem.mockResolvedValue(
+      mkItem({ status: 'REVIEW', pendingAskCount: 0, linkedRunId: 'run-7', runOutcome: 'COMPLETED' }),
+    );
     mockedListAsks.mockResolvedValue([]);
     renderDrawer();
     openTaskDrawerEvent();
 
-    await screen.findByText(/Run completed/);
-    await user.type(screen.getByLabelText('Request-changes feedback'), 'fix the flaky test');
-    await user.click(screen.getByRole('button', { name: /request changes/i }));
+    expect(await screen.findByText('Run Result')).toBeInTheDocument();
+    expect(await screen.findByText('Run completed — result')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Request-changes feedback')).not.toBeInTheDocument();
 
-    await waitFor(() =>
-      expect(mockedTransition).toHaveBeenCalledWith('task-1', {
-        status: 'TODO',
-        feedback: 'fix the flaky test',
-      }),
-    );
+    const footer = document.querySelector('.drawer footer') as HTMLElement;
+    expect(within(footer).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(within(footer).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'Close' })).toBeInTheDocument();
   });
 
-  it('short approval view waits for the asks query before rendering (no flash)', async () => {
+  it('decision zone waits for the asks query before rendering (no flash)', async () => {
     let resolveAsks!: (asks: Approval[]) => void;
-    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'REVIEW', runOutcome: 'COMPLETED' }));
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'REVIEW', pendingAskCount: 1 }));
     mockedListAsks.mockReturnValue(new Promise<Approval[]>((res) => { resolveAsks = res; }));
     renderDrawer();
     openTaskDrawerEvent();
 
-    // Item is loaded but asks are still in flight: the ask-less short view
-    // must NOT flash in before we know the card truly has no asks.
+    // Item is loaded but asks are still in flight: an empty pendingAsks array
+    // is not evidence that the card is a result, so no decision zone may flash.
     await screen.findByText('Spec task');
-    expect(screen.queryByText(/Run completed/)).not.toBeInTheDocument();
     expect(document.querySelector('.decision-zone')).toBeNull();
 
-    act(() => resolveAsks([]));
-    expect(await screen.findByText(/Run completed/)).toBeInTheDocument();
+    act(() => resolveAsks([mkAsk({ id: 'a1', askType: 'APPROVAL', content: 'ship it' })]));
+    expect(await screen.findByText(/NEEDS YOUR DECISION/)).toBeInTheDocument();
   });
 });
 
@@ -565,6 +572,8 @@ describe('TaskDrawer review decision zone', () => {
 describe('TaskDrawer reject confirmation (Task 10)', () => {
   it('does not fire the reject transition until the operator confirms', async () => {
     const user = userEvent.setup();
+    // IN_PROGRESS keeps the generic footer; a REVIEW result card hides it.
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'IN_PROGRESS' }));
     renderDrawer();
     openTaskDrawerEvent();
     await screen.findByText('Spec task');
@@ -586,6 +595,7 @@ describe('TaskDrawer reject confirmation (Task 10)', () => {
 
   it('dismissing with Cancel clears the pending state and mutates nothing', async () => {
     const user = userEvent.setup();
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'IN_PROGRESS' }));
     renderDrawer();
     openTaskDrawerEvent();
     await screen.findByText('Spec task');
@@ -599,11 +609,12 @@ describe('TaskDrawer reject confirmation (Task 10)', () => {
 
   it('Approve stays ungated', async () => {
     const user = userEvent.setup();
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'IN_PROGRESS' }));
     renderDrawer();
     openTaskDrawerEvent();
     await screen.findByText('Spec task');
 
-    // Scoped to the footer: the body's short approval view has its own Approve.
+    // Scoped to the footer: an IN_PROGRESS card keeps the generic footer.
     const footer = document.querySelector('.drawer footer') as HTMLElement;
     await user.click(within(footer).getByRole('button', { name: 'Approve' }));
 
@@ -623,6 +634,7 @@ describe('TaskDrawer reject confirmation (Task 10)', () => {
   // closes the drawer as before.
   it('Escape dismisses only the reject confirmation, then a second Escape closes the drawer', async () => {
     const user = userEvent.setup();
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'IN_PROGRESS' }));
     renderDrawer();
     openTaskDrawerEvent();
     await screen.findByText('Spec task');
@@ -804,6 +816,10 @@ describe('TaskDrawer focus contract (Task 7)', () => {
 
   it('Escape inside an editable draft does not close the drawer or lose the text', async () => {
     const user = userEvent.setup();
+    // An open ask renders the decision panel, whose feedback box is the draft
+    // an Escape must not discard (a result card carries no editable field).
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ pendingAskCount: 1 }));
+    mockedListAsks.mockResolvedValue([mkAsk({ id: 'a1', askType: 'APPROVAL', content: 'ship it' })]);
     renderDrawer();
     openTaskDrawerEvent();
     // Wait for the drawer's opening focus move to settle before typing: the
@@ -812,7 +828,7 @@ describe('TaskDrawer focus contract (Task 7)', () => {
     const heading = await screen.findByRole('heading', { name: 'Spec task' });
     await waitFor(() => expect(heading).toHaveFocus());
 
-    const note = screen.getByLabelText('Request-changes feedback');
+    const note = await screen.findByLabelText('Request-changes feedback');
     await user.type(note, 'keep this draft');
     fireEvent.keyDown(note, { key: 'Escape' });
 

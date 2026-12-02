@@ -22,7 +22,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Textarea } from './ui/textarea';
-import type { Approval, ApprovalDecisionReceipt, KanbanItem, KanbanStatus, RunStatus } from '../types';
+import type { Approval, ApprovalDecisionReceipt, KanbanItem, RunStatus } from '../types';
 
 interface PanelProps {
   item: KanbanItem;
@@ -306,9 +306,9 @@ const RUN_OUTCOME_BADGE: Record<KnownRunOutcome, 'secondary' | 'destructive' | '
   CANCELLED: 'outline',
 };
 
-/** Decision copy per outcome; only COMPLETED keeps the original sign-off text. */
+/** Result copy per outcome for the read-only result view (no decision claims). */
 const RUN_OUTCOME_TITLE: Record<KnownRunOutcome, string> = {
-  COMPLETED: 'Run completed — quick decision',
+  COMPLETED: 'Run completed — result',
   FAILED: 'Run failed — rework or accept',
   ACTIVE: 'Run still in progress',
   CANCELLED: 'Run cancelled',
@@ -356,34 +356,24 @@ export function runOutcomeFromStatus(status: RunStatus | null | undefined): Kanb
   }
 }
 
-/** Quick decision surface for ask-less Review cards (spec 10.1). */
-export function ShortApprovalView({
+/**
+ * Read-only result surface for REVIEW cards without an open ask (design:
+ * humans see a decision only for an open ask). It carries the linked run's
+ * outcome and summary and deliberately renders NO Approve/Deny/Request-changes
+ * controls — those live in DecisionPanel and only while an ask is open.
+ */
+export function ReviewResultView({
   item,
   runOutcome,
 }: {
   item: KanbanItem;
   /**
    * Effective outcome when the caller already resolved it (the drawer and the
-   * workspace fetch the linked run separately; the single-item payload does
-   * not carry runOutcome).
+   * workspace fetch the linked run separately; a run-backed outcome wins over
+   * the listing's). Absent, the item's own runOutcome is used.
    */
   runOutcome?: KanbanItem['runOutcome'];
 }) {
-  const queryClient = useQueryClient();
-  const [feedback, setFeedback] = useState('');
-  const [error, setError] = useState<PresentedError | null>(null);
-  const move = useMutation({
-    mutationFn: ({ status, feedback: fb }: { status: KanbanStatus; feedback?: string }) =>
-      transitionKanbanItem(item.id, { status, feedback: fb }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
-      // Drawer item query staleness (title/status/asks read on open).
-      queryClient.invalidateQueries({ queryKey: ['kanban'] });
-      setError(null);
-    },
-    onError: (err: unknown) => setError(presentError(err, 'Move failed — the card is unchanged.')),
-  });
-
   // Task 7: the linked run's outcome drives both the chip and the copy — a
   // FAILED/CANCELLED/ACTIVE run must never read as "Run completed".
   const effectiveOutcome = runOutcome ?? item.runOutcome;
@@ -391,15 +381,15 @@ export function ShortApprovalView({
 
   return (
     <div
-      className="decision-zone short-view flex flex-col border-0! bg-transparent! p-0!"
+      className="decision-zone result-view flex flex-col border-0! bg-transparent! p-0!"
       role="region"
-      aria-label="Decision panel"
+      aria-label="Result summary"
     >
       <Card>
         <CardHeader>
           <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-sm font-semibold">
             <RunOutcomeChip outcome={effectiveOutcome} />{' '}
-            {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Quick decision'}
+            {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Run result'}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
@@ -407,20 +397,6 @@ export function ShortApprovalView({
             agent {item.assignee ?? 'Unknown agent'}
             {outcome ? ` · run: ${outcome.toLowerCase()}` : ''}
             {` · ${formatTimestamp(item.updatedAt)}`}
-          </div>
-          <Textarea
-            className="min-h-0"
-            rows={2}
-            aria-label="Request-changes feedback"
-            placeholder="What should change? (sent back to the agent)"
-            value={feedback}
-            onChange={(e) => setFeedback(e.target.value)}
-          />
-          {error && <ErrorNotice className="kanban-form-error" presented={error} />}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => move.mutate({ status: 'DONE' })}>Approve</Button>
-            <Button variant="outline" onClick={() => { move.mutate({ status: 'TODO', feedback: feedback.trim() || undefined }); setFeedback(''); }}>Request changes (starts 1 fresh run)</Button>
-            <Button variant="destructive" onClick={() => move.mutate({ status: 'CANCELLED' })}>Deny</Button>
           </div>
         </CardContent>
       </Card>

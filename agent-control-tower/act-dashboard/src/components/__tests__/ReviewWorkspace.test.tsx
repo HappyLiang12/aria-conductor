@@ -136,6 +136,11 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
     expect(screen.queryByText(/TASK-1/)).not.toBeInTheDocument();
     expect(screen.getByText('Spec task')).toBeInTheDocument();
     expect(screen.getByText(/NEEDS YOUR DECISION/)).toBeInTheDocument();
+    // Decision card: the rail keeps the decision controls.
+    const rail = container.querySelector('.rf-decisions') as HTMLElement;
+    expect(within(rail).getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+    expect(within(rail).getByRole('button', { name: /request changes/i })).toBeInTheDocument();
     // The spec pane shows the first pending ask's content over the description.
     const spec = container.querySelector('.rf-spec .spec-review-markdown') as HTMLElement;
     expect(spec.textContent).toContain('run completed');
@@ -150,7 +155,7 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
 
     const runSection = document.querySelector('.run-result') as HTMLElement;
     expect(runSection).not.toBeNull();
-    // Scoped to the run section: the rail's short view also renders a COMPLETED
+    // Scoped to the run section: the rail's result view also renders a COMPLETED
     // outcome chip alongside the raw status pill.
     expect(await within(runSection).findByText('COMPLETED')).toBeInTheDocument();
     expect(mockedGetRun).toHaveBeenCalledWith('run-7');
@@ -198,13 +203,18 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
     expect(screen.queryByLabelText('Open live activity')).not.toBeInTheDocument();
   });
 
-  it('shows the ShortApprovalView when the card has no asks (no empty state)', async () => {
+  it('shows a read-only result rail when the card has no asks (no decision controls)', async () => {
     mockedGetKanbanItem.mockResolvedValue(mkItem({ runOutcome: 'COMPLETED' }));
     mockedListAsks.mockResolvedValue([]);
     renderWorkspace();
     await openReview();
 
     expect(await screen.findByText(/Run completed/)).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Result summary' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Decision panel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/NEEDS YOUR DECISION/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No pending asks/)).not.toBeInTheDocument();
   });
@@ -260,12 +270,12 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
     expect(screen.queryByTestId('review-workspace')).toBeNull();
   });
 
-  it('does not render the ShortApprovalView while the asks query is in flight', async () => {
+  it('does not render a decision or result rail while the asks query is in flight', async () => {
     // Mirrors the drawer's guard: until the asks query succeeds, the empty
     // pendingAsks array is NOT evidence that the card has no asks — the rail
-    // must stay empty rather than flash the short view during load.
+    // must stay empty rather than flash the result view during load.
     let resolveAsks!: (asks: Approval[]) => void;
-    mockedGetKanbanItem.mockResolvedValue(mkItem({ runOutcome: 'COMPLETED' }));
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ pendingAskCount: 1, runOutcome: 'COMPLETED' }));
     mockedListAsks.mockImplementation(
       () => new Promise<Approval[]>((res) => { resolveAsks = res; }),
     );
@@ -276,11 +286,11 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
     expect(screen.queryByText(/Run completed/)).not.toBeInTheDocument();
     expect(screen.queryByText(/NEEDS YOUR DECISION/)).not.toBeInTheDocument();
 
-    // Asks resolve empty: NOW the short view may appear.
+    // Asks resolve with a decision: NOW the decision panel may appear.
     await act(async () => {
-      resolveAsks([]);
+      resolveAsks([mkAsk({ id: 'a1', askType: 'APPROVAL', content: 'ship it' })]);
     });
-    expect(await screen.findByText(/Run completed/)).toBeInTheDocument();
+    expect(await screen.findByText(/NEEDS YOUR DECISION/)).toBeInTheDocument();
   });
 
   it('renders an error shell with a Collapse button when the item query fails', async () => {
@@ -319,6 +329,10 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
 
   it('Escape while typing in a workspace textarea does not discard the draft', async () => {
     const user = userEvent.setup();
+    // An open ask renders the decision panel (a result card has no editable
+    // field); its feedback box is the draft Escape must not discard.
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ pendingAskCount: 1 }));
+    mockedListAsks.mockResolvedValue([mkAsk({ id: 'a1', askType: 'APPROVAL', content: 'ship it' })]);
     renderWorkspace();
     await openReview();
     await screen.findByText('Spec task');
@@ -327,7 +341,7 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
 
     // Escape pressed while the draft textarea has focus: the event target is
     // the textarea, and both the workspace and the draft must survive.
-    act(() => {
+    await act(async () => {
       feedback.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
       );
@@ -337,7 +351,7 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
     expect((feedback as HTMLTextAreaElement).value).toBe('keep my draft');
 
     // Escape from the body (target = window) still collapses to the drawer.
-    act(() => {
+    await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
     await waitFor(() => expect(screen.getByTestId('review-target').textContent).toBe(''));
@@ -366,6 +380,9 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
         return frames.length;
       });
     try {
+      // An open ask keeps an editable decision draft in the rail.
+      mockedGetKanbanItem.mockResolvedValue(mkItem({ pendingAskCount: 1 }));
+      mockedListAsks.mockResolvedValue([mkAsk({ id: 'a1', askType: 'APPROVAL', content: 'ship it' })]);
       renderWorkspace();
       await openReview();
       const heading = await screen.findByRole('heading', { name: 'Spec task' });
@@ -505,7 +522,10 @@ describe('ReviewWorkspace REVIEW badge vs open asks (F24)', () => {
 
     expect(await screen.findByText('Awaiting sign-off')).toBeInTheDocument();
     expect(screen.queryByText('REVIEW')).not.toBeInTheDocument();
-    // The run outcome still describes the card.
-    expect(await screen.findByText('Run completed — quick decision')).toBeInTheDocument();
+    // The run outcome still describes the card, without any decision control.
+    expect(await screen.findByText('Run completed — result')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
   });
 });

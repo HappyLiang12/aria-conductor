@@ -2116,7 +2116,7 @@ body.light .btn-danger { color: #c2273a; }
 
 /* === Kanban HITL: TaskDrawer decision zone + in-place review workspace === */
 .decision-zone { background: rgba(232,163,61,0.08); border: 1px solid rgba(232,163,61,0.4); border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-.decision-zone.short-view { border-style: dashed; }
+.decision-zone.result-view { border-style: dashed; }
 .dz-title { color: #e8a33d; font-weight: 700; margin-bottom: 8px; }
 .ask-card { border-bottom: 1px dashed var(--line-2); padding: 8px 0; }
 .ask-card:last-of-type { border-bottom: none; }

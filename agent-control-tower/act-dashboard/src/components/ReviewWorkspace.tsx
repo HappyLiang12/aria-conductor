@@ -4,7 +4,7 @@ import { getKanbanItem } from '../api/kanban';
 import { listAsksByKanbanItem } from '../api/approvals';
 import { getRun } from '../api/runs';
 import { MarkdownViewer } from './MarkdownViewer';
-import { DecisionPanel, ShortApprovalView, runOutcomeFromStatus } from './ReviewPanels';
+import { DecisionPanel, ReviewResultView, runOutcomeFromStatus } from './ReviewPanels';
 import { useDrawerContext, dispatchOpenAgentDrawer } from './DrawerContext';
 import { RunErrorNotice } from './ErrorNotice';
 import { formatTimestamp } from '../utils/formatTime';
@@ -84,9 +84,9 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
     headingRef.current?.focus();
   }, [item, itemId]);
 
-  // Auto-exit when the card leaves REVIEW (e.g. the short-view Approve moved
-  // it to DONE): a stale workspace must not linger on a card that no longer
-  // needs a decision. closeReviewMode also reopens the drawer on the card.
+  // Auto-exit when the card leaves REVIEW (e.g. a resolved decision moved it
+  // to DONE): a stale workspace must not linger on a card that no longer needs
+  // a decision. closeReviewMode also reopens the drawer on the card.
   useEffect(() => {
     if (item && item.status !== 'REVIEW') closeReviewMode();
   }, [item, closeReviewMode]);
@@ -302,10 +302,12 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
             {pendingAsks.length > 0 ? (
               <DecisionPanel key={item.id} item={item} pendingAsks={pendingAsks} />
             ) : asksQuery.isSuccess ? (
-              // Mirrors the drawer's guard: while the asks query is in flight an
-              // empty pendingAsks array is NOT evidence that the card has no
-              // asks — the rail stays empty instead of flashing the short view.
-              <ShortApprovalView item={item} runOutcome={runOutcome} />
+              // A REVIEW card without an open ask is a result, not a decision:
+              // it keeps the outcome/details but renders no decision controls.
+              // While the asks query is in flight an empty pendingAsks array is
+              // NOT evidence that the card has no asks, so the rail stays empty
+              // instead of flashing the result view.
+              <ReviewResultView item={item} runOutcome={runOutcome} />
             ) : null}
           </div>
         </div>

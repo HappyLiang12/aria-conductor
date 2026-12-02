@@ -13,6 +13,22 @@ const SUMMARY = {
   totalTokensBurned: 0,
 };
 
+/**
+ * The dashboard summary is the one authority behind the queue's counts, so the
+ * fixture mirrors the backend contract: `pendingDecisions` counts every open
+ * human decision (the legacy post-run `REVIEW_REQUEST` is NOT one), and
+ * `pendingReviews` counts only those legacy reviews. A page that derived either
+ * number from the rows it happened to load would disagree with this fixture.
+ */
+function summaryFor(approvals: Array<{ askType?: string | null }>) {
+  const reviews = approvals.filter((approval) => approval.askType === 'REVIEW_REQUEST').length;
+  return {
+    ...SUMMARY,
+    pendingDecisions: approvals.length - reviews,
+    pendingReviews: reviews,
+  };
+}
+
 const REVIEW_CARD = {
   id: 'k-review',
   title: 'Ship the export',
@@ -176,8 +192,10 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test.describe('decision-first overview', () => {
   test('puts decision rows above the board and counts approvals, not asks', async ({ page }) => {
     await stubWebSocket(page);
+    const approvals = [CARD_APPROVAL, ORPHAN_APPROVAL, PERMISSION_APPROVAL, REVIEW_REQUEST];
     await stubApi(page, {
-      approvals: [CARD_APPROVAL, ORPHAN_APPROVAL, PERMISSION_APPROVAL, REVIEW_REQUEST],
+      approvals,
+      summary: summaryFor(approvals),
       kanban: [REVIEW_CARD, TODO_CARD],
     });
     await page.goto('/');
@@ -188,6 +206,9 @@ test.describe('decision-first overview', () => {
     await expect(page.locator('.decision-queue__count')).toHaveText('3');
     await expect(page.locator('.decision-row')).toHaveCount(3);
     await expect(page.getByTestId('decision-reviews')).toContainText('1 run awaiting review');
+    // Also assert the topbar KPI reads the one authoritative count and calls it
+    // Decisions — the review request must not inflate it.
+    await expect(page.getByTestId('kpi-decisions')).toHaveText(/^3\s*Decisions$/);
 
     // The board claims 2 pending asks on one card; the queue counts approvals.
     const queueBox = await queue.boundingBox();
@@ -218,8 +239,10 @@ test.describe('decision-first overview', () => {
 
   test('Review opens the in-flow workspace for a task-backed row', async ({ page }) => {
     await stubWebSocket(page);
+    const approvals = [CARD_APPROVAL];
     await stubApi(page, {
-      approvals: [CARD_APPROVAL],
+      approvals,
+      summary: summaryFor(approvals),
       kanban: [REVIEW_CARD],
     });
     await page.goto('/');
@@ -233,8 +256,10 @@ test.describe('decision-first overview', () => {
 
   test('Answer opens the task drawer for a task-backed TODO row', async ({ page }) => {
     await stubWebSocket(page);
+    const approvals = [{ ...CARD_APPROVAL, id: 'a-todo', kanbanItemId: 'k-todo', runId: 'run-linked', content: 'Answer the pickup question' }];
     await stubApi(page, {
-      approvals: [{ ...CARD_APPROVAL, id: 'a-todo', kanbanItemId: 'k-todo', runId: 'run-linked', content: 'Answer the pickup question' }],
+      approvals,
+      summary: summaryFor(approvals),
       kanban: [TODO_CARD],
     });
     await page.goto('/');
@@ -264,7 +289,7 @@ test.describe('decision-first overview', () => {
     await stubWebSocket(page);
     let failApprovals = false;
     const approvals = [CARD_APPROVAL];
-    await stubApi(page, { approvals, kanban: [REVIEW_CARD] });
+    await stubApi(page, { approvals, summary: summaryFor(approvals), kanban: [REVIEW_CARD] });
 
     // Override after install: the 10s poll then fails once, keeping cached rows.
     await page.route(/\/api\/v1\/approvals(\?|$)/, async (route) => {
@@ -285,7 +310,13 @@ test.describe('decision-first overview', () => {
 
   test('post-run reviews keep the queue open without adding decision rows', async ({ page }) => {
     await stubWebSocket(page);
-    await stubApi(page, { approvals: [REVIEW_REQUEST], kanban: [REVIEW_CARD], runs: [] });
+    const approvals = [REVIEW_REQUEST];
+    await stubApi(page, {
+      approvals,
+      summary: summaryFor(approvals),
+      kanban: [REVIEW_CARD],
+      runs: [],
+    });
     await page.goto('/');
 
     const queue = page.getByTestId('decision-queue');
@@ -299,7 +330,7 @@ test.describe('decision-first overview', () => {
 
   test('both queues collapse to their all-clear lines only on zero/zero authoritative data', async ({ page }) => {
     await stubWebSocket(page);
-    await stubApi(page, { approvals: [], kanban: [], runs: [] });
+    await stubApi(page, { approvals: [], summary: SUMMARY, kanban: [], runs: [] });
     await page.goto('/');
 
     await expect(page.getByTestId('decision-queue')).toHaveAttribute('data-collapsed', 'true');
@@ -314,7 +345,8 @@ test.describe('decision-first overview at 1024x768', () => {
 
   test('stacks the support column under a full-width main lane with no overflow', async ({ page }) => {
     await stubWebSocket(page);
-    await stubApi(page, { approvals: [CARD_APPROVAL], kanban: [REVIEW_CARD] });
+    const approvals = [CARD_APPROVAL];
+    await stubApi(page, { approvals, summary: summaryFor(approvals), kanban: [REVIEW_CARD] });
     await page.goto('/');
 
     const queue = page.getByTestId('decision-queue');

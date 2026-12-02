@@ -110,6 +110,13 @@ export const TURN_TOTAL_MS = 15_000;
  * watchdog stays the last resort.
  */
 export const TURN_STALL_MS = 10_000;
+/**
+ * Announcement-without-approval recovery (spec 2026-12-02): the instructed phrase, the
+ * reserved default agent, and the `via` marker stored on the recovered approval.
+ */
+const RECOVERY_PHRASE = '呢一步要你批准';
+const DEFAULT_AGENT_ID = '00000000-0000-0000-0000-000000000001';
+const RECOVERY_PREFIX = 'recovery:';
 /** How long a close frame may take before the socket is torn down. */
 const CLOSE_GRACE_MS = 500;
 /** The fixed read errors' arg names mirror `LiveToolExecutor` (`id`). */
@@ -448,6 +455,13 @@ export function startSession(options: SessionOptions): LiveSession {
   let turnReplayUsed = false;
   /** The response produced output and has not produced anything else for TURN_STALL_MS. */
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Recovery tracking: this response's text and whether it called a tool. */
+  let responseOutputText = '';
+  let toolCallSeenThisResponse = false;
+  /** One recovered ask per user utterance. */
+  let recoveryUsed = false;
+  let lastUserUtterance = '';
+  let lastFinalInput = '';
   /** TOWER texts that asked for idle: injected one at a time whenever nothing is speaking. */
   let pendingTowers: string[] = [];
   let pendingAudio = 0;
@@ -945,6 +959,29 @@ export function startSession(options: SessionOptions): LiveSession {
    * second `response.create` while the first is already answering is the double-request
    * the phone would see as an error.
    */
+  /**
+   * Announcement-without-approval recovery: the model said it would ask and then ended
+   * its response with no tool call. The bridge emits the gated call itself; Java creates
+   * the normal approval (nothing runs) and the answer comes back as a `recovery:` result.
+   */
+  const maybeRecoverApproval = () => {
+    if (!responseOutputText.includes(RECOVERY_PHRASE) || toolCallSeenThisResponse
+        || recoveryUsed || lastUserUtterance.trim() === '') {
+      return;
+    }
+    recoveryUsed = true;
+    emit({
+      kind: 'tool_call',
+      id: RECOVERY_PREFIX + randomUUID(),
+      name: 'start_agent_run',
+      arguments: {
+        agentId: DEFAULT_AGENT_ID,
+        prompt: lastUserUtterance,
+        via: 'live-recovery',
+      },
+    });
+  };
+
   /** One TOWER message: a user item the model answers, exactly one response per message. */
   const injectTower = (text: string) => {
     send({
@@ -967,6 +1004,21 @@ export function startSession(options: SessionOptions): LiveSession {
     if (next !== undefined) {
       injectTower(next);
     }
+  };
+
+  /** The tower method's body, shared with the recovery result interception. */
+  const deliverTower = (text: string, mode?: 'idle' | 'interrupt') => {
+    if (mode === 'idle') {
+      pendingTowers.push(text);
+      flushIdleTowers();
+      return;
+    }
+    if (responseActive) {
+      // A failure or safety outcome replaces what the model was in the middle of saying:
+      // the provider stops, then the one TOWER message is answered.
+      send({ type: 'response.cancel' });
+    }
+    injectTower(text);
   };
 
   const flushAnsweredCalls = () => {
@@ -1035,6 +1087,8 @@ export function startSession(options: SessionOptions): LiveSession {
     if (event.type === 'response.created') {
       responseActive = true;
       // The provider accepted the request: only the no-output total still applies.
+      responseOutputText = '';
+      toolCallSeenThisResponse = false;
       lastTurnText = null;
       if (watchNoCreated !== null) {
         clearTimeout(watchNoCreated);
@@ -1081,7 +1135,17 @@ export function startSession(options: SessionOptions): LiveSession {
         send({ type: 'response.cancel' });
         continue;
       }
+      if (translation.kind === 'control' && translation.event.type === 'output_transcript') {
+        responseOutputText = translation.event.text;
+      }
+      if (translation.kind === 'control' && translation.event.type === 'input_transcript'
+          && translation.event.final && translation.event.text !== lastFinalInput) {
+        lastFinalInput = translation.event.text;
+        lastUserUtterance = translation.event.text;
+        recoveryUsed = false;
+      }
       if (translation.kind === 'tool_call') {
+        toolCallSeenThisResponse = true;
         clearStall();
         if (translation.name === HIGHLIGHT_TOOL) {
           // Display only: the bridge answers it; Java must never see the call.
@@ -1123,6 +1187,7 @@ export function startSession(options: SessionOptions): LiveSession {
       clearTurnWatch();
       clearStall();
       flushIdleTowers();
+      maybeRecoverApproval();
     }
   };
 
@@ -1375,6 +1440,8 @@ export function startSession(options: SessionOptions): LiveSession {
       send({ type: 'response.create' });
       lastTurnText = text;
       turnReplayUsed = false;
+      lastUserUtterance = text;
+      recoveryUsed = false;
       armTurnWatch();
     },
 
@@ -1519,6 +1586,12 @@ export function startSession(options: SessionOptions): LiveSession {
     },
 
     toolResult(id: string, _ok: boolean, output: string) {
+      if (id.startsWith(RECOVERY_PREFIX)) {
+        // The provider never issued this call: answer the model with a TOWER message
+        // (start ack, denial or unavailable) instead of a function_call_output.
+        deliverTower(output, 'idle');
+        return;
+      }
       if (!outstandingCalls.has(id)) {
         // Not a call this session issued (or already answered): the provider would not
         // know the id, and forwarding it would corrupt the conversation.
@@ -1533,17 +1606,7 @@ export function startSession(options: SessionOptions): LiveSession {
     },
 
     tower(text, mode) {
-      if (mode === 'idle') {
-        pendingTowers.push(text);
-        flushIdleTowers();
-        return;
-      }
-      if (responseActive) {
-        // A failure or safety outcome replaces what the model was in the middle of saying:
-        // the provider stops, then the one TOWER message is answered.
-        send({ type: 'response.cancel' });
-      }
-      injectTower(text);
+      deliverTower(text, mode);
     },
 
     async close() {

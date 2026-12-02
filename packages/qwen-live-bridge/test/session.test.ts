@@ -2214,3 +2214,120 @@ describe('session: turn watchdog', () => {
     await session.close();
   });
 });
+
+describe('session: approval-announcement recovery', () => {
+  const PHRASE = '呢一步要你批准。';
+  const DEFAULT_AGENT = '00000000-0000-0000-0000-000000000001';
+  const recoveries = (recorder: ReturnType<typeof createRecorder>) =>
+    recorder.actions.filter((action) => action.kind === 'tool_call'
+      && action.name === 'start_agent_run'
+      && (action as { id: string }).id.startsWith('recovery:'));
+  const announceAndFinish = async (
+    fake: Awaited<ReturnType<typeof fakeQwen>>,
+    text = PHRASE,
+  ) => {
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, { type: 'response.audio_transcript.delta', delta: text });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  it('creates the approval-only run when the line has no tool call behind it', async () => {
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('叫 agent 查下大阪今日天氣');
+    await announceAndFinish(fake);
+    await waitUntil(() => recoveries(recorder).length === 1, 'the recovered ask');
+
+    expect(recoveries(recorder)[0]!.arguments).toEqual({
+      agentId: DEFAULT_AGENT,
+      prompt: '叫 agent 查下大阪今日天氣',
+      via: 'live-recovery',
+    });
+    await session.close();
+  });
+
+  it('never recovers when the response called a tool', async () => {
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('叫 agent 查下大阪今日天氣');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, { type: 'response.audio_transcript.delta', delta: PHRASE });
+    fake.send(0, {
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_1', name: 'start_agent_run',
+      arguments: JSON.stringify({ agentId: DEFAULT_AGENT, prompt: 'x' }),
+    });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(recoveries(recorder)).toHaveLength(0);
+    await session.close();
+  });
+
+  it('never recovers without the announcement', async () => {
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('你好');
+    await announceAndFinish(fake, '你好呀。');
+    expect(recoveries(recorder)).toHaveLength(0);
+    await session.close();
+  });
+
+  it('is one-shot per utterance and resets on a new text', async () => {
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('甲');
+    await announceAndFinish(fake);
+    await waitUntil(() => recoveries(recorder).length === 1, 'the first ask');
+    await announceAndFinish(fake);
+    expect(recoveries(recorder)).toHaveLength(1);
+
+    session.sendText('乙');
+    await announceAndFinish(fake);
+    await waitUntil(() => recoveries(recorder).length === 2, 'the next utterance ask');
+    expect(recoveries(recorder)[1]!.arguments).toMatchObject({ prompt: '乙' });
+    await session.close();
+  });
+
+  it('uses the final input transcript as the prompt for an audio turn', async () => {
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    fake.send(0, {
+      type: 'conversation.item.input_audio_transcription.completed',
+      transcript: '大阪今日有冇雨？',
+    });
+    await announceAndFinish(fake);
+    await waitUntil(() => recoveries(recorder).length === 1, 'the audio turn ask');
+    expect(recoveries(recorder)[0]!.arguments).toMatchObject({ prompt: '大阪今日有冇雨？' });
+    await session.close();
+  });
+
+  it('turns the recovery result into an idle TOWER, not a dropped result', async () => {
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+
+    session.toolResult('recovery:1', true, '[tower] {"runId":"r"}');
+    await waitUntil(
+      () => fake.connections[0]!.messages.some((message) => message.type === 'response.create'),
+      'the tower response',
+    );
+    const messages = fake.connections[0]!.messages;
+    const item = messages.find((message) => message.type === 'conversation.item.create');
+    expect(item?.item).toMatchObject({
+      content: [{ type: 'input_text', text: '[tower] {"runId":"r"}' }],
+    });
+    expect(session.stats().droppedToolResults).toBe(0);
+
+    // A deny arrives the same way; an ordinary unknown id still counts as dropped.
+    session.toolResult('recovery:2', false, '[tower] denied by operator');
+    await new Promise((resolve) => setImmediate(resolve));
+    session.toolResult('call_unknown', true, 'x');
+    expect(session.stats().droppedToolResults).toBe(1);
+    await session.close();
+  });
+});

@@ -1,6 +1,7 @@
 package io.aria.conductor.agent.repository;
 
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -18,6 +19,9 @@ import java.util.UUID;
 @Repository
 public interface AgentRepository extends JpaRepository<Agent, UUID> {
     List<Agent> findByHealthStatusNot(HealthStatus status);
+
+    /** Provenance-scoped listing (V84): only the requested origin, RETIRED rows included. */
+    List<Agent> findByOrigin(AgentOrigin origin);
     List<Agent> findByAgentType(AgentType type);
     Optional<Agent> findByName(String name);
     List<Agent> findByRole(String role);

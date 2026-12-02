@@ -1,7 +1,11 @@
 # Aria Live Weather Tool (Phase 3.1) — Design (2026-12-02)
 
-Status: approved by the operator (2026-12-02) for a docs-only draft; implementation and
-deployment ride the post-A2 restart window together with the live-stability items #2/#3/#4.
+Status: **SUPERSEDED BY UX (2026-12-02, later the same day) — do not implement.** The user
+showed that dispatch already answers weather on the glasses end to end: the live model calls
+`start_agent_run` (approval), the child opencode/HOST run uses its native WebFetch, and the
+result returns as a spoken TOWER line (run `d3d8202e`, 2026-12-02 22:29–22:30 HKT). The
+cheaper fix is the live instruction change in the plan's follow-up section, not a new tool.
+This document is kept as a follow-up reference only.
 Scope: one read-only live-tier tool, `get_weather`, backed by Hong Kong Observatory Open
 Data. Live tier only — the MCP catalogue is deliberately unchanged (follow-up decision).
 

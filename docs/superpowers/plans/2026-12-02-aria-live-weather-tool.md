@@ -2,7 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A live-tier read-only `get_weather` tool answers Hong Kong weather questions in one spoken Cantonese sentence, from HKO Open Data, with a 2 s budget, a 60 s cache and no phone-side change.
+**Status: SUPERSEDED BY UX (2026-12-02) — do not execute.** Dispatch already answers weather
+on the glasses (live `start_agent_run` → approval → child opencode/HOST run with native
+WebFetch → spoken TOWER). The chosen fix is the instruction change in the spec's follow-up,
+not this tool. Kept as a reference for a future deterministic weather read if dispatch
+proves too slow or too expensive.
 
 **Architecture:** A `WeatherClient` performs the two fixed HKO GETs (current conditions + forecast) with a shared 2 s budget and no redirects; `WeatherTool` projects them to the compact JSON of the spec, caches per `(kind, days)` for 60 s, and returns `ToolOutcome.Failure("weather unavailable")` on any failure. `LiveToolExecutor` exposes it as a read; the bridge declares it and instructs the model.
 

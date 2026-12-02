@@ -112,4 +112,27 @@ describe('useAttentionQueue', () => {
     expect(result.current.count).toBeNull();
     expect(result.current.rows).toHaveLength(0);
   });
+
+  it('groups repeated failures into one issue and counts issues, not rows', async () => {
+    const failed = (id: string, error: string) => ({
+      ...failedRun,
+      id,
+      errorMessage: error,
+      completedAt: `2026-10-27T09:0${id.slice(-1)}:00Z`,
+    });
+    vi.mocked(listKanbanItems).mockResolvedValue([] as never);
+    vi.mocked(listRuns).mockResolvedValue([
+      failed('run-a', 'OpenCode API unreachable'),
+      failed('run-b', 'OpenCode API unreachable'),
+      failed('run-c', 'model gpt-9 not found'),
+    ] as never);
+    vi.mocked(listAdkProviders).mockResolvedValue([] as never);
+
+    const { result } = renderHook(() => useAttentionQueue({ locked: false }), { wrapper });
+    await waitFor(() => expect(result.current.phase).toBe('success'));
+    expect(result.current.rows).toHaveLength(3);
+    expect(result.current.groups).toHaveLength(2);
+    expect(result.current.count).toBe(2);
+    expect(result.current.groups[0].count).toBe(2);
+  });
 });

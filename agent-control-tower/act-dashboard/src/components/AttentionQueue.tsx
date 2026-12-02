@@ -1,5 +1,7 @@
-import type { ReactElement } from 'react';
+import { useId, useState, type ReactElement } from 'react';
 import type { AttentionRow } from '../hooks/useAttentionQueue';
+import type { AttentionIssue } from '../utils/errorSignature';
+import { issueCountLabel } from '../utils/errorSignature';
 import type { QueryPhase } from '../utils/queryState';
 import type { PresentedError } from '../api/errorPresentation';
 import { ErrorNotice } from './ErrorNotice';
@@ -16,6 +18,8 @@ export interface AttentionActionError {
 
 export interface AttentionQueueProps {
   rows: AttentionRow[];
+  /** One entry per root cause; each owns the rows behind it. */
+  groups: AttentionIssue[];
   phase: QueryPhase;
   partial: boolean;
   count: number | null;
@@ -58,9 +62,123 @@ function Actions({ row, busy, onOpenTask, onRetryPickup, onOpenConfigure }: {
   );
 }
 
-/** "Needs attention" rows; no batch action and no fabricated retry. */
+/** "Nov 25" for the last time an issue was seen; never a raw timestamp. */
+function lastSeenLabel(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function rowCard(row: AttentionRow, props: {
+  busyId: string | null;
+  actionError: AttentionActionError | null;
+  onOpenTask: (row: AttentionRow) => void;
+  onRetryPickup: (row: AttentionRow) => void;
+  onOpenConfigure: () => void;
+}): ReactElement {
+  const { busyId, actionError, onOpenTask, onRetryPickup, onOpenConfigure } = props;
+  return (
+    <li
+      className="attention-row list-none border-0! bg-transparent! p-0!"
+      key={row.id}
+      data-testid={`attention-row-${row.id}`}
+    >
+      <Card size="sm">
+        <CardContent className="space-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <strong className="min-w-0 text-sm font-semibold break-words text-card-foreground">
+              {row.title}
+            </strong>
+            <Badge variant="outline">{row.kind}</Badge>
+            {row.cardStatus && <Badge variant="secondary">{row.cardStatus}</Badge>}
+          </div>
+          <p className="text-xs break-words text-muted-foreground">{row.reason}</p>
+          <div className="flex flex-wrap items-end gap-2">
+            <Actions
+              row={row}
+              busy={busyId === row.id}
+              onOpenTask={onOpenTask}
+              onRetryPickup={onRetryPickup}
+              onOpenConfigure={onOpenConfigure}
+            />
+          </div>
+          {actionError?.id === row.id && <ErrorNotice presented={actionError.presented} />}
+        </CardContent>
+      </Card>
+    </li>
+  );
+}
+
+/**
+ * One issue row: the root cause, how many runs it swallowed and when it was
+ * last seen. Expanding lists the affected rows with their per-row actions —
+ * still named by task/goal, never by id.
+ */
+function IssueCard({ group, props }: {
+  group: AttentionIssue;
+  props: {
+    busyId: string | null;
+    actionError: AttentionActionError | null;
+    onOpenTask: (row: AttentionRow) => void;
+    onRetryPickup: (row: AttentionRow) => void;
+    onOpenConfigure: () => void;
+  };
+}): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const bodyId = useId();
+  const countLabel = issueCountLabel(group.kind, group.count);
+  const last = lastSeenLabel(group.lastSeen);
+  const samples = group.samples.filter((sample) => sample !== group.label);
+
+  return (
+    <li
+      className="attention-issue list-none border-0! bg-transparent! p-0!"
+      data-testid="attention-issue"
+      data-kind={group.kind}
+      data-category={group.category}
+    >
+      <Card size="sm">
+        <CardContent className="space-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <strong className="min-w-0 text-sm font-semibold break-words text-card-foreground">
+              {group.label}
+            </strong>
+            <Badge variant="secondary">{countLabel}</Badge>
+            {last && <span className="text-xs text-muted-foreground">· last {last}</span>}
+          </div>
+          {samples.length > 0 && (
+            <p className="text-xs break-words text-muted-foreground">
+              Affected: {samples.join(' · ')}
+            </p>
+          )}
+          <div className="flex flex-wrap items-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-expanded={expanded}
+              aria-controls={bodyId}
+              onClick={() => setExpanded((value) => !value)}
+            >
+              {expanded ? 'Hide' : 'Show'} {countLabel}
+            </Button>
+          </div>
+          {expanded && (
+            <ul id={bodyId} className="m-0 flex list-none flex-col gap-2 p-0">
+              {group.rows.map((row) => rowCard(row, props))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </li>
+  );
+}
+
+/** "Needs attention" groups symptoms under their root cause; no batch action. */
 export function AttentionQueue({
   rows,
+  groups,
   phase,
   partial,
   count,
@@ -72,11 +190,16 @@ export function AttentionQueue({
   actionError = null,
   collapsed,
 }: AttentionQueueProps): ReactElement {
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const activeGroups = groups.filter((group) => !group.stale);
+  const staleGroups = groups.filter((group) => group.stale);
+  const rowProps = { busyId, actionError, onOpenTask, onRetryPickup, onOpenConfigure };
+
   return (
     <QueueSection
       className="attention-queue"
       countClassName="attention-queue__count text-sm! font-semibold! text-muted-foreground!"
-      countAriaLabel={`${count ?? 'unknown'} items need attention`}
+      countAriaLabel={`${count ?? 'unknown'} issues need attention`}
       title="Needs attention"
       accent="recovery"
       collapsedLabel="Nothing needs attention"
@@ -105,40 +228,39 @@ export function AttentionQueue({
       {phase === 'success' && !partial && rows.length === 0 && (
         <StateNotice kind="empty" title="Nothing needs attention" />
       )}
+      {phase === 'success' && !partial && rows.length > 0 && activeGroups.length === 0 && (
+        <StateNotice kind="empty" title="No active issues" message="Older issues are under History." />
+      )}
 
-      {rows.length > 0 && (
+      {activeGroups.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {rows.map((row) => (
-            <li
-              className="attention-row list-none border-0! bg-transparent! p-0!"
-              key={row.id}
-              data-testid={`attention-row-${row.id}`}
-            >
-              <Card size="sm">
-                <CardContent className="space-y-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <strong className="min-w-0 text-sm font-semibold break-words text-card-foreground">
-                      {row.title}
-                    </strong>
-                    <Badge variant="outline">{row.kind}</Badge>
-                    {row.cardStatus && <Badge variant="secondary">{row.cardStatus}</Badge>}
-                  </div>
-                  <p className="text-xs break-words text-muted-foreground">{row.reason}</p>
-                  <div className="flex flex-wrap items-end gap-2">
-                    <Actions
-                      row={row}
-                      busy={busyId === row.id}
-                      onOpenTask={onOpenTask}
-                      onRetryPickup={onRetryPickup}
-                      onOpenConfigure={onOpenConfigure}
-                    />
-                  </div>
-                  {actionError?.id === row.id && <ErrorNotice presented={actionError.presented} />}
-                </CardContent>
-              </Card>
-            </li>
+          {activeGroups.map((group) => (
+            <IssueCard key={group.key} group={group} props={rowProps} />
           ))}
         </ul>
+      )}
+
+      {staleGroups.length > 0 && (
+        <div className="attention-history flex flex-col gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="justify-start"
+            aria-expanded={historyOpen}
+            onClick={() => setHistoryOpen((value) => !value)}
+          >
+            {historyOpen ? 'Hide' : 'Show'} history ({staleGroups.length} older issue
+            {staleGroups.length === 1 ? '' : 's'})
+          </Button>
+          {historyOpen && (
+            <ul className="m-0 flex list-none flex-col gap-2 p-0">
+              {staleGroups.map((group) => (
+                <IssueCard key={group.key} group={group} props={rowProps} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </QueueSection>
   );

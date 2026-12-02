@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { listKanbanItems } from '../api/kanban';
 import { listRuns } from '../api/runs';
 import { getAdkProviderHealth, listAdkProviders } from '../api/adk';
+import { groupAttention, type AttentionIssue } from '../utils/errorSignature';
 import { mergeStableOrder } from '../utils/stableOrder';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
 import { sanitizeTechnicalText } from '../utils/reference';
@@ -38,6 +39,8 @@ export function runGoalTitle(promptSeed: string | null | undefined): string {
  */
 export function useAttentionQueue(options: { locked: boolean }): {
   rows: AttentionRow[];
+  /** One issue per root cause; a provider outage is one row, not 34. */
+  groups: AttentionIssue[];
   phase: QueryPhase;
   partial: boolean;
   count: number | null;
@@ -155,16 +158,23 @@ export function useAttentionQueue(options: { locked: boolean }): {
   const rows = [...pickupRows, ...runRows, ...providerRows];
   const previousRef = useRef<AttentionRow[] | null>(null);
   const merged = mergeStableOrder(previousRef.current, rows, options.locked);
+  const groups = useMemo(() => groupAttention(merged), [merged]);
 
   useEffect(() => {
     previousRef.current = merged;
   }, [merged]);
 
+  // The operator counts issues, not symptoms: 34 failed runs from one outage
+  // are one thing to fix. Stale issues collapse under History and never
+  // inflate the visible count.
+  const activeCount = groups.filter((group) => !group.stale).length;
+
   return {
     rows: merged,
+    groups,
     phase,
     partial,
-    count: phase === 'success' && !partial ? merged.length : null,
+    count: phase === 'success' && !partial ? activeCount : null,
     retry: () => {
       void kanbanQuery.refetch();
       void runsQuery.refetch();

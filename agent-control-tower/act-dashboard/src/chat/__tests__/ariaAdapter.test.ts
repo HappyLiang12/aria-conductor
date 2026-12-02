@@ -78,7 +78,8 @@ describe('createAriaAdapter', () => {
 
   it('throws the enriched failed-turn payload as an Error, never [object Object]', async () => {
     // assistant-ui only renders Error/string: the object the backend sends must
-    // become an Error whose copy names the human reason and the run to inspect.
+    // become an Error whose copy names the human reason. The run id is technical
+    // reference data, so the visible copy never carries it.
     const stream = async (_c: string, _m: string, _h: unknown, cb: any) => {
       cb.onError({ message: 'The model declined the request', turnFailed: true, runId: 'run-42', reason: 'policy refusal' });
     };
@@ -99,7 +100,7 @@ describe('createAriaAdapter', () => {
 
     expect(failure).toBeInstanceOf(Error);
     expect((failure as Error).message).toContain('The model declined the request');
-    expect((failure as Error).message).toContain('run-42');
+    expect((failure as Error).message).not.toContain('run-42');
     expect((failure as Error).message).toContain('policy refusal');
     expect((failure as Error).message).not.toContain('[object Object]');
   });

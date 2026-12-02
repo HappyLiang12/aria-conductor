@@ -87,10 +87,12 @@ test('deploy from the Crew catalog, then start a run from the Runs page', async 
   // submitted agentId is the one place that link is unambiguous.
   expect(JSON.parse(runResponse.request().postData() ?? '{}').agentId).toBe(deployed.id);
 
-  // The run surfaces in the table with a real, non-placeholder status.
-  const row = page.locator('.data-table tbody tr').filter({ hasText: run.id.slice(0, 8) }).first();
+  // The run surfaces in the table with a real, non-placeholder status. The
+  // table no longer prints a run id, so the row is addressed by its stable
+  // test hook (the id travels in the DOM attribute, never in visible copy).
+  const row = page.getByTestId(`run-row-${run.id}`);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await expect(row.locator('td').nth(3)).toContainText(
+  await expect(row.getByTestId('run-status')).toContainText(
     /PENDING|INITIALIZING|RUNNING|PAUSED|COMPLETED|FAILED|CANCELLED/,
   );
 });

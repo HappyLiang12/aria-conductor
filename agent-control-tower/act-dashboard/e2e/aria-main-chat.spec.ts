@@ -86,7 +86,12 @@ test.describe('Aria main chat', () => {
     await page.waitForSelector('.ai-fab', { state: 'visible' });
     await page.click('.ai-fab');
     await expect(page.locator('.ai-panel')).toBeVisible();
-    await expect(page.locator('.ai-conversation-id')).not.toHaveText('...', { timeout: 15_000 });
+    // The panel labels itself "Session"; the resolved id lives in the title.
+    await expect
+      .poll(async () => (await page.locator('.ai-conversation-id').getAttribute('title')) ?? '', {
+        timeout: 15_000,
+      })
+      .not.toBe('');
 
     await page.getByRole('button', { name: 'Open Aria in the main chat' }).click();
 

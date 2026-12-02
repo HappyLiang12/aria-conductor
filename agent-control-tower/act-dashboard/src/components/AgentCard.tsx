@@ -120,6 +120,7 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   return (
     <article
       className={`crew-card group role-${avatarKind} relative flex cursor-pointer flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 text-card-foreground transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
+      data-agent={agent.id}
       role="button"
       tabIndex={0}
       onClick={handleOpen}

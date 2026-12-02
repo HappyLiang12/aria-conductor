@@ -50,9 +50,21 @@ async function pollRunStable(request: Parameters<typeof pollRunTerminal>[0], run
   throw new Error(`pollRunStable timed out for ${runId}; last=${JSON.stringify(last)?.slice(0, 200)}`);
 }
 
-/** Open the agent live drawer from the Overview agent team list. */
+/**
+ * Open the agent live drawer from the Crew roster.
+ *
+ * The Overview Agent Team rail intentionally collapses test/stale agents (PR3:
+ * a `Test / stale (N)` group, hidden until expanded), and the seeded agents here
+ * are `e2e-…`, so the rail is not an entry point any more. The Crew roster still
+ * renders every active agent as a card whose stable `data-agent` hook opens the
+ * same drawer, so navigate there instead of un-hiding test agents in the rail.
+ */
 async function openAgentDrawer(page: Page, agentId: string) {
-  await page.locator(`[data-agent="${agentId}"]`).first().click();
+  await page.goto('/crew');
+  await page.waitForLoadState('networkidle');
+  const card = page.locator(`.crew-grid [data-agent="${agentId}"]`).first();
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  await card.click();
   await expect(page.locator('.agent-drawer.open')).toBeVisible({ timeout: 10_000 });
 }
 
@@ -62,8 +74,6 @@ async function openAgentDrawer(page: Page, agentId: string) {
 test.describe('Track A — live observability gate (no LLM key)', () => {
   test('drawer stream window: idle empty state, collapse toggle, WS lines, toast 5s', async ({ page, request }) => {
     const agent = await seedAgent(request);
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
     await openAgentDrawer(page, agent.id);
 
     // Rebuilt drawer (93d25b4): the fake pump stub is gone — the idle state is
@@ -113,7 +123,7 @@ test.describe('Track A — live observability gate (no LLM key)', () => {
 
     await page.goto('/runs');
     await page.waitForLoadState('networkidle');
-    const row = page.locator('.data-table tbody tr').filter({ hasText: run.id.slice(0, 8) }).first();
+    const row = page.getByTestId(`run-row-${run.id}`);
     await row.getByRole('button', { name: 'Details' }).click();
 
     const panel = page.locator('.run-detail-panel');
@@ -182,8 +192,6 @@ test.describe('Track B — opencode progress replay live chain', () => {
     test.skip(!process.env.LLM_API_KEY, 'Track B requires LLM_API_KEY + opencode sandbox stack');
 
     const agent = await seedAdkAgent(request, { adkProvider: 'opencode' });
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
     await openAgentDrawer(page, agent.id);
     // Rebuilt drawer: no pump stub — the Live Activity Stream section is the
     // progress surface (REST backlog replay + live WS fold).
@@ -217,7 +225,7 @@ test.describe('Track B — opencode progress replay live chain', () => {
     // Runs detail shows the grown trajectory with live toggles.
     await page.goto('/runs');
     await page.waitForLoadState('networkidle');
-    const row = page.locator('.data-table tbody tr').filter({ hasText: run.id.slice(0, 8) }).first();
+    const row = page.getByTestId(`run-row-${run.id}`);
     await row.getByRole('button', { name: 'Details' }).click();
     const panel = page.locator('.run-detail-panel');
     await expect(panel.locator('.trajectory-list .trajectory-turn')).not.toHaveCount(0, {

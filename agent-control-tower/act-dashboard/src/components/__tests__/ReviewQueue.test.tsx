@@ -51,9 +51,10 @@ function gateAsk(): Approval {
 }
 
 /**
- * review-flow-ux Task 9: a card REVIEW_REQUEST carries its text in `content`
- * (backend: `KanbanReviewAskCreator` — "Run … completed (FAILED) - awaiting
- * your review: …") while `reason` is null.
+ * review-flow-ux Task 9: a card REVIEW_REQUEST carried its text in `content`
+ * ("Run … completed (FAILED) - awaiting your review: …") while `reason` was
+ * null. The backend no longer writes these rows (the default post-run sign-off
+ * was removed); the shape stays pinned here so historical rows still render.
  */
 const REVIEW_REQUEST_CONTENT =
   'Run 1234abcd completed (FAILED) - awaiting your review: Fix the flaky parser test';

@@ -52,10 +52,10 @@ import {
  * (`PermissionCoordinator.register` writes `acp_permission_requests.run_id` and
  * an `Approval.runId`, and deliberately sets no `kanbanItemId`), so
  * `nativeRunAsks` resolves it by runId through `/approvals` +`pendingRunApprovals`.
- * The card path (`/approvals?kanbanItemId=`) belongs to GATE asks: its only
- * writer is the gate path's review-card creator (`KanbanReviewAskCreator` sets
- * `kanbanItemId`), and `cardLinkedAsks` keeps that path explicit so the two
- * correlation contracts are never conflated. No assertion moved: the ask is
+ * The card path (`/approvals?kanbanItemId=`) belongs to CARD asks: a clarification
+ * links its card (`AgentLoopEngine` sets `kanbanItemId`; the post-run review ask
+ * that used to do this is gone), and `cardLinkedAsks` keeps that path explicit so
+ * the two correlation contracts are never conflated. No assertion moved: the ask is
  * still required to be PENDING, to offer exactly the recorded one-use grant and
  * reject option, and to be decided exactly once.
  *
@@ -203,10 +203,10 @@ async function nativeRunAsks(
 }
 
 /**
- * The card-linked asks of a kanban card — the GATE-ask path. Only the gate
- * path's review-card creator writes `kanbanItemId`
- * (`KanbanReviewAskCreator`), so this lookup is the contract-accurate way to
- * observe a card's own ask and the wrong one for a native permission ask.
+ * The card-linked asks of a kanban card — the CARD-ask path. A clarification
+ * is what writes `kanbanItemId` now (the post-run review ask was removed with
+ * the default sign-off), so this lookup is the contract-accurate way to observe
+ * a card's own ask and the wrong one for a native permission ask.
  */
 async function cardLinkedAsks(request: Parameters<typeof seedAdkAgent>[0], cardId: string) {
   const { status, data } = await apiCall(request, 'GET', `/approvals?kanbanItemId=${cardId}`);

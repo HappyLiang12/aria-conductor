@@ -100,6 +100,9 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
     static final int CLOSE_AUTH = 4001;
     /** A failed 120-minute reopen (spec close codes). */
     static final int CLOSE_SESSION_EXPIRED = 4012;
+    /** A newer socket took this conversation: the old one stops without being replaced. */
+    static final int CLOSE_SUPERSEDED = 4003;
+    static final String ERROR_SUPERSEDED = "superseded";
     /** Bridge failure or unexpected child exit (spec close codes). */
     static final int CLOSE_BRIDGE = 1011;
 
@@ -378,6 +381,7 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             close(live, CLOSE_PROTOCOL, ERROR_CAPABILITY_MISMATCH);
             return;
         }
+        supersedeOlder(live);
         try {
             live.bridge(bridges.open(live, new BridgeListener(live)));
             if (live.closed()) {
@@ -392,6 +396,25 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             // credential fragment, and none of it belongs in a log line.
             log.debug("aria live bridge unavailable: reason={}", e.getClass().getSimpleName());
             bridgeUnavailable(live);
+        }
+    }
+
+    /**
+     * One conversation has one live socket (2026-12-02): a newer validated socket closes
+     * the older one with 4003 so the two sessions cannot both run the same conversation
+     * and split the phone's state. The old socket's bridge is reaped by its own close.
+     */
+    private void supersedeOlder(LiveSession live) {
+        String conversationId = live.conversationId();
+        if (conversationId == null || conversationId.isBlank()) {
+            return;
+        }
+        for (LiveSession other : List.copyOf(registry.all())) {
+            if (other != live && !other.closed()
+                    && conversationId.equals(other.conversationId())) {
+                close(other, CLOSE_SUPERSEDED, ERROR_SUPERSEDED);
+                log.debug("aria live socket superseded: conversation={}", conversationId);
+            }
         }
     }
 

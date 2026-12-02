@@ -539,7 +539,12 @@ export function TaskDrawer() {
                 />
               )}
 
-              {validTransitions.length > 1 && (
+              {/* Result cards are read-only: a no-ask REVIEW card exposes no
+                  mutation from the drawer (footer decisions are gated too).
+                  Sending a result back for rework is a board action — drag or
+                  the REVIEW column's batch rework — so hiding the drawer's
+                  transition row leaves no dead end. Decision cards keep it. */}
+              {validTransitions.length > 1 && !resultCard && (
                 <>
                   <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
                     Transition To

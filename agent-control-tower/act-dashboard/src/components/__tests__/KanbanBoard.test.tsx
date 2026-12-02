@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import KanbanBoard from '../KanbanBoard';
@@ -603,19 +603,17 @@ describe('KanbanBoard status board + DnD (Task 12)', () => {
     expect(await screen.findByText(/port 9300 busy/)).toBeInTheDocument();
   });
 
-  it('review card carries the full quick decision on its face', async () => {
+  it('a review decision card carries the quick decision on its face', async () => {
     const { transitionKanbanItem } = await import('../../api/kanban');
-    vi.mocked(transitionKanbanItem).mockResolvedValue(baseItem({ status: 'DONE' }));
+    vi.mocked(transitionKanbanItem).mockResolvedValue(baseItem({ status: 'TODO' }));
     const received: Array<Record<string, unknown>> = [];
     const listener = (e: Event) => received.push((e as CustomEvent).detail);
     window.addEventListener('act:open-task-drawer', listener);
     try {
-      await renderBoard([baseItem({ status: 'REVIEW' })]);
-      // Approve -> DONE straight from the card, no drawer.
-      await userEvent.click(screen.getByLabelText('Quick approve'));
-      await waitFor(() =>
-        expect(transitionKanbanItem).toHaveBeenCalledWith('k-1', { status: 'DONE' }),
-      );
+      await renderBoard([baseItem({ status: 'REVIEW', pendingAskCount: 1 })]);
+      // An open ask must be decided first: the bulk Done would be refused while
+      // the linked run is active, so it is disabled rather than a dead end.
+      expect(screen.getByLabelText('Quick approve')).toBeDisabled();
       // Request changes opens the inline composer; Send routes the feedback to
       // the orchestrator without leaving the board.
       await userEvent.click(screen.getByLabelText('Request changes'));
@@ -636,7 +634,7 @@ describe('KanbanBoard status board + DnD (Task 12)', () => {
   it('quick deny cancels the card and expand opens the workspace', async () => {
     const { transitionKanbanItem } = await import('../../api/kanban');
     vi.mocked(transitionKanbanItem).mockResolvedValue(baseItem({ status: 'CANCELLED' }));
-    await renderBoard([baseItem({ status: 'REVIEW' })]);
+    await renderBoard([baseItem({ status: 'REVIEW', pendingAskCount: 1 })]);
     await userEvent.click(screen.getByLabelText('Quick deny'));
     await waitFor(() =>
       expect(transitionKanbanItem).toHaveBeenCalledWith('k-1', { status: 'CANCELLED' }),
@@ -1180,6 +1178,50 @@ describe('KanbanBoard REVIEW badge vs open asks (F24)', () => {
     expect(finishedCard.textContent).not.toMatch(/\d+ asks/);
     expect(finishedCard.textContent).toContain('COMPLETED');
     expect(finishedCard.textContent).toContain('no open asks');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 5: the REVIEW lane leads with decisions (cards with an open ask) and
+// folds finished results below, where no approve/deny row is offered.
+// ---------------------------------------------------------------------------
+describe('KanbanBoard REVIEW lane decisions vs results (Task 5)', () => {
+  const renderBoard = async (data: KanbanItem[]) => {
+    kanbanData = data;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const utils = ui(qc);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    return utils;
+  };
+
+  it('counts 12 decisions and folds 2 no-ask cards into results without decision buttons', async () => {
+    const decisions = Array.from({ length: 12 }, (_, i) =>
+      baseItem({
+        id: `k-d${i}`,
+        title: `Decision ${i}`,
+        status: 'REVIEW',
+        pendingAskCount: 1,
+        runOutcome: 'FAILED',
+      }));
+    const results = [
+      baseItem({ id: 'k-r1', title: 'Finished one', status: 'REVIEW', pendingAskCount: 0, runOutcome: 'COMPLETED' }),
+      baseItem({ id: 'k-r2', title: 'Finished two', status: 'REVIEW', pendingAskCount: 0, runOutcome: 'COMPLETED' }),
+    ];
+    await renderBoard([...decisions, ...results]);
+
+    const lane = screen.getByTestId('lane-REVIEW');
+    expect(within(lane).getByText('12 decisions')).toBeInTheDocument();
+    expect(within(lane).getByText('2 results')).toBeInTheDocument();
+    expect(screen.getAllByLabelText('Quick approve')).toHaveLength(12);
+
+    const resultCard = lane.querySelector('[data-card="k-r1"]') as HTMLElement;
+    expect(resultCard).not.toBeNull();
+    expect(within(resultCard).queryByLabelText('Quick approve')).toBeNull();
+    expect(within(resultCard).queryByLabelText('Quick deny')).toBeNull();
+    expect(within(resultCard).queryByLabelText('Request changes')).toBeNull();
+    expect(within(resultCard).queryByLabelText('Expand review workspace')).toBeNull();
+    // The result is still reachable: its card opener stays.
+    expect(within(resultCard).getByLabelText('Open task Finished one')).toBeInTheDocument();
   });
 });
 

@@ -17,6 +17,7 @@ import type {
 import { useWebSocketContext } from './Layout';
 import { isKanbanEvent, isRunLifecycleEvent } from '../utils/wsEvents';
 import { queryPhase } from '../utils/queryState';
+import { openAskCount } from '../utils/reviewState';
 import { sanitizeTechnicalText } from '../utils/reference';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { StateNotice } from './StateNotice';
@@ -491,6 +492,15 @@ export default function KanbanBoard() {
           <div className={narrow ? 'kanban-mobile-list' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-5'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
+              // REVIEW is a decision lane: only cards with an open ask need a
+              // human. Finished cards without one are results, folded below and
+              // rendering no approve/deny row.
+              const decisions = col.isGate
+                ? columnItems.filter((it) => openAskCount(it) > 0)
+                : columnItems;
+              const results = col.isGate
+                ? columnItems.filter((it) => openAskCount(it) === 0)
+                : [];
               // A card with a pending native ask needs an individual decision, so
               // no batch preset may include it. Counts state only the eligible set.
               const batchItems = columnItems.filter((it) => !it.pendingAskCount);
@@ -499,11 +509,43 @@ export default function KanbanBoard() {
               // buttons display.
               const completedItems = batchItems.filter((it) => it.runOutcome === 'COMPLETED');
               const failedItems = batchItems.filter((it) => it.runOutcome === 'FAILED');
+              const renderKanbanCard = (showDecisions: boolean) => (item: KanbanItem) => (
+                <KanbanCard
+                  key={item.id}
+                  item={item}
+                  isGate={Boolean(col.isGate)}
+                  showDecisions={showDecisions}
+                  dragging={draggingId === item.id}
+                  flash={flash?.itemId === item.id ? flash.kind : null}
+                  agentName={item.linkedAgentId ? agentNameById.get(item.linkedAgentId) : undefined}
+                  transitionPending={transitionMutation.isPending}
+                  feedbackOpen={feedbackFor === item.id}
+                  feedbackValue={cardFeedback}
+                  onDragStart={handleCardDragStart}
+                  onDragEnd={() => setDraggingId(null)}
+                  onOpen={dispatchOpenTaskDrawer}
+                  onQuickApprove={(id) => transitionMutation.mutate({ id, status: 'DONE' })}
+                  onRequestChanges={(id) => {
+                    setFeedbackFor(id);
+                    setCardFeedback('');
+                  }}
+                  onFeedbackChange={setCardFeedback}
+                  onCancelRequestChanges={() => {
+                    setFeedbackFor(null);
+                    setCardFeedback('');
+                  }}
+                  onSendRequestChanges={handleSendRequestChanges}
+                  onQuickDeny={(id) => transitionMutation.mutate({ id, status: 'CANCELLED' })}
+                  onExpandReview={openReviewMode}
+                  onRequestCancel={setConfirmCancelId}
+                />
+              );
               return (
                 <BoardColumn
                   key={col.key}
                   column={col}
-                  items={columnItems}
+                  items={decisions}
+                  results={results}
                   draggingId={draggingId}
                   legalTargets={legalTargets}
                   onDragOver={(event, key) => {
@@ -520,36 +562,8 @@ export default function KanbanBoard() {
                     onReworkAll: () => setBatchAction({ kind: 'REWORK', items: failedItems }),
                     onCancelAll: () => setBatchAction({ kind: 'CANCEL', items: batchItems }),
                   } : undefined}
-                  renderCard={(item) => (
-                    <KanbanCard
-                      key={item.id}
-                      item={item}
-                      isGate={Boolean(col.isGate)}
-                      dragging={draggingId === item.id}
-                      flash={flash?.itemId === item.id ? flash.kind : null}
-                      agentName={item.linkedAgentId ? agentNameById.get(item.linkedAgentId) : undefined}
-                      transitionPending={transitionMutation.isPending}
-                      feedbackOpen={feedbackFor === item.id}
-                      feedbackValue={cardFeedback}
-                      onDragStart={handleCardDragStart}
-                      onDragEnd={() => setDraggingId(null)}
-                      onOpen={dispatchOpenTaskDrawer}
-                      onQuickApprove={(id) => transitionMutation.mutate({ id, status: 'DONE' })}
-                      onRequestChanges={(id) => {
-                        setFeedbackFor(id);
-                        setCardFeedback('');
-                      }}
-                      onFeedbackChange={setCardFeedback}
-                      onCancelRequestChanges={() => {
-                        setFeedbackFor(null);
-                        setCardFeedback('');
-                      }}
-                      onSendRequestChanges={handleSendRequestChanges}
-                      onQuickDeny={(id) => transitionMutation.mutate({ id, status: 'CANCELLED' })}
-                      onExpandReview={openReviewMode}
-                      onRequestCancel={setConfirmCancelId}
-                    />
-                  )}
+                  renderCard={renderKanbanCard(true)}
+                  renderResultCard={col.isGate ? renderKanbanCard(false) : undefined}
                 />
               );
             })}

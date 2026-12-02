@@ -144,21 +144,21 @@ export function createAriaAdapter(options: {
  * The runtime only understands `Error`, so the enriched terminal payload
  * (`{message, turnFailed, runId, reason}`) must become one before it is thrown:
  * passing the object through renders `[object Object]` in the thread. The copy
- * keeps the operator's run id and the backend's own reason (legacy `errorCopy`,
- * `MainChatPage` before the assistant-ui rebuild).
+ * carries the backend's own human reason only — a run id is technical reference
+ * data, and the thread error is visible copy, so it is never rendered (the
+ * no-visible-ID contract; see utils/reference.ts).
  */
 export function normalizedError(failure: unknown): Error {
   if (failure instanceof Error) return failure;
   if (typeof failure === 'string') return new Error(failure);
   const detail = (failure ?? {}) as StreamErrorDetail;
-  const run = detail.runId ? ` (Run ${detail.runId})` : '';
   const human = detail.message?.trim() ?? '';
   const reason = detail.reason?.trim() ?? '';
   const summary = reason !== '' && reason !== human ? [human, reason].filter(Boolean).join(' — ') : human;
   if (detail.turnFailed === true) {
-    return new Error(`This turn failed${run}: ${summary || 'the backend reported no reason'}`);
+    return new Error(`This turn failed: ${summary || 'the backend reported no reason'}`);
   }
-  return new Error(`${summary || 'The stream ended with an error.'}${run}`);
+  return new Error(summary || 'The stream ended with an error.');
 }
 
 function safeJson(value: string | undefined): unknown {

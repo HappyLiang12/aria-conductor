@@ -271,7 +271,7 @@ test.describe('UI refresh acceptance', () => {
     expect(lightControl, 'light rail control').toBeGreaterThanOrEqual(4.5);
   });
 
-  test('a failed turn shows the human reason and run id, never [object Object]', async ({ page }) => {
+  test('a failed turn shows the human reason, never a raw run id or [object Object]', async ({ page }) => {
     await stubAriaConversations(page);
     const body = [
       'event: thinking',
@@ -295,7 +295,10 @@ test.describe('UI refresh acceptance', () => {
 
     const errorBox = page.locator('.aui-message-error-root').first();
     await expect(errorBox).toContainText('The model declined the request', { timeout: 15_000 });
-    await expect(errorBox).toContainText('run-ui-refresh');
+    await expect(errorBox).toContainText('policy refusal');
+    // No-visible-ID contract: the failure names the reason, not the run. The id
+    // may travel through a Copy reference action, never through rendered copy.
+    await expect(errorBox).not.toContainText('run-ui-refresh');
     await expect(page.locator('.mc-stack')).not.toContainText('[object Object]');
   });
 

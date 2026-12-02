@@ -7,27 +7,33 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
   });
 
   /**
-   * The header id renders as "..." until the backend resume resolves (GET
-   * /aria/conversations/latest + timeline — slow on a loaded/dirty stack), so
-   * every read must wait for the id to populate first. Returns the full id.
+   * The header carries the current conversation id in its `title` (the visible
+   * label is just "Session"), and the id only resolves after the backend resume
+   * (GET /aria/conversations/latest + timeline — slow on a loaded/dirty stack).
+   * Poll the attribute so every read waits for it to populate. Returns the id.
    */
   async function waitForConversationId(page: Page): Promise<string> {
     const el = page.locator('.ai-conversation-id');
-    await expect(el).not.toHaveText('...', { timeout: 15_000 });
+    await expect
+      .poll(async () => (await el.getAttribute('title')) ?? '', { timeout: 15_000 })
+      .not.toBe('');
     const id = await el.getAttribute('title');
     expect(id, 'conversation id must populate once the panel leaves its placeholder').toBeTruthy();
     return id as string;
   }
 
-  test('should display truncated conversation ID in Aria panel header', async ({ page }) => {
+  test('labels the session without printing its technical id', async ({ page }) => {
     await page.click('.ai-fab');
     await page.waitForSelector('.ai-panel', { state: 'visible' });
 
     const conversationId = await waitForConversationId(page);
+    const header = page.locator('.ai-conversation-id');
 
-    // Truncation contract: the header shows the first 8 chars of the CURRENT
-    // id + ellipsis (id shape varies on a shared backend — UUID or not).
-    await expect(page.locator('.ai-conversation-id')).toHaveText(`${conversationId.slice(0, 8)}...`);
+    // No-visible-ID contract: the header reads "Session"; the id stays on the
+    // title (tooltip) and behind the copy control, never in rendered text.
+    await expect(header).toHaveText('Session');
+    await expect(header).toHaveAttribute('title', conversationId);
+    await expect(page.locator('.ai-panel')).not.toContainText(conversationId.slice(0, 8));
   });
 
   test('should copy full conversation ID to clipboard when copy button clicked', async ({ page }) => {
@@ -73,16 +79,16 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     await expect(input).toHaveValue('');
   });
 
-  test('should include conversation ID in error messages', async ({ page }) => {
+  test('keeps the conversation ID available as reference data, never as rendered copy', async ({ page }) => {
     await page.click('.ai-fab');
     await page.waitForSelector('.ai-panel', { state: 'visible' });
 
     // Conversation ownership is backend-backed (no localStorage): the panel
     // resumes GET /aria/conversations/latest, which on a shared/dirty DB may
     // carry a non-UUID id minted by an API client (e.g. another spec's unique
-    // conversation). The error-reporting contract is that a usable id is
-    // displayed and embedded in error bubbles — not that it is freshly minted.
-    // Fresh-mint UUID format is asserted deterministically after Clear below.
+    // conversation). The id stays addressable as reference data (title/copy)
+    // even when it was not freshly minted. Fresh-mint UUID format is asserted
+    // deterministically after Clear below.
     const conversationId = await waitForConversationId(page);
     expect(conversationId.trim().length).toBeGreaterThan(0);
   });

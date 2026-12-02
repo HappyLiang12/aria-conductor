@@ -255,7 +255,7 @@ test('rl-02 OpenCode agent: create via UI → real-LLM run → result displayed'
 
   // ── Verify the result is displayed in the UI (Runs view row) ──
   await page.waitForTimeout(3_000);
-  const runRow = page.locator('.data-table tr', { hasText: run.id.slice(0, 8) }).first();
+  const runRow = page.getByTestId(`run-row-${run.id}`);
   await expect(runRow).toBeVisible({ timeout: 15_000 });
   await expect(runRow).toContainText('COMPLETED');
   await page.screenshot({ path: 'e2e/screenshots/rl-08-run-row-ui.png' });

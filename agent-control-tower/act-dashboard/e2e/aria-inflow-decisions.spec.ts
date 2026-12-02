@@ -102,8 +102,8 @@ test.describe('Aria in-flow decisions (live)', () => {
 
   test('Clear cancels the parked turn and the next conversation is usable', async ({ page }) => {
     const card = await parkOnAsk(page);
-    // The header truncates its visible text; `title` carries the whole id, which is
-    // what the server-side check below has to name.
+    // The header never renders the id (visible text is "Session"); `title`
+    // carries the whole id, which is what the server-side check below has to name.
     const firstConversation = await page.locator('.ai-conversation-id').getAttribute('title');
     expect(firstConversation).toBeTruthy();
 
@@ -200,9 +200,12 @@ test.describe('Aria in-flow decisions (deterministic harness)', () => {
     await openAria(page);
 
     // The panel adopts an id before Clear, otherwise "a new conversation" would
-    // be indistinguishable from "the load had not answered yet".
+    // be indistinguishable from "the load had not answered yet". The header's
+    // visible text is always "Session", so wait on the id-bearing title.
     const idEl = page.locator('.ai-conversation-id');
-    await expect(idEl).not.toHaveText('...', { timeout: 15_000 });
+    await expect
+      .poll(async () => (await idEl.getAttribute('title')) ?? '', { timeout: 15_000 })
+      .not.toBe('');
     const firstConversation = await idEl.getAttribute('title');
     expect(firstConversation).toBeTruthy();
 

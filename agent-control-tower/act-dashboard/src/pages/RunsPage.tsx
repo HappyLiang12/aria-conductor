@@ -279,7 +279,7 @@ export function RunsPage() {
                     >
                       <td className={TD_CLASS}>{agentMap.get(run.agentId)?.name ?? 'Unknown agent'}</td>
                       <td className={TD_CLASS}><RuntimeBadge core={run.coreId} mode={run.executionMode} /></td>
-                      <td className={TD_CLASS}><StatusBadge status={run.status} /></td>
+                      <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums`}>{run.iterationCount}</td>
                       <td className={`${TD_CLASS} tabular-nums`}>{tokenUsageCell(run.totalTokensUsed)}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{formatTimestamp(run.createdAt)}</td>

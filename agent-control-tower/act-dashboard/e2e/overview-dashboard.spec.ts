@@ -14,8 +14,9 @@ test.describe('Overview dashboard', () => {
     await expect(exec.locator('h2')).toContainText('Executive Summary');
     // Decision-first Overview (2026-10-27): the fabricated 'Waiting on you'
     // stat is gone; approvals now own the decision queue above the board.
-    for (const label of ['Active Agents', 'Total Runs']) {
-      await expect(exec.locator('.stat').filter({ hasText: label })).toBeVisible();
+    for (const label of ['Runtime', 'Draining Runs', 'Knowledge Items']) {
+      const tile = exec.getByText(label, { exact: true }).locator('..');
+      await expect(tile).toHaveAttribute('data-slot', 'stat-tile');
     }
     // The approval surface is the decision queue; the Review Queue panel now
     // lives inside the review workspace, not on the Overview.
@@ -47,7 +48,6 @@ test.describe('Overview dashboard', () => {
 
     await page.goto('/');
     await page.waitForLoadState('networkidle');
-    const cell = page.locator('#panel-exec .stat').filter({ hasText: 'Active Agents' });
-    await expect(cell.locator('.v')).toHaveText(String(summary.data.activeAgents));
+    await expect(page.getByTestId('kpi-active-agents')).toContainText(String(summary.data.activeAgents));
   });
 });

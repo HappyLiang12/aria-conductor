@@ -328,7 +328,7 @@ test('11. stats badges show running/completed counts', async ({ page }) => {
 
   // At least one of the stat badges should be visible
   // "N running" or "N completed"
-  const completedBadge = page.locator('text=/\\d+ completed/');
+  const completedBadge = page.locator('text=/\\d+ chains? completed/');
   const runningBadge = page.locator('text=/\\d+ running/');
 
   // One of them should be visible (depending on existing workflows)

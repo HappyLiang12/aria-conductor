@@ -2,8 +2,9 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRecentActivity } from '../api/dashboard';
 import { useWebSocketContext } from './Layout';
+import { Link } from 'react-router-dom';
 import { formatTimestamp } from '../utils/formatTime';
-import { Card, CardContent } from './ui/card';
+import { SectionCard } from './layout/SectionCard';
 import type { ActivityEvent } from '../types';
 
 function eventVariant(resourceType: string, action: string): string {
@@ -53,13 +54,9 @@ export default function ActivityTimeline() {
   const recent: ActivityEvent[] = (events ?? []).slice(0, 10);
 
   return (
-    <section className="flex flex-col gap-2" id="panel-timeline">
-      <h2 className="flex items-baseline gap-2 text-sm font-semibold text-foreground">
-        <span>Activity Timeline</span>
-        <span className="text-xs font-normal text-muted-foreground">· Recent</span>
-      </h2>
-      <Card>
-        <CardContent>
+    <section id="panel-timeline">
+      <SectionCard title="Activity Timeline" meta="recent">
+        <>
           {isLoading && (
             <div className="px-1 py-2 text-xs text-muted-foreground">Loading activity…</div>
           )}
@@ -67,7 +64,10 @@ export default function ActivityTimeline() {
             <div className="px-1 py-2 text-xs text-destructive">Failed to load activity.</div>
           )}
           {!isLoading && recent.length === 0 && (
-            <div className="px-1 py-2 text-xs text-muted-foreground">No events yet — system is quiet.</div>
+            <div className="flex flex-col items-start gap-1 px-1 py-2 text-xs text-muted-foreground">
+              <span>No events yet — system is quiet.</span>
+              <Link to="/runs" className="font-medium text-primary hover:underline">Open runs</Link>
+            </div>
           )}
           {recent.map((ev, idx) => {
             const variant = eventVariant(ev.resourceType, ev.action);
@@ -86,8 +86,8 @@ export default function ActivityTimeline() {
               </div>
             );
           })}
-        </CardContent>
-      </Card>
+        </>
+      </SectionCard>
     </section>
   );
 }

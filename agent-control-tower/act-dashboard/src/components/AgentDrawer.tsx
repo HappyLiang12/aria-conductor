@@ -60,9 +60,9 @@ interface FileTouch {
 }
 
 const HEALTH_LABEL: Record<AgentHealthStatus, string> = {
-  HEALTHY: 'Online',
+  HEALTHY: 'Registered',
   DEGRADED: 'Degraded',
-  UNHEALTHY: 'Offline',
+  UNHEALTHY: 'Unhealthy',
   RETIRED: 'Retired',
 };
 

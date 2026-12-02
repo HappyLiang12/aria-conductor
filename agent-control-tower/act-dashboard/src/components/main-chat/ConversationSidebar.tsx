@@ -28,7 +28,7 @@ export function ConversationSidebar({
       <Card className="flex min-h-0 flex-1 flex-col gap-2 rounded-none border-0 bg-transparent p-2.5 shadow-none ring-0 [--card-spacing:0px]">
         <button
           type="button"
-          className="mc-new-chat flex items-center gap-1.5 rounded-lg border border-border bg-muted px-2.5 py-2 text-xs font-semibold text-foreground transition-colors hover:border-ring disabled:opacity-50"
+          className="mc-new-chat flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted hover:border-ring disabled:opacity-50"
           onClick={onNew}
           disabled={disabled}
         >

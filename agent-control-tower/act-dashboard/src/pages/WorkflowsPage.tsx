@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Workflow } from 'lucide-react';
 import { listWorkflows, cancelWorkflow, retryWorkflow, deleteWorkflow, mergeWorkflows, executeYaml, resubmitApproval } from '../api/workflows';
 import { listRuns } from '../api/runs';
 import { listAgents } from '../api/agents';
@@ -11,8 +13,10 @@ import { useWebSocketContext } from '../components/Layout';
 import TemplatesPanel from '../components/TemplatesPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import PageHeader from '../components/layout/PageHeader';
+import PageFrame from '../components/layout/PageFrame';
+import EmptyState from '../components/layout/EmptyState';
 import { Badge } from '../components/ui/badge';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
@@ -329,9 +333,10 @@ export function WorkflowsPage() {
   }, []);
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-3 p-6">
+    <PageFrame className="space-y-3">
       <PageHeader
         title="Workflows"
+        description="Multi-step chains that move work across the crew."
         actions={activeTab === 'chains' ? (
           <>
             {runningCount > 0 && (
@@ -340,10 +345,14 @@ export function WorkflowsPage() {
                 {runningCount} running
               </Badge>
             )}
-            <Badge variant="outline" className="gap-1.5 tabular-nums">
-              <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
-              {completedCount} completed
-            </Badge>
+            {completedCount > 0 ? (
+              <Badge variant="outline" className="gap-1.5 tabular-nums">
+                <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                {completedCount} chain{completedCount === 1 ? '' : 's'} completed
+              </Badge>
+            ) : (
+              <span className="text-xs text-muted-foreground tabular-nums">0 chains completed</span>
+            )}
             {selectedIds.length >= 2 && (
               <Button size="sm" onClick={() => { setMergeName(''); setMergeModalOpen(true); }}>
                 Merge {selectedIds.length} Workflows
@@ -356,14 +365,22 @@ export function WorkflowsPage() {
         ) : undefined}
       />
 
-      {/* Tab bar */}
-      <div className="inline-flex items-center gap-1 rounded-lg bg-muted p-1" role="tablist">
+      {/* Segmented tab track: one bordered container, the active segment is
+          filled. role=tab and the accessible names stay for the E2E contract. */}
+      <div
+        className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
+        role="tablist"
+      >
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'chains'}
           onClick={() => setActiveTab('chains')}
-          className="rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm"
+          className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
+            activeTab === 'chains'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
         >
           Chains
         </button>
@@ -372,7 +389,11 @@ export function WorkflowsPage() {
           role="tab"
           aria-selected={activeTab === 'templates'}
           onClick={() => setActiveTab('templates')}
-          className="rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground aria-selected:bg-background aria-selected:text-foreground aria-selected:shadow-sm"
+          className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
+            activeTab === 'templates'
+              ? 'bg-background text-foreground shadow-sm'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
         >
           Templates
         </button>
@@ -392,12 +413,18 @@ export function WorkflowsPage() {
       )}
 
       {!error && sorted.length === 0 && !isLoading && (
-        <div className="rounded-xl border border-dashed border-border px-8 py-10 text-center">
-          <div className="mb-2 text-3xl">🔗</div>
-          <div className="text-sm text-foreground">No workflow chains yet.</div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            Create one via Aria: <code className="rounded bg-muted px-1 py-0.5 font-mono">start_workflow</code> or the REST API.
-          </div>
+        <div className="flex min-h-[calc(100vh-240px)] items-center justify-center">
+          <EmptyState
+            className="w-full max-w-md"
+            icon={Workflow}
+            title="No workflow chains yet"
+            description="Ask Aria to design a multi-step chain, or switch to Templates for a reusable definition."
+            action={(
+              <Link to="/aria" className={buttonVariants()}>
+                Ask Aria to create a workflow
+              </Link>
+            )}
+          />
         </div>
       )}
 
@@ -528,7 +555,7 @@ export function WorkflowsPage() {
         }}
         onCancel={() => setDeletingId(null)}
       />
-    </div>
+    </PageFrame>
   );
 }
 

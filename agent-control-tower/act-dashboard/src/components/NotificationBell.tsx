@@ -10,6 +10,7 @@ import { routeForNotificationType } from '../utils/notificationRoutes';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { Bell } from 'lucide-react';
 
 /**
  * Browser-only notification centre: unread count on the bell, a token Card
@@ -169,13 +170,13 @@ export function NotificationBell() {
         type="button"
         variant="ghost"
         size="icon"
-        className="notif-bell-btn relative text-foreground"
+        className="notif-bell-btn relative text-muted-foreground hover:text-foreground"
         onClick={toggleDropdown}
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
       >
-        🔔
+        <Bell className="size-4" strokeWidth={1.75} aria-hidden="true" />
         {unreadCount > 0 && (
-          <Badge variant="destructive" className="notif-badge">
+          <Badge variant="default" className="notif-badge">
             {unreadCount > 99 ? '99+' : unreadCount}
           </Badge>
         )}

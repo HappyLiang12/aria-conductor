@@ -8,7 +8,8 @@ import MorningBriefing from '../components/MorningBriefing';
 import { DecisionQueue } from '../components/DecisionQueue';
 import { AttentionQueue } from '../components/AttentionQueue';
 import { ReviewWorkspace } from '../components/ReviewWorkspace';
-import { KpiRow } from '../components/overview/KpiRow';
+import { PageFrame } from '../components/layout/PageFrame';
+import { PageHeader } from '../components/layout/PageHeader';
 import { useDrawerContext } from '../components/DrawerContext';
 import { approveApproval, answerAsk, rejectApproval } from '../api/approvals';
 import { transitionKanbanItem } from '../api/kanban';
@@ -151,21 +152,17 @@ export default function OverviewPage() {
   };
 
   return (
-    <div className="view-zone" data-view="overview">
-      {/* Page frame: a token-styled title block above every section. The
-          decision-first queues keep their own contract inside the grid. */}
-      <header className="flex flex-col gap-0.5 px-4 pt-4">
-        <h1 className="text-2xl leading-8 font-semibold tracking-tight text-foreground">Overview</h1>
-        <p className="text-sm leading-5 text-muted-foreground">
-          Decisions first — what waits on you, then the board.
-        </p>
-      </header>
-      <KpiRow />
-      <div
+    <PageFrame>
+      <div className="view-zone space-y-4" data-view="overview">
+        <PageHeader
+          title="Overview"
+          description="Decisions first — what waits on you, then the board."
+        />
+        <div
         className={
           reviewId
-            ? 'layout overview-grid overview-grid--review grid grid-cols-1! items-start gap-4'
-            : 'layout overview-grid grid grid-cols-1! items-start gap-4 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
+            ? 'layout overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0!'
+            : 'layout overview-grid grid grid-cols-1! items-start gap-4 p-0! min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
         }
       >
         <div className="col overview-main min-w-0">
@@ -174,7 +171,7 @@ export default function OverviewPage() {
           ) : (
             <>
               <div
-                className="overview-queues flex flex-col gap-3"
+                className="overview-queues flex flex-col gap-4"
                 onMouseEnter={() => setQueueHover(true)}
                 onMouseLeave={() => setQueueHover(false)}
                 onFocusCapture={() => setQueueFocus(true)}
@@ -216,7 +213,6 @@ export default function OverviewPage() {
               </div>
               <KanbanBoard />
               <ExecutiveSummary />
-              <MorningBriefing />
             </>
           )}
         </div>
@@ -224,6 +220,7 @@ export default function OverviewPage() {
           <div className="col overview-support min-w-0">
             <AgentTeam />
             <ActivityTimeline />
+            <MorningBriefing />
           </div>
         )}
       </div>
@@ -234,6 +231,7 @@ export default function OverviewPage() {
           <MorningBriefing />
         </div>
       )}
-    </div>
+      </div>
+    </PageFrame>
   );
 }

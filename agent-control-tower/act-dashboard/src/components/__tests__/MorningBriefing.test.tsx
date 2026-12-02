@@ -135,4 +135,16 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
     expect(screen.getByText(/cards done/i)).toBeVisible();
     expect(screen.queryByText(/in flight/i)).toBeNull();
   });
+
+  it('collapses an all-zero snapshot into one sentence', async () => {
+    kanbanData = [];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/Quiet snapshot/i)).toBeVisible();
+    expect(screen.queryByText(/cards done/i)).toBeNull();
+    expect(screen.queryByText(/runs running/i)).toBeNull();
+  });
 });

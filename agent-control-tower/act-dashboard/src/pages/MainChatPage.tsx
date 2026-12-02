@@ -24,6 +24,16 @@ import { AriaThread } from '../chat/AriaThread';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
+/**
+ * The empty chat's starting points. They fill the composer instead of sending:
+ * the operator reviews (and can edit) the prompt before any run exists.
+ */
+const STARTER_PROMPTS = [
+  'Summarize overnight runs',
+  'What needs my decision?',
+  'Draft a release note',
+] as const;
+
 interface ChatHistoryRow {
   role: string;
   content: string;
@@ -455,9 +465,15 @@ export default function MainChatPage() {
     }
   }, [input, send, slash]);
 
+  /** A starter prompt is a draft, not a turn: it only fills the composer. */
+  const fillComposer = useCallback((text: string) => {
+    setInput(text);
+    textareaRef.current?.focus();
+  }, []);
+
   const activeTitle = useMemo(() => {
     const active = conversations.find((row) => row.conversationId === conversationId);
-    return active?.title ?? (conversationId ? 'Conversation' : 'New chat');
+    return active?.title ?? (conversationId ? 'Conversation' : 'New conversation');
   }, [conversationId, conversations]);
 
   const initialMessages = useMemo(() => toSeedMessages(entries), [entries]);
@@ -494,25 +510,35 @@ export default function MainChatPage() {
           (56px + 24px gutter, fixed bottom-right), which otherwise covers the
           send control on narrow viewports. */}
       <section
-        className="mc-main flex min-h-0 min-w-0 flex-col pb-24 [&_.mc-stack]:flex [&_.mc-stack]:min-h-0 [&_.mc-stack]:flex-1 [&_.mc-stack]:flex-col [&_.mc-stack]:gap-3.5 [&_.mc-stack]:overflow-y-auto [&_.mc-stack]:px-4 [&_.mc-stack]:pt-4 [&_.mc-stack]:pb-2 [&_.mc-stack_.ai-msg]:mx-auto [&_.mc-stack_.ai-msg]:w-full [&_.mc-stack_.ai-msg]:max-w-[860px]"
+        className="mc-main flex min-h-0 min-w-0 flex-col pb-32 [&_.mc-stack]:flex [&_.mc-stack]:min-h-0 [&_.mc-stack]:flex-1 [&_.mc-stack]:flex-col [&_.mc-stack]:gap-3.5 [&_.mc-stack]:overflow-y-auto [&_.mc-stack]:px-4 [&_.mc-stack]:pt-4 [&_.mc-stack]:pb-2 [&_.mc-stack_.ai-msg]:mx-auto [&_.mc-stack_.ai-msg]:w-full [&_.mc-stack_.ai-msg]:max-w-[860px]"
         aria-label="Aria chat"
       >
-        <header className="mc-header flex items-center gap-2.5 border-b border-border px-4 py-2.5">
+        <header className="mc-header flex items-center gap-3 border-b border-border px-4 py-1.5">
           <button
             type="button"
-            className="mc-sidebar-toggle flex size-7 items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground transition-colors hover:text-foreground"
+            className="mc-sidebar-toggle flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setSidebarCollapsed((value) => !value)}
             aria-label={sidebarCollapsed ? 'Show conversations' : 'Hide conversations'}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? 'Show conversations' : 'Hide conversations'}
           >
-            ☰
+            <span aria-hidden="true">☰</span>
           </button>
-          <div className="mc-header-text min-w-0">
-            <div className="mc-header-title truncate text-sm font-semibold text-foreground">{activeTitle}</div>
-            {busy && (
-              <div className="mc-header-sub mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span className="ai-pulse-dot inline-block size-1.5 rounded-full bg-primary" aria-hidden="true" /> working
-              </div>
-            )}
+          <div className="mc-header-text flex min-w-0 flex-1 items-baseline gap-3">
+            {/* A real level-one heading: the header is the page title, the
+                conversation name stays its compact subtitle. */}
+            <h1 className="mc-header-heading shrink-0 truncate text-2xl! leading-8! font-semibold tracking-tight text-foreground">
+              Aria Assistant
+            </h1>
+            <div className="mc-header-sub flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+              <span className="mc-header-title truncate">{activeTitle}</span>
+              {busy && (
+                <span className="flex shrink-0 items-center gap-1.5">
+                  <span className="ai-pulse-dot inline-block size-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  working
+                </span>
+              )}
+            </div>
           </div>
         </header>
 
@@ -531,12 +557,29 @@ export default function MainChatPage() {
               <div className="mc-sidebar-empty px-1 py-1.5 text-xs text-muted-foreground">Loading conversation…</div>
             </div>
           ) : showEmpty ? (
+            /* The hero shares the composer's 860px content width so both sit on
+               one axis, and it fills the transcript height instead of leaving
+               the top half dead. */
             <div className="mc-stack" aria-live="polite" aria-relevant="additions">
-              <div className="mc-empty mx-auto max-w-[520px] p-6">
-                <div className="ai-empty-eyebrow font-mono text-[10px] tracking-[0.28em] text-primary uppercase">— operator copilot</div>
-                <div className="ai-empty-title text-lg leading-tight font-medium text-foreground">Ask Aria anything.</div>
-                <div className="ai-empty-sub text-sm leading-relaxed text-muted-foreground">
-                  I can brief you on agents, runs, approvals and the knowledge base — and I can act on what you ask.
+              <div className="mc-empty mx-auto flex w-full max-w-[760px] flex-1 flex-col py-6">
+                <div className="my-auto w-full self-center rounded-2xl border border-border bg-card p-6 sm:p-8">
+                  <div className="font-mono text-xs text-muted-foreground">Operator copilot</div>
+                  <h2 className="ai-empty-title font-sans! text-lg leading-tight font-medium text-foreground">Ask Aria anything.</h2>
+                  <p className="ai-empty-sub max-w-[620px] text-sm leading-relaxed text-muted-foreground">
+                    I can brief you on agents, runs, approvals and the knowledge base — and I can act on what you ask.
+                  </p>
+                  <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Starter prompts">
+                    {STARTER_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="mc-starter inline-flex items-center rounded-full border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => fillComposer(prompt)}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -550,7 +593,7 @@ export default function MainChatPage() {
             textarea that remounts under the operator's first keystrokes drops
             them, leaving Send disabled over an empty box. The page owns the
             draft and sends through `auiRef`, so it needs no provider scope. */}
-        <div className="mc-compose-wrap mx-auto w-full max-w-[860px]">
+        <div className="mc-compose-wrap mx-auto w-full max-w-[760px]">
           <div className="ai-compose mc-compose relative flex flex-col gap-2 rounded-t-xl border border-border bg-card p-3">
             {slash.open && (
               <SlashCommandMenu
@@ -570,6 +613,13 @@ export default function MainChatPage() {
                 <button type="button" onClick={slash.clearSkill} aria-label="Remove skill">✕</button>
               </div>
             )}
+            {/* The scope is stated where it is read — before the operator types
+                — in normal body copy instead of the old all-caps fine print. */}
+            <p id="mc-scope-note" className="mc-scope-note w-full px-1 text-sm leading-5 text-muted-foreground">
+              Aria can act on the live system.{' '}
+              <strong className="font-semibold text-foreground">Approvals are required</strong>{' '}
+              before destructive actions.
+            </p>
             <textarea
               ref={textareaRef}
               className="ai-compose-input w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
@@ -579,36 +629,40 @@ export default function MainChatPage() {
                 slash.onInputChange(event.target.value, event.target.selectionStart ?? event.target.value.length);
               }}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Aria anything…  (type / for skills)"
+              placeholder="Message Aria…"
+              title="Type / for skills"
               rows={2}
               disabled={busy}
               aria-controls={slash.open ? 'slash-command-listbox' : undefined}
+              aria-describedby="mc-scope-note"
             />
-            {busy ? (
-              <button
-                type="button"
-                className="ai-cancel-btn ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
-                onClick={stop}
-                aria-label="Stop the turn"
-              >
-                <span aria-hidden="true">■</span>
-                <span>Stop</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ai-action-btn ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
-                onClick={() => send(input)}
-                disabled={!input.trim()}
-                aria-label="Send message"
-              >
-                <span className="ai-action-glyph" aria-hidden="true">↗</span>
-                <span className="ai-action-label">Send</span>
-              </button>
-            )}
-          </div>
-          <div className="ai-hint mc-hint py-1 text-center text-[11px] text-muted-foreground">
-            Aria streams live · acts on the live system · review approvals before destructive moves.
+            <div className="mc-compose-actions flex w-full items-center gap-2">
+              <div className="ml-auto flex items-center gap-2">
+                {busy ? (
+                  <button
+                    type="button"
+                    className="ai-cancel-btn inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
+                    onClick={stop}
+                    aria-label="Stop the turn"
+                  >
+                    <span aria-hidden="true">■</span>
+                    <span>Stop</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ai-action-btn inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
+                    onClick={() => send(input)}
+                    disabled={!input.trim()}
+                    aria-label="Send message"
+                    title={input.trim() ? 'Send message (Enter)' : 'Type a message to send'}
+                  >
+                    <span className="ai-action-glyph" aria-hidden="true">↗</span>
+                    <span className="ai-action-label">Send</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         </div>
       </section>

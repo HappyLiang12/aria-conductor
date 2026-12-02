@@ -519,6 +519,8 @@ describe('ConfigureModal token shell (Wave 2 D5)', () => {
     expect(
       await screen.findByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
     ).toHaveClass('configure-reference-note');
-    expect(dialog.querySelector('[data-slot="badge"]')).not.toBeNull();
+    // The reference note paints before the skills query resolves; wait for the
+    // category badge itself so this cannot race under a loaded test run.
+    expect(await within(dialog).findByText('Web')).toHaveAttribute('data-slot', 'badge');
   });
 });

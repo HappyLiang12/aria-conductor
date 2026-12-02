@@ -156,6 +156,72 @@ describe('WorkflowsPage delete confirmation (Task 10)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// UI polish: page frame parity, an actionable empty state, neutral zero chip
+// and a single segmented tab track.
+// ---------------------------------------------------------------------------
+describe('WorkflowsPage UI polish', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListRuns.mockResolvedValue([]);
+    mockListAgents.mockResolvedValue([]);
+    mockListKnowledge.mockResolvedValue([]);
+  });
+
+  it('offers a primary CTA to /aria instead of engineering-only copy', async () => {
+    mockListWorkflows.mockResolvedValue([]);
+
+    renderPage(<WorkflowsPage />);
+
+    const cta = await screen.findByRole('link', { name: 'Ask Aria to create a workflow' });
+    expect(cta).toHaveAttribute('href', '/aria');
+
+    // The dead end (start_workflow call / REST API) is no longer user-facing.
+    expect(screen.queryByText(/start_workflow/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/REST API/)).not.toBeInTheDocument();
+  });
+
+  it('renders the completed count neutrally at zero and green once above zero', async () => {
+    mockListWorkflows.mockResolvedValue([]);
+    const { unmount } = renderPage(<WorkflowsPage />);
+
+    const zeroBadge = await screen.findByText('0 chains completed');
+    // At zero it is plain muted text, not a chip with a status dot.
+    expect(zeroBadge.querySelector('span[aria-hidden="true"]')).toBeNull();
+    expect(zeroBadge.className).toContain('text-muted-foreground');
+    unmount();
+
+    mockListWorkflows.mockResolvedValue([chain()]);
+    renderPage(<WorkflowsPage />);
+
+    const oneBadge = await screen.findByText('1 chain completed');
+    const oneDot = oneBadge.querySelector('span[aria-hidden="true"]');
+    expect(oneDot).not.toBeNull();
+    expect(oneDot!.className).toContain('bg-success');
+  });
+
+  it('renders one segmented tab track holding both tabs with aria-selected state', async () => {
+    mockListWorkflows.mockResolvedValue([chain()]);
+
+    renderPage(<WorkflowsPage />);
+
+    const tablist = screen.getByRole('tablist');
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(2);
+    // A single track: both segments live inside the one bordered container.
+    tabs.forEach((tab) => expect(tablist).toContainElement(tab));
+
+    const chains = screen.getByRole('tab', { name: 'Chains' });
+    const templates = screen.getByRole('tab', { name: 'Templates' });
+    expect(chains).toHaveAttribute('aria-selected', 'true');
+    expect(templates).toHaveAttribute('aria-selected', 'false');
+
+    await userEvent.click(templates);
+    expect(screen.getByRole('tab', { name: 'Templates' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Chains' })).toHaveAttribute('aria-selected', 'false');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Wave 2 C4: the Workflows page and its Templates panel render on the shadcn
 // token surfaces. The hooks the operator/E2E contracts depend on stay put.
 // ---------------------------------------------------------------------------

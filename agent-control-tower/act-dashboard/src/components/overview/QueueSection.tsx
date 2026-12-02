@@ -18,6 +18,7 @@ export function QueueSection({
   collapsedLabel,
   count,
   collapsed,
+  collapsedAction,
   testId,
   children,
 }: {
@@ -29,6 +30,7 @@ export function QueueSection({
   collapsedLabel: string;
   count: number | null;
   collapsed: boolean;
+  collapsedAction?: ReactNode;
   testId: string;
   children: ReactNode;
 }) {
@@ -40,7 +42,22 @@ export function QueueSection({
         data-collapsed="true"
         aria-label={title}
       >
-        <h2 className="text-sm font-medium text-muted-foreground">{collapsedLabel}</h2>
+        <Card size="sm">
+          <CardContent className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-card-foreground">{title}</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">{collapsedLabel}</p>
+            </div>
+            <div className="flex items-center gap-2">
+              {count !== null && count !== undefined && (
+                <Badge variant="secondary" className={countClassName} aria-label={countAriaLabel}>
+                  {count}
+                </Badge>
+              )}
+              {collapsedAction}
+            </div>
+          </CardContent>
+        </Card>
       </section>
     );
   }

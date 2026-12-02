@@ -1,55 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { getSummary } from '../api/dashboard';
 import { listKanbanItems } from '../api/kanban';
 import { listRuns } from '../api/runs';
 import { listKnowledge } from '../api/knowledge';
 import { listAgents } from '../api/agents';
 import { composeRuntimes, effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
-import { Card } from './ui/card';
+import { StatTile } from './layout/StatTile';
+import { SectionCard } from './layout/SectionCard';
 import type { RunStatus } from '../types';
 
 /** The run statuses after which no core/mode migration is ever relevant. */
 const TERMINAL_RUN_STATUSES: RunStatus[] = ['COMPLETED', 'FAILED', 'CANCELLED', 'ABORTED'];
-
-interface StatCellProps {
-  label: string;
-  value: string | number;
-  detail: string;
-  variant?: 'default' | 'cyan' | 'amber' | 'purple' | 'red' | 'green';
-  onClick?: () => void;
-}
-
-function StatCell({ label, value, detail, variant = 'default', onClick }: StatCellProps) {
-  const variantClass = variant === 'default' ? '' : ` ${variant}`;
-  return (
-    <Card
-      size="sm"
-      className={`stat${variantClass}${onClick ? ' clickable cursor-pointer' : ''} gap-1 border-border! bg-card! p-3!`}
-      onClick={onClick}
-      role={onClick ? 'button' : undefined}
-      tabIndex={onClick ? 0 : undefined}
-      onKeyDown={
-        onClick
-          ? (e) => {
-              if (e.key === 'Enter') onClick();
-            }
-          : undefined
-      }
-    >
-      <div className="l text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="v text-xl font-bold tracking-tight text-card-foreground tabular-nums">{value}</div>
-      <div className="d text-xs text-muted-foreground">{detail}</div>
-    </Card>
-  );
-}
-
-function formatNumber(n: number | undefined): string {
-  if (n === undefined || n === null) return '—';
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 10_000) return `${(n / 1000).toFixed(1)}K`;
-  return n.toLocaleString();
-}
 
 function phaseDetail(phase: QueryPhase): string | null {
   if (phase === 'loading') return 'Loading';
@@ -59,12 +20,6 @@ function phaseDetail(phase: QueryPhase): string | null {
 }
 
 export default function ExecutiveSummary() {
-  const summaryQuery = useQuery({
-    queryKey: ['dashboard-summary'],
-    queryFn: getSummary,
-    refetchInterval: 15000,
-  });
-
   const kanbanQuery = useQuery({
     queryKey: ['kanban-items'],
     queryFn: () => listKanbanItems(),
@@ -89,13 +44,11 @@ export default function ExecutiveSummary() {
     refetchInterval: 30000,
   });
 
-  const summary = summaryQuery.data;
   const kanbanItems = kanbanQuery.data;
   const runs = runsQuery.data;
   const knowledge = knowledgeQuery.data;
   const agents = agentsQuery.data;
 
-  const summaryPhase = queryPhase(summaryQuery);
   const kanbanPhase = queryPhase(kanbanQuery);
   const runsPhase = queryPhase(runsQuery);
   const knowledgePhase = queryPhase(knowledgeQuery);
@@ -105,9 +58,7 @@ export default function ExecutiveSummary() {
   const tasksInProgress = (kanbanItems ?? []).filter(
     (item) => item.status === 'IN_PROGRESS'
   ).length;
-  const totalRuns = runs?.length ?? 0;
   const knowledgeCount = knowledge?.length ?? 0;
-  const degraded = summary?.degradedAgents ?? 0;
 
   // Fleet runtime governance: the composition over non-retired agents, and the
   // runs still working on a runtime their agent has moved off (they drain to
@@ -148,86 +99,43 @@ export default function ExecutiveSummary() {
               : `${composition.map((c) => `${c.runtime} x${c.count}`).join(', ')}${draining > 0 ? ` · ${draining} draining` : ''}`
           }`;
 
-  const summaryFresh = summaryPhase === 'success' || summaryPhase === 'stale';
-  // A zero total beside runs that reported nothing is a silence, not a
-  // measurement — name the silence instead of rendering a false zero. A
-  // positive total is still partial while any run was silent.
-  const runsWithoutUsage = summary?.runsWithoutUsage ?? 0;
-  const tokensUnreported =
-    summaryFresh && summary?.totalTokensBurned === 0 && runsWithoutUsage > 0;
-  const tokensSilent = summaryFresh && runsWithoutUsage > 0;
   const kanbanFresh = kanbanPhase === 'success' || kanbanPhase === 'stale';
   const runsFresh = runsPhase === 'success' || runsPhase === 'stale';
   const knowledgeFresh = knowledgePhase === 'success' || knowledgePhase === 'stale';
 
 
   return (
-    <section className="flex flex-col gap-2" id="panel-exec">
-      <h2 className="flex items-baseline gap-2 text-sm font-semibold text-foreground">
-        <span>Executive Summary</span>
-        <span className="text-xs font-normal text-muted-foreground">· Live</span>
-      </h2>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        <StatCell
+    <section id="panel-exec">
+      <SectionCard title="Executive Summary" meta="live">
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+        <StatTile
           label="Runtime"
           value={runtimeLabel}
+          valueClassName="text-[15px] leading-8 whitespace-nowrap"
           detail={runtimeDetail}
-          variant={hasAgents && runtimeUniform ? 'green' : hasAgents ? 'amber' : undefined}
           onClick={() =>
             window.dispatchEvent(
               new CustomEvent('act:open-configure', { detail: { tab: 'runtime' } }),
             )
           }
         />
-        <StatCell
-          label="Active Agents"
-          value={summaryFresh ? summary?.activeAgents ?? '—' : '—'}
-          detail={phaseDetail(summaryPhase) ?? (degraded > 0 ? `Healthy · ${degraded} degraded` : 'All healthy')}
-          variant={summaryFresh && degraded > 0 ? 'amber' : undefined}
-        />
-        <StatCell
+        <StatTile
           label="Tasks In Progress"
           value={kanbanFresh ? tasksInProgress : '—'}
-          detail={phaseDetail(kanbanPhase) ?? 'Across kanban board'}
-          variant="cyan"
+          detail={phaseDetail(kanbanPhase) ?? 'Across the board'}
         />
-        <StatCell
-          label="Total Runs"
-          value={runsFresh ? totalRuns : '—'}
-          detail={
-            runsPhase === 'stale'
-              ? (phaseDetail(runsPhase) as string)
-              : summaryFresh
-                ? `${summary?.runningRuns ?? 0} running now`
-                : phaseDetail(summaryPhase) ?? 'Running count unavailable'
-          }
-          variant="purple"
+        <StatTile
+          label="Draining Runs"
+          value={runsFresh ? draining : '—'}
+          detail={phaseDetail(runsPhase) ?? (draining > 0 ? 'Finishing on an old runtime' : 'No drains in flight')}
         />
-        <StatCell
-          label="Recorded tokens"
-          value={
-            summaryFresh
-              ? tokensUnreported
-                ? 'not reported'
-                : formatNumber(summary?.totalTokensBurned)
-              : '—'
-          }
-          detail={
-            phaseDetail(summaryPhase) ??
-            (tokensUnreported
-              ? `${runsWithoutUsage} run${runsWithoutUsage === 1 ? '' : 's'} reported no usage`
-              : tokensSilent
-                ? `Cumulative recorded input + output over retained records · ${runsWithoutUsage} run${runsWithoutUsage === 1 ? '' : 's'} reported no usage`
-                : 'Cumulative recorded input + output over retained records')
-          }
-          variant="green"
-        />
-        <StatCell
+        <StatTile
           label="Knowledge Items"
           value={knowledgeFresh ? knowledgeCount : '—'}
           detail={phaseDetail(knowledgePhase) ?? 'Indexed assets'}
         />
-      </div>
+        </div>
+      </SectionCard>
     </section>
   );
 }

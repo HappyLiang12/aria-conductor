@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ActivityTimeline from '../ActivityTimeline';
 import type { ActivityEvent } from '../../types';
@@ -36,9 +37,11 @@ function renderTimeline() {
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ActivityTimeline />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ActivityTimeline />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -122,13 +125,13 @@ describe('ActivityTimeline WS invalidation (S5)', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const spy = vi.spyOn(qc, 'invalidateQueries');
     const { rerender } = render(
-      <QueryClientProvider client={qc}><ActivityTimeline /></QueryClientProvider>,
+      <MemoryRouter><QueryClientProvider client={qc}><ActivityTimeline /></QueryClientProvider></MemoryRouter>,
     );
     await act(async () => {});
 
     act(() => {
       mockCtx = { lastMessage: { type: 'run.completed', payload: { runId: 'r-1', status: 'FAILED' }, timestamp: 't' }, isConnected: true };
-      rerender(<QueryClientProvider client={qc}><ActivityTimeline /></QueryClientProvider>);
+      rerender(<MemoryRouter><QueryClientProvider client={qc}><ActivityTimeline /></QueryClientProvider></MemoryRouter>);
     });
 
     expect(spy.mock.calls.some((c) => JSON.stringify(c[0]?.queryKey) === JSON.stringify(['dashboard-activity']))).toBe(true);

@@ -68,13 +68,19 @@ test.describe('Housekeeping cleanup', () => {
     expect(status).toBe(404);
   });
 
-  test('Select Leftovers button shows count, matches sibling style, always gives feedback', async ({ page }) => {
+  test('Select cleanup candidates button shows count, matches sibling style, gives feedback', async ({ page, request }) => {
+    // Guarantee a leftover exists (an e2e-* agent) so the control is enabled:
+    // at zero leftovers the button is deliberately disabled.
+    const agent = await seedAgent(request, uniqueName('e2e-hk-leftovers'));
+
     await page.goto('/crew');
     await page.waitForLoadState('networkidle');
 
-    const sel = page.getByRole('button', { name: /select leftovers \(\d+\)/i });
+    const sel = page.getByRole('button', { name: /select cleanup candidates \([1-9]\d*\)/i });
     const add = page.getByRole('button', { name: /add agent/i });
-    await expect(sel).toBeVisible();
+    await expect(sel).toBeVisible({ timeout: 15_000 });
+    await expect(sel).toBeEnabled();
+    await expect(sel).toHaveAttribute('title', /bulk retire/i);
 
     // Same .btn base as the sibling action button (radius/padding/font).
     const styleOf = (loc: typeof sel) =>
@@ -91,6 +97,8 @@ test.describe('Housekeeping cleanup', () => {
         .getByRole('button', { name: /retire selected/i })
         .or(page.getByText(/no leftover agents found/i)),
     ).toBeVisible({ timeout: 5_000 });
+    // The seeded leftover is part of the preset selection.
+    await expect(page.getByText(`${agent.name}`, { exact: false }).first()).toBeVisible();
   });
 
   test('crew bulk-retire retires leftover e2e agents', async ({ page, request }) => {
@@ -103,7 +111,7 @@ test.describe('Housekeeping cleanup', () => {
       .filter({ hasText: agent.name });
     await expect(card).toBeVisible({ timeout: 15_000 });
 
-    await page.getByRole('button', { name: /select leftovers/i }).click();
+    await page.getByRole('button', { name: /select cleanup candidates/i }).click();
     await page.getByRole('button', { name: /retire selected/i }).click();
     // Task 10: bulk retire is gated by the shared confirmation dialog.
     await page.getByRole('button', { name: 'Confirm', exact: true }).click();

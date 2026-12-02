@@ -17,66 +17,54 @@ test.describe('Crew Telemetry Display', () => {
     const cardCount = await cards.count();
     expect(cardCount).toBeGreaterThan(0);
 
-    // Verify each card has a .stats section with token and cost display
+    // Cards with real usage expose Runs/Tokens; an idle day folds them away.
     for (let i = 0; i < cardCount; i++) {
       const card = cards.nth(i);
       const statsSection = card.locator('.stats');
-      await expect(statsSection).toBeVisible();
-
-      // Token display — the .v.tok element inside .stats
-      const tokenValue = statsSection.locator('.v.tok');
-      await expect(tokenValue).toBeVisible();
-      const tokenText = await tokenValue.textContent();
-      expect(tokenText).toBeTruthy();
-
-      // Run count replaces the removed hardcoded dollar estimate.
-      const runValue = statsSection.locator('.v.run');
-      await expect(runValue).toBeVisible();
-      const runText = await runValue.textContent();
-      expect(runText).toBeTruthy();
-      await expect(statsSection.locator('.v.cost')).toHaveCount(0);
+      if (await statsSection.count()) {
+        await expect(statsSection).toBeVisible();
+        await expect(statsSection.locator('.v.tok')).toBeVisible();
+        await expect(statsSection.locator('.v.run')).toBeVisible();
+        await expect(statsSection.locator('.v.cost')).toHaveCount(0);
+      } else {
+        await expect(card.getByText('Quiet today')).toBeVisible();
+      }
     }
 
-    // Verify activity bars are rendered on the first card
+    // Activity is always stated: six bars when the agent ran today, or the
+    // explicit quiet state at zero (no fabricated 0/6 denominator).
     const firstCard = cards.first();
+    await expect(firstCard.locator('.activity')).toBeVisible();
     const barsContainer = firstCard.locator('.bars');
-    await expect(barsContainer).toBeVisible();
-    const barItems = barsContainer.locator('i');
-    await expect(barItems.first()).toBeVisible();
+    if (await barsContainer.count()) {
+      await expect(barsContainer).toBeVisible();
+      await expect(barsContainer.locator('i').first()).toBeVisible();
+    } else {
+      await expect(firstCard.getByText('Quiet today')).toBeVisible();
+    }
   });
 
-  test('should display Roster Cost banner with aggregated data', async ({ page }) => {
-    // Verify the crew-cost section is visible
+  test('should display the crew activity tiles with aggregated data', async ({ page }) => {
+    // The section is titled for what it reports (activity counts, not spend)
+    // and renders the shared StatTile anatomy.
+    await expect(page.locator('h2').filter({ hasText: 'Crew Activity' })).toBeVisible();
+
     const costSection = page.locator('.crew-cost');
     await expect(costSection).toBeVisible();
 
-    // Verify "Tokens · today" label is present
-    const tokensCell = costSection.locator('.cell.tok');
-    await expect(tokensCell).toBeVisible();
-    const tokensLabel = tokensCell.locator('.l');
-    await expect(tokensLabel).toHaveText('Tokens · today');
+    // Tokens · today
+    await expect(costSection.getByText('Tokens · today', { exact: true })).toBeVisible();
+    await expect(costSection.getByText('aggregate across crew')).toBeVisible();
 
-    // The hardcoded dollar estimate is gone; the same cell reports run count.
-    const spendCell = costSection.locator('.cell.spend');
-    await expect(spendCell).toBeVisible();
-    await expect(spendCell.locator('.l')).toHaveText('Runs · today');
-    await expect(spendCell.locator('.d')).toHaveText('started across crew');
+    // Runs · today — the hardcoded dollar estimate is gone; the same tile
+    // reports the run count and carries no warning-toned accent.
+    await expect(costSection.getByText('Runs · today', { exact: true })).toBeVisible();
+    await expect(costSection.getByText('started across crew')).toBeVisible();
+    await expect(costSection.locator('.cell.spend')).toHaveCount(0);
 
-    // Verify Active count is displayed (first .cell has "Active" label)
-    const activeCell = costSection.locator('.cell').first();
-    await expect(activeCell).toBeVisible();
-    const activeLabel = activeCell.locator('.l');
-    await expect(activeLabel).toHaveText('Active');
-    const activeValue = activeCell.locator('.v');
-    await expect(activeValue).toBeVisible();
-    const activeCountText = await activeValue.textContent();
-    expect(Number(activeCountText)).toBeGreaterThanOrEqual(0);
-
-    // Verify the "reachable · idle" detail text is present
-    const activeDetail = activeCell.locator('.d');
-    await expect(activeDetail).toBeVisible();
-    const detailText = await activeDetail.textContent();
-    expect(detailText).toMatch(/\d+\s+reachable\s*·\s*\d+\s+idle/);
+    // Three neutral activity tiles: tokens, runs, and the quiet-agent count.
+    await expect(costSection.locator('.cell')).toHaveCount(0);
+    await expect(costSection.locator('[data-slot="stat-tile"]')).toHaveCount(3);
   });
 
   test('should return valid JSON array from agent telemetry API', async ({ page }) => {
@@ -128,31 +116,24 @@ test.describe('Crew Telemetry Display', () => {
       for (let i = 0; i < cardCount; i++) {
         const card = cards.nth(i);
         
-        // Activity bars should always be rendered (even if all off)
+        // Activity is explicit: six bars for real activity, or Quiet today at zero.
         const bars = card.locator('.bars');
-        await expect(bars).toBeVisible();
-        const barItems = bars.locator('i');
-        const barCount = await barItems.count();
-        expect(barCount).toBe(6); // always 6 bars
+        if (await bars.count()) {
+          await expect(bars).toBeVisible();
+          expect(await bars.locator('i').count()).toBe(6);
+        } else {
+          await expect(card.getByText('Quiet today')).toBeVisible();
+        }
 
-        // Stats section should always be visible with token/cost values
+        // Zero-activity cards state Quiet today and omit the 0/0 tiles; a card
+        // that does report usage still exposes numeric Runs/Tokens.
         const stats = card.locator('.stats');
-        await expect(stats).toBeVisible();
-
-        // Token value: should be "0" or "0.0k" or similar for no-activity agents
-        const tokenValue = stats.locator('.v.tok');
-        await expect(tokenValue).toBeVisible();
-        const tokenText = await tokenValue.textContent();
-
-        // Run count: a plain number for no-activity agents.
-        const runValue = stats.locator('.v.run');
-        await expect(runValue).toBeVisible();
-        const runText = await runValue.textContent();
-        expect(runText).toMatch(/^\d+$/);
-
-        // Both should be non-null and present
-        expect(tokenText).toBeTruthy();
-        expect(runText).toBeTruthy();
+        if (await stats.count()) {
+          await expect(stats.locator('.v.tok')).toBeVisible();
+          await expect(stats.locator('.v.run')).toBeVisible();
+        } else {
+          await expect(card.getByText('Quiet today')).toBeVisible();
+        }
       }
     } else if (hasEmpty) {
       // No agents on crew — empty state is expected

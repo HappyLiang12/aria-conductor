@@ -79,7 +79,7 @@ export function AttentionQueue({
       countAriaLabel={`${count ?? 'unknown'} items need attention`}
       title="Needs attention"
       accent="recovery"
-      collapsedLabel="Needs attention · Nothing needs attention"
+      collapsedLabel="Nothing needs attention"
       count={count}
       collapsed={collapsed}
       testId="attention-queue"

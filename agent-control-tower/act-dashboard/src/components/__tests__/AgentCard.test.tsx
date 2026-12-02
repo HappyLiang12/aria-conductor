@@ -32,7 +32,7 @@ describe('AgentCard pickup eligibility', () => {
       />,
     );
 
-    const badge = screen.getByText('No pickup');
+    const badge = screen.getByText('Pickup off');
     expect(badge).toBeVisible();
     expect(badge.getAttribute('title')).toContain('PICKUP_DISABLED');
   });
@@ -40,7 +40,7 @@ describe('AgentCard pickup eligibility', () => {
   it('renders no pickup badge for an eligible agent', () => {
     render(<AgentCard agent={{ ...baseAgent, pickupEligible: true }} {...cardProps} />);
 
-    expect(screen.queryByText('No pickup')).toBeNull();
+    expect(screen.queryByText('Pickup off')).toBeNull();
   });
 
   it('names the last-probed stamp in the title alongside the reason', () => {
@@ -56,7 +56,7 @@ describe('AgentCard pickup eligibility', () => {
       />,
     );
 
-    const title = screen.getByText('No pickup').getAttribute('title') ?? '';
+    const title = screen.getByText('Pickup off').getAttribute('title') ?? '';
     expect(title).toContain('PICKUP_DISABLED');
     expect(title).toContain('last probed');
     expect(title).toContain('2026-09-16T00:00:00Z');
@@ -75,7 +75,7 @@ describe('AgentCard pickup eligibility', () => {
       />,
     );
 
-    expect(screen.getByText('No pickup').getAttribute('title')).toContain('no reason reported');
+    expect(screen.getByText('Pickup off').getAttribute('title')).toContain('no reason reported');
   });
 
   it('keeps the full role reachable via the title when the long role is truncated visually', () => {
@@ -89,6 +89,92 @@ describe('AgentCard pickup eligibility', () => {
   });
 });
 
+/**
+ * UI polish: the header carries identity only and every pill sits on its own
+ * wrapping row, so a badge can never be pushed past the card's clipped edge.
+ */
+describe('AgentCard header anatomy (UI polish)', () => {
+  it('keeps the name and the pills on separate rows inside the card', () => {
+    render(
+      <AgentCard
+        agent={{
+          ...baseAgent,
+          name: 'SDD DEV Agent',
+          adkProvider: 'opencode',
+          pickupEligible: false,
+          pickupIneligibleReasons: ['PICKUP_DISABLED'],
+        }}
+        {...cardProps}
+      />,
+    );
+
+    const card = screen.getByRole('button', { name: 'Open details for SDD DEV Agent' });
+    const name = screen.getByText('SDD DEV Agent');
+    const noPickup = screen.getByText('Pickup off');
+
+    // The identity row is not a badge row: badges cannot steal the title's width.
+    expect(name.closest('[data-slot="agent-card-badges"]')).toBeNull();
+
+    // Every pill — including "Pickup off" — lives inside the card, in a row that
+    // wraps instead of overflowing the card's `overflow: hidden` box.
+    expect(noPickup.closest('.crew-card')).toBe(card);
+    const pillRow = noPickup.parentElement as HTMLElement;
+    expect(pillRow.getAttribute('data-slot')).toBe('agent-card-badges');
+    expect(pillRow.className).toContain('flex-wrap');
+    expect(screen.getByText('Registered').closest('[data-slot="agent-card-badges"]')).toBe(pillRow);
+  });
+
+  it('derives avatar initials from the name, not from the trailing word', () => {
+    const { unmount } = render(<AgentCard agent={{ ...baseAgent, name: 'SDD BA Agent' }} {...cardProps} />);
+    expect(screen.getByText('SB')).toBeInTheDocument();
+    unmount();
+
+    render(<AgentCard agent={{ ...baseAgent, name: 'SDD QA Agent' }} {...cardProps} />);
+    expect(screen.getByText('SQ')).toBeInTheDocument();
+    expect(screen.queryByText('SA')).toBeNull();
+  });
+
+  it('falls back to the first two characters of a single-word name', () => {
+    render(<AgentCard agent={{ ...baseAgent, name: 'Atlas' }} {...cardProps} />);
+
+    expect(screen.getByText('AT')).toBeInTheDocument();
+  });
+});
+
+/**
+ * UI polish: the runtime badge is the canonical `core/mode` label. An unknown
+ * mode degrades to the core alone — never a literal `?`.
+ */
+describe('AgentCard runtime badge (UI polish)', () => {
+  it('shows the backend default mode when the stored mode is null', () => {
+    render(<AgentCard agent={{ ...baseAgent, adkProvider: 'opencode' }} {...cardProps} />);
+
+    expect(screen.getByText('opencode/SANDBOX')).toBeInTheDocument();
+    expect(screen.queryByText(/\?/)).toBeNull();
+    // Guards the reported `opencode · ?` regression exactly.
+    expect(screen.queryByText(/opencode · \?/)).toBeNull();
+  });
+
+  it('shows the canonical core/mode pair when both are known', () => {
+    render(
+      <AgentCard
+        agent={{ ...baseAgent, adkProvider: 'qoder', executionMode: 'SANDBOX' }}
+        {...cardProps}
+      />,
+    );
+
+    expect(screen.getByText('qoder/SANDBOX')).toBeInTheDocument();
+    expect(screen.queryByText(/\?/)).toBeNull();
+  });
+
+  it('names a missing runtime instead of rendering a bare question mark', () => {
+    render(<AgentCard agent={{ ...baseAgent, adkProvider: undefined }} {...cardProps} />);
+
+    expect(screen.getByText('runtime unknown')).toBeInTheDocument();
+    expect(screen.queryByText(/\?/)).toBeNull();
+  });
+});
+
 describe('AgentCard day stats', () => {
   it('reports runs and recorded tokens without a fabricated dollar estimate', () => {
     render(
@@ -99,9 +185,9 @@ describe('AgentCard day stats', () => {
       />,
     );
 
-    expect(screen.getByText('Runs · today')).toBeInTheDocument();
+    expect(screen.getByText('Runs today')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('Tokens · today')).toBeInTheDocument();
+    expect(screen.getByText('Tokens today')).toBeInTheDocument();
     expect(screen.getByText('1.5K')).toBeInTheDocument();
     expect(screen.queryByText(/spend/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
@@ -115,11 +201,12 @@ describe('AgentCard day stats', () => {
  * underlying LiveStatus values stay as CSS class hooks.
  */
 describe('AgentCard lifecycle status labels (UX-3)', () => {
-  it('labels a HEALTHY agent "Active" instead of a probed-sounding "Online"', () => {
+  it('labels a HEALTHY agent "Registered" instead of a probed-sounding "Online"', () => {
     render(<AgentCard agent={baseAgent} {...cardProps} />);
 
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Registered')).toBeInTheDocument();
     expect(screen.queryByText('Online')).not.toBeInTheDocument();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
   });
 
   it('labels a DEGRADED agent "Degraded" instead of "Idle"', () => {

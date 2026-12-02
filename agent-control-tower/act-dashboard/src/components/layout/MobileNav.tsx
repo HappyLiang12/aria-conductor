@@ -42,7 +42,7 @@ export function MobileNav() {
           aria-current={active(path) ? 'page' : undefined}
           className={`${NAV_LINK}${active(path) ? ` ${NAV_ACTIVE}` : ''}`}
         >
-          <Icon aria-hidden="true" className="size-3.5" />
+          <Icon aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
           <span>{label}</span>
         </Link>
       ))}

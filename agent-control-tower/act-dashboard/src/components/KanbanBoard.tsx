@@ -23,6 +23,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { BoardColumn } from './kanban/BoardColumn';
 import { KanbanCard } from './kanban/KanbanCard';
 import { Button } from './ui/button';
+import { SectionHeading } from './layout/SectionHeading';
 // Canonical dispatcher — DrawerContext reads detail.itemId; a local variant
 // that sent { id } silently swallowed every card click (TaskDrawer never opened).
 import { dispatchOpenTaskDrawer, useDrawerContext } from './DrawerContext';
@@ -310,6 +311,7 @@ export default function KanbanBoard() {
   const visibleColumns = narrow
     ? COLUMNS.filter((col) => col.key === selectedLane)
     : COLUMNS;
+  const boardEmpty = (items ?? []).length === 0;
 
   // H2: quick-clear finished cards (DONE + CANCELLED) via the housekeeping batch.
   // CANCELLED has no column by design (cancel is an action, not a state column);
@@ -393,34 +395,36 @@ export default function KanbanBoard() {
   };
 
   return (
-    <section className="panel relative flex flex-col gap-3" data-testid="kanban-board">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-sm font-semibold text-foreground">
-          <span>Kanban Board</span>
-          <span className="font-normal text-muted-foreground"> · Governed Flow</span>
-        </h2>
-        {finishedCount > 0 && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-auto"
-            onClick={() => setClearConfirmOpen(true)}
-          >
-            🧹 Clear Done &amp; Cancelled ({finishedCount})
-          </Button>
+    <section className={`panel relative flex flex-col gap-3${boardEmpty ? ' kanban-empty' : ''}`} data-testid="kanban-board">
+      <SectionHeading
+        title="Kanban Board"
+        meta="governed flow"
+        action={(
+          <>
+            {finishedCount > 0 && (
+              <Button variant="outline" size="sm" onClick={() => setClearConfirmOpen(true)}>
+                🧹 Clear Done &amp; Cancelled ({finishedCount})
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setShowCreate(true);
+                setError(null);
+                setCreateError(null);
+              }}
+            >
+              + New Item
+            </Button>
+          </>
         )}
-        <Button
-          size="sm"
-          className={finishedCount > 0 ? '' : 'ml-auto'}
-          onClick={() => {
-            setShowCreate(true);
-            setError(null);
-            setCreateError(null);
-          }}
-        >
-          + New Item
-        </Button>
-      </div>
+      />
+      {boardEmpty && (
+        <p className="px-3 text-xs text-muted-foreground">
+          No cards yet — use + New Item to start the governed flow.
+        </p>
+      )}
 
       {/* Board-level transition feedback (snap-back message per spec 5.1):
           the same error slot the modal uses, but visible while it is closed. */}
@@ -457,7 +461,7 @@ export default function KanbanBoard() {
         />
       )}
       {phase === 'success' && (items ?? []).length === 0 && (
-        <StateNotice kind="empty" title="No tasks on the board" />
+        <span className="sr-only">No tasks on the board</span>
       )}
 
       {items !== undefined && (

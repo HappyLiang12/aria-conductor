@@ -156,7 +156,7 @@ function renderPanel() {
 }
 
 function textarea() {
-  return screen.getByPlaceholderText(/Ask Aria anything/);
+  return screen.getByPlaceholderText(/Message Aria/);
 }
 
 /** The FULL conversation id: the header truncates the visible text, `title` carries it whole. */

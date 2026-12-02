@@ -108,50 +108,12 @@ describe('OverviewPage decision-first layout', () => {
     expect(container.querySelector('.overview-grid')).not.toBeNull();
   });
 
-  it('leads with the page heading and the KPI row above the decision queue', async () => {
+  it('leads with the page heading and the decision queue, without a duplicate page KPI row', async () => {
     ui();
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
-    const kpi = await screen.findByTestId('kpi-row');
-    const queue = screen.getByTestId('decision-queue');
-    expect(kpi.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it('renders four KPI cards from the dashboard summary', async () => {
-    ui();
-    const kpi = await screen.findByTestId('kpi-row');
-    expect(within(kpi).getAllByTestId(/^kpi-card-/)).toHaveLength(4);
-    await waitFor(() =>
-      expect(within(kpi).getByTestId('kpi-card-recorded-tokens')).toHaveTextContent('4,200'),
-    );
-    expect(within(kpi).getByTestId('kpi-card-active-agents')).toHaveTextContent('3');
-    expect(within(kpi).getByTestId('kpi-card-active-agents')).toHaveTextContent('2 healthy · 1 degraded');
-    expect(within(kpi).getByTestId('kpi-card-running-runs')).toHaveTextContent('2');
-    expect(within(kpi).getByTestId('kpi-card-pending-approvals')).toHaveTextContent('1');
-  });
-
-  it('renders not reported for a zero token total beside silent runs', async () => {
-    summaryMock.mockResolvedValue(summary({ totalTokensBurned: 0, runsWithoutUsage: 3 }));
-    ui();
-    const card = await screen.findByTestId('kpi-card-recorded-tokens');
-    await waitFor(() => expect(card).toHaveTextContent('not reported'));
-    expect(card).toHaveTextContent('3 runs reported no usage');
-    expect(card).not.toHaveTextContent('0');
-  });
-
-  it('renders the summary on token cards and keeps the honesty copy', async () => {
-    summaryMock.mockResolvedValue(summary({ totalTokensBurned: 0, runsWithoutUsage: 3 }));
-    ui();
-    expect(await screen.findByText('not reported')).toBeInTheDocument();
-    expect(screen.getByText(/3 runs reported no usage/)).toBeInTheDocument();
-    expect(document.querySelector('[data-slot="card"]')).not.toBeNull();
-  });
-
-  it('keeps a positive total but names the runs that reported no usage', async () => {
-    summaryMock.mockResolvedValue(summary({ totalTokensBurned: 1234, runsWithoutUsage: 1 }));
-    ui();
-    const card = await screen.findByTestId('kpi-card-recorded-tokens');
-    await waitFor(() => expect(card).toHaveTextContent('1,234'));
-    expect(card).toHaveTextContent('1 run reported no usage');
+    const queue = await screen.findByTestId('decision-queue');
+    expect(queue).toBeInTheDocument();
+    expect(screen.queryByTestId('kpi-row')).not.toBeInTheDocument();
   });
 
   it('does not pin the page grid inline', () => {

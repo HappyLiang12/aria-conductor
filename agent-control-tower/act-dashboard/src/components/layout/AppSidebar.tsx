@@ -46,8 +46,8 @@ export const NAV_GROUPS = [
   {
     label: 'Chat',
     items: [
-      { path: '/aria', view: 'aria', label: 'Aria', icon: Sparkles },
-      { path: '/chat', view: 'chat', label: 'Chat', icon: MessageSquare },
+      { path: '/aria', view: 'aria', label: 'Aria Assistant', icon: Sparkles },
+      { path: '/chat', view: 'chat', label: 'Run chats', icon: MessageSquare },
     ],
   },
   {
@@ -111,7 +111,7 @@ export function AppSidebar() {
                       />
                     }
                   >
-                    <Icon aria-hidden="true" />
+                    <Icon aria-hidden="true" strokeWidth={1.75} />
                     <span>{label}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>

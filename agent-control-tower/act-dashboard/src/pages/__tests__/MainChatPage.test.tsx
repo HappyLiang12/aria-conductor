@@ -107,7 +107,7 @@ function holdStream() {
 }
 
 async function sendText(text: string) {
-  const textarea = screen.getByPlaceholderText(/Ask Aria anything/);
+  const textarea = screen.getByPlaceholderText(/Message Aria/);
   fireEvent.change(textarea, { target: { value: text } });
   fireEvent.keyDown(textarea, { key: 'Enter' });
   await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
@@ -192,7 +192,7 @@ describe('MainChatPage', () => {
 
     // A cancelled turn must not poison the next one: the flag is cleared when a
     // new turn opens, so a later close is not mistaken for a dropped connection.
-    const textarea = screen.getByPlaceholderText(/Ask Aria anything/);
+    const textarea = screen.getByPlaceholderText(/Message Aria/);
     fireEvent.change(textarea, { target: { value: 'Again' } });
     fireEvent.keyDown(textarea, { key: 'Enter' });
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
@@ -278,7 +278,7 @@ describe('MainChatPage', () => {
     const send = screen.getByRole('button', { name: 'Send message' });
     expect(send).toBeDisabled();
 
-    fireEvent.change(screen.getByPlaceholderText(/Ask Aria anything/), {
+    fireEvent.change(screen.getByPlaceholderText(/Message Aria/), {
       target: { value: 'Write the release notes to RELEASE.md' },
     });
     expect(send).toBeEnabled();
@@ -303,7 +303,7 @@ describe('MainChatPage', () => {
     await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
     await act(async () => {});
 
-    const composer = screen.getByPlaceholderText(/Ask Aria anything/);
+    const composer = screen.getByPlaceholderText(/Message Aria/);
     fireEvent.change(composer, { target: { value: 'Draft the release notes' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 
@@ -314,7 +314,7 @@ describe('MainChatPage', () => {
     });
     await screen.findByText('thread');
 
-    const after = screen.getByPlaceholderText(/Ask Aria anything/);
+    const after = screen.getByPlaceholderText(/Message Aria/);
     expect(after).toBe(composer);
     expect(after).toHaveValue('Draft the release notes');
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
@@ -351,6 +351,71 @@ describe('MainChatPage', () => {
 
     await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-2'));
     expect(await screen.findByRole('button', { name: 'Check runs' })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Empty-chat polish: readable scope copy, starter prompts, the disabled-Send
+// explanation and a real level-one heading.
+// ---------------------------------------------------------------------------
+describe('MainChatPage empty-chat polish', () => {
+  function renderEmptyPage() {
+    mockList.mockResolvedValue([]);
+    mockLatest.mockResolvedValue(null);
+    mockTimeline.mockResolvedValue([]);
+    return renderPage();
+  }
+
+  it('states the scope in readable body copy above the composer', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const note = document.getElementById('mc-scope-note');
+    expect(note).not.toBeNull();
+    expect(note!.tagName).toBe('P');
+    expect(note).toHaveTextContent(
+      'Aria can act on the live system. Approvals are required before destructive actions.',
+    );
+    // The old all-caps, 0.6rem `.ai-hint` fine print must be gone.
+    expect(note!.className).not.toContain('ai-hint');
+    expect(note!.className).toContain('text-sm');
+    expect(screen.queryByText(/streams live/i)).toBeNull();
+    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveAttribute('aria-describedby', 'mc-scope-note');
+  });
+
+  it('fills the composer from a starter prompt without sending a turn', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize overnight runs' }));
+
+    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveValue('Summarize overnight runs');
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
+  it('explains the disabled Send while the composer is empty', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute('title', 'Type a message to send');
+    // No second helper string beside the placeholder.
+    expect(screen.queryByText('Type a message to send')).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Aria/), { target: { value: 'Hi' } });
+
+    expect(send).toBeEnabled();
+    expect(send).toHaveAttribute('title', 'Send message (Enter)');
+  });
+
+  it('exposes the page title as a level-one heading named Aria Assistant', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const heading = screen.getByRole('heading', { level: 1, name: 'Aria Assistant' });
+    expect(heading.tagName).toBe('H1');
   });
 });
 

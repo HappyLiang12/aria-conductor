@@ -6,12 +6,14 @@ import { apiCall, seedAgent } from './fixtures';
  * /agents route was removed; agents live on /crew).
  */
 test.describe('Crew page', () => {
-  test('renders roster, cost banner and hiring catalog', async ({ page }) => {
+  test('renders roster, crew activity and hiring catalog', async ({ page }) => {
     await page.goto('/crew');
     await page.waitForLoadState('networkidle');
     await expect(page.locator('h1').filter({ hasText: 'Crew' })).toBeVisible();
-    await expect(page.locator('h2').filter({ hasText: 'Roster Cost' })).toBeVisible();
-    await expect(page.locator('h2').filter({ hasText: 'Active Agents' })).toBeVisible();
+    // The section reports activity counts, not a spend figure.
+    await expect(page.locator('h2').filter({ hasText: 'Crew Activity' })).toBeVisible();
+    await expect(page.locator('h2').filter({ hasText: 'Roster Cost' })).toHaveCount(0);
+    await expect(page.locator('h2').filter({ hasText: 'Agents on Crew' })).toBeVisible();
     await expect(page.locator('h2').filter({ hasText: 'Hire from Catalog' })).toBeVisible();
     await expect(page.locator('[data-testid="agent-catalog"]')).toBeVisible();
   });

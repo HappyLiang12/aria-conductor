@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { LayoutTemplate } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listKnowledge, retireKnowledge, approveKnowledge, createKnowledge, getKnowledgeYaml } from '../api/knowledge';
 import { instantiateWorkflowTemplate } from '../api/knowledge';
@@ -10,6 +11,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import EmptyState from './layout/EmptyState';
 import type { KnowledgeItem } from '../types';
 
 interface Props {
@@ -103,13 +105,12 @@ export default function TemplatesPanel({ onInstantiate }: Props) {
       )}
 
       {visible.length === 0 && !isLoading && (
-        <div className="rounded-xl border border-dashed border-border px-8 py-10 text-center">
-          <div className="mb-2 text-3xl">📋</div>
-          <div className="text-sm text-foreground">No workflow templates yet.</div>
-          <div className="mt-1 text-xs text-muted-foreground">
-            Create one to define a reusable multi-agent workflow.
-          </div>
-        </div>
+        <EmptyState
+          compact
+          icon={LayoutTemplate}
+          title="No workflow templates yet."
+          description="Create one to define a reusable multi-agent workflow."
+        />
       )}
 
       <div className="flex flex-col gap-2.5">

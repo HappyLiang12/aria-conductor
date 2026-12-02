@@ -12,6 +12,13 @@ import type { AgentTemplate } from '../types';
  * POST /api/v1/agents/from-template/{name} so the template owns its defaults.
  */
 
+function initialsOf(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '··';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
 export function AgentCatalog() {
   const queryClient = useQueryClient();
 
@@ -29,7 +36,7 @@ export function AgentCatalog() {
 
   return (
     <div
-      className="template-grid grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5"
+      className="template-grid grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-2.5"
       data-testid="agent-catalog"
     >
       {isLoading && <div className="text-sm text-muted-foreground">Loading templates...</div>}
@@ -50,7 +57,7 @@ export function AgentCatalog() {
                 className="ic flex size-7 items-center justify-center rounded-md bg-primary/15 text-sm font-semibold text-primary"
                 aria-hidden="true"
               >
-                {tpl.label.charAt(0)}
+                {initialsOf(tpl.label)}
               </span>
               <div>
                 <div className="nm text-sm font-bold">{tpl.label}</div>
@@ -62,7 +69,7 @@ export function AgentCatalog() {
             <div className="desc text-xs text-muted-foreground">{tpl.description}</div>
             <button
               type="button"
-              className="add-btn mt-auto inline-flex h-7 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
+              className="add-btn mt-auto inline-flex h-7 items-center justify-center self-start rounded-lg border border-border bg-background px-3 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:opacity-50"
               disabled={isPending}
               onClick={() => deployMutation.mutate(tpl)}
             >

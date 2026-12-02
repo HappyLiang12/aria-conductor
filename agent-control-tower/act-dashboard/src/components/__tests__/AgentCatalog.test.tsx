@@ -52,6 +52,8 @@ describe('AgentCatalog (Wave 2 B1)', () => {
     expect(tile).not.toBeNull();
     expect(tile.className).toContain('tmpl');
     expect(tile.className).toContain('bg-card');
+    // Same initials convention as the crew cards: first two words, not one letter.
+    expect(tile.querySelector('.ic')?.textContent).toBe('DA');
   });
 
   it('deploys the pressed template through createFromTemplate', async () => {

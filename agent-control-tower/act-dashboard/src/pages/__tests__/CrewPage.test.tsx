@@ -80,7 +80,7 @@ describe('CrewPage bulk retire (H3)', () => {
     await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(2));
 
     const user = userEvent.setup();
-    fireEvent.click(screen.getByRole('button', { name: /select leftovers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /select cleanup candidates/i }));
     expect(screen.getByText(/1 selected/i)).toBeInTheDocument();
 
     // The destructive control alone must open the gate, not retire anything.
@@ -124,7 +124,7 @@ describe('CrewPage bulk retire (H3)', () => {
     await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(1));
 
     const user = userEvent.setup();
-    fireEvent.click(screen.getByRole('button', { name: /select leftovers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /select cleanup candidates/i }));
     await user.click(screen.getByRole('button', { name: /retire selected/i }));
     await user.click(screen.getByRole('button', { name: 'Confirm' }));
 
@@ -133,7 +133,7 @@ describe('CrewPage bulk retire (H3)', () => {
     expect(await screen.findByText(/some retires failed/i)).toBeInTheDocument();
   });
 
-  it('shows the leftover count on the button and a note when none exist', async () => {
+  it('shows the leftover count on the button and disables it at zero', async () => {
     const { listAgents } = await import('../../api/agents');
     (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([
       { id: 'a-2', name: 'SDD BA Agent', healthStatus: 'HEALTHY' },
@@ -141,11 +141,26 @@ describe('CrewPage bulk retire (H3)', () => {
     ui();
     await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(1));
 
-    // count badge shows 0 when the crew is clean
-    expect(screen.getByRole('button', { name: /select leftovers \(0\)/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /select leftovers/i }));
-    // pressing with nothing to select must give visible feedback
-    expect(await screen.findByText(/no leftover agents found/i)).toBeInTheDocument();
+    // At zero the control looks (and is) inert: disabled with normal contrast
+    // and a title that says why, instead of an enabled-looking button at (0).
+    const selectLeftovers = screen.getByRole('button', { name: /select cleanup candidates \(0\)/i });
+    expect(selectLeftovers).toBeDisabled();
+    expect(selectLeftovers.getAttribute('title')).toMatch(/no leftover agents/i);
+    expect(selectLeftovers.getAttribute('title')).toMatch(/nothing to select/i);
+  });
+
+  it('enables Select Leftovers as soon as a leftover exists', async () => {
+    const { listAgents } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'a-1', name: 'e2e-agent-1', healthStatus: 'HEALTHY' },
+      { id: 'a-2', name: 'SDD BA Agent', healthStatus: 'HEALTHY' },
+    ]);
+    ui();
+    await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(2));
+
+    const selectLeftovers = screen.getByRole('button', { name: /select cleanup candidates \(1\)/i });
+    expect(selectLeftovers).toBeEnabled();
+    expect(selectLeftovers.getAttribute('title')).toMatch(/bulk retire/i);
   });
 
   it('select-leftovers preset picks e2e/unhealthy agents and retires them', async () => {
@@ -158,7 +173,7 @@ describe('CrewPage bulk retire (H3)', () => {
     ui();
     await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(3));
 
-    fireEvent.click(screen.getByRole('button', { name: /select leftovers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /select cleanup candidates/i }));
     expect(screen.getByText(/2 selected/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /retire selected/i }));
@@ -187,7 +202,7 @@ describe('CrewPage retire refusals (Task 30)', () => {
     ]);
     ui();
     await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(1));
-    fireEvent.click(screen.getByRole('button', { name: /select leftovers/i }));
+    fireEvent.click(screen.getByRole('button', { name: /select cleanup candidates/i }));
     fireEvent.click(screen.getByRole('button', { name: /retire selected/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     return retireAgent as ReturnType<typeof vi.fn>;
@@ -418,13 +433,45 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
   });
 });
 
-describe('CrewPage cost banner honesty', () => {
+describe('CrewPage crew activity section', () => {
   it('does not invent a hiring-slot cap', async () => {
     ui();
 
-    expect(await screen.findByRole('heading', { name: /Roster Cost/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Crew Activity/ })).toBeInTheDocument();
     expect(screen.queryByText('Hiring slots')).not.toBeInTheDocument();
     expect(screen.queryByText(/soft cap/i)).not.toBeInTheDocument();
+  });
+
+  it('titles the section "Crew Activity" and names today because it reports no cost', async () => {
+    ui();
+
+    // The old "Roster Cost · today" promised a spend figure the section never had.
+    expect(await screen.findByRole('heading', { name: 'Crew Activity' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Roster Cost/ })).not.toBeInTheDocument();
+  });
+
+  it('reports the three neutral metrics on the shared stat-tile anatomy', async () => {
+    const { listAgents } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'a-1', name: 'e2e-agent-1', healthStatus: 'HEALTHY' },
+      { id: 'a-2', name: 'SDD BA Agent', healthStatus: 'DEGRADED' },
+    ]);
+    const { getAgentTelemetry } = await import('../../api/dashboard');
+    (getAgentTelemetry as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { agentId: 'a-1', runCountToday: 2, totalTokensToday: 1200 },
+      { agentId: 'a-2', runCountToday: 1, totalTokensToday: 300 },
+    ]);
+
+    const { container } = ui();
+
+    // The labels are static; the aggregates arrive with the queries.
+    expect(await screen.findByText('1.5k')).toBeInTheDocument();
+    expect(screen.getByText('Tokens · today')).toBeInTheDocument();
+    expect(screen.getByText('Runs · today')).toBeInTheDocument();
+    expect(screen.getByText('Quiet agents')).toBeInTheDocument();
+    // Labels are the shared StatTile casing; the old `.cell .l` markup is gone.
+    expect(container.querySelector('.crew-cost .cell')).toBeNull();
+    expect(screen.getByText('started across crew')).toBeInTheDocument();
   });
 });
 
@@ -436,7 +483,7 @@ describe('CrewPage token surfaces (Wave 2 B1)', () => {
   it('renders the fleet section on a token card surface', async () => {
     ui();
 
-    const fleet = await screen.findByRole('heading', { name: /Active Agents/ });
+    const fleet = await screen.findByRole('heading', { name: /Agents on Crew/ });
     expect(fleet.closest('[data-slot="card"]')).not.toBeNull();
   });
 });

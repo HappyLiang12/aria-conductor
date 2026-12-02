@@ -7,6 +7,8 @@ import { listAgents } from '../../api/agents';
 import type { AdkProviderInfo, DashboardSummary } from '../../types';
 import { queryPhase, type QueryPhase } from '../../utils/queryState';
 import { formatClock } from '../../utils/formatTime';
+import { runtimeLabel as formatRuntime } from '../../utils/runtimeLabel';
+import { effectiveRuntimeOf } from '../../utils/runtimeComposition';
 import { NotificationBell } from '../NotificationBell';
 import { useWebSocketContext } from '../Layout';
 import { Badge } from '@/components/ui/badge';
@@ -58,7 +60,7 @@ function Kpi({ testId, label, value, title }: {
       className="flex min-w-0 flex-col px-2.5 leading-tight"
     >
       <span className="truncate text-sm font-semibold tabular-nums text-foreground">{value}</span>
-      <span className="truncate text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+      <span className="truncate text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {label}
       </span>
     </div>
@@ -180,11 +182,10 @@ export function ShellTopBar() {
   const runtimeAgent = (fleet ?? []).find(
     (agent) => agent.healthStatus !== 'RETIRED' && agent.adkProvider !== undefined,
   );
-  const runtimeCore = runtimeAgent?.adkProvider ?? defaultProvider?.id;
-  const runtimeMode = runtimeAgent?.executionMode ?? defaultProvider?.executionModes?.[0];
-  const runtimeLabel = runtimeCore
-    ? `${runtimeCore}${runtimeMode ? `/${runtimeMode}` : ''}`
-    : 'runtime unknown';
+  const runtimePair = runtimeAgent ? effectiveRuntimeOf(runtimeAgent).split('/') : null;
+  const runtimeLabel = runtimePair
+    ? formatRuntime(runtimePair[0], runtimePair[1])
+    : formatRuntime(defaultProvider?.id, defaultProvider?.executionModes?.[0]);
 
   return (
     <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-3 py-1.5">
@@ -198,24 +199,22 @@ export function ShellTopBar() {
         <Badge variant="outline" data-testid="runtime-badge" title="Default agent core from the provider catalog">
           {runtimeLabel}
         </Badge>
-        <span
+        <Badge
+          variant="outline"
           data-testid="ws-indicator"
           role="status"
           aria-label={isConnected ? 'Live feed connected' : 'Live feed offline'}
-          className="inline-flex items-center gap-1.5 px-1 text-[11px] text-muted-foreground"
+          className="gap-1.5 font-normal text-muted-foreground"
         >
           <span
             aria-hidden="true"
             className={`size-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
           />
-          {isConnected ? 'Live' : 'Live feed offline'}
-        </span>
-        <Badge variant="secondary">
-          {activeAgents ?? '—'} {activeAgents === 1 ? 'Agent' : 'Agents'}
+          {isConnected ? 'Live feed' : 'Live feed offline'}
         </Badge>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="ghost" size="sm" className="gap-1.5 text-xs" />}
+            render={<Button variant="outline" size="sm" className="gap-1.5 text-xs" />}
           >
             <span className={`size-1.5 rounded-full ${providerBadgeDot}`} aria-hidden="true" />
             {providerBadgeText}
@@ -245,7 +244,7 @@ export function ShellTopBar() {
       {/* Counters need ~460px; below `md` the row would push the document
           wider than the viewport, so they live on the desktop shell only. */}
       <div className="ml-auto hidden items-center gap-1 md:flex">
-        <Kpi testId="kpi-active-agents" label="Active Agents" value={kpiValue(summaryPhase, activeAgents)} title={kpiDetail} />
+        <Kpi testId="kpi-active-agents" label="Agents" value={kpiValue(summaryPhase, activeAgents)} title={kpiDetail} />
         <Kpi testId="kpi-running-runs" label="Running Runs" value={kpiValue(summaryPhase, runningRuns)} title={kpiDetail} />
         <Kpi testId="kpi-pending-approvals" label="Approvals Pending" value={kpiValue(summaryPhase, pendingApprovals)} title={kpiDetail} />
         <Kpi

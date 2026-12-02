@@ -2250,3 +2250,149 @@ body.light .btn-danger { color: #c2273a; }
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* ------------------------------------------------------------------
+   UI polish: flat, single-accent surfaces.
+   The legacy AI shell and Crew cards still carried per-role gradient
+   avatars, a coloured left stripe per role, presence dots that read as a
+   liveness probe, and a radial-gradient launcher with a pulsing halo.
+   These overrides keep the structural hooks (classes, sizes) but render
+   one brand accent on flat token surfaces.
+   ------------------------------------------------------------------ */
+.ai-fab {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  animation: none;
+}
+.ai-fab:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+}
+.ai-fab.ai-fab-active {
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.4);
+}
+.ai-fab-glyph {
+  background: none;
+  color: hsl(var(--primary));
+  filter: none;
+}
+.ai-fab-halo { display: none; }
+.ai-fab-dot {
+  background: hsl(var(--success));
+  box-shadow: 0 0 0 2px hsl(var(--card));
+}
+
+.crew-card::before,
+.crew-card.role-qa::before,
+.crew-card.role-ba::before,
+.crew-card.role-dev::before,
+.crew-card.role-ver::before,
+.crew-card.role-sm::before,
+.crew-card.role-night::before,
+.crew-card.role-infra::before,
+.crew-card.role-doc::before,
+.crew-card.role-data::before {
+  background: hsl(var(--primary));
+}
+.crew-card .head .avatar,
+.crew-card .head .avatar.qa,
+.crew-card .head .avatar.ba,
+.crew-card .head .avatar.dev,
+.crew-card .head .avatar.ver,
+.crew-card .head .avatar.infrastructure,
+.crew-card .head .avatar.infra,
+.crew-card .head .avatar.doc,
+.crew-card .head .avatar.data {
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+  box-shadow: none;
+}
+.crew-card .avatar::after { display: none; }
+
+/* Crew catalog: one accent on solid 1px surfaces; the deploy controls are
+   secondary so the page's only filled primary is + Add Agent. */
+.template-grid {
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.tmpl {
+  border: 1px solid hsl(var(--border));
+}
+.tmpl .ic {
+  background: hsl(var(--muted));
+  color: hsl(var(--primary));
+}
+.tmpl .add-btn {
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  border: 1px solid hsl(var(--border));
+}
+.tmpl .add-btn:hover {
+  background: hsl(var(--muted));
+  filter: none;
+}
+
+/* Aria send: the legacy gradient/opacity made a disabled control the least
+   readable text on the page. Flat primary when enabled, readable muted
+   surface when disabled. */
+.ai-action-btn {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.ai-action-btn:hover:not(:disabled) {
+  background: hsl(var(--primary) / 0.85);
+  box-shadow: none;
+  transform: none;
+}
+.ai-action-btn:disabled {
+  opacity: 1;
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground) / 0.8);
+  border-color: hsl(var(--border));
+  box-shadow: none;
+}
+
+/* Crew cards: one flat surface + 1px border. The legacy stylesheet painted a
+   per-card gradient, a 3px translucent left bar and a soft hover shadow. */
+.crew-card {
+  background: hsl(var(--card)) !important;
+  background-image: none !important;
+  border: 1px solid hsl(var(--border));
+  box-shadow: none;
+}
+.crew-card::before { display: none !important; }
+.crew-card:hover { box-shadow: none; }
+.crew-card .head .avatar {
+  background: hsl(var(--muted)) !important;
+  background-image: none !important;
+  color: hsl(var(--muted-foreground)) !important;
+  box-shadow: none !important;
+}
+.crew-card .stats .v.tok { color: hsl(var(--card-foreground)); }
+
+/* Token section headings inside legacy `.panel` cards must not inherit the
+   uppercase, letter-spaced, bordered panel title. */
+.panel h2[data-slot="section-heading"] {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.875rem;
+  letter-spacing: normal;
+  text-transform: none;
+  color: hsl(var(--foreground));
+  display: block;
+}
+
+/* Send is a normal action label, not a tracked all-caps command. */
+.ai-action-btn {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+/* An empty governed-flow board collapses to its lane headers instead of five
+   tall dashed wells out-weighing the decision cards above it. */
+.kanban-empty .col-k { min-height: 0; }
+.kanban-empty .col-k .lane { min-height: 0; padding: 0; }

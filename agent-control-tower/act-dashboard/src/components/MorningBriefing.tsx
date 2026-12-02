@@ -6,7 +6,7 @@ import { useWebSocketContext } from './Layout';
 import { formatTimestamp } from '../utils/formatTime';
 import { isKanbanEvent, isRunLifecycleEvent } from '../utils/wsEvents';
 import { reviewNeedsHuman } from '../utils/reviewState';
-import { Card, CardContent } from './ui/card';
+import { SectionCard } from './layout/SectionCard';
 
 function getTimeGreeting(): string {
   const hour = new Date().getHours();
@@ -62,42 +62,49 @@ export default function MorningBriefing() {
 
   const generatedAt = formatNow();
   const running = summary?.runningRuns ?? 0;
+  const allZero =
+    stats.done === 0 && stats.review === 0 && stats.inProgress === 0 && running === 0;
 
   return (
-    <section className="flex flex-col gap-2" id="panel-briefing">
-      <h2 className="flex items-baseline gap-2 text-sm font-semibold text-foreground">
-        <span>{getTimeGreeting()}</span>
-        <span className="text-xs font-normal text-muted-foreground">· Auto-generated</span>
-      </h2>
-      <Card>
-        <CardContent className="space-y-2 text-xs leading-relaxed text-muted-foreground">
+    <section id="panel-briefing">
+      <SectionCard title={getTimeGreeting()} meta="auto-generated">
+        <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
           <div className="text-sm font-semibold text-card-foreground">
             Snapshot · {generatedAt}
           </div>
+          {allZero ? (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Quiet snapshot — no cards moved and no runs started.
+            </p>
+          ) : (
           <ul className="m-0 list-disc space-y-1 pl-5">
             {/* The four counts come from two unrelated sources — kanban card columns
                 and run status — so each label names its own source; the wording must
                 not imply that "in progress" cards and "running" runs are one set. */}
             <li>
-              <b className="text-emerald-700 dark:text-emerald-400">{stats.done} cards done</b>
+              <b className={stats.done > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}>
+                {stats.done} cards done
+              </b>
             </li>
             {/* Single HITL signal (D7): only the Review cards count; the
                 pendingApprovals item was removed to avoid a second signal. */}
             <li>
-              <b className="text-rose-700 dark:text-rose-400">{stats.review} cards in review</b>
+              <b className={stats.review > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'}>
+                {stats.review} cards in review
+              </b>
             </li>
             <li>
-              <b className="text-primary">{running} runs running</b>
+              <b className={running > 0 ? 'text-primary' : 'text-muted-foreground'}>
+                {running} runs running
+              </b>
             </li>
             <li>
               <b className="text-foreground">{stats.inProgress} cards in progress</b>
             </li>
           </ul>
-          <div className="text-[11px] text-muted-foreground">
-            Generated at {generatedAt}
-          </div>
-        </CardContent>
-      </Card>
+          )}
+        </div>
+      </SectionCard>
     </section>
   );
 }

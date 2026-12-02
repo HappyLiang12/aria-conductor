@@ -217,9 +217,14 @@ export function DecisionQueue({
       countClassName="decision-queue__count text-sm! font-semibold! text-muted-foreground!"
       countAriaLabel={`${count ?? 'unknown'} decisions waiting`}
       title="Needs your decision"
-      collapsedLabel="Needs your decision · No decisions waiting"
+      collapsedLabel="No decisions waiting"
       count={count}
       collapsed={collapsed}
+      collapsedAction={onOpenReviews && (
+        <Button type="button" variant={reviews > 0 ? 'default' : 'outline'} size="sm" onClick={onOpenReviews}>
+          Open review board
+        </Button>
+      )}
       testId="decision-queue"
     >
       {phase === 'loading' && <StateNotice kind="loading" title="Loading decisions…" />}

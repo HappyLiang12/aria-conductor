@@ -13,12 +13,16 @@ import type {
   ExecutionMode,
   WorkspaceMode,
 } from '../types';
+import { Users } from 'lucide-react';
 import { AgentCard } from '../components/AgentCard';
 import { AgentCatalog } from '../components/AgentCatalog';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import ErrorNotice from '../components/ErrorNotice';
+import { EmptyState } from '../components/layout/EmptyState';
+import { PageFrame } from '../components/layout/PageFrame';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/layout/SectionCard';
+import { StatTile } from '../components/layout/StatTile';
 
 
 interface CreateAgentError extends Error {
@@ -323,15 +327,18 @@ export default function CrewPage() {
   const costSummary = useMemo(() => {
     let totalTokens = 0;
     let totalRuns = 0;
+    let quietCount = 0;
     for (const a of activeAgents) {
       if (a.healthStatus === 'UNHEALTHY') continue;
       const t = telemetryByAgent.get(a.id);
       totalTokens += t?.totalTokensToday ?? 0;
       totalRuns += t?.runCountToday ?? 0;
+      if ((t?.runCountToday ?? 0) === 0) quietCount += 1;
     }
     return {
       totalTokens,
       totalRuns,
+      quietCount,
       onlineCount: activeAgents.filter(a => a.healthStatus !== 'UNHEALTHY').length,
       idleCount: activeAgents.filter(a => a.healthStatus === 'DEGRADED').length,
     };
@@ -351,6 +358,10 @@ export default function CrewPage() {
     setRetireNote(null);
     setSelectedAgents(new Set(leftoverAgents.map((a) => a.id)));
   };
+
+  // At zero the control has nothing to select, so it is disabled (with a
+  // title that says why) instead of looking actionable and doing nothing.
+  const noLeftovers = leftoverAgents.length === 0;
 
   const retireSelected = async () => {
     setRetireBusy(true);
@@ -453,19 +464,25 @@ export default function CrewPage() {
   };
 
   return (
-    <section className="view-zone" data-view="crew" style={{ display: 'block' }}>
-      <div className="p-4">
+    <PageFrame>
+      <section className="view-zone" data-view="crew" style={{ display: 'block' }}>
         <PageHeader
-          title="👥 Crew"
-          description="Active agents, workload signals, and a hiring catalog of pre-configured roles."
+          title="Crew"
+          description="Agents on the crew, workload signals, and a hiring catalog of pre-configured roles."
           actions={
             <>
               <button
                 type="button"
-                className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed! disabled:border-border! disabled:bg-muted/40! disabled:text-muted-foreground! disabled:hover:bg-muted/40!"
+                disabled={noLeftovers}
+                title={
+                  noLeftovers
+                    ? 'No leftover agents (e2e-* or unhealthy) — nothing to select.'
+                    : `Select ${leftoverAgents.length} leftover agent(s) for bulk retire`
+                }
                 onClick={selectLeftovers}
               >
-                🧹 Select Leftovers ({leftoverAgents.length})
+                Select cleanup candidates ({leftoverAgents.length})
               </button>
               <button
                 type="button"
@@ -478,42 +495,37 @@ export default function CrewPage() {
           }
         />
 
-        {/* Cost banner */}
+        {/* Crew activity: two neutral counts — the roster header already names
+            the crew size, so this block adds only the day's usage. */}
         <div className="mb-4">
-          <SectionCard title="Roster Cost · today">
+          <SectionCard title="Crew Activity" meta="today">
             {telemetryError && (
               <div className="mb-2 text-[11px] text-warning">
                 ⚠ Telemetry temporarily unavailable — showing cached or zero values
               </div>
             )}
-            <div className="crew-cost grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
-              <div className="cell rounded-xl border border-border bg-muted/40 p-3">
-                <span className="l text-[10px] tracking-[1.1px] text-muted-foreground uppercase">Active</span>
-                <span className="v mt-1 block text-2xl font-bold tabular-nums">{activeAgents.length}</span>
-                <span className="d mt-0.5 block text-[11px] text-muted-foreground">
-                  {costSummary.onlineCount} reachable · {costSummary.idleCount} idle
-                </span>
-              </div>
-              <div className="cell tok rounded-xl border border-border bg-muted/40 p-3">
-                <span className="l text-[10px] tracking-[1.1px] text-muted-foreground uppercase">Tokens · today</span>
-                <span className="v mt-1 block text-2xl font-bold tabular-nums text-primary">
-                  {formatTokens(costSummary.totalTokens)}
-                </span>
-                <span className="d mt-0.5 block text-[11px] text-muted-foreground">aggregate across crew</span>
-              </div>
-              <div className="cell spend rounded-xl border border-border bg-muted/40 p-3">
-                <span className="l text-[10px] tracking-[1.1px] text-muted-foreground uppercase">Runs · today</span>
-                <span className="v mt-1 block text-2xl font-bold tabular-nums text-warning">
-                  {costSummary.totalRuns}
-                </span>
-                <span className="d mt-0.5 block text-[11px] text-muted-foreground">started across crew</span>
-              </div>
+            <div className="crew-cost grid gap-2.5 p-0! sm:grid-cols-3">
+              <StatTile
+                label="Tokens · today"
+                value={formatTokens(costSummary.totalTokens)}
+                detail="aggregate across crew"
+              />
+              <StatTile
+                label="Runs · today"
+                value={costSummary.totalRuns}
+                detail="started across crew"
+              />
+              <StatTile
+                label="Quiet agents"
+                value={costSummary.quietCount}
+                detail="no runs today"
+              />
             </div>
           </SectionCard>
         </div>
 
         {/* Active agents */}
-        <SectionCard title="Active Agents" count={`${activeAgents.length} on crew`}>
+        <SectionCard title="Agents on Crew" count={`${activeAgents.length} on crew`}>
           {isLoading && (
             <div className="crew-empty px-3 py-7 text-center text-sm text-muted-foreground">Loading crew…</div>
           )}
@@ -523,12 +535,17 @@ export default function CrewPage() {
             </div>
           )}
           {!isLoading && !queryError && activeAgents.length === 0 && (
-            <div className="crew-empty px-3 py-7 text-center text-sm text-muted-foreground">
-              No agents on the crew yet. Hire one from the catalog below or click <strong>+ Add Agent</strong>.
+            <div className="crew-empty">
+              <EmptyState
+                icon={Users}
+                title="No agents on the crew yet"
+                description="Hire a pre-configured role from the catalog below, or click + Add Agent to provision one from scratch."
+                compact
+              />
             </div>
           )}
           {!isLoading && activeAgents.length > 0 && (
-            <div className="crew-grid grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
+            <div className="crew-grid grid grid-cols-1! gap-3 sm:grid-cols-2! xl:grid-cols-4!">
               {activeAgents.map((a) => (
                 <AgentCard
                   key={a.id}
@@ -569,11 +586,14 @@ export default function CrewPage() {
 
         {/* Catalog */}
         <div className="mt-4">
-          <SectionCard title="Hire from Catalog · deploy a pre-configured role">
+          <SectionCard title="Hire from Catalog">
+            <p className="mb-2 text-xs text-muted-foreground">
+              Deploy a pre-configured role.
+            </p>
             <AgentCatalog />
           </SectionCard>
         </div>
-      </div>
+      </section>
 
       {/* Add Agent mini dialog */}
       <div
@@ -835,7 +855,7 @@ export default function CrewPage() {
         onConfirm={confirmRetire}
         onCancel={cancelRetire}
       />
-    </section>
+    </PageFrame>
   );
 }
 

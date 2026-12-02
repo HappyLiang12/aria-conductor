@@ -112,6 +112,12 @@ export function AriaComposer({
           <button type="button" onClick={slash.clearSkill} aria-label="Remove skill">✕</button>
         </div>
       )}
+      {/* Scope before the input: readable body copy, not all-caps fine print. */}
+      <p id="ai-scope-note" className="ai-scope-note w-full px-1 text-sm leading-5 text-muted-foreground">
+        Aria can act on the live system.{' '}
+        <strong className="font-semibold text-foreground">Approvals are required</strong>{' '}
+        before destructive actions.
+      </p>
       <textarea
         ref={textareaRef}
         className="ai-compose-input w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
@@ -119,13 +125,15 @@ export function AriaComposer({
         onChange={(event) => onInputChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
-        placeholder="Ask Aria anything…  (type / for skills)"
+        placeholder="Message Aria…"
+        title="Type / for skills"
         rows={2}
         disabled={busy || gated || clearing || loading}
         aria-controls={slash.open ? 'slash-command-listbox' : undefined}
         aria-activedescendant={slash.open && slash.items[slash.activeIndex] ? `slash-opt-${slash.items[slash.activeIndex].id}` : undefined}
+        aria-describedby="ai-scope-note"
       />
-      <div className="flex items-center gap-2">
+      <div className="flex w-full items-center gap-2">
         <button
           type="button"
           className="ai-attach-btn inline-flex size-8 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
@@ -136,31 +144,39 @@ export function AriaComposer({
         >
           <span aria-hidden="true">📎</span>
         </button>
-        {busy ? (
-          <button
-            type="button"
-            className="ai-cancel-btn ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
-            onClick={onCancel}
-            aria-label="Cancel request"
-          >
-            <span aria-hidden="true">✕</span>
-            <span>Cancel</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="ai-action-btn ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
-            onClick={onSend}
-            disabled={!input.trim() || gated || clearing || loading}
-            aria-label="Send message"
-          >
-            <span className="ai-action-glyph" aria-hidden="true">↗</span>
-            <span className="ai-action-label">Send</span>
-          </button>
-        )}
-      </div>
-      <div className="ai-hint text-center text-[11px] text-muted-foreground">
-        Aria streams live · acts on the live system · review approvals before destructive moves.
+        <div className="ml-auto flex items-center gap-2">
+          {busy ? (
+            <button
+              type="button"
+              className="ai-cancel-btn inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
+              onClick={onCancel}
+              aria-label="Cancel request"
+            >
+              <span aria-hidden="true">✕</span>
+              <span>Cancel</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="ai-action-btn inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
+              onClick={onSend}
+              disabled={!input.trim() || gated || clearing || loading}
+              aria-label="Send message"
+              title={!input.trim()
+                ? 'Type a message to send'
+                : gated
+                  ? 'Answer the pending decision first'
+                  : clearing
+                    ? 'Clearing this conversation…'
+                    : loading
+                      ? 'Connecting…'
+                      : 'Send message (Enter)'}
+            >
+              <span className="ai-action-glyph" aria-hidden="true">↗</span>
+              <span className="ai-action-label">Send</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

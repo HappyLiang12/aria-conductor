@@ -427,7 +427,7 @@ describe('TaskDrawer review decision zone', () => {
 
     const zone = await screen.findByText(/NEEDS YOUR DECISION/);
     const askCard = zone.closest('.decision-zone')!.querySelector('.ask-card') as HTMLElement;
-    await user.type(within(askCard).getByLabelText('Answer for ask a2'), 'text');
+    await user.type(within(askCard).getByLabelText('Answer: UTF-8 or BOM?'), 'text');
     await user.click(within(askCard).getByRole('button', { name: 'Approve' }));
 
     await waitFor(() =>
@@ -457,7 +457,7 @@ describe('TaskDrawer review decision zone', () => {
 
       const zone = await screen.findByText(/NEEDS YOUR DECISION/);
       const askCard = zone.closest('.decision-zone')!.querySelector('.ask-card') as HTMLElement;
-      const answer = within(askCard).getByLabelText('Answer for ask a2') as HTMLTextAreaElement;
+      const answer = within(askCard).getByLabelText('Answer: UTF-8 or BOM?') as HTMLTextAreaElement;
       await user.type(answer, 'text');
 
       expect(frames.length).toBeGreaterThan(0);

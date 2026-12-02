@@ -50,6 +50,17 @@ describe('DecisionPanel', () => {
     expect(zone.querySelector('[data-slot="card"]')).not.toBeNull();
   });
 
+  it('names the answer box without the ask id when no question text exists', () => {
+    const askId = '9f8e7d6c-5b4a-4938-a271-0f1e2d3c4b5a';
+    renderPanel(<DecisionPanel item={item} pendingAsks={[
+      { id: askId, askType: 'APPROVAL', status: 'PENDING' } as Approval,
+    ]} />);
+
+    expect(screen.getByLabelText('Answer decision')).toBeInTheDocument();
+    expect(screen.queryByLabelText(new RegExp(askId))).toBeNull();
+    expect(screen.queryByLabelText(new RegExp(askId.slice(0, 8)))).toBeNull();
+  });
+
   it('renders each pending ask and routes gate asks to /decide endpoints', async () => {
     mockedApprove.mockResolvedValue({ approvalId: 'a1', approved: true, status: 'processed' });
     renderPanel(<DecisionPanel item={item} pendingAsks={[
@@ -437,7 +448,12 @@ describe('DecisionPanel CLARIFICATION asks (waiting input)', () => {
     expect(answerButton).toBeDisabled();
     // Finalize never requires an answer.
     expect(screen.getByRole('button', { name: /finalize/i })).toBeEnabled();
-    await userEvent.type(screen.getByLabelText('Answer for ask a1'), 'postgres');
+    await userEvent.type(
+      screen.getByLabelText('Answer: Which database should the migration target?'),
+      'postgres',
+    );
+    // The answer box names the question, never the ask id.
+    expect(screen.queryByLabelText(/a1/)).toBeNull();
     expect(answerButton).toBeEnabled();
     await userEvent.click(answerButton);
     await waitFor(() =>

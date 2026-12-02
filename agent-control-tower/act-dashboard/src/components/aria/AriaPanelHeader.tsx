@@ -45,7 +45,7 @@ export function AriaPanelHeader({
       <div className="ai-session-info ml-2 flex items-center gap-1.5">
         <code
           className="ai-conversation-id rounded border border-border bg-muted px-2 py-0.5 font-mono text-[11px] tracking-wide text-muted-foreground"
-          title={conversationId}
+          data-conversation-id={conversationId}
         >
           Session
         </code>

@@ -12,7 +12,7 @@ import { useDrawerContext } from './DrawerContext';
 import { apiErrorMessage } from '../api/operatorSession';
 import { useWebSocketContext } from './Layout';
 import { eventLabel } from '../utils/eventLabels';
-import { formatClock } from '../utils/formatTime';
+import { formatClock, formatTimestamp } from '../utils/formatTime';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { sanitizeTechnicalText } from '../utils/reference';
 import type { Agent, AgentHealthStatus, Run } from '../types';
@@ -620,7 +620,9 @@ export function AgentDrawer() {
                       Active Run
                     </div>
                     <div className="ttl mt-0.5 mb-1 text-[13.5px] font-semibold text-foreground">
-                      {activeRun.promptSeed?.slice(0, 80) || activeRun.id}
+                      {activeRun.promptSeed?.trim()
+                        ? activeRun.promptSeed.trim().slice(0, 80)
+                        : `Untitled run · started ${formatTimestamp(activeRun.createdAt)}`}
                     </div>
                     <div className="meta flex items-center gap-2 text-[11px] text-muted-foreground">
                       <span className="pill dev">{activeRun.status}</span>

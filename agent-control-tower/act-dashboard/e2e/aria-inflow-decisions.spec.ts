@@ -102,9 +102,10 @@ test.describe('Aria in-flow decisions (live)', () => {
 
   test('Clear cancels the parked turn and the next conversation is usable', async ({ page }) => {
     const card = await parkOnAsk(page);
-    // The header never renders the id (visible text is "Session"); `title`
-    // carries the whole id, which is what the server-side check below has to name.
-    const firstConversation = await page.locator('.ai-conversation-id').getAttribute('title');
+    // The header never renders the id (visible text is "Session", no tooltip);
+    // a data attribute carries the whole id, which is what the server-side check
+    // below has to name.
+    const firstConversation = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
     expect(firstConversation).toBeTruthy();
 
     // Positive control for the server-side proof of Clear: the parked turn really wrote
@@ -129,7 +130,7 @@ test.describe('Aria in-flow decisions (live)', () => {
     await expect(page.locator('.ai-panel .ai-decision-card')).toHaveCount(0);
     await expect(page.locator('.ai-panel .ai-empty')).toBeVisible();
     await expect(page.locator('.ai-panel .ai-compose-input')).toBeEnabled();
-    const secondConversation = await page.locator('.ai-conversation-id').getAttribute('title');
+    const secondConversation = await page.locator('.ai-conversation-id').getAttribute('data-conversation-id');
     expect(secondConversation).not.toBe(firstConversation);
 
     // Server-side proof of the purge: the cleared conversation's timeline is now empty
@@ -201,12 +202,12 @@ test.describe('Aria in-flow decisions (deterministic harness)', () => {
 
     // The panel adopts an id before Clear, otherwise "a new conversation" would
     // be indistinguishable from "the load had not answered yet". The header's
-    // visible text is always "Session", so wait on the id-bearing title.
+    // visible text is always "Session", so wait on the id-bearing data attribute.
     const idEl = page.locator('.ai-conversation-id');
     await expect
-      .poll(async () => (await idEl.getAttribute('title')) ?? '', { timeout: 15_000 })
+      .poll(async () => (await idEl.getAttribute('data-conversation-id')) ?? '', { timeout: 15_000 })
       .not.toBe('');
-    const firstConversation = await idEl.getAttribute('title');
+    const firstConversation = await idEl.getAttribute('data-conversation-id');
     expect(firstConversation).toBeTruthy();
 
     await page.getByRole('button', { name: 'Clear and start new conversation' }).click();
@@ -219,7 +220,7 @@ test.describe('Aria in-flow decisions (deterministic harness)', () => {
     await expect(page.locator('.ai-panel .ai-gate-hint')).toHaveCount(0);
     await expect(idEl).not.toHaveText('...');
     await expect.poll(async () => {
-      const id = await idEl.getAttribute('title');
+      const id = await idEl.getAttribute('data-conversation-id');
       return !!id && id !== firstConversation;
     }).toBe(true);
   });

@@ -93,9 +93,12 @@ describe('useDecisionQueue', () => {
     expect(result.current.rows[0]).toMatchObject({
       id: 'ap-unlinked',
       taskId: null,
-      title: 'Run run-ffff',
+      title: 'Untitled decision',
       state: 'UNKNOWN',
     });
+    // The row still correlates internally, but no run id reaches visible copy.
+    expect(result.current.rows[0].title).not.toContain('run-ffff');
+    expect(result.current.rows[0].title).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
     expect(result.current.count).toBe(1);
   });
 
@@ -137,7 +140,9 @@ describe('useDecisionQueue', () => {
     const { result } = renderHook(() => useDecisionQueue({ locked: false }), { wrapper });
     await waitFor(() => expect(result.current.phase).toBe('success'));
     expect(result.current.rows).toHaveLength(1);
-    expect(result.current.rows[0].title).toBe('Run unknown');
+    expect(result.current.rows[0].title).toBe('Untitled decision');
+    expect(result.current.rows[0].title).not.toContain('unknown');
+    expect(result.current.rows[0].title).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
   });
 
   it('reports an error phase when the approvals source fails but the board succeeds', async () => {

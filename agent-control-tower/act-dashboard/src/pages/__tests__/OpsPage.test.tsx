@@ -292,21 +292,25 @@ describe('OpsPage sparse approval payloads (T51)', () => {
     delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
   });
 
-  it('renders the pending row with an unknown run instead of throwing when runId is absent', async () => {
+  it('renders the pending row without inventing a run correlation when runId is absent', async () => {
     serve([{ id: 'a-sparse', status: 'PENDING' } as unknown as Approval]);
     ui();
 
     const panel = await screen.findByRole('region', { name: /pending approvals/i });
-    expect(await within(panel).findByText(/run unknown/)).toBeInTheDocument();
+    expect(await within(panel).findByText('Approval requires sign-off')).toBeInTheDocument();
+    expect(within(panel).queryByText(/run unknown/)).not.toBeInTheDocument();
+    expect(panel.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
   });
 
-  // Positive control: a fully populated approval keeps its exact run correlation.
-  it('keeps the populated run correlation unchanged', async () => {
+  // Positive control: a fully populated approval renders without printing its run id.
+  it('keeps the populated row human', async () => {
     serve([gateAsk()]);
     ui();
 
     const panel = await screen.findByRole('region', { name: /pending approvals/i });
-    expect(await within(panel).findByText(/run run-abc/)).toBeInTheDocument();
+    expect(await within(panel).findByText('Unknown agent')).toBeInTheDocument();
+    expect(within(panel).queryByText(/run-abc/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/run unknown/)).not.toBeInTheDocument();
   });
 });
 

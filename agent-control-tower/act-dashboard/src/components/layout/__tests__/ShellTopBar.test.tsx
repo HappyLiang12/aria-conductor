@@ -262,6 +262,25 @@ describe('ShellTopBar live and runtime signals', () => {
     await waitFor(() => expect(screen.getByTestId('runtime-badge')).toHaveTextContent('opencode/SANDBOX'));
   });
 
+  // The header names the runtime and agent counts; agent ids stay behind the API.
+  it('keeps technical agent ids out of the shell header', async () => {
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    mockedListAgents.mockResolvedValue([
+      {
+        id: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+        name: 'Aria',
+        healthStatus: 'HEALTHY',
+        adkProvider: 'opencode',
+        executionMode: 'HOST',
+      },
+    ] as never);
+    const { container } = renderShellTopBar();
+
+    await waitFor(() => expect(screen.getByTestId('runtime-badge')).toHaveTextContent('opencode/HOST'));
+    expect(container.textContent).not.toContain('3f2a1b4c');
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
+  });
+
   it('says runtime unknown when no provider catalog has loaded', async () => {
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
     mockedListAdkProviders.mockReturnValue(new Promise<AdkProviderInfo[]>(() => {}));

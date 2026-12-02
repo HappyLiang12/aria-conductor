@@ -59,6 +59,25 @@ describe('DecisionQueue', () => {
     expect(onActivate).toHaveBeenCalledWith(row);
   });
 
+  // No run/agent/task/approval id may reach visible copy: the fallback heading
+  // is human, and the ids stay on the row for correlation only.
+  it('never prints a technical id even when the row carries one', () => {
+    const untitled: DecisionRow = {
+      ...row,
+      id: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+      approvalId: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+      runId: '7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f',
+      taskId: null,
+      title: 'Untitled decision',
+      reason: 'A tool call needs sign-off',
+    };
+    const { container } = renderQueue({ rows: [untitled], count: 1 });
+
+    expect(screen.getByText('Untitled decision')).toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/3f2a1b4c|7c1d2e3f/);
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
+  });
+
   it('never claims all clear while loading or unavailable', () => {
     const { rerender } = renderQueue({ rows: [], phase: 'loading', count: null });
     expect(screen.queryByText(/no decisions waiting/i)).not.toBeInTheDocument();

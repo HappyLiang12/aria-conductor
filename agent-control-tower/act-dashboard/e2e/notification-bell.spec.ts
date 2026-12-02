@@ -7,12 +7,15 @@ test.describe('Notification Bell', () => {
     await expect(bell).toBeVisible();
   });
 
-  test('bell shows no-bell emoji when no unread notifications', async ({ page }) => {
+  test('bell renders the line icon when no unread notifications', async ({ page }) => {
     await page.route('**/api/v1/aria/notifications/count', (route) =>
       route.fulfill({ status: 200, body: JSON.stringify({ unreadCount: 0 }) })
     );
     await page.goto('/');
-    await expect(page.locator('.notif-bell-btn')).toContainText('🔔');
+    const bell = page.locator('.notif-bell-btn');
+    await expect(bell.locator('svg')).toBeVisible();
+    await expect(bell).not.toContainText('🔔');
+    await expect(page.locator('.notif-badge')).toHaveCount(0);
   });
 
   test('bell shows badge when unread notifications exist', async ({ page }) => {

@@ -5,7 +5,6 @@ import { getSummary } from '../api/dashboard';
 import { listKanbanItems } from '../api/kanban';
 import { nativePermissionOf } from '../components/NativePermissionAsk';
 import { mergeStableOrder } from '../utils/stableOrder';
-import { shortRunId } from '../utils/shortRunId';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
 import type { KanbanItem } from '../types';
 
@@ -147,7 +146,10 @@ export function useDecisionQueue(options: { locked: boolean }): {
         approvalId: approval.id,
         runId: approval.runId,
         taskId: card?.id ?? null,
-        title: card?.title ?? `Run ${shortRunId(approval.runId)}`,
+        // The card title is display context. Without a card the row still needs
+        // a human heading, never the run id: operators see decisions, not
+        // technical references. The reason line and waiting time carry the detail.
+        title: card?.title ?? 'Untitled decision',
         state: card?.status ?? 'UNKNOWN',
         askType: approval.askType ?? approval.approvalType ?? 'APPROVAL',
         approvalType: approval.approvalType ?? null,

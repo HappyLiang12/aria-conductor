@@ -17,7 +17,6 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
-import { shortRunId } from '../utils/shortRunId';
 import type { Approval, Run, ActivityEvent, Agent, RunStatus } from '../types';
 
 /* -------------------------------------------------------------------------- */
@@ -431,7 +430,7 @@ export default function OpsPage() {
                           </div>
 
                           <div className="ttl mt-1 text-sm font-semibold text-foreground">
-                            {a.reason?.trim() || (a.toolCallId ? `Tool call ${a.toolCallId.slice(0, 8)} requires sign-off` : 'Approval requires sign-off')}
+                            {a.reason?.trim() || (a.toolCallId ? 'Tool call requires sign-off' : 'Approval requires sign-off')}
                           </div>
                           <div className="desc mt-1 mb-2 flex items-center gap-2 text-[11px] text-muted-foreground">
                             <span
@@ -441,7 +440,6 @@ export default function OpsPage() {
                               {avatarInitials(requester?.name ?? 'AG')}
                             </span>
                             <span className="text-foreground">{requester?.name ?? 'Unknown agent'}</span>
-                            <span className="text-muted-foreground">· run {shortRunId(a.runId)}</span>
                           </div>
 
                           {permission && (

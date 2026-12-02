@@ -217,9 +217,11 @@ test.describe('decision-first overview', () => {
     expect(boardHeading).not.toBeNull();
     expect(queueBox!.y).toBeLessThan(boardHeading!.y);
 
-    // The unlinked approval stays actionable in place.
+    // The unlinked approval stays actionable in place, with a human heading and
+    // no visible run id.
     const orphanRow = page.getByTestId('decision-row-a-orphan');
-    await expect(orphanRow).toContainText('Run run-orph');
+    await expect(orphanRow).toContainText('Untitled decision');
+    await expect(orphanRow).not.toContainText('run-orph');
     await expect(orphanRow.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
     await expect(orphanRow.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
 

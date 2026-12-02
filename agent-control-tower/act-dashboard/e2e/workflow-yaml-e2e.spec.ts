@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { ephemeralTestData } from './fixtures';
 
 /**
  * E2E test: Workflow YAML execution endpoint.
@@ -36,6 +37,7 @@ async function createAgent(page: Page): Promise<string> {
   const { status, data } = await apiCall(page, 'POST', '/agents', {
     name: `WfYamlAgent-${Date.now()}`,
     agentType: 'ADK',
+    ...ephemeralTestData(),
     description: 'YAML E2E agent',
   });
   expect(status).toBe(201);

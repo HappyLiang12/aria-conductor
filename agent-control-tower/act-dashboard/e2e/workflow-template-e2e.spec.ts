@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { ephemeralTestData } from './fixtures';
 
 /**
  * E2E test: Workflow template reuse functionality.
@@ -38,6 +39,7 @@ async function createAgent(page: Page): Promise<string> {
   const { status, data } = await apiCall(page, 'POST', '/agents', {
     name: `WfTplAgent-${Date.now()}`,
     agentType: 'ADK',
+    ...ephemeralTestData(),
     description: 'Template E2E agent',
   });
   expect(status).toBe(201);

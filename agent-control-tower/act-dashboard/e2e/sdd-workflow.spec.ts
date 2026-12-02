@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiCall, decideApproval, pollUntil } from './fixtures';
+import { apiCall, decideApproval, ephemeralTestData, pollUntil } from './fixtures';
 
 /**
  * Phase 1 E2E contract anchor for the Spec-Driven Development workflow
@@ -48,6 +48,7 @@ async function ensureRoleAgents(request: Parameters<typeof apiCall>[0]) {
         name: `sdd-${role}-${Date.now()}`,
         role,
         agentType: 'ADK',
+        ...ephemeralTestData(),
       });
       expect(created.status, `create ${role} agent: ${JSON.stringify(created.data)}`).toBe(201);
     }

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { seedAgent } from './fixtures';
 
 /**
  * E2E test: Workflow lifecycle API functional tests.
@@ -41,13 +42,10 @@ async function apiCall(
 
 /** Create a test agent and return its id. */
 async function createTestAgent(page: Page, name: string): Promise<string> {
-  const { status, data } = await apiCall(page, 'POST', '/agents', {
-    name,
-    agentType: 'ADK',
-    description: 'E2E workflow test agent',
-  });
-  expect(status).toBe(201);
-  return data.id;
+  // Test-data lifecycle (V84): the shared seeder tags the row E2E + expiry, so
+  // housekeeping can archive it later; the name stays for existing assertions.
+  const agent = await seedAgent(page.request, name);
+  return agent.id;
 }
 
 // Shared state across serial tests

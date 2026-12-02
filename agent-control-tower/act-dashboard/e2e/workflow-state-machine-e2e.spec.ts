@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { seedAgent } from './fixtures';
 
 /**
  * E2E test: Workflow state machine transitions (API layer).
@@ -35,13 +36,10 @@ async function apiCall(
 }
 
 async function createAgent(page: Page): Promise<string> {
-  const { status, data } = await apiCall(page, 'POST', '/agents', {
-    name: `WfSmAgent-${Date.now()}`,
-    agentType: 'ADK',
-    description: 'State machine E2E agent',
-  });
-  expect(status).toBe(201);
-  return data.id;
+  // Test-data lifecycle (V84): the shared seeder tags the row E2E + expiry, so
+  // housekeeping can archive it later; the name stays for existing assertions.
+  const agent = await seedAgent(page.request, `WfSmAgent-${Date.now()}`);
+  return agent.id;
 }
 
 async function createWorkflow(page: Page, agentId: string, steps = 1): Promise<any> {

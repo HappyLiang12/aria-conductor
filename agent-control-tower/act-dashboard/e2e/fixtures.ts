@@ -124,6 +124,21 @@ export function uniqueName(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
 }
 
+/** Default ephemeral lifetime of an E2E-seeded agent (test-data lifecycle, V84). */
+export const E2E_AGENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Provenance every E2E-seeded agent carries (V84 test-data lifecycle).
+ *
+ * The suites seed real rows through the public API, so without this marker they
+ * are indistinguishable from operator data and no safe cleanup can exist. An
+ * `origin: 'E2E'` agent is retired (archived, never deleted) by housekeeping once
+ * its expiry passes; the REST contract refuses an E2E origin without an expiry.
+ */
+export function ephemeralTestData(ttlMs = E2E_AGENT_TTL_MS) {
+  return { origin: 'E2E' as const, expiresAt: new Date(Date.now() + ttlMs).toISOString() };
+}
+
 /**
  * The governed execution selection (Tasks 2/3/15). Fields are sent only when
  * provided, so every pre-existing caller keeps its exact request body.
@@ -158,6 +173,7 @@ export async function seedAgent(
     name: name ?? uniqueName('e2e-agent'),
     agentType: 'ADK',
     description: 'Seeded by Phase E e2e fixtures',
+    ...ephemeralTestData(),
     ...executionSelection(opts),
   });
   if (status !== 201) {
@@ -355,6 +371,7 @@ export async function seedAdkAgent(
     model: opts.model ?? 'deepseek-chat',
     adkProvider: opts.adkProvider ?? 'opencode',
     ...(opts.config ? { config: opts.config } : {}),
+    ...ephemeralTestData(),
     ...executionSelection(opts),
   });
   if (status !== 201) {

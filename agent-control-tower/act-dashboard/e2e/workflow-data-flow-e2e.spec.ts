@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { ephemeralTestData } from './fixtures';
 
 /**
  * E2E test: Workflow data flow and step configuration.
@@ -35,6 +36,7 @@ async function createAgent(page: Page): Promise<string> {
   const { status, data } = await apiCall(page, 'POST', '/agents', {
     name: `WfDfAgent-${Date.now()}`,
     agentType: 'ADK',
+    ...ephemeralTestData(),
     description: 'Data flow E2E agent',
   });
   expect(status).toBe(201);

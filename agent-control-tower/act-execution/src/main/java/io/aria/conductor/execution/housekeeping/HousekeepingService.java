@@ -8,6 +8,7 @@ import io.aria.conductor.common.event.AuditLogEvent;
 import io.aria.conductor.common.event.HousekeepingProgressEvent;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.AgentOrigin;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
@@ -76,6 +77,8 @@ public class HousekeepingService {
     private static final Duration RUN_MAX_AGE = Duration.ofHours(24);
     private static final Duration STUCK_MAX_AGE = Duration.ofMinutes(30);
     private static final Duration APPROVAL_MAX_AGE = Duration.ofHours(24);
+    /** Grace window after creation before an E2E agent is stale even pre-expiry. */
+    private static final Duration E2E_GRACE = Duration.ofHours(1);
     private static final Set<RunStatus> TERMINAL_RUNS = Set.of(
             RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED, RunStatus.ABORTED);
     private static final Set<RunStatus> ACTIVE_RUNS = Set.of(
@@ -146,7 +149,7 @@ public class HousekeepingService {
                 summary("runs", runsTargets(ex, now)),
                 summary("stuck", includeStuck ? stuckTargets(ex, now) : List.of()),
                 summary("kanban", kanbanTargets(ex)),
-                summary("agents", agentsTargets(ex)),
+                summary("agents", agentsTargets(ex, now)),
                 summary("approvals", approvalsTargets(ex, now)));
         return new ScanResult(categories, now);
     }
@@ -191,15 +194,62 @@ public class HousekeepingService {
                 .toList();
     }
 
-    private List<CategoryItem> agentsTargets(Exclusions ex) {
+    private List<CategoryItem> agentsTargets(Exclusions ex, Instant now) {
         return agentRepository.findAll().stream()
                 .filter(a -> a.getHealthStatus() != HealthStatus.RETIRED)
-                .filter(a -> (a.getName() != null && a.getName().startsWith("e2e-"))
-                        || a.getHealthStatus() == HealthStatus.UNHEALTHY)
+                .filter(a -> isAgentCandidate(a, now))
                 .filter(a -> !ex.agentIds().contains(a.getId().toString()))
                 .map(a -> new CategoryItem(a.getId().toString(), a.getName(),
-                        a.getHealthStatus().name(), ""))
+                        a.getHealthStatus().name(),
+                        a.getCreatedAt() != null ? age(a.getCreatedAt(), now) : ""))
                 .toList();
+    }
+
+    /**
+     * Agent targeting rules (V84 test-data lifecycle). Archive, never delete:
+     * every candidate is retired by {@link AgentService#retireAgent(UUID)}.
+     *
+     * <ul>
+     *   <li>{@code origin=E2E}: expired ({@code expiresAt <= now}) or older than
+     *       the grace window (a suite that died before its expiry still leaves
+     *       test data behind);</li>
+     *   <li>{@code origin=USER}: never auto-retired -- the ONE exception is the
+     *       pre-V84 test naming convention ({@code e2e-*}/{@code Wf*}), which is
+     *       how legacy test rows are recognised until they are cleaned up;</li>
+     *   <li>{@code origin=SYSTEM}: may be retired when UNHEALTHY;</li>
+     *   <li>RETIRED rows are never candidates (idempotent, twice-safe).</li>
+     * </ul>
+     */
+    boolean isAgentCandidate(Agent agent, Instant now) {
+        if (agent.getHealthStatus() == HealthStatus.RETIRED) {
+            return false;
+        }
+        AgentOrigin origin = agent.getOrigin() != null ? agent.getOrigin() : AgentOrigin.USER;
+        if (origin == AgentOrigin.E2E) {
+            return isExpiredTestAgent(agent, now) || isStaleTestAgent(agent, now);
+        }
+        if (origin == AgentOrigin.USER) {
+            return hasLegacyTestName(agent.getName());
+        }
+        return agent.getHealthStatus() == HealthStatus.UNHEALTHY;
+    }
+
+    /** True once an E2E agent passed its declared expiry (null expiry is never expired). */
+    boolean isExpiredTestAgent(Agent agent, Instant now) {
+        return agent.getOrigin() == AgentOrigin.E2E
+                && agent.getExpiresAt() != null
+                && !agent.getExpiresAt().isAfter(now);
+    }
+
+    /** True once an E2E agent predates the grace window, even before its expiry. */
+    private boolean isStaleTestAgent(Agent agent, Instant now) {
+        return agent.getCreatedAt() != null
+                && !agent.getCreatedAt().isAfter(now.minus(E2E_GRACE));
+    }
+
+    /** Pre-V84 test-data naming convention, kept during the migration window. */
+    private boolean hasLegacyTestName(String name) {
+        return name != null && (name.startsWith("e2e-") || name.startsWith("Wf"));
     }
 
     private List<CategoryItem> approvalsTargets(Exclusions ex, Instant now) {
@@ -251,7 +301,7 @@ public class HousekeepingService {
             receipts.add(processCategory("kanban", perItem(kanbanTargets(ex), id -> kanbanService.delete(id))));
         }
         if (request.categories().contains("agents")) {
-            receipts.add(processCategory("agents", perItem(agentsTargets(ex),
+            receipts.add(processCategory("agents", perItem(agentsTargets(ex, now),
                     id -> agentService.retireAgent(UUID.fromString(id)))));
         }
         if (request.categories().contains("approvals")) {

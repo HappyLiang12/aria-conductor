@@ -159,23 +159,87 @@ class HousekeepingServiceTest {
     }
 
     @Test
-    void agentsCategory_e2ePrefixOrUnhealthy_butNotAlreadyRetired() {
-        Agent e2e = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-1").role("dev")
+    void agentsCategory_legacyTestNameOrSystemUnhealthy_butNotUserOrRetired() {
+        Agent legacyE2e = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-1").role("dev")
                 .healthStatus(HealthStatus.HEALTHY).build();
         Agent keeper = Agent.builder().id(UUID.randomUUID()).name("SDD BA Agent").role("ba")
                 .healthStatus(HealthStatus.HEALTHY).build();
         Agent retired = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-old").role("dev")
                 .healthStatus(HealthStatus.RETIRED).build();
-        Agent unhealthy = Agent.builder().id(UUID.randomUUID()).name("prod-agent").role("qa")
+        Agent systemUnhealthy = Agent.builder().id(UUID.randomUUID()).name("platform-seed").role("qa")
+                .origin(io.aria.conductor.common.model.AgentOrigin.SYSTEM)
                 .healthStatus(HealthStatus.UNHEALTHY).build();
-        when(agentRepository.findAll()).thenReturn(List.of(e2e, keeper, retired, unhealthy));
+        // A USER agent is operator data: never auto-retired, even when unhealthy.
+        Agent userUnhealthy = Agent.builder().id(UUID.randomUUID()).name("prod-agent").role("qa")
+                .origin(io.aria.conductor.common.model.AgentOrigin.USER)
+                .healthStatus(HealthStatus.UNHEALTHY).build();
+        when(agentRepository.findAll()).thenReturn(
+                List.of(legacyE2e, keeper, retired, systemUnhealthy, userUnhealthy));
 
         ScanResult res = service.scan(true, Exclusions.empty());
 
         CategorySummary agents = cat(res, "agents");
         assertThat(agents.count()).isEqualTo(2);
         assertThat(agents.preview()).extracting(HousekeepingModel.CategoryItem::id)
-                .containsExactlyInAnyOrder(e2e.getId().toString(), unhealthy.getId().toString());
+                .containsExactlyInAnyOrder(legacyE2e.getId().toString(), systemUnhealthy.getId().toString());
+    }
+
+    @Test
+    void agentsCategory_targetsLegacyWfAgentsFromThePreV84Era() {
+        Agent wf = Agent.builder().id(UUID.randomUUID()).name("WfE2EAgent-123").role("dev")
+                .healthStatus(HealthStatus.HEALTHY).build();
+        when(agentRepository.findAll()).thenReturn(List.of(wf));
+
+        ScanResult res = service.scan(true, Exclusions.empty());
+
+        assertThat(cat(res, "agents").preview())
+                .extracting(HousekeepingModel.CategoryItem::id).containsExactly(wf.getId().toString());
+    }
+
+    @Test
+    void agentsCategory_targetsExpiredE2eAgents() {
+        Instant now = Instant.now();
+        Agent expired = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-expired").role("dev")
+                .origin(io.aria.conductor.common.model.AgentOrigin.E2E)
+                .expiresAt(now.minus(1, ChronoUnit.MINUTES))
+                .healthStatus(HealthStatus.HEALTHY).build();
+        when(agentRepository.findAll()).thenReturn(List.of(expired));
+
+        ScanResult res = service.scan(true, Exclusions.empty());
+
+        assertThat(cat(res, "agents").preview())
+                .extracting(HousekeepingModel.CategoryItem::id).containsExactly(expired.getId().toString());
+    }
+
+    @Test
+    void agentsCategory_targetsE2eAgentsOlderThanTheGraceWindowEvenBeforeExpiry() {
+        Instant now = Instant.now();
+        Agent stale = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-stale").role("dev")
+                .origin(io.aria.conductor.common.model.AgentOrigin.E2E)
+                .expiresAt(now.plus(20, ChronoUnit.HOURS))
+                .createdAt(now.minus(2, ChronoUnit.HOURS))
+                .healthStatus(HealthStatus.HEALTHY).build();
+        when(agentRepository.findAll()).thenReturn(List.of(stale));
+
+        ScanResult res = service.scan(true, Exclusions.empty());
+
+        assertThat(cat(res, "agents").preview())
+                .extracting(HousekeepingModel.CategoryItem::id).containsExactly(stale.getId().toString());
+    }
+
+    @Test
+    void agentsCategory_keepsFreshE2eAgents() {
+        Instant now = Instant.now();
+        Agent fresh = Agent.builder().id(UUID.randomUUID()).name("e2e-agent-fresh").role("dev")
+                .origin(io.aria.conductor.common.model.AgentOrigin.E2E)
+                .expiresAt(now.plus(23, ChronoUnit.HOURS))
+                .createdAt(now.minus(10, ChronoUnit.MINUTES))
+                .healthStatus(HealthStatus.HEALTHY).build();
+        when(agentRepository.findAll()).thenReturn(List.of(fresh));
+
+        ScanResult res = service.scan(true, Exclusions.empty());
+
+        assertThat(cat(res, "agents").count()).isZero();
     }
 
     @Test

@@ -390,6 +390,74 @@ public class HousekeepingService {
     }
 
     /* ------------------------------------------------------------------ */
+    /* Scheduled E2E-only sweep (test-data lifecycle, V84)                  */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Retires expired {@code E2E} agents and expires PENDING {@code REVIEW_REQUEST}s
+     * whose run belongs to one of them. Strictly E2E-scoped: USER-owned agents,
+     * runs, cards and approvals are never touched, and nothing is deleted --
+     * agents are retired (archived) and review cards are EXPIRED.
+     *
+     * <p>Shares the execute single-flight: when an operator execute is running,
+     * the sweep is skipped (returns null) instead of racing it. Reuses the
+     * existing progress/audit events so the operator UI observes it for free.
+     */
+    public HousekeepingReceipt sweepExpiredTestData() {
+        if (!executeInFlight.compareAndSet(false, true)) {
+            log.info("Housekeeping test-data sweep skipped: an execute is already in flight");
+            return null;
+        }
+        try {
+            Instant now = Instant.now();
+            List<CategoryReceipt> receipts = List.of(
+                    processCategory("test-agents", perItem(sweepAgentTargets(now),
+                            id -> agentService.retireAgent(UUID.fromString(id)))),
+                    processCategory("test-approvals", perItem(sweepReviewRequestTargets(now),
+                            id -> approvalGate.decideApproval(UUID.fromString(id), false,
+                                    "Expired by the test-data sweep"))));
+            HousekeepingReceipt receipt = new HousekeepingReceipt(receipts, Instant.now());
+            eventPublisher.publishEvent(new AuditLogEvent(this, "HOUSEKEEPING_EXECUTED",
+                    "Housekeeping", "batch", "test-data-sweep", receiptToString(receipt), null));
+            log.info("Housekeeping test-data sweep: {}", receiptToString(receipt));
+            return receipt;
+        } finally {
+            executeInFlight.set(false);
+        }
+    }
+
+    /** Expired, non-retired {@code origin=E2E} agents (expiry only; no grace window). */
+    List<CategoryItem> sweepAgentTargets(Instant now) {
+        return agentRepository.findByOrigin(AgentOrigin.E2E).stream()
+                .filter(a -> a.getHealthStatus() != HealthStatus.RETIRED)
+                .filter(a -> isExpiredTestAgent(a, now))
+                .map(a -> new CategoryItem(a.getId().toString(), a.getName(),
+                        a.getHealthStatus().name(),
+                        a.getCreatedAt() != null ? age(a.getCreatedAt(), now) : ""))
+                .toList();
+    }
+
+    /**
+     * PENDING post-run {@code REVIEW_REQUEST} cards whose run belongs to an agent
+     * that is E2E and expired. A USER run's review card is never a target.
+     */
+    List<CategoryItem> sweepReviewRequestTargets(Instant now) {
+        return approvalRepository.findByStatus(ApprovalStatus.PENDING).stream()
+                .filter(a -> a.getAskType() == Approval.AskType.REVIEW_REQUEST)
+                .filter(a -> runOfAnExpiredTestAgent(a.getRunId(), now))
+                .map(a -> new CategoryItem(a.getId().toString(), abbreviate(a.getReason()),
+                        a.getStatus().name(), age(a.getRequestedAt(), now)))
+                .toList();
+    }
+
+    private boolean runOfAnExpiredTestAgent(UUID runId, Instant now) {
+        return runRepository.findById(runId)
+                .flatMap(run -> agentRepository.findById(run.getAgentId()))
+                .map(agent -> isExpiredTestAgent(agent, now))
+                .orElse(false);
+    }
+
+    /* ------------------------------------------------------------------ */
     /* Helpers                                                             */
     /* ------------------------------------------------------------------ */
 

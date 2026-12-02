@@ -70,7 +70,7 @@ function setQueues(
     rows: [], phase: 'success', partial: false, count: 0, reviewCount: 0, retry: vi.fn(), ...decision,
   } as never);
   attentionMock.mockReturnValue({
-    rows: [], phase: 'success', partial: false, count: 0, retry: vi.fn(), ...attention,
+    rows: [], groups: [], phase: 'success', partial: false, count: 0, retry: vi.fn(), ...attention,
   } as never);
 }
 

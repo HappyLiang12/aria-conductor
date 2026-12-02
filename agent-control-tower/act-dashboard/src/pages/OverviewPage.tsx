@@ -137,7 +137,10 @@ export default function OverviewPage() {
     && allAuthoritative([decision.phase, attention.phase])
     && decision.count === 0
     && decision.reviewCount === 0
-    && attention.count === 0;
+    && attention.count === 0
+    // A stale-only history still stays reachable: collapse only when there is
+    // nothing at all to expand.
+    && (attention.groups?.length ?? 0) === 0;
 
   const openReviewBoard = () => {
     const target = document.querySelector('[data-testid="lane-REVIEW"]')
@@ -199,6 +202,7 @@ export default function OverviewPage() {
                 />
                 <AttentionQueue
                   rows={attention.rows}
+                  groups={attention.groups ?? []}
                   phase={attention.phase}
                   partial={attention.partial}
                   count={attention.count}

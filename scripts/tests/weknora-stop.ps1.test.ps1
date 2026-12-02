@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $false
 
 $Dir = Split-Path -Parent $PSScriptRoot
-$RepoRoot = Split-Path -Parent (Split-Path -Parent $Dir)
+$RepoRoot = Split-Path -Parent $Dir
 $StopSource = Join-Path $RepoRoot "scripts/stop.ps1"
 $StartBackendSource = Join-Path $RepoRoot "scripts/start-backend.ps1"
 $StartSource = Join-Path $RepoRoot "scripts/start.ps1"

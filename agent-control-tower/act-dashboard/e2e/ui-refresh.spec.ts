@@ -136,6 +136,41 @@ test.describe('UI refresh acceptance', () => {
     expect(errors).toEqual([]);
   });
 
+  test('no technical ids are visible after the decision surfaces load', async ({ page }) => {
+    // Fixture-only so the contract holds without a live backend.
+    await page.routeWebSocket(/\/ws\/events/, (ws) => {
+      ws.onMessage((message) => {
+        const frame = typeof message === 'string' ? message : message.toString();
+        if (frame.startsWith('CONNECT')) ws.send('CONNECTED\nversion:1.2\n\n\0');
+      });
+    });
+    await page.route('**/api/v1/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === '/api/v1/dashboard/summary') {
+        return route.fulfill({
+          json: { activeAgents: 0, runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0 },
+        });
+      }
+      if (pathname === '/api/v1/aria/notifications/count') return route.fulfill({ json: { unreadCount: 0 } });
+      return route.fulfill({ json: [] });
+    });
+
+    // Visible copy never carries a UUID or an 8-char id slice; the Copy
+    // reference action is the only place an id may travel.
+    const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    // Eight hex characters mixing letters and digits (a sliced id), not words.
+    const SHORT_ID = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8}\b/gi;
+
+    for (const route of ['/', '/crew', '/workflows', '/ops', '/aria']) {
+      await page.goto(route);
+      await page.waitForLoadState('networkidle');
+      await expect(page.locator('.rail-btn[data-view]')).not.toHaveCount(0);
+      const visible = await page.locator('body').innerText();
+      expect(visible, `${route} leaked a uuid`).not.toMatch(UUID);
+      expect(visible.match(SHORT_ID) ?? [], `${route} leaked a short id`).toEqual([]);
+    }
+  });
+
   test('sidebar groups and theme toggle work', async ({ page }) => {
     await page.goto('/');
 

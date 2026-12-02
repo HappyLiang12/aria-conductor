@@ -26,11 +26,11 @@ const AGENT = {
   createdAt: '2026-01-01T00:00:00Z',
 };
 
-const run = (id: string) => ({
+const run = (id: string, promptSeed = '') => ({
   id,
   agentId: 'a-1',
   status: 'COMPLETED',
-  promptSeed: '',
+  promptSeed,
   maxIterations: 10,
   iterationCount: 1,
   totalTokensUsed: 0,
@@ -190,7 +190,12 @@ test.describe('mobile flows', () => {
 
   test('chat shows the list first, opens a full-width transcript and Back preserves the row', async ({ page }) => {
     await stubWebSocket(page);
-    await stubApi(page, { runs: [run('1111aaaa-0000'), run('2222bbbb-0000')] });
+    await stubApi(page, {
+      runs: [
+        run('1111aaaa-0000', 'Draft the migration'),
+        run('2222bbbb-0000', 'Review the launch'),
+      ],
+    });
     await page.goto('/');
     await page.getByRole('link', { name: 'Chat' }).click();
 
@@ -198,7 +203,8 @@ test.describe('mobile flows', () => {
     await expect(shell).toHaveAttribute('data-mobile-pane', 'list');
     await expect(page.getByRole('heading', { name: 'Run conversations' })).toBeVisible();
 
-    await page.getByRole('button', { name: /run 2222/i }).click();
+    // Threads are named by agent · goal; the run id is never visible copy.
+    await page.getByRole('button', { name: /Aria · Review the launch/ }).click();
     await expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
 
     // The transcript must use the viewport, not the old 320px list track.
@@ -209,12 +215,12 @@ test.describe('mobile flows', () => {
 
     await page.getByRole('button', { name: 'Back to conversations' }).click();
     await expect(shell).toHaveAttribute('data-mobile-pane', 'list');
-    await expect(page.locator('.chat-ch.active')).toContainText('2222');
+    await expect(page.locator('.chat-ch.active')).toContainText('Review the launch');
 
     // Reopening resumes the same thread.
-    await page.getByRole('button', { name: /run 2222/i }).click();
+    await page.getByRole('button', { name: /Aria · Review the launch/ }).click();
     await expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
-    await expect(page.locator('.chat-thread-panel .h-ttl')).toContainText('2222');
+    await expect(page.locator('.chat-thread-panel .h-ttl')).toContainText('Review the launch');
     await noHorizontalOverflow(page);
   });
 

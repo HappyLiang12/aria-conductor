@@ -338,7 +338,17 @@ public class PermissionCoordinator {
                 .riskTier(riskTierOf(request.toolName()))
                 .expiresAt(request.expiresAt())
                 .build();
-        approvals.save(approval);
+        if (settled) {
+            approvals.save(approval);
+        } else if (approvalGate.openRunDecision(approval).isEmpty()) {
+            // At most one open decision per run (single decision model). A second
+            // permission ask is refused rather than stacked behind the first: the
+            // operator answers one decision, not a queue of them. Fail closed —
+            // the existing decision still owns the run's slot.
+            throw new IllegalStateException("Run " + request.runId()
+                    + " already has an open decision; a second one is refused (request "
+                    + request.requestId() + ", tool " + request.toolName() + ")");
+        }
 
         AcpPermissionRequest row = AcpPermissionRequest.builder()
                 .id(UUID.randomUUID())

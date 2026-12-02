@@ -738,10 +738,20 @@ public class AgentLoopEngine {
                         .kanbanItemId(cardId)
                         .content(event.getQuestion())
                         .build();
-                approvalRepository.save(ask);
+                // Single decision model: the question opens through the gate's one
+                // open-decision-per-run slot. A run that already owns an open decision
+                // (the park was already raised, or another ask still holds the slot)
+                // refuses the second question; the catch below then wakes the run
+                // instead of parking it behind an ask no surface will show.
+                Optional<Approval> opened = approvalGate.openRunDecision(ask);
+                if (opened.isEmpty()) {
+                    throw new IllegalStateException("Run " + event.getRunId()
+                            + " already has an open decision; the clarification ask is refused");
+                }
                 askRaised = true;
-                eventPublisher.publishEvent(new ApprovalRequestedEvent(this, ask.getId(), event.getRunId(),
-                        null, Approval.ApprovalType.TOOL_CALL.name(), ApprovalSource.CLARIFICATION.name()));
+                eventPublisher.publishEvent(new ApprovalRequestedEvent(this, opened.get().getId(),
+                        event.getRunId(), null, Approval.ApprovalType.TOOL_CALL.name(),
+                        ApprovalSource.CLARIFICATION.name()));
             } catch (Exception e) {
                 // The parked run is UNREACHABLE without its ask (no card to answer
                 // from, /decide refuses the source, housekeeping skips it) — a

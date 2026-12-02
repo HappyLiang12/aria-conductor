@@ -82,9 +82,23 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
     /** HITL ask surface: asks linked to a kanban card. */
     List<Approval> findByKanbanItemId(String kanbanItemId);
 
-    /** The open (PENDING) chain-level decision, if any: at most one per chain. */
+    /** The open (PENDING) human decision, if any: at most one per chain. */
     Optional<Approval> findByWorkflowChainIdAndStatusAndAskType(
             UUID workflowChainId, ApprovalStatus status, Approval.AskType askType);
+
+    /**
+     * The run's open human decisions, oldest first. A run has at most one
+     * (single decision model): ask creation goes through
+     * {@link io.aria.conductor.execution.approval.ApprovalGate#openRunDecision},
+     * which refuses a second. The legacy post-run {@code REVIEW_REQUEST} is a
+     * board review, not a decision, and is not counted.
+     */
+    @Query("select a from Approval a " +
+           "where a.runId = :runId " +
+           "and a.status = io.aria.conductor.common.model.ApprovalStatus.PENDING " +
+           "and a.askType <> io.aria.conductor.common.model.Approval.AskType.REVIEW_REQUEST " +
+           "order by a.requestedAt, a.id")
+    List<Approval> findOpenDecisionsForRun(@Param("runId") UUID runId);
 
     /**
      * The one-final-review-per-chain write (single decision model). Insert-if-absent
@@ -96,6 +110,10 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
      * <p>Callers must be @Transactional; the statement bypasses the persistence
      * context (nothing is loaded or flushed).
      *
+     * <p>The same run guard is part of this statement: a completed run that still
+     * owns an open decision (a question, another review) does not also get a
+     * final review, so no run ever holds two PENDING decisions.
+     *
      * @return 1 when the decision was opened, 0 when the chain already had one
      */
     @Modifying
@@ -104,7 +122,11 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
             + "select :id, :runId, 'PENDING', :reason, :now, 'TOOL_CALL', 'FINAL_REVIEW', 'LEGACY_GATE', "
             + ":content, :contextMd, :chainId "
             + "where not exists (select 1 from approvals a where a.workflow_chain_id = :chainId "
-            + "and a.status = 'PENDING' and a.ask_type = 'FINAL_REVIEW')",
+            + "and a.status = 'PENDING' and a.ask_type = 'FINAL_REVIEW') "
+            // At most one open decision per run: the completed run's own open
+            // decision (a question, or another review) wins over a second one.
+            + "and not exists (select 1 from approvals b where b.run_id = :runId "
+            + "and b.status = 'PENDING' and b.ask_type <> 'REVIEW_REQUEST')",
             nativeQuery = true)
     int insertFinalReviewIfAbsent(@Param("id") UUID id,
                                   @Param("runId") UUID runId,

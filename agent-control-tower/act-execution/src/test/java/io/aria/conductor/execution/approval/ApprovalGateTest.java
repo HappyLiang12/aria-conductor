@@ -170,6 +170,48 @@ class ApprovalGateTest {
                 .isEqualTo(ToolCallStatus.EXECUTING);
     }
 
+    // --- openRunDecision (single decision model: at most one open decision per run) ---
+
+    @Test
+    void openRunDecision_persistsTheAskWhenTheRunHasNoOpenDecision() {
+        UUID runId = UUID.randomUUID();
+        Approval ask = TestDataBuilder.anApproval().withRunId(runId).build();
+        when(approvalRepository.findOpenDecisionsForRun(runId)).thenReturn(List.of());
+
+        Optional<Approval> opened = gate.openRunDecision(ask);
+
+        assertThat(opened).containsSame(ask);
+        assertThat(approvalStore.get(ask.getId())).isSameAs(ask);
+        verify(approvalRepository).save(ask);
+    }
+
+    /**
+     * The refusal rule: a run that already owns an open decision (a permission ask, a
+     * question, another review) never gets a second one. The existing decision keeps the
+     * slot; nothing is saved and no id is minted for the refused ask.
+     */
+    @Test
+    void openRunDecision_refusesASecondOpenDecision() {
+        UUID runId = UUID.randomUUID();
+        Approval existing = storePendingApproval(runId, "Which database?");
+        Approval second = TestDataBuilder.anApproval().withRunId(runId).withReason("deploy?").build();
+        when(approvalRepository.findOpenDecisionsForRun(runId)).thenReturn(List.of(existing));
+
+        assertThat(gate.openRunDecision(second)).isEmpty();
+
+        verify(approvalRepository, never()).save(second);
+        assertThat(gate.openDecisionsForRun(runId)).containsExactly(existing);
+    }
+
+    @Test
+    void openRunDecision_requiresARun() {
+        Approval noRun = Approval.builder().status(ApprovalStatus.PENDING).build();
+
+        assertThatThrownBy(() -> gate.openRunDecision(noRun))
+                .isInstanceOf(NullPointerException.class)
+                .hasMessageContaining("runId");
+    }
+
     // --- cancelAllPendingForRun ---
 
     @Test

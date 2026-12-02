@@ -21,6 +21,23 @@ const CARD = {
   runOutcome: 'COMPLETED',
 };
 
+// The drawer reads the card's asks from /api/v1/approvals?kanbanItemId=...
+// without a pending ask it renders the result view and the request-changes
+// draft (DecisionPanel) never mounts.
+const PENDING_ASK = {
+  id: 'ask-kb',
+  runId: 'run-kb',
+  kanbanItemId: 'k-keyboard',
+  status: 'PENDING',
+  reason: 'Review the delivered card',
+  content: 'Ship the keyboard contract',
+  requestedAt: '2026-10-27T08:05:00Z',
+  decidedAt: null,
+  expiresAt: null,
+  askType: 'APPROVAL',
+  approvalType: 'TOOL_CALL',
+};
+
 const RUN = {
   id: 'run-kb',
   agentId: 'a-1',
@@ -46,13 +63,19 @@ async function stubWebSocket(page: Page) {
 
 async function stubApi(page: Page) {
   await page.route('**/api/v1/**', async (route) => {
-    const { pathname } = new URL(route.request().url());
+    const url = new URL(route.request().url());
+    const { pathname } = url;
     const method = route.request().method();
     const json = (body: unknown, status = 200) =>
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
     if (method === 'POST' && pathname.endsWith('/transition')) return json({ ...CARD, status: 'TODO' });
-    if (pathname === '/api/v1/approvals') return json([]);
+    if (pathname === '/api/v1/approvals') {
+      // Two consumers share this path: the global decision queue (status=PENDING)
+      // and the drawer's per-card asks (kanbanItemId). The card is a decision
+      // card because it has an ask, so the per-card read must return one.
+      return json(url.searchParams.has('kanbanItemId') ? [PENDING_ASK] : []);
+    }
     if (pathname === '/api/v1/kanban/items') return json([CARD]);
     if (pathname.startsWith('/api/v1/kanban/items/')) return json(CARD);
     if (pathname === '/api/v1/runs') return json([RUN]);
@@ -115,6 +138,8 @@ test.describe('kanban keyboard contract', () => {
     await page.getByRole('button', { name: 'Open task Keyboard card' }).click();
     const drawer = page.locator('.drawer.open');
     await expect(drawer).toBeVisible();
+    // The ask makes this a decision card, so DecisionPanel owns the draft.
+    await expect(drawer.getByRole('region', { name: 'Decision panel' })).toBeVisible();
 
     const note = drawer.getByLabel('Request-changes feedback');
     await note.click();

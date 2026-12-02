@@ -282,6 +282,10 @@ describe('TaskDrawer review decision zone', () => {
     expect(within(zone).getAllByRole('button', { name: 'Approve' }).length).toBeGreaterThan(0);
     expect(within(zone).getAllByRole('button', { name: 'Deny' }).length).toBeGreaterThan(0);
     expect(within(zone).getByRole('button', { name: /request changes/i })).toBeInTheDocument();
+    // A decision card keeps the manual transition row (rework while deciding).
+    expect(screen.getByText('Transition To')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /In Progress/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /To Do/ })).toBeInTheDocument();
   });
 
   it('shows the decision zone on an IN_PROGRESS card when it has pending asks', async () => {
@@ -542,6 +546,11 @@ describe('TaskDrawer review decision zone', () => {
     expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Request-changes feedback')).not.toBeInTheDocument();
+    // Read-only means no mutation from the drawer, transitions included: a
+    // result is reworked/approved from the board (drag or batch), not here.
+    expect(screen.queryByText('Transition To')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /In Progress/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /To Do/ })).not.toBeInTheDocument();
 
     const footer = document.querySelector('.drawer footer') as HTMLElement;
     expect(within(footer).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();

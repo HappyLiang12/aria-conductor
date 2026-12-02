@@ -17,6 +17,7 @@ import type {
 import { useWebSocketContext } from './Layout';
 import { isKanbanEvent, isRunLifecycleEvent } from '../utils/wsEvents';
 import { queryPhase } from '../utils/queryState';
+import { sanitizeTechnicalText } from '../utils/reference';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { StateNotice } from './StateNotice';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -102,7 +103,7 @@ function batchConfirmMessage(kind: BatchKind, n: number): string {
 
 /** One-line failure reason for the batch summary (backend body when present). */
 function batchFailureReason(err: unknown): string {
-  return apiErrorMessage(err, (err as Error)?.message ?? 'transition refused');
+  return sanitizeTechnicalText(apiErrorMessage(err, (err as Error)?.message ?? 'transition refused'));
 }
 
 interface NewItemDraft {
@@ -281,7 +282,7 @@ export default function KanbanBoard() {
       const reason = [data?.code, data?.message ?? data?.error, excluded, askHint]
         .filter(Boolean)
         .join(' — ');
-      setError(reason || 'Move rejected — the card is back in its column.');
+      setError(sanitizeTechnicalText(reason) || 'Move rejected — the card is back in its column.');
     },
   });
 
@@ -372,6 +373,9 @@ export default function KanbanBoard() {
   const legalTargets: KanbanStatus[] = draggingId
     ? LEGAL_DROPS[(items ?? []).find((i) => i.id === draggingId)?.status ?? 'DONE'] ?? []
     : [];
+
+  // The cancel dialog names the card the operator clicked, never its id.
+  const confirmCancelTitle = (items ?? []).find((i) => i.id === confirmCancelId)?.title;
 
   const handleCardDragStart = (event: DragEvent<HTMLDivElement>, id: string) => {
     // Deferred on purpose: mutating the dragged node synchronously inside
@@ -733,8 +737,8 @@ export default function KanbanBoard() {
         title="Cancel task — confirmation required"
         message={
           <>
-            This cancels card {confirmCancelId?.slice(0, 8)} and stops the work in progress on
-            it. The card leaves the board; only the housekeeping sweep removes it.
+            This cancels {confirmCancelTitle ? `“${confirmCancelTitle}”` : 'this task'} and stops the
+            work in progress on it. The card leaves the board; only the housekeeping sweep removes it.
           </>
         }
         danger

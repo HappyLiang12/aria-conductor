@@ -48,7 +48,10 @@ describe('DelegationTree', () => {
 
     expect(await screen.findByText(/created worker · qa/)).toBeInTheDocument();
     expect(screen.getByText('Aria')).toBeInTheDocument();
-    expect(screen.getByText(/ran agent · abcdef12/)).toBeInTheDocument();
+    expect(screen.getByText(/ran agent/)).toBeInTheDocument();
+    // The delegated agent id travels through Copy reference, never as text.
+    expect(screen.queryByText(/abcdef12/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /copy reference/i })).toBeInTheDocument();
 
     const tree = container.querySelector('.delegation-tree') as HTMLElement;
     expect(tree).not.toBeNull();

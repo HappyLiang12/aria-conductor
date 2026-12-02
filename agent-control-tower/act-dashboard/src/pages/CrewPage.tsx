@@ -5,6 +5,7 @@ import { getAgentTelemetry } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { isOperatorRejection, apiErrorMessage } from '../api/operatorSession';
+import { sanitizeTechnicalText } from '../utils/reference';
 import type {
   Agent,
   AgentCore,
@@ -379,8 +380,9 @@ export default function CrewPage() {
           refusal = refusal ?? e;
         } else {
           // Not a refusal: the backend's own text, never the bare transport message.
+          const agentName = activeAgents.find((a) => a.id === id)?.name ?? 'Unknown agent';
           failures.push(
-            `${id.slice(0, 8)}: ${apiErrorMessage(e, (e as Error)?.message ?? 'failed')}`,
+            `${agentName}: ${sanitizeTechnicalText(apiErrorMessage(e, (e as Error)?.message ?? 'failed'))}`,
           );
         }
       }

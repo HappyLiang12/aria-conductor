@@ -131,6 +131,9 @@ describe('CrewPage bulk retire (H3)', () => {
     await waitFor(() => expect(retireAgent).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('dialog', { name: /Retire selected agents/ })).not.toBeInTheDocument();
     expect(await screen.findByText(/some retires failed/i)).toBeInTheDocument();
+    // The failure names the agent, not its technical id.
+    expect(screen.getByText(/e2e-agent-1: boom/i)).toBeInTheDocument();
+    expect(screen.queryByText(/a-1: boom/)).not.toBeInTheDocument();
   });
 
   it('shows the leftover count on the button and disables it at zero', async () => {

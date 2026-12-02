@@ -108,13 +108,14 @@ describe('RunsPage agent display names', () => {
     expect(await screen.findByRole('cell', { name: 'Scribe' })).toBeInTheDocument();
   });
 
-  it('falls back to a short UUID when the agent is not in the agents list (deleted)', async () => {
+  it('names a missing agent Unknown agent instead of printing its id slice', async () => {
     mockListAgents.mockResolvedValue([]);
     mockListRuns.mockResolvedValue([run('r-2', 'deadbeef-1234-5678-9abc-def012345678', 'FAILED')]);
 
     renderPage(<RunsPage />);
 
-    expect(await screen.findByText('deadbeef')).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'Unknown agent' })).toBeInTheDocument();
+    expect(screen.queryByText('deadbeef')).not.toBeInTheDocument();
   });
 });
 

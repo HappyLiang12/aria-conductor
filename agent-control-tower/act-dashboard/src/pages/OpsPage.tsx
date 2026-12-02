@@ -207,7 +207,7 @@ export default function OpsPage() {
         setApprovalRefusal({ error: err, action: 'Approving the ask' });
         return;
       }
-      setToast({ kind: 'err', msg: apiErrorMessage(err, 'Approve failed.') });
+      setToast({ kind: 'err', msg: sanitizeTechnicalText(apiErrorMessage(err, 'Approve failed.')) });
     },
   });
 
@@ -226,7 +226,7 @@ export default function OpsPage() {
         setApprovalRefusal({ error: err, action: 'Denying the ask' });
         return;
       }
-      setToast({ kind: 'err', msg: apiErrorMessage(err, 'Deny failed.') });
+      setToast({ kind: 'err', msg: sanitizeTechnicalText(apiErrorMessage(err, 'Deny failed.')) });
     },
   });
 
@@ -235,7 +235,7 @@ export default function OpsPage() {
     const native = (activityQ.data ?? []).map((ev) => ({
       ts: ev.timestamp,
       tone: eventToneOf(ev.eventType),
-      msg: `${ev.action} · ${ev.resourceType.toLowerCase()} ${ev.resourceId.slice(0, 8)}`,
+      msg: `${ev.action} · ${ev.resourceType.toLowerCase()}`,
       type: ev.eventType,
       details: ev.details,
       conversationId: ev.conversationId,
@@ -538,7 +538,7 @@ export default function OpsPage() {
                             >
                               {avatarInitials(agent?.name ?? 'AG')}
                             </span>
-                            <span className="truncate">{agent?.name ?? r.agentId.slice(0, 8)}</span>
+                            <span className="truncate">{agent?.name ?? 'Unknown agent'}</span>
                           </div>
                           <div
                             className="block min-w-0 flex-[2.4] truncate px-3 py-2.5 leading-[22px] text-muted-foreground"

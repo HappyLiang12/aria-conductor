@@ -331,6 +331,38 @@ describe('presentError classifies a cross-origin refusal apart from an authority
   });
 });
 
+describe('presentError redacts technical ids from visible text', () => {
+  const uuid = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
+
+  it('strips a run uuid but keeps the raw text for Copy error details', () => {
+    const presented = presentError(
+      { response: { status: 500, data: { message: `Run ${uuid} failed` } } },
+      'x',
+    );
+
+    expect(presented.text).not.toContain(uuid);
+    expect(presented.rawText).toContain(uuid);
+  });
+
+  it('keeps clean text untouched, with no copy affordance', () => {
+    const presented = presentError(
+      { response: { status: 500, data: { message: 'store unavailable' } } },
+      'x',
+    );
+
+    expect(presented.text).toBe('store unavailable');
+    expect('rawText' in presented).toBe(false);
+  });
+
+  it('redacts a persisted run failure the same way', () => {
+    const presented = presentRunError(`Run ${uuid} failed`, null, null);
+
+    expect(presented).not.toBeNull();
+    expect(presented!.text).not.toContain(uuid);
+    expect(presented!.rawText).toContain(uuid);
+  });
+});
+
 describe('openConfigure', () => {
   it('dispatches the tab-aware configure event the modal listens for', () => {
     const listener = vi.fn();

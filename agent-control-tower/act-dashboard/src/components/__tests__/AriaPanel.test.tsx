@@ -1354,11 +1354,13 @@ describe('AriaPanel in-flow decisions', () => {
     renderPanel();
     await openPanelForTest();
 
-    expect(await screen.findByText(/Queued · run-bbbb/)).toBeInTheDocument();
+    expect(await screen.findByText('Queued · 1 run')).toBeInTheDocument();
     // The indicator is the run's own status, not the shape of the transcript.
     expect(mockGetRun).toHaveBeenCalledWith('run-bbbb2222');
-    // The answered turn is not queued (negative control).
-    expect(screen.queryByText(/Queued · run-aaaa/)).not.toBeInTheDocument();
+    // The answered turn is not named: the pill counts the queued run only, and
+    // neither run's technical id is ever printed.
+    expect(screen.queryByText(/run-aaaa/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/run-bbbb/)).not.toBeInTheDocument();
   });
 
   it('does not call a running or dead trailing turn queued', async () => {
@@ -1389,7 +1391,7 @@ describe('AriaPanel in-flow decisions', () => {
     mockGetRun.mockResolvedValue({ id: 'run-bbbb2222', status: 'PENDING' });
     renderPanel();
     await openPanelForTest();
-    expect(await screen.findByText(/Queued · run-bbbb/)).toBeInTheDocument();
+    expect(await screen.findByText('Queued · 1 run')).toBeInTheDocument();
 
     // The next turn is the one being watched; leaving the old pill up would name
     // a run that is no longer the transcript's trailing turn.

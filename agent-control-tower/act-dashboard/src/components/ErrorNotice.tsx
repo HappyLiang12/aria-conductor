@@ -7,6 +7,7 @@ import {
 import { OperatorSessionNotice } from './AriaProposalCard';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from './ui/alert';
 import { Button } from './ui/button';
+import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
 
 /**
  * A path action is the only one that needs router state. It lives in its own
@@ -48,7 +49,11 @@ export function ErrorNotice({ presented, className, operatorSession, actionLabel
   /** The refused action, named in the notice's first sentence. */
   actionLabel?: string;
 }) {
+  const { isCopied, copyToClipboard } = useCopyToClipboard();
   const action = presented.action;
+  // A sanitized message keeps the raw server text one click away; an
+  // unmangled message keeps the notice exactly as it was (no stray button).
+  const rawText = presented.rawText;
   if (operatorSession && presented.operatorRejected) {
     return (
       <OperatorSessionNotice
@@ -72,6 +77,18 @@ export function ErrorNotice({ presented, className, operatorSession, actionLabel
           data-testid="error-remedy"
         >
           {presented.remedy}
+        </AlertDescription>
+      )}
+      {rawText !== undefined && (
+        <AlertDescription className="text-xs text-muted-foreground">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={() => copyToClipboard(rawText)}
+          >
+            {isCopied ? 'Copied' : 'Copy error details'}
+          </Button>
         </AlertDescription>
       )}
       {action && (

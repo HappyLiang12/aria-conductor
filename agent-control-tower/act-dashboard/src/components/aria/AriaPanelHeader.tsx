@@ -47,7 +47,7 @@ export function AriaPanelHeader({
           className="ai-conversation-id rounded border border-border bg-muted px-2 py-0.5 font-mono text-[11px] tracking-wide text-muted-foreground"
           title={conversationId}
         >
-          {conversationId.slice(0, 8)}...
+          Session
         </code>
         <button
           type="button"

@@ -68,13 +68,14 @@ describe('ActivityTimeline', () => {
     expect(await screen.findByText('Failed to load activity.')).toBeInTheDocument();
   });
 
-  it('describes events with capitalized resource, short id and humanized action', async () => {
+  it('describes events with capitalized resource and humanized action, never the id', async () => {
     getActivity.mockResolvedValue([
       makeEvent({ resourceType: 'run', resourceId: 'abcdef1234567890', action: 'started_run' }),
     ]);
     renderTimeline();
 
-    expect(await screen.findByText('Run abcdef12 · started run')).toBeInTheDocument();
+    expect(await screen.findByText('Run · started run')).toBeInTheDocument();
+    expect(screen.queryByText(/abcdef12/)).not.toBeInTheDocument();
   });
 
   it('truncates long details to 60 characters in the description', async () => {
@@ -102,10 +103,13 @@ describe('ActivityTimeline', () => {
     ]);
     const { container } = renderTimeline();
 
-    await screen.findByText(/Approval ap111111/);
+    await screen.findByText(/Approval · approve requested/);
     expect(container.querySelector('.ev.app')).not.toBeNull();
     expect(container.querySelector('.ev.blk')).not.toBeNull();
     expect(container.querySelector('.ev.qa')).not.toBeNull();
+    expect(screen.queryByText(/ap111111/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/rn222222/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/kn333333/)).not.toBeInTheDocument();
   });
 
   it('caps the timeline at the 10 most recent events', async () => {
@@ -114,7 +118,7 @@ describe('ActivityTimeline', () => {
     );
     const { container } = renderTimeline();
 
-    await screen.findAllByText(/Run event-0/);
+    await screen.findAllByText(/Run · started/);
     expect(container.querySelectorAll('.ev')).toHaveLength(10);
   });
 });

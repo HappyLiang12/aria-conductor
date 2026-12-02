@@ -6,6 +6,7 @@ import {
   transitionKanbanItem,
 } from '../api/kanban';
 import { listAsksByKanbanItem } from '../api/approvals';
+import { listAgents } from '../api/agents';
 import { getRun } from '../api/runs';
 import { presentError } from '../api/errorPresentation';
 import ErrorNotice, { RunErrorNotice } from './ErrorNotice';
@@ -18,6 +19,8 @@ import { Card, CardContent } from './ui/card';
 import { formatTimestamp } from '../utils/formatTime';
 import { tokenUsageText } from '../utils/tokenUsage';
 import { reviewNeedsHuman } from '../utils/reviewState';
+import { agentRef, runRef } from '../utils/reference';
+import { CopyReferenceButton } from './TechnicalReference';
 import type { KanbanItem, KanbanPriority, KanbanStatus } from '../types';
 
 /* -------------------------------------------------------------------------- */
@@ -208,6 +211,14 @@ export function TaskDrawer() {
   });
   const linkedRun = runQuery.data;
 
+  // The agent row names the assignee; the id itself stays in the Copy action.
+  const agentsQuery = useQuery({
+    queryKey: ['agents'],
+    queryFn: listAgents,
+    enabled: open && Boolean(item?.linkedAgentId),
+  });
+  const linkedAgent = (agentsQuery.data ?? []).find((agent) => agent.id === item?.linkedAgentId);
+
   // Task 7: the linked run's outcome for the REVIEW chip. The single-item
   // payload (GET /kanban/items/{id}) does not carry runOutcome — the T1
   // enrichment is listing-only — so a missing value derives from the run the
@@ -279,7 +290,7 @@ export function TaskDrawer() {
         >
           <div className="min-w-0 flex-1">
             <div className="id text-[11px] tracking-wider text-muted-foreground uppercase">
-              {item ? `TASK · ${item.id.slice(0, 8).toUpperCase()}` : 'TASK'}
+              TASK
             </div>
             <h3 ref={headingRef} tabIndex={-1} className="truncate text-[15px] font-semibold text-foreground">
               {item?.title ?? (taskQuery.isLoading ? 'Loading…' : 'Select a task')}
@@ -433,13 +444,21 @@ export function TaskDrawer() {
                 {item.linkedRunId && (
                   <div className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs">
                     <span className="ic">▶</span>
-                    Run · <span className="cell-mono">{item.linkedRunId.slice(0, 12)}</span>
+                    Run{linkedRun ? ` · ${linkedRun.status.toLowerCase()}` : ''}
+                    <CopyReferenceButton
+                      className="ml-auto"
+                      reference={runRef(item.linkedRunId, 'run')}
+                    />
                   </div>
                 )}
                 {item.linkedAgentId && (
                   <div className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs">
                     <span className="ic">★</span>
-                    Agent · <span className="cell-mono">{item.linkedAgentId.slice(0, 12)}</span>
+                    Agent · {linkedAgent?.name ?? 'Unknown agent'}
+                    <CopyReferenceButton
+                      className="ml-auto"
+                      reference={agentRef(item.linkedAgentId, 'agent')}
+                    />
                   </div>
                 )}
                 {parsed.artifacts.map((a, idx) => (
@@ -468,7 +487,7 @@ export function TaskDrawer() {
                     )}
                     {runQuery.isError && !runQuery.isLoading && (
                       <div className="evidence-error rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                        Failed to load run {item.linkedRunId.slice(0, 8)}.
+                        Failed to load the linked run.
                       </div>
                     )}
                     {linkedRun && (
@@ -584,7 +603,7 @@ export function TaskDrawer() {
         title="Reject task — confirmation required"
         message={
           <>
-            This rejects card {item ? item.id.slice(0, 8) : ''} and cancels the work in progress on
+            This rejects {item ? `“${item.title}”` : 'this task'} and cancels the work in progress on
             it. It leaves the board as cancelled; only the housekeeping sweep removes it.
           </>
         }

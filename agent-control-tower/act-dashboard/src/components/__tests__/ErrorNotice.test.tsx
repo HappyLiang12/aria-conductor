@@ -12,6 +12,7 @@ function LocationTracker({ paths }: { paths: string[] }) {
 
 function renderNotice(presented: {
   text: string;
+  rawText?: string;
   action?: { tab: 'llm' | 'runtime' | 'config'; label: string } | { path: string; label: string };
 }) {
   const paths: string[] = [];
@@ -64,6 +65,24 @@ describe('ErrorNotice', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent('The bridge stream ended.');
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('keeps the raw server text behind Copy error details after redaction', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const raw = 'Run 3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607 failed';
+    try {
+      renderNotice({ text: 'Run failed', rawText: raw });
+
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Run failed');
+      expect(alert.textContent ?? '').not.toMatch(/3f2a1b4c/);
+
+      await userEvent.click(screen.getByRole('button', { name: /copy error details/i }));
+      expect(writeText).toHaveBeenCalledWith(raw);
+    } finally {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    }
   });
 });
 

@@ -258,6 +258,8 @@ describe('ShortApprovalView', () => {
     renderPanel(<ShortApprovalView item={item} />);
     expect(screen.getByText(/Run completed/i)).toBeInTheDocument();
     expect(screen.getByText(/dev-agent/)).toBeInTheDocument();
+    // The run id stays behind Copy reference.
+    expect(screen.queryByText(/run-abc/)).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Decision panel' })).toBeInTheDocument();
   });
 

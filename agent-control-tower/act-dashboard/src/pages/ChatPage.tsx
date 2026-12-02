@@ -86,15 +86,11 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-function shortId(id: string): string {
-  return id.slice(0, 8);
-}
-
 function buildThreadTitle(run: Run, agent: Agent | undefined): string {
-  const name = agent?.name ?? `Agent ${shortId(run.agentId)}`;
+  const name = agent?.name ?? 'Unknown agent';
   const seed = (run.promptSeed || '').replace(/\s+/g, ' ').trim();
   const seedSnippet = seed.length > 64 ? `${seed.slice(0, 64)}…` : seed;
-  return seedSnippet ? `${name} · ${seedSnippet}` : `${name} · Run ${shortId(run.id)}`;
+  return seedSnippet ? `${name} · ${seedSnippet}` : `${name} · Untitled run`;
 }
 
 function deriveMessages(
@@ -184,7 +180,7 @@ export default function ChatPage() {
     return runs.map((run): ChatThread => {
       const agent = agentMap.get(run.agentId);
       const operatorName = 'Operator';
-      const agentName = agent?.name ?? `Agent ${shortId(run.agentId)}`;
+      const agentName = agent?.name ?? 'Unknown agent';
       const agentRole = agent?.role ?? 'agent';
       return {
         id: run.id,
@@ -528,6 +524,8 @@ function ThreadRow({
 }) {
   return (
     <div
+      data-thread-id={thread.id}
+      data-testid={`thread-${thread.id}`}
       className={`chat-ch cursor-pointer rounded-lg border border-transparent px-2.5 py-2 transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none${active ? ' active border-border bg-muted/60' : ''}`}
       onClick={onClick}
       role="button"

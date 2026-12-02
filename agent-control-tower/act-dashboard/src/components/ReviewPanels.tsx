@@ -12,6 +12,7 @@ import {
 import ErrorNotice from './ErrorNotice';
 import { ApprovalToolDetails } from './ApprovalToolDetails';
 import { formatTimestamp } from '../utils/formatTime';
+import { sanitizeTechnicalText } from '../utils/reference';
 import {
   NativePermissionFacts,
   NativePermissionKindPill,
@@ -161,14 +162,14 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
             <div key={ask.id} className="ask-card flex flex-col gap-2 rounded-lg border! border-solid! border-border! p-3!">
               <div className="ask-q text-sm font-semibold break-words text-card-foreground">
                 {ask.askType === 'QUESTION' ? 'Question' : ask.askType === 'REVIEW_REQUEST' ? 'Review' : 'Approval'}
-                : {ask.content?.slice(0, 160)}
+                : {ask.content ? sanitizeTechnicalText(ask.content).slice(0, 160) : null}
               </div>
               <AskMeta ask={ask} permission={nativePermissionOf(ask)} />
               {/* F7: toolName + redacted arguments when the api/bridge payload
                   carries them; a native ask already names its tool in the facts
                   row above, so only the arguments are added for it. */}
               <ApprovalToolDetails ask={ask} includeToolName={nativePermissionOf(ask) === null} />
-              {ask.contextMd && <div className="text-xs text-muted-foreground">{ask.contextMd}</div>}
+              {ask.contextMd && <div className="text-xs text-muted-foreground">{sanitizeTechnicalText(ask.contextMd)}</div>}
               <Textarea
                 className="min-h-0"
                 rows={2}
@@ -390,7 +391,9 @@ export function ShortApprovalView({
         </CardHeader>
         <CardContent className="space-y-2">
           <div className="text-xs text-muted-foreground">
-            agent {item.assignee ?? 'n/a'} · run {item.linkedRunId ? item.linkedRunId.slice(0, 8) : '—'}
+            agent {item.assignee ?? 'Unknown agent'}
+            {outcome ? ` · run: ${outcome.toLowerCase()}` : ''}
+            {` · ${formatTimestamp(item.updatedAt)}`}
           </div>
           <Textarea
             className="min-h-0"

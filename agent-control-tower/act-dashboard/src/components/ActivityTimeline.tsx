@@ -4,6 +4,7 @@ import { getRecentActivity } from '../api/dashboard';
 import { useWebSocketContext } from './Layout';
 import { Link } from 'react-router-dom';
 import { formatTimestamp } from '../utils/formatTime';
+import { sanitizeTechnicalText } from '../utils/reference';
 import { SectionCard } from './layout/SectionCard';
 import type { ActivityEvent } from '../types';
 
@@ -26,10 +27,9 @@ function describe(ev: ActivityEvent): string {
   const subject = ev.resourceType
     ? ev.resourceType.charAt(0).toUpperCase() + ev.resourceType.slice(1)
     : 'Event';
-  const id = ev.resourceId ? ` ${ev.resourceId.slice(0, 8)}` : '';
   const action = ev.action ? ev.action.replace(/_/g, ' ') : 'updated';
-  const extra = ev.details ? ` — ${ev.details.slice(0, 60)}` : '';
-  return `${subject}${id} · ${action}${extra}`;
+  const extra = ev.details ? ` — ${sanitizeTechnicalText(ev.details).slice(0, 60)}` : '';
+  return `${subject} · ${action}${extra}`;
 }
 
 export default function ActivityTimeline() {
@@ -75,7 +75,7 @@ export default function ActivityTimeline() {
               <div
                 key={`${ev.timestamp}-${idx}`}
                 className={`ev${variant ? ` ${variant}` : ''} flex gap-3 border-b border-border/60 py-1.5 last:border-0`}
-                title={ev.conversationId ? `Conv: ${ev.conversationId.slice(0, 8)}…` : undefined}
+                title={ev.conversationId ? 'Conversation activity' : undefined}
               >
                 <div className="time w-28 shrink-0 text-[11px] text-muted-foreground tabular-nums">
                   {formatTime(ev.timestamp)}

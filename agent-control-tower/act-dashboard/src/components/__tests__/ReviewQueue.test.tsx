@@ -7,6 +7,7 @@ import ReviewQueue from '../ReviewQueue';
 import client from '../../api/client';
 import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../../api/operatorSession';
 import { formatTimestamp } from '../../utils/formatTime';
+import { sanitizeTechnicalText } from '../../utils/reference';
 import type { Approval } from '../../types';
 
 vi.mock('../DiffPreview', () => ({ default: () => null }));
@@ -220,7 +221,11 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
     serve([reviewRequestAsk()]);
     ui();
 
-    expect(await screen.findByText(REVIEW_REQUEST_CONTENT)).toBeInTheDocument();
+    expect(
+      await screen.findByText(sanitizeTechnicalText(REVIEW_REQUEST_CONTENT)),
+    ).toBeInTheDocument();
+    // The run's short correlation is stripped from the served content.
+    expect(screen.queryByText(/1234abcd/)).not.toBeInTheDocument();
     expect(screen.getByText('Review')).toHaveClass('pill', 'warn');
     expect(
       screen.queryByText('Awaiting human verification before tool execution proceeds.'),
@@ -381,7 +386,9 @@ describe('ReviewQueue approval tool details (F7)', () => {
     serve([gateAsk()]);
     ui();
 
-    expect(await screen.findByText(/Run ·/)).toBeInTheDocument();
+    expect(await screen.findByText('Approval request')).toBeInTheDocument();
+    // No run id is fabricated (or exposed) when the row carries none.
+    expect(screen.queryByText(/run-abc/)).not.toBeInTheDocument();
     expect(screen.queryByTestId('approval-arguments')).not.toBeInTheDocument();
     expect(screen.queryByText('Arguments (redacted)')).not.toBeInTheDocument();
   });
@@ -416,21 +423,20 @@ describe('ReviewQueue sparse approval payloads (T51)', () => {
     serve([sparseAsk()]);
     ui();
 
-    // The row must still render (counted, not silently dropped) and must name
-    // the absence of the run honestly.
-    expect(await screen.findByText(/Run ·/)).toBeInTheDocument();
-    expect(screen.getByText('unknown')).toBeInTheDocument();
+    // The row must still render (counted, not silently dropped); no run id is
+    // invented for the absent correlation.
+    expect(await screen.findByText('Approval request')).toBeInTheDocument();
     expect(screen.getByText('· 1 pending')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
   });
 
-  // Positive control: a fully populated approval renders exactly as before.
-  it('keeps the populated row identity unchanged', async () => {
+  // Positive control: a fully populated approval renders without printing the run id.
+  it('keeps the populated row identity human', async () => {
     serve([gateAsk()]);
     ui();
 
-    expect(await screen.findByText(/Run ·/)).toBeInTheDocument();
-    expect(screen.getByText('run-abc')).toBeInTheDocument();
+    expect(await screen.findByText('Approval request')).toBeInTheDocument();
+    expect(screen.queryByText('run-abc')).not.toBeInTheDocument();
     expect(screen.queryByText('unknown')).not.toBeInTheDocument();
   });
 });

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { DecisionPanel, ShortApprovalView } from '../ReviewPanels';
+import { DecisionPanel, ReviewResultView } from '../ReviewPanels';
 import { formatTimestamp } from '../../utils/formatTime';
 import type { Approval, KanbanItem } from '../../types';
 
@@ -257,66 +257,25 @@ describe('DecisionPanel batch copy (Task 6)', () => {
   });
 });
 
-describe('ShortApprovalView batch copy (Task 6)', () => {
-  it('states that Request changes starts one fresh run', () => {
-    renderPanel(<ShortApprovalView item={item} />);
-    expect(screen.getByRole('button', { name: 'Request changes (starts 1 fresh run)' })).toBeInTheDocument();
+describe('ReviewResultView (result cards carry no decision controls)', () => {
+  it('renders no Approve/Deny/Request-changes controls', () => {
+    renderPanel(<ReviewResultView item={item} />);
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Request-changes feedback')).not.toBeInTheDocument();
   });
 });
 
-describe('ShortApprovalView', () => {
-  it('shows run summary and quick actions for ask-less Review cards', () => {
-    renderPanel(<ShortApprovalView item={item} />);
+describe('ReviewResultView', () => {
+  it('shows the run summary as a result region, never a decision region', () => {
+    renderPanel(<ReviewResultView item={item} />);
     expect(screen.getByText(/Run completed/i)).toBeInTheDocument();
     expect(screen.getByText(/dev-agent/)).toBeInTheDocument();
     // The run id stays behind Copy reference.
     expect(screen.queryByText(/run-abc/)).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Decision panel' })).toBeInTheDocument();
-  });
-
-  it('Approve transitions the card to DONE', async () => {
-    mockedTransition.mockResolvedValue(item);
-    renderPanel(<ShortApprovalView item={item} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => expect(mockedTransition).toHaveBeenCalledWith('k-1', { status: 'DONE' }));
-  });
-
-  it('Request changes sends feedback and transitions to TODO', async () => {
-    mockedTransition.mockResolvedValue({ ...item, status: 'TODO' });
-    renderPanel(<ShortApprovalView item={item} />);
-    await userEvent.type(screen.getByLabelText('Request-changes feedback'), 'use streaming');
-    await userEvent.click(screen.getByRole('button', { name: /request changes/i }));
-    await waitFor(() => expect(mockedTransition).toHaveBeenCalledWith('k-1', { status: 'TODO', feedback: 'use streaming' }));
-  });
-
-  it('Deny transitions the card to CANCELLED', async () => {
-    mockedTransition.mockResolvedValue({ ...item, status: 'CANCELLED' });
-    renderPanel(<ShortApprovalView item={item} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
-    await waitFor(() => expect(mockedTransition).toHaveBeenCalledWith('k-1', { status: 'CANCELLED' }));
-  });
-
-  it('Approve invalidates both kanban-items and kanban caches', async () => {
-    mockedTransition.mockResolvedValue(item);
-    const qc = makeClient();
-    const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
-    renderPanel(<ShortApprovalView item={item} />, qc);
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => {
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['kanban-items'] });
-      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['kanban'] });
-    });
-  });
-
-  it('clears a previous error once a transition succeeds', async () => {
-    mockedTransition.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(item);
-    renderPanel(<ShortApprovalView item={item} />);
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(await screen.findByText('Move failed — the card is unchanged.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() =>
-      expect(screen.queryByText('Move failed — the card is unchanged.')).not.toBeInTheDocument(),
-    );
+    expect(screen.getByRole('region', { name: 'Result summary' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Decision panel' })).not.toBeInTheDocument();
   });
 });
 
@@ -324,47 +283,47 @@ describe('ShortApprovalView', () => {
 // Task 7: the REVIEW card's linked-run outcome — chip + honest copy.
 // ---------------------------------------------------------------------------
 
-describe('ShortApprovalView run outcome (Task 7)', () => {
+describe('ReviewResultView run outcome (Task 7)', () => {
   it('renders the red failed chip and the rework copy — never the completion claim', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: 'FAILED' }} />);
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'FAILED' }} />);
     expect(screen.getByText('FAILED')).toHaveClass('pill', 'risk');
     expect(screen.getByText('Run failed — rework or accept')).toBeInTheDocument();
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
   });
 
-  it('renders the green completed chip with the existing sign-off copy', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: 'COMPLETED' }} />);
+  it('renders the green completed chip with the result copy', () => {
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'COMPLETED' }} />);
     expect(screen.getByText('COMPLETED')).toHaveClass('pill', 'ok');
-    expect(screen.getByText('Run completed — quick decision')).toBeInTheDocument();
+    expect(screen.getByText('Run completed — result')).toBeInTheDocument();
   });
 
   it('renders the active chip and in-progress copy while the run is still going', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: 'ACTIVE' }} />);
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'ACTIVE' }} />);
     expect(screen.getByText('ACTIVE')).toHaveClass('pill');
     expect(screen.getByText('Run still in progress')).toBeInTheDocument();
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
   });
 
   it('renders the dim cancelled chip and the cancelled copy', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: 'CANCELLED' }} />);
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'CANCELLED' }} />);
     expect(screen.getByText('CANCELLED')).toHaveClass('pill', 'dim');
     expect(screen.getByText('Run cancelled')).toBeInTheDocument();
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
   });
 
   it('claims nothing for a null outcome: no chip, no completion copy', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: null }} />);
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: null }} />);
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
     expect(screen.queryByText('COMPLETED')).not.toBeInTheDocument();
     expect(screen.queryByText('FAILED')).not.toBeInTheDocument();
-    expect(screen.getByText('Quick decision')).toBeInTheDocument();
+    expect(screen.getByText('Run result')).toBeInTheDocument();
   });
 
   it('claims nothing for an UNKNOWN outcome: no chip, no completion copy', () => {
-    renderPanel(<ShortApprovalView item={{ ...item, runOutcome: 'UNKNOWN' }} />);
+    renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'UNKNOWN' }} />);
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
     expect(screen.queryByText('UNKNOWN')).not.toBeInTheDocument();
-    expect(screen.getByText('Quick decision')).toBeInTheDocument();
+    expect(screen.getByText('Run result')).toBeInTheDocument();
   });
 });
 

@@ -11,7 +11,7 @@ import { getRun } from '../api/runs';
 import { presentError } from '../api/errorPresentation';
 import ErrorNotice, { RunErrorNotice } from './ErrorNotice';
 import { useDrawerContext, dispatchOpenAgentDrawer } from './DrawerContext';
-import { DecisionPanel, RunOutcomeChip, ShortApprovalView, runOutcomeFromStatus } from './ReviewPanels';
+import { DecisionPanel, ReviewResultView, RunOutcomeChip, runOutcomeFromStatus } from './ReviewPanels';
 import { MarkdownViewer } from './MarkdownViewer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
@@ -263,6 +263,12 @@ export function TaskDrawer() {
 
   const validTransitions = item ? TRANSITIONS[item.status] : [];
 
+  // Design (decision-forward review): a REVIEW card with no open ask is a
+  // result, not a decision — humans decide only cards that carry an ask. The
+  // drawer keeps the result/details but offers no Approve/Reject footer (the
+  // lane folds these cards under results and the body renders a read-only view).
+  const resultCard = item ? item.status === 'REVIEW' && !reviewNeedsHuman(item) : false;
+
   return (
     <>
       {open && (
@@ -358,7 +364,7 @@ export function TaskDrawer() {
                 && runOutcome != null
                 && runOutcome !== 'UNKNOWN' && (
                 // Task 7: ask-ful REVIEW cards render the DecisionPanel instead
-                // of the ShortApprovalView (which carries its own chip), so the
+                // of the result view (which carries its own chip), so the
                 // linked run's outcome chip must render here — a failed run
                 // must not read as a normal review while asks are decided.
                 <div className="dz-title">
@@ -374,7 +380,7 @@ export function TaskDrawer() {
                 <DecisionPanel key={item.id} item={item} pendingAsks={pendingAsks} />
               )}
               {item.status === 'REVIEW' && asksQuery.isSuccess && pendingAsks.length === 0 && (
-                <ShortApprovalView item={item} runOutcome={runOutcome} />
+                <ReviewResultView item={item} runOutcome={runOutcome} />
               )}
 
               {/* Status row */}
@@ -564,32 +570,38 @@ export function TaskDrawer() {
           className="flex gap-2 border-t border-border bg-muted/20 px-4 py-3.5"
           data-slot="sheet-footer"
         >
-          <Button
-            variant="default"
-            className="btn primary flex-1"
-            title={item?.pendingAskCount
-              ? `Decide the ${item.pendingAskCount} pending ask${item.pendingAskCount === 1 ? '' : 's'} first`
-              : undefined}
-            disabled={
-              !item
-              || transitionMutation.isPending
-              || !validTransitions.includes('DONE')
-              // Bulk Done is refused while asks are pending (the linked run is still
-              // alive): the asks above are what the operator has to settle first.
-              || !!item.pendingAskCount
-            }
-            onClick={handleApprove}
-          >
-            Approve
-          </Button>
-          <Button
-            variant="destructive"
-            className="btn danger flex-1"
-            disabled={!item || transitionMutation.isPending || !validTransitions.includes('CANCELLED')}
-            onClick={() => setConfirmingReject(true)}
-          >
-            Reject
-          </Button>
+          {/* A REVIEW result card (no open ask) renders no decision controls;
+              Close stays so the operator can always leave the drawer. */}
+          {!resultCard && (
+            <>
+              <Button
+                variant="default"
+                className="btn primary flex-1"
+                title={item?.pendingAskCount
+                  ? `Decide the ${item.pendingAskCount} pending ask${item.pendingAskCount === 1 ? '' : 's'} first`
+                  : undefined}
+                disabled={
+                  !item
+                  || transitionMutation.isPending
+                  || !validTransitions.includes('DONE')
+                  // Bulk Done is refused while asks are pending (the linked run is still
+                  // alive): the asks above are what the operator has to settle first.
+                  || !!item.pendingAskCount
+                }
+                onClick={handleApprove}
+              >
+                Approve
+              </Button>
+              <Button
+                variant="destructive"
+                className="btn danger flex-1"
+                disabled={!item || transitionMutation.isPending || !validTransitions.includes('CANCELLED')}
+                onClick={() => setConfirmingReject(true)}
+              >
+                Reject
+              </Button>
+            </>
+          )}
           <Button variant="outline" className="btn flex-1" onClick={closeTaskDrawer}>
             Close
           </Button>

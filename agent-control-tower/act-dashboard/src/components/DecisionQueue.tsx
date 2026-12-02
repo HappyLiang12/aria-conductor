@@ -10,6 +10,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Textarea } from './ui/textarea';
+import { sanitizeTechnicalText } from '../utils/reference';
 
 export interface DecisionActionError {
   id: string;
@@ -82,6 +83,20 @@ function actionLabel(row: DecisionRow): string {
   return 'Answer';
 }
 
+function reasonText(row: DecisionRow): string {
+  // A native ask's reason is the backend registration correlation
+  // ("Native permission request <requestId> from session <id> ..."), whose raw
+  // request/session ids are technical references, not operator copy. The tool
+  // and risk badge above already name what is being decided; the request id
+  // stays behind the Copy request action on the review surfaces.
+  if (row.isPermission) {
+    return row.toolName
+      ? `The tool ${row.toolName} needs your permission before it runs`
+      : 'A tool needs your permission before it runs';
+  }
+  return sanitizeTechnicalText(row.reason);
+}
+
 function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
   row: DecisionRow;
   busy: boolean;
@@ -118,7 +133,7 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
               <span className="font-mono text-xs text-muted-foreground">{row.toolName}</span>
             )}
           </div>
-          <p className="line-clamp-2 text-xs break-words text-muted-foreground">{row.reason}</p>
+          <p className="line-clamp-2 text-xs break-words text-muted-foreground">{reasonText(row)}</p>
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span>{waited(row.requestedAt)}</span>
             {expiry && <span>{expiry}</span>}

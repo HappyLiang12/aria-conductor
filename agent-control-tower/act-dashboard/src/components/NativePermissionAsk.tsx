@@ -1,4 +1,6 @@
 import { formatTimestamp } from '../utils/formatTime';
+import { decisionRef } from '../utils/reference';
+import { CopyReferenceButton } from './TechnicalReference';
 import type { Approval } from '../types';
 
 /**
@@ -42,6 +44,17 @@ export function NativePermissionKindPill({ permission }: { permission: NativePer
 }
 
 /**
+ * The operator-facing sentence for a native permission ask. The raw
+ * registration reason carries request/session correlation ids; the surfaces
+ * name the tool and its target kind instead, and the request id stays behind
+ * Copy reference. Risk and expiry come from {@link NativePermissionFacts}.
+ */
+export function nativePermissionSummary(permission: NativePermissionAsk): string {
+  const surface = permission.kind === 'PLATFORM_MCP' ? 'platform MCP tool' : 'tool';
+  return `The ${surface} ${permission.toolName} needs your permission before it runs`;
+}
+
+/**
  * The correlation facts of a normalized native ask — tool, request, risk and
  * expiry — rendered identically by every pending surface; the caller owns the
  * surrounding container so each surface keeps its own layout.
@@ -56,7 +69,12 @@ export function NativePermissionFacts({
   return (
     <>
       <span className="owner cell-mono">tool {permission.toolName}</span>
-      <span className="owner cell-mono">request {permission.requestId}</span>
+      <CopyReferenceButton
+        size="xs"
+        variant="outline"
+        label="Copy request"
+        reference={decisionRef(permission.requestId, 'permission request')}
+      />
       {ask.riskTier && <span className="pill warn">risk {ask.riskTier}</span>}
       {ask.expiresAt && <span className="owner">expires {formatTimestamp(ask.expiresAt)}</span>}
     </>

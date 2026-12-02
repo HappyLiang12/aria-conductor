@@ -115,18 +115,38 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
     delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
   });
 
-  it('renders the permission kind, tool, request and expiry of a native ask exactly as the panels do', async () => {
+  it('renders the permission kind, tool, copy request and expiry of a native ask exactly as the panels do', async () => {
     serve([nativeAsk(), gateAsk()]);
     ui();
 
     expect(await screen.findByText('Native permission · NATIVE_TOOL')).toBeInTheDocument();
+    expect(screen.getByText('The tool write_file needs your permission before it runs')).toBeInTheDocument();
     expect(screen.getByText('tool write_file')).toBeInTheDocument();
-    expect(screen.getByText('request req-42')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy request for permission request' })).toBeInTheDocument();
+    // The request correlation is a technical reference: copied, never printed.
+    expect(screen.queryByText(/request req-42/)).not.toBeInTheDocument();
     expect(
       screen.getByText(`expires ${formatTimestamp(NATIVE_ASK_EXPIRES_AT)}`),
     ).toBeInTheDocument();
     // A gate ask keeps its generic kind pill.
     expect(screen.getByText('Action')).toBeInTheDocument();
+  });
+
+  it('never prints the request or session ids of a UUID-correlated native ask', async () => {
+    serve([{
+      ...nativeAsk(),
+      reason:
+        'Native permission request 3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607 '
+        + 'from session 7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f for tool write_file (NATIVE_TOOL)',
+    } as Approval]);
+    ui();
+
+    await screen.findByText('Native permission · NATIVE_TOOL');
+    const card = document.querySelector('[data-approval-id="a-native"]') as HTMLElement;
+    expect(card).toHaveTextContent(/The tool write_file needs your permission before it runs/);
+    expect(card.textContent).not.toContain('3f2a1b4c');
+    expect(card.textContent).not.toContain('7c1d2e3f');
+    expect(card.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
   });
 
   it('carries the operator session CSRF header on the native ask decision', async () => {

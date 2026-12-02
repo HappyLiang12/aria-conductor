@@ -191,6 +191,32 @@ describe('DecisionQueue', () => {
     expect(screen.getByText('Bash')).toBeInTheDocument();
   });
 
+  // QA: a native ask's reason is the backend registration correlation. Its raw
+  // request/session UUIDs must never reach the visible reason line: the row
+  // shows the tool and risk, and the request id stays on the review surfaces'
+  // Copy request action.
+  it('replaces a native permission correlation with human copy, never its request id', () => {
+    const permission: DecisionRow = {
+      ...row,
+      id: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+      approvalId: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+      source: 'ACP_PERMISSION',
+      askType: 'APPROVAL',
+      isPermission: true,
+      riskTier: 'WRITE_LOCAL',
+      toolName: 'write_file',
+      reason:
+        'Native permission request 3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607 '
+        + 'from session 7c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f for tool write_file (NATIVE_TOOL)',
+    };
+    const { container } = renderQueue({ rows: [permission], count: 1 });
+
+    expect(container).toHaveTextContent('The tool write_file needs your permission before it runs');
+    expect(container.textContent).not.toContain('3f2a1b4c');
+    expect(container.textContent).not.toContain('7c1d2e3f');
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
+  });
+
   it('surfaces post-run reviews as a count, not decision rows', async () => {
     const onOpenReviews = vi.fn();
     renderQueue({ rows: [], count: 0, reviewCount: 3, onOpenReviews });

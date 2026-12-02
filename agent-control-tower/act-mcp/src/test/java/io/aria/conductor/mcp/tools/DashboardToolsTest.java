@@ -39,7 +39,8 @@ class DashboardToolsTest {
         when(agentRepository.countByHealthStatus(HealthStatus.DEGRADED)).thenReturn(1L);
         when(runRepository.countByStatus(RunStatus.RUNNING)).thenReturn(2L);
         when(runRepository.countByStatus(RunStatus.WAITING_INPUT)).thenReturn(1L);
-        when(approvalRepository.countByStatusAndAskTypeNot(ApprovalStatus.PENDING,
+        when(approvalRepository.countPendingDecisions()).thenReturn(12L);
+        when(approvalRepository.countByStatusAndAskType(ApprovalStatus.PENDING,
                 Approval.AskType.REVIEW_REQUEST)).thenReturn(2L);
         when(runRepository.sumReportedUsage()).thenReturn(200L);
         when(runRepository.countWithoutReportedUsage()).thenReturn(4L);
@@ -52,7 +53,8 @@ class DashboardToolsTest {
                 .contains("\"healthyAgents\":3")
                 .contains("\"degradedAgents\":1")
                 .contains("\"runningRuns\":3")
-                .contains("\"pendingApprovals\":2")
+                .contains("\"pendingDecisions\":12")
+                .contains("\"pendingReviews\":2")
                 .contains("\"totalTokensBurned\":200")
                 .contains("\"runsWithoutUsage\":4");
     }

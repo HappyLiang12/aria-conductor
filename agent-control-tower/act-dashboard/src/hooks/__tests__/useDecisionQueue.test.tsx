@@ -1,12 +1,14 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import { listApprovals } from '../../api/approvals';
+import { getSummary } from '../../api/dashboard';
 import { listKanbanItems } from '../../api/kanban';
 import { useDecisionQueue } from '../useDecisionQueue';
 
 vi.mock('../../api/approvals', () => ({ listApprovals: vi.fn() }));
+vi.mock('../../api/dashboard', () => ({ getSummary: vi.fn() }));
 vi.mock('../../api/kanban', () => ({ listKanbanItems: vi.fn() }));
 vi.mock('../../components/NativePermissionAsk', () => ({ nativePermissionOf: () => null }));
 
@@ -14,6 +16,25 @@ function wrapper({ children }: { children: ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
+
+/** The backend summary is the one authority for the two counts the queue shows. */
+const summary = (over: Record<string, unknown> = {}) => ({
+  activeAgents: 0,
+  healthyAgents: 0,
+  degradedAgents: 0,
+  runningRuns: 0,
+  pendingDecisions: 0,
+  pendingReviews: 0,
+  totalTokensBurned: 0,
+  runsWithoutUsage: 0,
+  ...over,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getSummary).mockResolvedValue(summary() as never);
+  vi.mocked(listKanbanItems).mockResolvedValue([] as never);
+});
 
 const approval = (over: Record<string, unknown> = {}) => ({
   id: 'ap-1',
@@ -33,6 +54,7 @@ const approval = (over: Record<string, unknown> = {}) => ({
 
 describe('useDecisionQueue', () => {
   it('uses the approval id as row identity and joins the card title', async () => {
+    vi.mocked(getSummary).mockResolvedValue(summary({ pendingDecisions: 1 }) as never);
     vi.mocked(listApprovals).mockResolvedValue([approval()] as never);
     vi.mocked(listKanbanItems).mockResolvedValue([
       { id: 'k-1', title: 'Fix pickup retry', status: 'REVIEW', linkedRunId: 'run-abcdef12', pendingAskCount: 2, lastError: null },
@@ -60,6 +82,7 @@ describe('useDecisionQueue', () => {
   });
 
   it('keeps an unlinked approval actionable with a null task id', async () => {
+    vi.mocked(getSummary).mockResolvedValue(summary({ pendingDecisions: 1 }) as never);
     vi.mocked(listApprovals).mockResolvedValue([
       approval({ id: 'ap-unlinked', runId: 'run-ffffffff', kanbanItemId: null, source: 'CLARIFICATION' }),
     ] as never);
@@ -92,6 +115,19 @@ describe('useDecisionQueue', () => {
     expect(result.current.reviewCount).toBeNull();
   });
 
+  it('reports a null count when the summary is unavailable even if every row loaded', async () => {
+    // Rows alone are not the authority: a summary failure withholds the number
+    // instead of quietly deriving it from the list.
+    vi.mocked(getSummary).mockRejectedValue(new Error('summary unavailable'));
+    vi.mocked(listApprovals).mockResolvedValue([approval()] as never);
+
+    const { result } = renderHook(() => useDecisionQueue({ locked: false }), { wrapper });
+    await waitFor(() => expect(result.current.phase).toBe('success'));
+    expect(result.current.rows).toHaveLength(1);
+    expect(result.current.count).toBeNull();
+    expect(result.current.reviewCount).toBeNull();
+  });
+
   // T51: the same sparse payload that blanked the Review Queue reaches this
   // queue's row title. It must stay a row with an unknown run, never throw.
   it('keeps a row with an unknown run when the approval carries no runId', async () => {
@@ -117,18 +153,23 @@ describe('useDecisionQueue', () => {
     expect(result.current.rows).toHaveLength(0);
   });
 
-  it('counts only blocking asks and reports post-run reviews separately', async () => {
+  it('consumes the backend decision count instead of deriving it from the rows', async () => {
+    // The 0-vs-12 regression: the backend says 12 open decisions while this
+    // filtered list shows two rows. The queue must report 12, never 2 or 0; the
+    // legacy post-run review is the separate board count.
+    vi.mocked(getSummary).mockResolvedValue(
+      summary({ pendingDecisions: 12, pendingReviews: 1 }) as never,
+    );
     vi.mocked(listApprovals).mockResolvedValue([
       approval({ id: 'a-perm', source: 'ACP_PERMISSION', riskTier: 'DESTRUCTIVE', toolName: 'Bash' }),
       approval({ id: 'a-clar', source: 'CLARIFICATION', askType: 'QUESTION' }),
       approval({ id: 'a-review', askType: 'REVIEW_REQUEST' }),
     ] as never);
-    vi.mocked(listKanbanItems).mockResolvedValue([] as never);
 
     const { result } = renderHook(() => useDecisionQueue({ locked: false }), { wrapper });
     await waitFor(() => expect(result.current.phase).toBe('success'));
     expect(result.current.rows.map((r) => r.id)).toEqual(['a-perm', 'a-clar']);
-    expect(result.current.count).toBe(2);
+    expect(result.current.count).toBe(12);
     expect(result.current.reviewCount).toBe(1);
   });
 

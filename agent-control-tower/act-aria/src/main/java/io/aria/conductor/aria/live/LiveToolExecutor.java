@@ -15,6 +15,7 @@ import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.RiskTier;
@@ -501,9 +502,11 @@ public class LiveToolExecutor {
         long healthyAgents = agentRepository.countByHealthStatus(HealthStatus.HEALTHY);
         long degradedAgents = agentRepository.countByHealthStatus(HealthStatus.DEGRADED);
         long runningRuns = runRepository.countByStatus(RunStatus.RUNNING);
-        long pendingApprovals = approvalRepository.findByStatus(ApprovalStatus.PENDING).size();
+        long pendingDecisions = approvalRepository.countPendingDecisions();
+        long pendingReviews = approvalRepository.countByStatusAndAskType(
+                ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
         return new DashboardSummary(healthyAgents, healthyAgents, degradedAgents,
-                runningRuns, pendingApprovals, runRepository.sumReportedUsage(),
+                runningRuns, pendingDecisions, pendingReviews, runRepository.sumReportedUsage(),
                 runRepository.countWithoutReportedUsage());
     }
 

@@ -54,10 +54,12 @@ public class DashboardController {
         // runtime, so the KPI counts it as live work, not as finished.
         long runningRuns = runRepository.countByStatus(RunStatus.RUNNING)
                 + runRepository.countByStatus(RunStatus.WAITING_INPUT);
-        // Only asks that actually block work count here. A post-run REVIEW_REQUEST
-        // blocks nothing and is surfaced as a board review instead of an approval.
-        long pendingApprovals = approvalRepository
-                .countByStatusAndAskTypeNot(ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
+        // One authority for "waiting on you": every PENDING human decision, read by
+        // one repository query. The legacy post-run REVIEW_REQUEST is a board review
+        // count, not a decision, and is reported separately.
+        long pendingDecisions = approvalRepository.countPendingDecisions();
+        long pendingReviews = approvalRepository.countByStatusAndAskType(
+                ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
         // Task 7 (spec 5.4): usage comes from the runs' reported counters through bounded
         // aggregates. The prompt_calls table's only production writer is self-improvement,
         // so summing it here reported a structural zero for every agent run.
@@ -65,7 +67,7 @@ public class DashboardController {
         long runsWithoutUsage = runRepository.countWithoutReportedUsage();
 
         return new DashboardSummary(activeAgents, healthyAgents, degradedAgents,
-                runningRuns, pendingApprovals, totalTokensBurned, runsWithoutUsage);
+                runningRuns, pendingDecisions, pendingReviews, totalTokensBurned, runsWithoutUsage);
     }
 
     @GetMapping("/activity")

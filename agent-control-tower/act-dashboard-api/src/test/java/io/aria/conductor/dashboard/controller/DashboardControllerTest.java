@@ -58,9 +58,11 @@ class DashboardControllerTest {
         when(agentRepository.countByHealthStatus(HealthStatus.HEALTHY)).thenReturn(3L);
         when(agentRepository.countByHealthStatus(HealthStatus.DEGRADED)).thenReturn(2L);
         when(runRepository.countByStatus(RunStatus.RUNNING)).thenReturn(4L);
-        // Only blocking asks count: a post-run REVIEW_REQUEST blocks nothing.
-        when(approvalRepository.countByStatusAndAskTypeNot(ApprovalStatus.PENDING,
-                Approval.AskType.REVIEW_REQUEST)).thenReturn(2L);
+        // One authority: open decisions come from a single repository query; the
+        // legacy post-run reviews are a separate board count.
+        when(approvalRepository.countPendingDecisions()).thenReturn(12L);
+        when(approvalRepository.countByStatusAndAskType(ApprovalStatus.PENDING,
+                Approval.AskType.REVIEW_REQUEST)).thenReturn(3L);
         // Task 7: usage comes from the runs' reported counters, not the prompt_calls table
         // (whose only production writer is self-improvement, so it is blind to agent runs).
         when(runRepository.sumReportedUsage()).thenReturn(165L);
@@ -74,7 +76,8 @@ class DashboardControllerTest {
                 .andExpect(jsonPath("$.healthyAgents").value(3))
                 .andExpect(jsonPath("$.degradedAgents").value(2))
                 .andExpect(jsonPath("$.runningRuns").value(4))
-                .andExpect(jsonPath("$.pendingApprovals").value(2))
+                .andExpect(jsonPath("$.pendingDecisions").value(12))
+                .andExpect(jsonPath("$.pendingReviews").value(3))
                 .andExpect(jsonPath("$.totalTokensBurned").value(165))
                 .andExpect(jsonPath("$.runsWithoutUsage").value(2));
     }
@@ -84,8 +87,7 @@ class DashboardControllerTest {
         when(agentRepository.countByHealthStatus(HealthStatus.HEALTHY)).thenReturn(0L);
         when(agentRepository.countByHealthStatus(HealthStatus.DEGRADED)).thenReturn(0L);
         when(runRepository.countByStatus(RunStatus.RUNNING)).thenReturn(0L);
-        when(approvalRepository.countByStatusAndAskTypeNot(ApprovalStatus.PENDING,
-                Approval.AskType.REVIEW_REQUEST)).thenReturn(0L);
+        when(approvalRepository.countPendingDecisions()).thenReturn(0L);
 
         mockMvc.perform(get("/api/v1/dashboard/summary"))
                 .andExpect(status().isOk())

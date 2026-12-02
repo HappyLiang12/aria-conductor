@@ -23,7 +23,8 @@ vi.mock('../../api/dashboard', () => ({
   getSummary: vi.fn().mockResolvedValue({
     activeAgents: 0,
     runningRuns: 0,
-    pendingApprovals: 0,
+    pendingDecisions: 0,
+    pendingReviews: 0,
     totalTokensBurned: 0,
   }),
   getRecentActivity: vi.fn().mockResolvedValue([]),

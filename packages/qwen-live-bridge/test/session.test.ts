@@ -11,6 +11,8 @@ import {
   AR_FRAME_GRACE_MS,
   AR_UPDATE_SETTLE_MS,
   MAX_PENDING_AUDIO,
+  TURN_CREATED_MS,
+  TURN_TOTAL_MS,
   startSession,
   type SessionAction,
 } from '../src/session.js';
@@ -2035,6 +2037,92 @@ describe('session: provider-initiated close', () => {
 
     expect(fatal).toEqual([1011]);
     expect(fake.connections.length).toBeLessThanOrEqual(5);
+    await session.close();
+  });
+});
+
+describe('session: turn watchdog', () => {
+  const fakeTimers = () =>
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  const timeouts = (recorder: ReturnType<typeof createRecorder>) =>
+    recorder.actions.filter(
+      (action) => action.kind === 'control' && action.event.type === 'error'
+        && action.event.code === 'turn_timeout',
+    );
+
+  it('reports a silent turn as a non-retryable turn_timeout and starts clean', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('而家幾點？');
+    await vi.advanceTimersByTimeAsync(TURN_CREATED_MS);
+    expect(timeouts(recorder)).toHaveLength(1);
+    expect(timeouts(recorder)[0]!.event).toMatchObject({
+      type: 'error', code: 'turn_timeout', retryable: false,
+    });
+
+    // The turn was closed: the silence timer does not fire a second error.
+    await vi.advanceTimersByTimeAsync(TURN_TOTAL_MS * 2);
+    expect(timeouts(recorder)).toHaveLength(1);
+
+    // The next turn gets its own watch.
+    session.sendText('再問一次');
+    await vi.advanceTimersByTimeAsync(TURN_CREATED_MS);
+    expect(timeouts(recorder)).toHaveLength(2);
+    await session.close();
+  });
+
+  it('a created response with no output times out at the total budget', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('而家幾點？');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_CREATED_MS - 1);
+    expect(timeouts(recorder)).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(TURN_TOTAL_MS - TURN_CREATED_MS + 1);
+    expect(timeouts(recorder)).toHaveLength(1);
+    await session.close();
+  });
+
+  it('answer audio, a tool call or a completed response ends the watch', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('甲');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, { type: 'response.audio.delta', delta: 'AAAA' });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_TOTAL_MS * 2);
+    expect(timeouts(recorder)).toHaveLength(0);
+
+    // A tool call is progress: the turn waits for Java without a timeout of its own.
+    session.sendText('乙');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_2' } });
+    fake.send(0, {
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_1', name: 'get_time', arguments: '{}',
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(TURN_TOTAL_MS * 2);
+    expect(timeouts(recorder)).toHaveLength(0);
+    await session.close();
+  });
+
+  it('a provider reopen reports the turn it lost instead of leaving it silent', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake);
+
+    session.sendText('而家幾點？');
+    fake.connections[0]!.socket.terminate();
+    await waitUntil(() => timeouts(recorder).length === 1, 'the reopen turn_timeout');
+    expect(timeouts(recorder)[0]!.event).toMatchObject({ retryable: false });
     await session.close();
   });
 });

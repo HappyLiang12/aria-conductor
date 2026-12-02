@@ -22,6 +22,8 @@ import { scanHousekeeping, executeHousekeeping } from '../../api/housekeeping';
 const scan = scanHousekeeping as Mock;
 const exec = executeHousekeeping as Mock;
 
+let writeText: Mock;
+
 const SCAN_RESULT = {
   categories: [
     { key: 'runs', count: 2, preview: [{ id: 'r-1', title: 'old run', status: 'FAILED', age: '30h' }] },
@@ -46,6 +48,11 @@ describe('HousekeepingPanel (H1)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCtx = { lastMessage: null, isConnected: false };
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
     scan.mockResolvedValue(SCAN_RESULT);
     exec.mockResolvedValue({ categories: [], executedAt: 't' });
   });
@@ -72,6 +79,32 @@ describe('HousekeepingPanel (H1)', () => {
     fireEvent.click(screen.getByRole('button', { name: /dry-run preview/i }));
     expect(await screen.findByRole('heading', { name: /dry-run preview/i })).toBeInTheDocument();
     expect(exec).not.toHaveBeenCalled();
+  });
+
+  // -------------------------------------------------------------------------
+  // Test-data lifecycle (PR1): the visible preview names the item by
+  // title · status · age and never prints the technical id; debugging uses the
+  // explicit Copy reference action instead.
+  // -------------------------------------------------------------------------
+  it('never prints technical ids in the preview and offers a copy reference', async () => {
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
+    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+
+    // sample row renders the human description, not the id
+    expect(screen.getByText(/old run · FAILED · 30h/)).toBeInTheDocument();
+    expect(screen.queryByText(/r-1/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /copy reference/i }));
+    });
+    expect(writeText).toHaveBeenCalledWith('r-1');
+
+    // the dry-run plan keeps the same rule
+    fireEvent.click(screen.getByRole('button', { name: /dry-run preview/i }));
+    const dialog = await screen.findByRole('heading', { name: /dry-run preview/i });
+    expect(dialog.closest('.modal-dialog')?.textContent).not.toMatch(/r-1/);
+    expect(dialog.closest('.modal-dialog')?.textContent).toMatch(/old run · FAILED · 30h/);
   });
 
   it('execute requires the confirm modal', async () => {

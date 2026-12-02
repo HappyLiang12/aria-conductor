@@ -43,6 +43,8 @@ export default function HousekeepingPanel() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [progress, setProgress] = useState<string>('');
   const [receipt, setReceipt] = useState<string>('');
+  // Which preview row's technical id was just copied (debugging affordance).
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   // `executeHousekeeping` is operator-only server-side: a refusal has to read as
   // the operator-session notice, not as a transport message in the receipt line.
   const [executeError, setExecuteError] = useState<unknown | null>(null);
@@ -76,6 +78,20 @@ export default function HousekeepingPanel() {
 
   const categories = useMemo(() => scanQuery.data?.categories ?? [], [scanQuery.data]);
   const selected = categories.filter((c) => checked[c.key]).map((c) => c.key);
+
+  // The preview is operator-facing: name the item by title · status · age and
+  // keep the technical id behind an explicit copy action for debugging.
+  const describeItem = (p: { title: string; status: string; age: string }) =>
+    [p.title.slice(0, 40), p.status, p.age].filter(Boolean).join(' · ');
+
+  const copyReference = async (id: string) => {
+    try {
+      await navigator.clipboard?.writeText(id);
+      setCopiedId(id);
+    } catch {
+      // Clipboard access can be denied; the row keeps offering another attempt.
+    }
+  };
 
   const runExecute = async () => {
     setConfirmOpen(false);
@@ -135,8 +151,16 @@ export default function HousekeepingPanel() {
                 <summary className="cursor-pointer text-xs">sample</summary>
                 <ul className="mt-1 list-disc pl-5 font-mono text-[11px]">
                   {c.preview.map((p) => (
-                    <li key={p.id}>
-                      {p.id.slice(0, 8)} {p.status} “{p.title.slice(0, 40)}” {p.age}
+                    <li key={p.id} className="flex flex-wrap items-center gap-2">
+                      <span>{describeItem(p)}</span>
+                      <button
+                        type="button"
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-foreground hover:bg-muted"
+                        aria-label={`Copy reference for ${p.title}`}
+                        onClick={() => copyReference(p.id)}
+                      >
+                        {copiedId === p.id ? 'Copied' : 'Copy reference'}
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -192,7 +216,7 @@ export default function HousekeepingPanel() {
             <pre className="max-h-[60vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
               {categories
                 .filter((c) => checked[c.key])
-                .map((c) => `# ${c.key} — ${c.count} item(s)\n${c.preview.map((p) => `  DELETE/RETIRE ${p.id.slice(0, 8)} ${p.title.slice(0, 40)}`).join('\n')}`)
+                .map((c) => `# ${c.key} — ${c.count} item(s)\n${c.preview.map((p) => `  DELETE/RETIRE ${describeItem(p)}`).join('\n')}`)
                 .join('\n')}
             </pre>
             <div className="mt-3 flex justify-end">

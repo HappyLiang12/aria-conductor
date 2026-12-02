@@ -51,6 +51,15 @@ public class WorkflowChain {
     @Column(nullable = false)
     private boolean isTemplate = false;
 
+    /**
+     * Opt-in chain-level sign-off. When true the chain emits exactly one
+     * {@code FINAL_REVIEW} decision once it reaches COMPLETED; the default
+     * (false) chain has no post-run human gate at all.
+     */
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean finalReview = false;
+
     @Column(columnDefinition = "TEXT")
     private String templateParams;
 

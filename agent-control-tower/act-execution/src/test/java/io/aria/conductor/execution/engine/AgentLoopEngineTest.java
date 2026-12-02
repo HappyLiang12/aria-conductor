@@ -150,4 +150,38 @@ class AgentLoopEngineTest {
         Agent agent = agentWithConfig("not json");
         assertThat(AgentLoopEngine.parseMaxIterationsFromConfig(agent, 7)).isEqualTo(7);
     }
+
+    // ── parseYamlFinalReview (opt-in chain sign-off) ─────────────────────
+
+    @Test
+    void yamlFinalReviewReadsAnExplicitTrue() {
+        assertThat(AgentLoopEngine.parseYamlFinalReview("""
+                final_review: true
+                steps:
+                  - agentId: 00000000-0000-0000-0000-000000000001
+                    promptTemplate: "do it"
+                """)).isTrue();
+    }
+
+    @Test
+    void yamlFinalReviewIsOffWhenTheKeyIsAbsent() {
+        assertThat(AgentLoopEngine.parseYamlFinalReview("""
+                name: plain
+                steps:
+                  - agentId: 00000000-0000-0000-0000-000000000001
+                    promptTemplate: "do it"
+                """)).isFalse();
+    }
+
+    @Test
+    void yamlFinalReviewIsOffWhenExplicitlyFalse() {
+        assertThat(AgentLoopEngine.parseYamlFinalReview("final_review: false\nsteps: []")).isFalse();
+    }
+
+    @Test
+    void yamlFinalReviewIsOffForBlankOrNonMapDocuments() {
+        assertThat(AgentLoopEngine.parseYamlFinalReview(null)).isFalse();
+        assertThat(AgentLoopEngine.parseYamlFinalReview("   ")).isFalse();
+        assertThat(AgentLoopEngine.parseYamlFinalReview("- just\n- a list")).isFalse();
+    }
 }

@@ -117,6 +117,7 @@ public class WorkflowService {
                 .description(request.getDescription())
                 .status(WorkflowChain.Status.PENDING)
                 .currentStepIndex(0)
+                .finalReview(request.isFinalReview())
                 .stepsJson(serializeSteps(steps))
                 .build();
 
@@ -772,6 +773,7 @@ public class WorkflowService {
                 .createdAt(chain.getCreatedAt())
                 .completedAt(chain.getCompletedAt())
                 .isTemplate(chain.isTemplate())
+                .finalReview(chain.isFinalReview())
                 .knowledgeItemId(chain.getKnowledgeItemId())
                 .description(chain.getDescription())
                 .build();

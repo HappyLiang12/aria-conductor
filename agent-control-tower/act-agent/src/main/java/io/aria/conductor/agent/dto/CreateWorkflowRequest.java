@@ -31,6 +31,13 @@ public class CreateWorkflowRequest {
      */
     private boolean allowSddSteps;
 
+    /**
+     * Opt-in chain-level sign-off (default false). A chain created with this set
+     * emits exactly one {@code FINAL_REVIEW} decision when it completes; a default
+     * chain has no post-run human gate.
+     */
+    private boolean finalReview;
+
     @Data
     @Builder
     @NoArgsConstructor

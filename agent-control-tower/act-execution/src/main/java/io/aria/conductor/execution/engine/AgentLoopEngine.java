@@ -883,6 +883,10 @@ public class AgentLoopEngine {
 
         CreateWorkflowRequest request = CreateWorkflowRequest.builder()
                 .name("yaml-workflow-" + Instant.now().toEpochMilli())
+                // Opt-in chain sign-off: a root-level `final_review: true` opts the
+                // chain into exactly one FINAL_REVIEW decision at completion; absent
+                // or false leaves the default chain with no post-run human gate.
+                .finalReview(parseYamlFinalReview(yamlContent))
                 .steps(stepDefs)
                 .build();
 
@@ -966,6 +970,29 @@ public class AgentLoopEngine {
             result.add(step);
         }
         return result;
+    }
+
+    /** Parse a step kind with case normalisation; null/unknown -> GENERIC. */
+    /**
+     * Read the root-level {@code final_review} flag of a YAML workflow template.
+     * Only an explicit boolean true opts in; a missing key, a blank template or an
+     * unparseable document leaves the chain on the default (no post-run gate).
+     */
+    static boolean parseYamlFinalReview(String yamlContent) {
+        if (yamlContent == null || yamlContent.isBlank()) {
+            return false;
+        }
+        try {
+            Object doc = new Yaml().load(yamlContent);
+            if (!(doc instanceof Map<?, ?> map)) {
+                return false;
+            }
+            Object flag = map.get("final_review");
+            return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag).trim());
+        } catch (RuntimeException e) {
+            log.warn("Could not read final_review from the YAML workflow: {}", e.getMessage());
+            return false;
+        }
     }
 
     /** Parse a step kind with case normalisation; null/unknown -> GENERIC. */

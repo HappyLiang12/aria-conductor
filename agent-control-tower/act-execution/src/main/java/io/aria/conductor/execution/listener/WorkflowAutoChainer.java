@@ -5,6 +5,7 @@ import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.event.BaStepCompletedEvent;
 import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.event.WorkflowAdvancedEvent;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.common.model.WorkflowStep;
@@ -12,6 +13,7 @@ import io.aria.conductor.execution.dod.DoDRecord;
 import io.aria.conductor.execution.dod.DoDService;
 import io.aria.conductor.execution.dod.DoDStageReview;
 import io.aria.conductor.execution.git.GitHandoffMetadata;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,6 +21,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -62,6 +65,11 @@ public class WorkflowAutoChainer {
     private final ApplicationEventPublisher eventPublisher;
     /** F19: supplies the QA step's branch tree move; null disables the guard. */
     private final ReportStepTreeGuard.TreeDiffSupplier treeDiffSupplier;
+    /**
+     * Chain-level decision writer (single decision model); null disables the
+     * opt-in FINAL_REVIEW (the pre-decision-model test wiring).
+     */
+    private final ApprovalRepository approvalRepository;
     private final ReportStepTreeGuard treeGuard = new ReportStepTreeGuard();
 
     /**
@@ -73,9 +81,10 @@ public class WorkflowAutoChainer {
                                DoDService dodService,
                                WorkflowChainRepository chainRepository,
                                ApplicationEventPublisher eventPublisher,
-                               ObjectProvider<ReportStepTreeGuard.TreeDiffSupplier> treeDiffSupplier) {
+                               ObjectProvider<ReportStepTreeGuard.TreeDiffSupplier> treeDiffSupplier,
+                               ApprovalRepository approvalRepository) {
         this(workflowService, dodService, chainRepository, eventPublisher,
-                treeDiffSupplier.getIfAvailable());
+                treeDiffSupplier.getIfAvailable(), approvalRepository);
     }
 
     /** Wiring without the F19 tree guard (non-Git chains and the pre-guard tests). */
@@ -84,7 +93,7 @@ public class WorkflowAutoChainer {
                                WorkflowChainRepository chainRepository,
                                ApplicationEventPublisher eventPublisher) {
         this(workflowService, dodService, chainRepository, eventPublisher,
-                (ReportStepTreeGuard.TreeDiffSupplier) null);
+                (ReportStepTreeGuard.TreeDiffSupplier) null, null);
     }
 
     /** Test seam: the tree diff is supplied explicitly (a fake, or null to disable). */
@@ -93,11 +102,22 @@ public class WorkflowAutoChainer {
                                WorkflowChainRepository chainRepository,
                                ApplicationEventPublisher eventPublisher,
                                ReportStepTreeGuard.TreeDiffSupplier treeDiffSupplier) {
+        this(workflowService, dodService, chainRepository, eventPublisher, treeDiffSupplier, null);
+    }
+
+    /** Test seam: the tree diff and the chain-decision writer are both explicit. */
+    public WorkflowAutoChainer(WorkflowService workflowService,
+                               DoDService dodService,
+                               WorkflowChainRepository chainRepository,
+                               ApplicationEventPublisher eventPublisher,
+                               ReportStepTreeGuard.TreeDiffSupplier treeDiffSupplier,
+                               ApprovalRepository approvalRepository) {
         this.workflowService = workflowService;
         this.dodService = dodService;
         this.chainRepository = chainRepository;
         this.eventPublisher = eventPublisher;
         this.treeDiffSupplier = treeDiffSupplier;
+        this.approvalRepository = approvalRepository;
     }
 
     /** F24 ordering: runs after the kanban mirror (order 0) queued the card move. */
@@ -137,7 +157,7 @@ public class WorkflowAutoChainer {
                 return;
             }
 
-            routeStepCompletion(chain, stepIndex, event.getFinalOutput());
+            routeStepCompletion(chain, stepIndex, event.getFinalOutput(), event.getRunId());
         } catch (Exception e) {
             log.error("Workflow auto-chain failed for run {}: {}",
                     event.getRunId(), e.getMessage(), e);
@@ -149,7 +169,7 @@ public class WorkflowAutoChainer {
      * linear advance; BA hands off to the spec coordinator; DEV advances the DoD dev stage;
      * QA routes on its recorded verdict. All branches are guarded by chain-status preconditions.
      */
-    private void routeStepCompletion(WorkflowChain chain, int stepIndex, String finalOutput) {
+    private void routeStepCompletion(WorkflowChain chain, int stepIndex, String finalOutput, UUID runId) {
         WorkflowStep step = workflowService.stepAt(chain, stepIndex);
         WorkflowStep.StepKind kind = step != null && step.getKind() != null
                 ? step.getKind() : WorkflowStep.StepKind.GENERIC;
@@ -172,12 +192,12 @@ public class WorkflowAutoChainer {
             case DEV -> {
                 autoSubmitDevStageReviewIfAtDev(chain);
                 boolean started = workflowService.advanceWorkflow(chain.getId(), stepIndex, finalOutput);
-                publishAdvanced(chain, stepIndex, started);
+                publishAdvanced(chain, stepIndex, started, runId);
             }
-            case QA -> routeOnQaVerdict(chain, stepIndex, finalOutput);
+            case QA -> routeOnQaVerdict(chain, stepIndex, finalOutput, runId);
             default -> {
                 boolean started = workflowService.advanceWorkflow(chain.getId(), stepIndex, finalOutput);
-                publishAdvanced(chain, stepIndex, started);
+                publishAdvanced(chain, stepIndex, started, runId);
             }
         }
     }
@@ -205,7 +225,7 @@ public class WorkflowAutoChainer {
             Pattern.compile("VERDICT\\s*=\\s*(PASS|DEFECT|SPEC_GAP)", Pattern.CASE_INSENSITIVE);
 
     /** Route a completed QA step on its latest recorded qa-stage verdict, or the output marker. */
-    private void routeOnQaVerdict(WorkflowChain chain, int stepIndex, String finalOutput) {
+    private void routeOnQaVerdict(WorkflowChain chain, int stepIndex, String finalOutput, UUID runId) {
         // Mark the QA step COMPLETED and persist its output BEFORE routing on verdict.
         // DEFECT and SPEC_GAP branches never advance (they reschedule instead), so without
         // this the QA step stays RUNNING indefinitely — the chain appears stuck.
@@ -240,7 +260,7 @@ public class WorkflowAutoChainer {
                 gateEvidence = latest.getEvidence();
             }
             applyVerdict(chain, stepIndex, marker.get(), markerFeedback(marker.get(), finalOutput),
-                    finalOutput, gateComment, gateEvidence);
+                    finalOutput, runId, gateComment, gateEvidence);
             return;
         }
         // No marker — fall back to the tool-submitted qa-stage verdict (submit_dod_review).
@@ -250,7 +270,7 @@ public class WorkflowAutoChainer {
         if (latest != null && latest.getVerdict() != null) {
             String verdict = latest.getVerdict().toUpperCase(Locale.ROOT);
             applyVerdict(chain, stepIndex, verdict, latest.getComment(), finalOutput,
-                    latest.getEvidence());
+                    runId, latest.getEvidence());
             return;
         }
         // F17: give the operator an actionable retry hint instead of a bare failure message.
@@ -287,7 +307,7 @@ public class WorkflowAutoChainer {
      * Shared by the tool-verdict path and the VERDICT= marker fallback so both route identically.
      */
     private void applyVerdict(WorkflowChain chain, int stepIndex, String verdict, String reason,
-            String finalOutput, String... extraTexts) {
+            String finalOutput, UUID runId, String... extraTexts) {
         switch (verdict) {
             case "PASS" -> {
                 // F22: checked before any PASS side effect (DoD review, report capture, advance).
@@ -310,7 +330,7 @@ public class WorkflowAutoChainer {
                 recordQaVerdictReview(chain, true, verdict);
                 storeQaReportIdIfPresent(chain, finalOutput);
                 boolean started = workflowService.advanceWorkflow(chain.getId(), stepIndex, finalOutput);
-                publishAdvanced(chain, stepIndex, started);
+                publishAdvanced(chain, stepIndex, started, runId);
             }
             case "DEFECT" -> {
                 recordQaVerdictReview(chain, false, verdict);
@@ -504,16 +524,58 @@ public class WorkflowAutoChainer {
         }
     }
 
-    private void publishAdvanced(WorkflowChain chain, int stepIndex, boolean started) {
+    private void publishAdvanced(WorkflowChain chain, int stepIndex, boolean started, UUID runId) {
         if (started) {
             log.info("Workflow chain advanced: chain={}, next step started", chain.getId());
             eventPublisher.publishEvent(new WorkflowAdvancedEvent(
                     this, chain.getId(), chain.getName(), stepIndex, stepIndex + 1, WorkflowChain.Status.RUNNING));
         } else {
+            // The chain reached its terminal state: this is the only place a
+            // chain-level decision is opened, and only for an opted-in chain.
+            // A failed/cancelled step returns earlier (markStepFailed), so a
+            // retry never opens one.
+            openFinalReviewIfOptedIn(chain, runId);
             log.info("Workflow chain completed: chain={}, all {} steps done",
                     chain.getId(), stepIndex + 1);
             eventPublisher.publishEvent(new WorkflowAdvancedEvent(
                     this, chain.getId(), chain.getName(), stepIndex, -1, WorkflowChain.Status.COMPLETED));
+        }
+    }
+
+    /** The operator-facing ask of an opted-in completed chain. */
+    static final String FINAL_REVIEW_CONTENT_PREFIX = "Workflow chain completed - final review requested";
+
+    /**
+     * Open the chain's one FINAL_REVIEW decision when the chain opted in. The
+     * insert is insert-if-absent ({@link ApprovalRepository#insertFinalReviewIfAbsent}),
+     * so a retried publish (duplicate {@code RunCompletedEvent}, a replayed
+     * completion, a concurrent publisher) never opens a second row — and the V85
+     * partial unique index refuses one at the database if the guard is raced.
+     *
+     * <p>A writer failure is reported, never escalated: the chain has completed,
+     * and losing the ask must not turn the completion into an error.
+     */
+    private void openFinalReviewIfOptedIn(WorkflowChain chain, UUID runId) {
+        if (approvalRepository == null || !chain.isFinalReview() || runId == null) {
+            return;
+        }
+        try {
+            String content = FINAL_REVIEW_CONTENT_PREFIX + ": " + chain.getName();
+            String contextMd = "**Chain:** " + chain.getName() + "\n"
+                    + "**Chain id:** " + chain.getId() + "\n"
+                    + "**Last run:** " + runId + "\n"
+                    + "Every step of this chain completed. Approve to accept the result, or deny"
+                    + " to record that it needs rework.";
+            int inserted = approvalRepository.insertFinalReviewIfAbsent(
+                    UUID.randomUUID(), runId, chain.getId(), content, contextMd,
+                    "Final review of the completed workflow chain " + chain.getId(), Instant.now());
+            if (inserted > 0) {
+                log.info("Opened the final review for chain {} (run {})", chain.getId(), runId);
+            } else {
+                log.debug("Chain {} already has an open final review; nothing opened", chain.getId());
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not open the final review for chain {}: {}", chain.getId(), e.getMessage());
         }
     }
 

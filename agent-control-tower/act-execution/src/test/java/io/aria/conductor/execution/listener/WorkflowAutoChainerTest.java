@@ -10,6 +10,7 @@ import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.execution.dod.DoDService;
 import io.aria.conductor.execution.git.GitBranchService;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.test.TestDataBuilder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,8 +45,10 @@ class WorkflowAutoChainerTest {
     @Mock private DoDService dodService;
     @Mock private WorkflowChainRepository chainRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
+    @Mock private ApprovalRepository approvalRepository;
 
     private WorkflowAutoChainer chainer;
+    private WorkflowAutoChainer chainerWithDecisions;
 
     private final UUID runId = UUID.randomUUID();
     private final UUID agentId = UUID.randomUUID();
@@ -54,6 +57,8 @@ class WorkflowAutoChainerTest {
     @BeforeEach
     void setUp() {
         chainer = new WorkflowAutoChainer(workflowService, dodService, chainRepository, eventPublisher);
+        chainerWithDecisions = new WorkflowAutoChainer(workflowService, dodService, chainRepository,
+                eventPublisher, (ReportStepTreeGuard.TreeDiffSupplier) null, approvalRepository);
         chain = TestDataBuilder.aWorkflowChain()
                 .withName("release-train")
                 .withStatus(WorkflowChain.Status.RUNNING)
@@ -176,6 +181,105 @@ class WorkflowAutoChainerTest {
         assertThat(event.getCompletedStep()).isEqualTo(3);
         assertThat(event.getNextStep()).isEqualTo(-1);
         assertThat(event.getChainStatus()).isEqualTo(WorkflowChain.Status.COMPLETED);
+    }
+
+    @Test
+    void onRunCompleted_completedOptedInChain_opensOneFinalReview() {
+        chain.setFinalReview(true);
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(3);
+        when(workflowService.advanceWorkflow(chain.getId(), 3, "final output")).thenReturn(false);
+        when(approvalRepository.insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1);
+
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.COMPLETED, "final output"));
+
+        ArgumentCaptor<UUID> runCaptor = ArgumentCaptor.forClass(UUID.class);
+        ArgumentCaptor<UUID> chainCaptor = ArgumentCaptor.forClass(UUID.class);
+        ArgumentCaptor<String> contentCaptor = ArgumentCaptor.forClass(String.class);
+        verify(approvalRepository).insertFinalReviewIfAbsent(any(UUID.class), runCaptor.capture(),
+                chainCaptor.capture(), contentCaptor.capture(), any(), any(), any());
+        assertThat(runCaptor.getValue()).as("the decision belongs to the chain's last run").isEqualTo(runId);
+        assertThat(chainCaptor.getValue()).isEqualTo(chain.getId());
+        assertThat(contentCaptor.getValue())
+                .contains(WorkflowAutoChainer.FINAL_REVIEW_CONTENT_PREFIX)
+                .contains("release-train");
+    }
+
+    @Test
+    void onRunCompleted_defaultChain_opensNoFinalReview() {
+        // finalReview defaults to false: the chain has no post-run human gate.
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(3);
+        when(workflowService.advanceWorkflow(chain.getId(), 3, "final output")).thenReturn(false);
+
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.COMPLETED, "final output"));
+
+        verify(approvalRepository, never())
+                .insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void onRunCompleted_nonTerminalChain_opensNoFinalReview() {
+        chain.setFinalReview(true);
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(1);
+        when(workflowService.advanceWorkflow(chain.getId(), 1, "step-1 output")).thenReturn(true);
+
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.COMPLETED, "step-1 output"));
+
+        verify(approvalRepository, never())
+                .insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void onRunCompleted_failedStep_opensNoFinalReview() {
+        // A failed step is a retry path, never a chain-level sign-off.
+        chain.setFinalReview(true);
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(1);
+
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.FAILED, "boom"));
+
+        verify(approvalRepository, never())
+                .insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void onRunCompleted_duplicatePublish_keepsTheSingleExistingReview() {
+        // A second publish finds the chain's open review and inserts nothing:
+        // the guard reads 0 and the completion still publishes normally.
+        chain.setFinalReview(true);
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(3);
+        when(workflowService.advanceWorkflow(chain.getId(), 3, "final output")).thenReturn(false);
+        when(approvalRepository.insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(1, 0);
+
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.COMPLETED, "final output"));
+        chainerWithDecisions.onRunCompleted(completed(RunStatus.COMPLETED, "final output"));
+
+        verify(approvalRepository, org.mockito.Mockito.times(2))
+                .insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any());
+        verify(eventPublisher, org.mockito.Mockito.times(2)).publishEvent(any(WorkflowAdvancedEvent.class));
+    }
+
+    @Test
+    void onRunCompleted_finalReviewWriterFailure_doesNotBreakTheCompletion() {
+        chain.setFinalReview(true);
+        when(workflowService.findChainByRunId(runId)).thenReturn(chain);
+        when(workflowService.findStepIndex(chain, runId)).thenReturn(3);
+        when(workflowService.advanceWorkflow(chain.getId(), 3, "final output")).thenReturn(false);
+        when(approvalRepository.insertFinalReviewIfAbsent(any(), any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("approval store unavailable"));
+
+        assertThatCode(() -> chainerWithDecisions.onRunCompleted(
+                completed(RunStatus.COMPLETED, "final output"))).doesNotThrowAnyException();
+
+        ArgumentCaptor<WorkflowAdvancedEvent> eventCaptor =
+                ArgumentCaptor.forClass(WorkflowAdvancedEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getChainStatus()).isEqualTo(WorkflowChain.Status.COMPLETED);
     }
 
     @Test

@@ -18,7 +18,14 @@ import java.util.UUID;
 public class Approval {
 
     public enum ApprovalType { TOOL_CALL, SPEC_REVIEW }
-    public enum AskType { APPROVAL, QUESTION, REVIEW_REQUEST }
+    public enum AskType {
+        APPROVAL,
+        QUESTION,
+        /** Legacy post-run sign-off: no new rows (V86 expires the pending ones). */
+        REVIEW_REQUEST,
+        /** Opt-in chain-level sign-off: one per completed chain that asked for it. */
+        FINAL_REVIEW
+    }
     public enum ContentKind { MARKDOWN, HTML }
 
     @Id
@@ -51,6 +58,14 @@ public class Approval {
     /** HITL ask link: the kanban card this ask is surfaced on (nullable). */
     @Column(name = "kanban_item_id", length = 36)
     private String kanbanItemId;
+
+    /**
+     * Chain scope of a chain-level decision (a {@code FINAL_REVIEW}), nullable for
+     * every run-scoped ask. A partial unique index (V85) allows at most one
+     * PENDING FINAL_REVIEW per chain.
+     */
+    @Column(name = "workflow_chain_id", columnDefinition = "UUID")
+    private UUID workflowChainId;
 
     /** Fine-grained ask kind; approvalType stays the governance category. */
     @Builder.Default

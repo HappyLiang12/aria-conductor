@@ -44,7 +44,7 @@ describe('sanitizeTechnicalText', () => {
   it('strips an 8-character id slice that carries both letters and digits', () => {
     const out = sanitizeTechnicalText(`TASK ${SHORT_SLICE.toUpperCase()} failed`);
     expect(out).not.toContain(SHORT_SLICE);
-    expect(out).toBe('TASK [id] failed');
+    expect(out).toBe('TASK failed');
   });
 
   it('leaves ordinary prose untouched', () => {

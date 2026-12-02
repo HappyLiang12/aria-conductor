@@ -144,7 +144,7 @@ function WorkflowCard({ wf, agentMap, runStatusById, isSelected, onToggleSelect,
           <StepCard
             key={step.index}
             step={{ ...step, status: displayedStepStatus(step, runStatusById) }}
-            agentName={agentMap.get(step.agentId) || step.agentId.slice(0, 8)}
+            agentName={agentMap.get(step.agentId) || 'Unknown agent'}
           />
         ))}
       </div>

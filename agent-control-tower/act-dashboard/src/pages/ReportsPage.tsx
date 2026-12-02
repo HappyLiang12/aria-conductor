@@ -43,10 +43,6 @@ const EMPTY_FORM: NewReportForm = {
   sensitivity: 'internal',
 };
 
-function shortId(id: string): string {
-  return id.length > 8 ? id.slice(0, 8) : id;
-}
-
 function countWords(html: string): number {
   if (!html) return 0;
   const text = html.replace(/<style[\s\S]*?<\/style>/gi, ' ')
@@ -434,7 +430,7 @@ export function ReportsPage() {
                     </div>
                     <div className="report-sub mt-1 text-xs text-muted-foreground">
                       {selected
-                        ? `№ ${shortId(selected.id)} · ${selected.dataScope ?? 'no scope'} · sandboxed preview`
+                        ? `Version ${selected.version} · ${selected.dataScope ?? 'no scope'} · sandboxed preview`
                         : 'Pick a report from the left, or generate a new one.'}
                     </div>
                   </div>

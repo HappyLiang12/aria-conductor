@@ -136,7 +136,7 @@ export function AriaThread({
           return (
             <div key={item.id} className="ai-queued-pill flex">
               <span className="pill dim inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-                Queued · {item.runIds.map((runId) => runId.slice(0, 8)).join(', ')}
+                Queued · {item.runIds.length} run{item.runIds.length === 1 ? '' : 's'}
               </span>
             </div>
           );

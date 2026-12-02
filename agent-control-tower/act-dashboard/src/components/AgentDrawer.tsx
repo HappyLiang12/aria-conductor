@@ -14,6 +14,7 @@ import { useWebSocketContext } from './Layout';
 import { eventLabel } from '../utils/eventLabels';
 import { formatClock } from '../utils/formatTime';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
+import { sanitizeTechnicalText } from '../utils/reference';
 import type { Agent, AgentHealthStatus, Run } from '../types';
 
 /* -------------------------------------------------------------------------- */
@@ -517,7 +518,7 @@ export function AgentDrawer() {
         id: `cmd-ok-${Date.now()}`,
         ts: fmtTime(new Date()),
         tag: 'ok',
-        msg: `\u2713 Order accepted (id: ${result.id.slice(0, 8)}, turn: ${result.turnNumber})`,
+        msg: `\u2713 Order accepted (turn: ${result.turnNumber})`,
       };
       setStream((prev) => [...prev.slice(-59), okLn]);
     } catch (err: unknown) {
@@ -526,7 +527,7 @@ export function AgentDrawer() {
         id: `cmd-err-${Date.now()}`,
         ts: fmtTime(new Date()),
         tag: 'err',
-        msg: `\u2717 Order failed: ${anyErr?.message ?? 'unknown error'}`,
+        msg: `\u2717 Order failed: ${sanitizeTechnicalText(anyErr?.message ?? 'unknown error')}`,
       };
       setStream((prev) => [...prev.slice(-59), errLn]);
     }

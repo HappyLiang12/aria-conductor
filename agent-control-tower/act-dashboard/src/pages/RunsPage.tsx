@@ -11,6 +11,8 @@ import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
 import { SectionCard } from '../components/layout/SectionCard';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
+import { runRef } from '../utils/reference';
+import { CopyReferenceButton } from '../components/TechnicalReference';
 import type { CreateRunRequest, RunStatus, SessionTrajectory, ToolCall } from '../types';
 
 const TH_CLASS =
@@ -257,7 +259,6 @@ export function RunsPage() {
             <table className="data-table w-full border-collapse text-sm">
               <thead>
                 <tr>
-                  <th className={TH_CLASS}>ID</th>
                   <th className={TH_CLASS}>Agent</th>
                   <th className={TH_CLASS}>Runtime</th>
                   <th className={TH_CLASS}>Status</th>
@@ -271,9 +272,12 @@ export function RunsPage() {
               <tbody>
                 {filteredRuns.map((run) => (
                   <Fragment key={run.id}>
-                    <tr className={expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}>
-                      <td className={`${TD_CLASS} cell-mono font-mono text-[11.5px] text-muted-foreground`}>{run.id.slice(0, 8)}</td>
-                      <td className={TD_CLASS}>{agentMap.get(run.agentId)?.name ?? run.agentId.slice(0, 8)}</td>
+                    <tr
+                      data-run-id={run.id}
+                      data-testid={`run-row-${run.id}`}
+                      className={expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}
+                    >
+                      <td className={TD_CLASS}>{agentMap.get(run.agentId)?.name ?? 'Unknown agent'}</td>
                       <td className={TD_CLASS}><RuntimeBadge core={run.coreId} mode={run.executionMode} /></td>
                       <td className={TD_CLASS}><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums`}>{run.iterationCount}</td>
@@ -282,6 +286,12 @@ export function RunsPage() {
                       <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
                         <div className="flex flex-wrap gap-1.5">
+                          <CopyReferenceButton
+                            variant="outline"
+                            size="xs"
+                            reference={runRef(run.id, 'run')}
+                            className={BTN_CLASS}
+                          />
                           <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => setExpandedRun(expandedRun === run.id ? null : run.id)}>
                             {expandedRun === run.id ? 'Hide' : 'Details'}
                           </button>
@@ -304,7 +314,7 @@ export function RunsPage() {
                     </tr>
                     {expandedRun === run.id && (
                       <tr key={`${run.id}-detail`}>
-                        <td colSpan={9} className="expanded-detail">
+                        <td colSpan={8} className="expanded-detail">
                           <RunDetailView runId={run.id} run={run} agentName={agentMap.get(run.agentId)?.name ?? 'Unknown'} />
                         </td>
                       </tr>

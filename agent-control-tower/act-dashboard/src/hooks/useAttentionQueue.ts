@@ -5,6 +5,7 @@ import { listRuns } from '../api/runs';
 import { getAdkProviderHealth, listAdkProviders } from '../api/adk';
 import { mergeStableOrder } from '../utils/stableOrder';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
+import { sanitizeTechnicalText } from '../utils/reference';
 
 export type AttentionKind = 'pickup' | 'run' | 'provider';
 
@@ -13,10 +14,22 @@ export interface AttentionRow {
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** The human label a grouped issue samples (task title / goal). */
+  label: string;
+  /** When the failure happened; drives grouping and first/last seen. */
+  at: string | null;
   taskId?: string;
   runId?: string;
   cardStatus?: string;
 }
+
+/** A run without a card title is named by its goal, never by its id. */
+export function runGoalTitle(promptSeed: string | null | undefined): string {
+  const goal = (promptSeed ?? '').replace(/\s+/g, ' ').trim();
+  if (!goal) return 'Untitled run';
+  return goal.length > 80 ? `${goal.slice(0, 80)}…` : goal;
+}
+
 
 /**
  * "Needs attention": pickup failures, failed runs with no real ask, and
@@ -95,7 +108,9 @@ export function useAttentionQueue(options: { locked: boolean }): {
       id: `pickup-${card.id}`,
       kind: 'pickup' as const,
       title: card.title,
-      reason: card.lastError as string,
+      label: card.title,
+      reason: sanitizeTechnicalText(card.lastError as string),
+      at: card.updatedAt ?? null,
       taskId: card.id,
       cardStatus: card.status,
     }));
@@ -111,11 +126,14 @@ export function useAttentionQueue(options: { locked: boolean }): {
     })
     .map((run) => {
       const card = cardsByRun.get(run.id);
+      const title = card?.title ?? runGoalTitle(run.promptSeed);
       return {
         id: `run-${run.id}`,
         kind: 'run' as const,
-        title: card?.title ?? `Run ${run.id.slice(0, 8)}`,
-        reason: run.errorMessage ?? 'Run failed',
+        title,
+        label: title,
+        reason: sanitizeTechnicalText(run.errorMessage ?? 'Run failed'),
+        at: run.completedAt ?? run.createdAt ?? null,
         taskId: card?.id,
         runId: run.id,
         cardStatus: card?.status,
@@ -129,7 +147,9 @@ export function useAttentionQueue(options: { locked: boolean }): {
       id: `provider-${provider.id}`,
       kind: 'provider' as const,
       title: provider.displayName,
+      label: provider.displayName,
       reason: 'Provider health check reported unhealthy',
+      at: null,
     }));
 
   const rows = [...pickupRows, ...runRows, ...providerRows];

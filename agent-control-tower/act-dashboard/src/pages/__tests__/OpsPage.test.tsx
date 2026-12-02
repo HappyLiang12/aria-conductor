@@ -197,6 +197,25 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
 // Task 10: the two-column Ops layout must collapse to one column at 1100px.
 // The stylesheet already has that rule; an inline track list on the grid would
 // beat it at every width, so the inline style must stay gone.
+describe('OpsPage activity copy', () => {
+  it('names the resource kind and action without printing its id', async () => {
+    const { getRecentActivity } = await import('../../api/dashboard');
+    vi.mocked(getRecentActivity).mockResolvedValueOnce([
+      {
+        eventType: 'run.completed',
+        resourceType: 'run',
+        resourceId: '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607',
+        action: 'completed',
+        timestamp: '2026-09-22T11:55:00Z',
+      },
+    ] as never);
+    ui();
+
+    expect(await screen.findByText('completed · run')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/3f2a1b4c/);
+  });
+});
+
 describe('OpsPage responsive stacking (Task 10)', () => {
   beforeEach(() => {
     localStorage.clear();

@@ -1,6 +1,7 @@
 import type { DragEvent, ReactElement } from 'react';
 import type { KanbanItem, KanbanPriority } from '../../types';
 import { reviewNeedsHuman } from '../../utils/reviewState';
+import { sanitizeTechnicalText } from '../../utils/reference';
 import { RunOutcomeChip } from '../ReviewPanels';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -102,9 +103,6 @@ export function KanbanCard({
           onOpen(item.id);
         }}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="font-mono text-[10.5px] text-muted-foreground">{item.id.slice(0, 8)}</span>
-        </div>
         <div className="t mt-1 mb-1.5 text-sm font-semibold break-words text-card-foreground">
           {item.title}
         </div>
@@ -128,7 +126,7 @@ export function KanbanCard({
           <span className="owner text-xs text-primary">◐ Aria assigning…</span>
         )}
         {item.lastError && (
-          <div className="owner text-xs text-destructive">{item.lastError}</div>
+          <div className="owner text-xs text-destructive">{sanitizeTechnicalText(item.lastError)}</div>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <Badge variant={priority.variant} className={priority.className}>

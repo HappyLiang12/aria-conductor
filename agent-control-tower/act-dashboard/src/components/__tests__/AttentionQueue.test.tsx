@@ -5,16 +5,16 @@ import { AttentionQueue } from '../AttentionQueue';
 import type { AttentionRow } from '../../hooks/useAttentionQueue';
 
 const pickup: AttentionRow = {
-  id: 'pickup-k-1', kind: 'pickup', title: 'Fix pickup retry',
-  reason: 'port busy', taskId: 'k-1', cardStatus: 'TODO',
+  id: 'pickup-k-1', kind: 'pickup', title: 'Fix pickup retry', label: 'Fix pickup retry',
+  reason: 'port busy', at: '2026-10-27T09:01:00Z', taskId: 'k-1', cardStatus: 'TODO',
 };
 const run: AttentionRow = {
-  id: 'run-run-1', kind: 'run', title: 'Run run-1', reason: 'boom',
-  taskId: 'k-2', runId: 'run-1', cardStatus: 'REVIEW',
+  id: 'run-run-1', kind: 'run', title: 'Ship the export', label: 'Ship the export', reason: 'boom',
+  at: '2026-10-27T09:01:00Z', taskId: 'k-2', runId: 'run-1', cardStatus: 'REVIEW',
 };
 const provider: AttentionRow = {
-  id: 'provider-p-2', kind: 'provider', title: 'Broken core',
-  reason: 'Provider health check reported unhealthy',
+  id: 'provider-p-2', kind: 'provider', title: 'Broken core', label: 'Broken core',
+  reason: 'Provider health check reported unhealthy', at: null,
 };
 
 function renderQueue(over: Partial<React.ComponentProps<typeof AttentionQueue>> = {}) {

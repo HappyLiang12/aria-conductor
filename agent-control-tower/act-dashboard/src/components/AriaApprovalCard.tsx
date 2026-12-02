@@ -9,6 +9,8 @@ import {
 } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
 import { argumentView } from '../utils/approvalArguments';
+import { runRef } from '../utils/reference';
+import { CopyReferenceButton } from './TechnicalReference';
 
 type AriaApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 /** The states a decision can produce; `pending` is the absence of one. */
@@ -119,7 +121,11 @@ export function AriaApprovalCard({
         </span>
       </div>
       <div className="ask-meta ai-decision-meta">
-        Run <code>{item.runId.slice(0, 8)}</code> · {metaCopy(item.state)}
+        Run · {metaCopy(item.state)}
+        <CopyReferenceButton
+          className="ml-2"
+          reference={runRef(item.runId, 'run')}
+        />
       </div>
       {summary !== '' ? (
         <pre

@@ -131,8 +131,9 @@ describe('ReviewWorkspace (in-place expand, spec 10.3)', () => {
 
     const ws = await screen.findByTestId('review-workspace');
     expect(ws).not.toBeNull();
-    // Header carries the card identity.
-    expect(screen.getByText(/TASK · TASK-1/)).toBeInTheDocument();
+    // Header carries the card identity without printing its technical id.
+    expect(screen.getByText('TASK')).toBeInTheDocument();
+    expect(screen.queryByText(/TASK-1/)).not.toBeInTheDocument();
     expect(screen.getByText('Spec task')).toBeInTheDocument();
     expect(screen.getByText(/NEEDS YOUR DECISION/)).toBeInTheDocument();
     // The spec pane shows the first pending ask's content over the description.

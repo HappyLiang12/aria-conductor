@@ -1,4 +1,5 @@
 import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from './operatorSession';
+import { sanitizeTechnicalText } from '../utils/reference';
 
 export type ConfigureTab = 'llm' | 'runtime' | 'config';
 
@@ -19,6 +20,11 @@ export type ErrorAction =
 
 export interface PresentedError {
   text: string;
+  /**
+   * The unredacted server text when `text` stripped a technical id. Surfaces
+   * may copy it for debugging; it is never rendered.
+   */
+  rawText?: string;
   action?: ErrorAction;
   /**
    * The plain-language cause and the fix, when the failure is one the server
@@ -162,8 +168,10 @@ export function presentRunError(
   }
   const text = errorMessage.trim();
   const remedy = credentialRejectionRemedy(text);
+  const safe = sanitizeTechnicalText(text);
   return {
-    text,
+    text: safe,
+    ...(safe !== text ? { rawText: text } : {}),
     action: errorActionForSurface(surface) ?? errorActionFor(text),
     code: code ?? undefined,
     ...(remedy !== null ? { remedy } : {}),
@@ -178,8 +186,10 @@ export function presentError(error: unknown, fallback: string): PresentedError {
   const surface = typeof data?.surface === 'string' ? data.surface : undefined;
   const code = typeof data?.code === 'string' ? data.code : undefined;
   const remedy = credentialRejectionRemedy(text);
+  const safe = sanitizeTechnicalText(text);
   return {
-    text,
+    text: safe,
+    ...(safe !== text ? { rawText: text } : {}),
     action: errorActionForSurface(surface) ?? errorActionFor(text),
     code,
     ...(remedy !== null ? { remedy } : {}),

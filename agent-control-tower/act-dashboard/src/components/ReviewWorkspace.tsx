@@ -10,6 +10,7 @@ import { RunErrorNotice } from './ErrorNotice';
 import { formatTimestamp } from '../utils/formatTime';
 import { tokenUsageText } from '../utils/tokenUsage';
 import { reviewNeedsHuman } from '../utils/reviewState';
+import { sanitizeTechnicalText } from '../utils/reference';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -180,7 +181,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
         <div className="flex flex-wrap items-start justify-between gap-3 border-b p-3">
           <div className="min-w-0">
             <div className="font-mono text-[10.5px] tracking-wide text-muted-foreground">
-              TASK · {item.id.slice(0, 8).toUpperCase()}
+              TASK
             </div>
             <h3
               ref={headingRef}
@@ -245,11 +246,13 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               </Badge>
               <span className="text-xs text-muted-foreground">{item.assignee ? `@${item.assignee}` : 'unassigned'}</span>
               {item.linkedRunId && (
-                <span className="font-mono text-xs text-muted-foreground">run {item.linkedRunId.slice(0, 8)}</span>
+                <span className="font-mono text-xs text-muted-foreground">
+                  run {runOutcome ? runOutcome.toLowerCase() : 'linked'}
+                </span>
               )}
               <span className="text-xs text-muted-foreground">updated {formatTimestamp(item.updatedAt)}</span>
             </div>
-            <MarkdownViewer content={pendingAsks[0]?.content ?? item.description ?? ''} />
+            <MarkdownViewer content={sanitizeTechnicalText(pendingAsks[0]?.content ?? item.description ?? '')} />
 
             {/* Linked run result (D4): reviewers need the run's actual output to
                 judge the card, not just the truncated run id in the meta row. */}
@@ -260,7 +263,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
                   <div className="text-xs text-muted-foreground">Loading run…</div>
                 )}
                 {runQuery.isError && !runQuery.isLoading && (
-                  <div className="text-xs text-destructive">Failed to load run {item.linkedRunId.slice(0, 8)}.</div>
+                  <div className="text-xs text-destructive">Failed to load the linked run.</div>
                 )}
                 {linkedRun && (
                   <>

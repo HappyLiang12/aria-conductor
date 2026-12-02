@@ -106,7 +106,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     const shell = screen.getByTestId('chat-shell');
     expect(shell).toHaveAttribute('data-mobile-pane', 'list');
 
-    await user.click(await screen.findByRole('button', { name: /run 1111/i }));
+    await user.click(await screen.findByTestId('thread-1111aaaa-0000'));
     expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
 
     await user.type(screen.getByRole('textbox', { name: /inject message/i }), 'keep this draft');
@@ -122,7 +122,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     renderChat();
     const shell = screen.getByTestId('chat-shell');
 
-    await user.click(await screen.findByRole('button', { name: /run 2222/i }));
+    await user.click(await screen.findByTestId('thread-2222bbbb-0000'));
     expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
 
     await user.click(screen.getByRole('button', { name: /back to conversations/i }));
@@ -132,12 +132,15 @@ describe('ChatPage run conversations (Task 9)', () => {
     expect(rows).toHaveLength(2);
     const active = document.querySelector('.chat-ch.active');
     expect(active).not.toBeNull();
-    expect(active?.textContent).toContain('2222');
+    // The selected thread is identified by its data attribute, never by a
+    // visible run id.
+    expect(active?.getAttribute('data-thread-id')).toBe('2222bbbb-0000');
+    expect(document.body.textContent).not.toMatch(/2222bbbb/);
 
     // Reopening resumes the same thread rather than selecting the first one.
-    await user.click(await screen.findByRole('button', { name: /run 2222/i }));
+    await user.click(await screen.findByTestId('thread-2222bbbb-0000'));
     expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
-    expect(document.querySelector('.chat-thread-panel .h-ttl')?.textContent).toContain('2222');
+    expect(document.querySelector('.chat-thread-panel .h-ttl')?.textContent).toContain('Aria');
   });
 
   it('reports a failed transcript instead of claiming the run has no messages', async () => {
@@ -145,7 +148,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     vi.mocked(getRunTrajectory).mockRejectedValueOnce(new Error('trajectory unavailable'));
     renderChat();
 
-    await userEvent.click(await screen.findByRole('button', { name: /run 1111/i }));
+    await userEvent.click(await screen.findByTestId('thread-1111aaaa-0000'));
 
     expect(await screen.findByText(/Failed to load this transcript/)).toBeInTheDocument();
     expect(screen.queryByText(/No messages recorded yet/)).not.toBeInTheDocument();

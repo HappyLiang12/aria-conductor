@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { approveApproval, listApprovals, rejectApproval } from '../api/approvals';
 import { applyOperatorHeaders } from '../api/operatorSession';
 import { presentError } from '../api/errorPresentation';
-import { shortRunId } from '../utils/shortRunId';
+import { sanitizeTechnicalText } from '../utils/reference';
 import { ErrorNotice } from './ErrorNotice';
 import DiffPreview from './DiffPreview';
 import { ApprovalToolDetails } from './ApprovalToolDetails';
@@ -134,21 +134,15 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
               </div>
               <div className="ttl text-xs font-semibold text-foreground">
                 {approval.toolName ? (
-                  <>
-                    <span className="cell-mono">{approval.toolName}</span>
-                    {' · Run '}
-                    <span className="cell-mono">{shortRunId(approval.runId)}</span>
-                  </>
+                  <span className="cell-mono">{approval.toolName}</span>
                 ) : (
-                  <>
-                    Run · <span className="cell-mono">{shortRunId(approval.runId)}</span>
-                  </>
+                  'Approval request'
                 )}
               </div>
               <div className="desc mb-2 text-[11px] text-muted-foreground">
                 {permission
-                  ? approval.reason || 'Awaiting human verification before tool execution proceeds.'
-                  : approval.content ?? approval.reason ?? 'Review requested — open the run for context.'}
+                  ? sanitizeTechnicalText(approval.reason || 'Awaiting human verification before tool execution proceeds.')
+                  : sanitizeTechnicalText(approval.content ?? approval.reason ?? 'Review requested — open the run for context.')}
               </div>
               {permission && (
                 <div className="ask-meta">

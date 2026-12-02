@@ -178,8 +178,11 @@ describe('TaskDrawer linked run result (D4)', () => {
     const output = runSection.querySelector('.spec-review-markdown') as HTMLElement;
     expect(output).not.toBeNull();
     expect(output.textContent).toContain('Delivered the spec deliverable');
-    // The existing Artifacts entry stays.
+    // The existing Artifacts entry stays, now named by the run's outcome with
+    // the id behind a Copy reference action.
     expect(screen.getByText(/Run ·/)).toBeInTheDocument();
+    expect(screen.queryByText(/run-7/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /copy reference for run/i })).toBeInTheDocument();
   });
 
   it('render_taskDrawer_showsLinkedRunError', async () => {

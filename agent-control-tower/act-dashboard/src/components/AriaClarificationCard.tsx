@@ -8,6 +8,8 @@ import {
   isOperatorRejection,
 } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
+import { runRef } from '../utils/reference';
+import { CopyReferenceButton } from './TechnicalReference';
 
 export type AriaClarificationItem = Extract<PanelItem, { kind: 'clarification' }>;
 /** The states an answer can produce; `pending` is the absence of one. */
@@ -88,7 +90,11 @@ export function AriaClarificationCard({
         </span>
       </div>
       <div className="ask-meta ai-decision-meta">
-        Run <code>{item.runId.slice(0, 8)}</code> · parked until you answer
+        Run · parked until you answer
+        <CopyReferenceButton
+          className="ml-2"
+          reference={runRef(item.runId, 'run')}
+        />
       </div>
       {settled ? (
         <div className="ai-decision-settled">

@@ -214,20 +214,23 @@ describe('RunsPage token usage (F9)', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     ui(qc);
 
-    const absentRow = (await screen.findByText('r-null')).closest('tr') as HTMLElement;
+    const absentRow = (await screen.findByTestId('run-row-r-null')) as HTMLElement;
     expect(within(absentRow).getByText('not reported')).toBeInTheDocument();
     expect(within(absentRow).queryByText('0')).not.toBeInTheDocument();
 
-    const zeroRow = screen.getByText('r-zero').closest('tr') as HTMLElement;
+    const zeroRow = screen.getByTestId('run-row-r-zero') as HTMLElement;
     expect(within(zeroRow).getByText('0')).toBeInTheDocument();
     expect(within(zeroRow).queryByText('not reported')).not.toBeInTheDocument();
+    // The run id is a technical attribute, never table text.
+    expect(screen.queryByText('r-null')).not.toBeInTheDocument();
+    expect(screen.queryByText('r-zero')).not.toBeInTheDocument();
   });
 
   it('reports absence in the detail view instead of a zero', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     ui(qc);
 
-    const absentRow = (await screen.findByText('r-null')).closest('tr') as HTMLElement;
+    const absentRow = (await screen.findByTestId('run-row-r-null')) as HTMLElement;
     fireEvent.click(within(absentRow).getByText('Details'));
 
     const detail = (await screen.findByText('Tokens Used')).closest('.detail-info-item') as HTMLElement;

@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRunToolCalls } from '../api/runs';
 import { Card } from './ui/card';
+import { agentRef } from '../utils/reference';
+import { CopyReferenceButton } from './TechnicalReference';
 
 function parseArg(args: string, key: string): string | null {
   try {
@@ -38,13 +40,19 @@ export default function DelegationTree({ runId, agentName }: { runId: string; ag
       <div className="mx-(--card-spacing) border-l-2 border-border pl-2">
         <div className="font-semibold text-foreground">{agentName || 'Orchestrator'}</div>
         {delegations.map((d) => {
+          const delegatedAgentId = parseArg(d.arguments, 'agentId');
           const label =
             d.toolName === 'create_agent'
               ? `created worker · ${parseArg(d.arguments, 'role') || parseArg(d.arguments, 'name') || 'agent'}`
-              : `ran agent · ${parseArg(d.arguments, 'agentId')?.slice(0, 8) || 'worker'}`;
+              : 'ran agent';
           return (
             <div key={d.id} className="pl-3 text-muted-foreground">
               ↳ {label}{' '}
+              {delegatedAgentId && (
+                <CopyReferenceButton
+                  reference={agentRef(delegatedAgentId, 'delegated agent')}
+                />
+              )}
               <span className="text-muted-foreground">({d.status.toLowerCase()})</span>
             </div>
           );

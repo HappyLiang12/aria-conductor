@@ -412,6 +412,19 @@ describe('KanbanBoard status board + DnD (Task 12)', () => {
     expect(screen.getByText('2 asks')).toBeInTheDocument();
   });
 
+  it('never prints a technical id on the card face', async () => {
+    await renderBoard([
+      baseItem({
+        id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+        title: 'Named card',
+        status: 'TODO',
+      }),
+    ]);
+    expect(screen.getByText('Named card')).toBeInTheDocument();
+    expect(screen.queryByText(/a1b2c3d4/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}/i)).not.toBeInTheDocument();
+  });
+
   it('shows the asks badge on an IN_PROGRESS card with pending asks (mid-run gate)', async () => {
     await renderBoard([baseItem({ id: 'k-ip', status: 'IN_PROGRESS', pendingAskCount: 1 })]);
     expect(screen.getByText('1 asks')).toBeInTheDocument();

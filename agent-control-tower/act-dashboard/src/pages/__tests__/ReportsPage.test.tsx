@@ -228,6 +228,9 @@ describe('ReportsPage token surfaces (Wave 2 C3)', () => {
       return node as HTMLIFrameElement;
     });
     expect(frame.closest('[data-slot="card"]')).not.toBeNull();
+    // The toolbar names the report by version, never by its id.
+    expect(document.querySelector('.report-sub')?.textContent).toContain('Version');
+    expect(document.querySelector('.report-sub')?.textContent).not.toContain('r-1');
   });
 });
 

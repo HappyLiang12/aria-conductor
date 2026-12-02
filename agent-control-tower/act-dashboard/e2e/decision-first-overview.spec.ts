@@ -330,6 +330,39 @@ test.describe('decision-first overview', () => {
     await expect(page.getByTestId('lane-REVIEW')).toBeInViewport();
   });
 
+  test('groups repeated run failures into one issue, not one row per run', async ({ page }) => {
+    const now = new Date().toISOString();
+    const failedRun = (id: string) => ({
+      id,
+      agentId: 'a-1',
+      status: 'FAILED',
+      promptSeed: '',
+      maxIterations: 1,
+      totalTokensUsed: 0,
+      iterationCount: 1,
+      errorMessage: 'OpenCode API unreachable: connect ECONNREFUSED',
+      finalOutput: null,
+      createdAt: now,
+      completedAt: now,
+    });
+    await stubWebSocket(page);
+    await stubApi(page, { runs: [failedRun('run-1'), failedRun('run-2')] });
+    await page.goto('/');
+
+    const queue = page.getByTestId('attention-queue');
+    await expect(queue.getByTestId('attention-issue')).toHaveCount(1);
+    await expect(queue).toContainText('OpenCode API unreachable');
+    await expect(queue).toContainText('2 runs');
+    // The visible count is the issue count, not the symptom count.
+    await expect(page.locator('.attention-queue__count')).toHaveText('1');
+
+    // Expansion lists both affected runs; still no technical ids on screen.
+    await queue.getByRole('button', { name: 'Show 2 runs' }).click();
+    await expect(queue.locator('[data-testid^="attention-row-run-"]')).toHaveCount(2);
+    await expect(queue).not.toContainText('run-1');
+    await expect(queue).not.toContainText('run-2');
+  });
+
   test('both queues collapse to their all-clear lines only on zero/zero authoritative data', async ({ page }) => {
     await stubWebSocket(page);
     await stubApi(page, { approvals: [], summary: SUMMARY, kanban: [], runs: [] });

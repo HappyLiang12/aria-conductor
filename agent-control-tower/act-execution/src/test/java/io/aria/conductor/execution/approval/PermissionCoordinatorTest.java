@@ -246,10 +246,9 @@ class PermissionCoordinatorTest {
         this.writeGrants = new WriteGrantService(permissionRepository, clock);
         return new PermissionCoordinator(gate, approvalRepository, decisionLocks, permissionRepository,
                 writeGrants, new PlatformMcpAutoApproval(new McpProperties()), eventPublisher,
-                () -> null, name -> {
-                    RiskTier tier = resolver.resolve(name);
-                    return tier != null ? tier : RiskTier.READ;
-                }, clock);
+                // An unstubbed tool is unknown (null), exactly as production reports
+                // it: a null tier is gated, never read-only by default.
+                () -> null, resolver::resolve, clock);
     }
 
     private NativePermission permission(PermissionTarget target) {
@@ -376,6 +375,88 @@ class PermissionCoordinatorTest {
         assertThat(approval.getRiskTier()).isEqualTo("READ");
     }
 
+    // ------------------------------------------------------------------
+    // read-only auto-allow (single decision model)
+    // ------------------------------------------------------------------
+
+    /**
+     * A read-only tool is never a decision: the ask is recorded APPROVED by the
+     * policy, delivered through the same allow-once reply a manual decision
+     * would produce, and no card surfaces.
+     */
+    @Test
+    void aReadOnlyNativeAskIsAutoApprovedWithoutSurfacingADecision() {
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(TOOL)).thenReturn(RiskTier.READ);
+        coordinator = coordinatorWithRisk(T0, resolver);
+
+        UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+        assertThat(approval.getReason()).isEqualTo(PermissionCoordinator.READ_ONLY_AUTO_REASON);
+        assertThat(approval.getDecidedAt()).isEqualTo(T0);
+        assertThat(coordinator.deliveryState(approvalId)).isEqualTo(PermissionDeliveryState.DELIVERED);
+        assertThat(permissionRow(approvalId).getSelectedOptionId())
+                .as("the reply names the single allow-once option the core offered")
+                .isEqualTo("proceed_once");
+        assertThat(requestedEvents).as("nothing waits on the operator").isEmpty();
+    }
+
+    /** Writes, pushes and destructive tools keep the per-call operator gate. */
+    @Test
+    void writeAndDestructiveAsksStillSurfaceADecision() {
+        int requestSeq = 0;
+        for (RiskTier tier : List.of(RiskTier.WRITE_LOCAL, RiskTier.PUSH, RiskTier.DESTRUCTIVE)) {
+            ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+            when(resolver.resolve(TOOL)).thenReturn(tier);
+            coordinator = coordinatorWithRisk(T0, resolver);
+
+            UUID approvalId = coordinator.register(new NativePermission(RUN_ID, SESSION_ID,
+                    "write-" + requestSeq++, TOOL, PermissionTarget.NATIVE_TOOL,
+                    "{\"path\":\"notes.txt\"}", OFFERED, EXPIRES_AT));
+
+            assertThat(approvalStore.get(approvalId).getStatus())
+                    .as("%s must stay a decision", tier).isEqualTo(ApprovalStatus.PENDING);
+            assertThat(approvalStore.get(approvalId).getRiskTier()).isEqualTo(tier.name());
+        }
+        assertThat(requestedEvents).hasSize(3);
+    }
+
+    /** An unclassified tool is not read-only by default: it stays gated. */
+    @Test
+    void anUnknownRiskToolStaysGated() {
+        coordinator = coordinator(T0);
+
+        UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
+
+        assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
+        assertThat(approvalStore.get(approvalId).getRiskTier()).isNull();
+        assertThat(requestedEvents).hasSize(1);
+    }
+
+    /**
+     * A read ask the policy cannot answer without guessing stays gated: with no
+     * single allow-once option the reply would name nothing, so auto-approving
+     * would leave the run waiting on an ask that was never surfaced.
+     */
+    @Test
+    void aReadAskWithNoSingleAllowOnceOptionStaysGated() {
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(TOOL)).thenReturn(RiskTier.READ);
+        coordinator = coordinatorWithRisk(T0, resolver);
+        List<PermissionOption> ambiguous = List.of(
+                new PermissionOption("once_a", PermissionChoice.ALLOW_ONCE),
+                new PermissionOption("once_b", PermissionChoice.ALLOW_ONCE),
+                new PermissionOption("cancel", PermissionChoice.DENY));
+
+        UUID approvalId = coordinator.register(new NativePermission(RUN_ID, SESSION_ID, REQUEST_ID,
+                TOOL, PermissionTarget.NATIVE_TOOL, "{\"path\":\"notes.txt\"}", ambiguous, EXPIRES_AT));
+
+        assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
+        assertThat(requestedEvents).hasSize(1);
+    }
+
     /**
      * A native ask must carry its provenance: the persisted approval is stamped
      * {@code ACP_PERMISSION}, so the run-end sweep and the legacy card sweeps
@@ -383,8 +464,7 @@ class PermissionCoordinatorTest {
      * row and rewriting it.
      */
     @Test
-    void registerStampsNativeAsksWithTheAcpPermissionSource() {
-        coordinator = coordinator(T0);
+    void registerStampsNativeAsksWithTheAcpPermissionSource() {        coordinator = coordinator(T0);
 
         coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
 

@@ -98,6 +98,15 @@ public class PermissionCoordinator {
             "auto-approved: read-only platform tool (aria.mcp.auto-approve-read-tools)";
 
     /**
+     * The recorded reason of an ask settled because its tool is read-only. Read
+     * tools never surface a decision (single decision model, 2026-12-02): only a
+     * destructive or write action needs pre-action permission. An unknown risk
+     * is never read-only-by-default and stays gated.
+     */
+    public static final String READ_ONLY_AUTO_REASON =
+            "auto-approved: read-only tool call (a read tool is never a decision)";
+
+    /**
      * The recorded reason of a HOST native ask settled by
      * {@code aria.host.files=FULL}. It names the policy so the decision stays
      * attributable without an operator acting, and so the reason is never
@@ -145,8 +154,11 @@ public class PermissionCoordinator {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
                 eventPublisher, hostFiles, replySinks::getIfAvailable,
                 name -> {
+                    // An unknown tool stays unknown (null): the read-only
+                    // auto-allow must never treat "we have no classification" as
+                    // READ, so it remains gated (single decision model).
                     RiskTier tier = toolRiskResolver.resolve(name);
-                    return tier != null ? tier : RiskTier.READ;
+                    return toolRiskResolver.knows(name) ? tier : null;
                 },
                 Clock.systemUTC());
     }
@@ -158,7 +170,7 @@ public class PermissionCoordinator {
                                  PlatformMcpAutoApproval platformMcpAutoApproval,
                                  ApplicationEventPublisher eventPublisher, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, new HostFileAccessProperties(), () -> null, name -> RiskTier.READ, clock);
+                eventPublisher, new HostFileAccessProperties(), () -> null, name -> null, clock);
     }
 
     /** Test/override seam: the clock and the reply sink are both explicit. */
@@ -169,7 +181,7 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher,
                                  Supplier<PermissionReplySink> replySinks, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, new HostFileAccessProperties(), replySinks, name -> RiskTier.READ, clock);
+                eventPublisher, new HostFileAccessProperties(), replySinks, name -> null, clock);
     }
 
     /** Test/override seam: the clock, the reply sink and the risk resolver are explicit. */
@@ -192,7 +204,7 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher, HostFileAccessProperties hostFiles,
                                  Supplier<PermissionReplySink> replySinks, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, hostFiles, replySinks, name -> RiskTier.READ, clock);
+                eventPublisher, hostFiles, replySinks, name -> null, clock);
     }
 
     /** Test/override seam: the HOST file-access policy, the clock and the reply sink are explicit. */
@@ -245,6 +257,14 @@ public class PermissionCoordinator {
      * does a covered native ask that offers no single allow-once option to
      * answer with.
      *
+     * <p>A read-only tool never becomes a decision (single decision model,
+     * 2026-12-02): when its resolved risk tier is {@code READ} and the ask is
+     * answerable (a native ask offers the single allow-once option the reply
+     * names; a platform ask needs no reply), it settles exactly like the
+     * allowlist case with {@link #READ_ONLY_AUTO_REASON}. Writes, pushes,
+     * destructive tools and an <em>unknown</em> tool (no resolved tier) keep the
+     * per-call operator gate.
+     *
      * <p>A HOST placement's {@code NATIVE_TOOL} ask is settled by
      * {@code aria.host.files} instead (operator decision 2026-11-24):
      * {@code FULL} auto-approves it exactly like a manual allow-once decision,
@@ -275,12 +295,23 @@ public class PermissionCoordinator {
         boolean readListed = autoApprovalCovers(request);
         boolean hostNative = placement == ExecutionMode.HOST
                 && request.target() == PermissionTarget.NATIVE_TOOL;
+        // Single decision model: a read-only tool never becomes a decision. The
+        // tier must be known (an unknown tool is not read-only by default) and
+        // the ask answerable: a native reply needs the single allow-once option
+        // a manual decision would name, otherwise the approval could not be
+        // delivered and the run would wait forever.
+        RiskTier risk = riskTierResolver.apply(request.toolName());
+        boolean readDeliverable = request.target() == PermissionTarget.PLATFORM_MCP
+                || singleAllowOnceOptionId(request.options()).isPresent();
+        boolean readOnlyAuto = windowOpen && risk == RiskTier.READ && readDeliverable;
         boolean fullAllow = windowOpen && hostNative && hostFiles.fullAccess()
                 && singleAllowOnceOptionId(request.options()).isPresent();
-        boolean autoApproved = windowOpen && readListed;
+        boolean autoApproved = readOnlyAuto || (windowOpen && readListed);
         boolean autoDenied = windowOpen && hostNative && hostFiles.deniesNativeAsks() && !readListed
+                && !readOnlyAuto
                 && singleOptionId(request.options(), PermissionChoice.DENY).isPresent();
-        String settleReason = autoApproved ? AUTO_APPROVE_REASON
+        String settleReason = autoApproved
+                ? (readListed ? AUTO_APPROVE_REASON : READ_ONLY_AUTO_REASON)
                 : fullAllow ? HOST_FULL_ACCESS_REASON
                 : autoDenied ? HOST_READ_ONLY_DENY_REASON
                 : null;

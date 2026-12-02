@@ -69,6 +69,22 @@ public class Agent {
     @Column(nullable = false)
     private Boolean pickupEnabled;
 
+    /**
+     * Provenance of this row (V84). Defaults to {@code USER}: legacy rows and the
+     * operator create path are operator-owned, so housekeeping never auto-retires
+     * them. {@code E2E} marks an ephemeral agent seeded by the automated suites.
+     */
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private AgentOrigin origin = AgentOrigin.USER;
+
+    /**
+     * Ephemeral lifetime of an {@code E2E} agent (null for USER/SYSTEM rows). An
+     * agent past this instant is expired test data and may be archived.
+     */
+    private Instant expiresAt;
+
     private Instant lastProbedAt;
 
     @Column(columnDefinition = "TEXT")
@@ -91,6 +107,7 @@ public class Agent {
         if (createdAt == null) createdAt = Instant.now();
         if (healthStatus == null) healthStatus = HealthStatus.HEALTHY;
         if (pickupEnabled == null) pickupEnabled = Boolean.TRUE;
+        if (origin == null) origin = AgentOrigin.USER;
     }
 
     @PreUpdate

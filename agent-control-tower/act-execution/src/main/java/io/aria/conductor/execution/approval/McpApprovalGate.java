@@ -246,7 +246,8 @@ public class McpApprovalGate {
      */
     public static boolean isAutoApproved(Approval approval) {
         return approval != null
-                && PermissionCoordinator.AUTO_APPROVE_REASON.equals(approval.getReason());
+                && (PermissionCoordinator.AUTO_APPROVE_REASON.equals(approval.getReason())
+                    || PermissionCoordinator.READ_ONLY_AUTO_REASON.equals(approval.getReason()));
     }
 
     private boolean isDelivered(UUID approvalId) {

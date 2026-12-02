@@ -144,7 +144,8 @@ describe('ReviewQueue normalized native asks (Task 15 fix round 1)', () => {
 
     expect(await screen.findByText('Native permission · NATIVE_TOOL')).toBeInTheDocument();
     expect(screen.getByText('tool write_file')).toBeInTheDocument();
-    expect(screen.getByText('request req-42')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy request for permission request' })).toBeInTheDocument();
+    expect(screen.queryByText('request req-42')).not.toBeInTheDocument();
     expect(
       screen.getByText(`expires ${formatTimestamp(NATIVE_ASK_EXPIRES_AT)}`),
     ).toBeInTheDocument();
@@ -232,7 +233,8 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
 
     expect(await screen.findByText('Native permission · NATIVE_TOOL')).toBeInTheDocument();
     expect(screen.getByText('tool write_file')).toBeInTheDocument();
-    expect(screen.getByText('request req-42')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy request for permission request' })).toBeInTheDocument();
+    expect(screen.queryByText('request req-42')).not.toBeInTheDocument();
     expect(
       screen.getByText(`expires ${formatTimestamp(NATIVE_ASK_EXPIRES_AT)}`),
     ).toBeInTheDocument();

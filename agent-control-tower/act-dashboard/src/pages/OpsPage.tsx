@@ -11,12 +11,14 @@ import {
   NativePermissionFacts,
   NativePermissionKindPill,
   nativePermissionOf,
+  nativePermissionSummary,
 } from '../components/NativePermissionAsk';
 import HousekeepingPanel from '../components/HousekeepingPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
+import { sanitizeTechnicalText } from '../utils/reference';
 import type { Approval, Run, ActivityEvent, Agent, RunStatus } from '../types';
 
 /* -------------------------------------------------------------------------- */
@@ -430,7 +432,13 @@ export default function OpsPage() {
                           </div>
 
                           <div className="ttl mt-1 text-sm font-semibold text-foreground">
-                            {a.reason?.trim() || (a.toolCallId ? 'Tool call requires sign-off' : 'Approval requires sign-off')}
+                            {permission
+                              ? nativePermissionSummary(permission)
+                              : a.reason?.trim()
+                                ? sanitizeTechnicalText(a.reason)
+                                : a.toolCallId
+                                  ? 'Tool call requires sign-off'
+                                  : 'Approval requires sign-off'}
                           </div>
                           <div className="desc mt-1 mb-2 flex items-center gap-2 text-[11px] text-muted-foreground">
                             <span

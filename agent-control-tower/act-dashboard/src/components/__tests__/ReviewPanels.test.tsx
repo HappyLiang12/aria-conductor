@@ -185,7 +185,8 @@ describe('DecisionPanel normalized asks (Task 15)', () => {
     renderPanel(<DecisionPanel item={item} pendingAsks={[nativeAsk()]} />);
     expect(screen.getByText('Native permission · NATIVE_TOOL')).toBeInTheDocument();
     expect(screen.getByText('tool write_file')).toBeInTheDocument();
-    expect(screen.getByText('request req-42')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy request for permission request' })).toBeInTheDocument();
+    expect(screen.queryByText('request req-42')).not.toBeInTheDocument();
     expect(screen.getByText(`expires ${formatTimestamp(NATIVE_ASK_EXPIRES_AT)}`)).toBeInTheDocument();
   });
 

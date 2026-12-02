@@ -113,9 +113,8 @@ class AskKnowledgeToolsTest {
         String response = tools.askKnowledge(QUESTION, null, context(worker()));
 
         assertThat(response).contains("\"ok\":false").contains("FORBIDDEN");
-        // F2: the verified search is a pre-approval gate, so it runs; the ask never does.
-        verify(weKnoraClient).search(any());
-        verify(weKnoraClient, never()).ask(any());
+        // Approval-first: a denied decision makes no upstream call at all, including search.
+        verifyNoInteractions(weKnoraClient);
     }
 
     @Test
@@ -245,50 +244,53 @@ class AskKnowledgeToolsTest {
     }
 
     /**
-     * F2 (spec failure table, superseding Ruling 19): a degraded verified search is refused
-     * before the gate, so it consumes no card and no grant, and no ask call is made.
+     * Approval-first: once approved, a degraded verified search makes no ask call and the audit
+     * row is attributed to that approval.
      */
     @Test
-    void aDegradedVerifiedSearchBlocksBeforeAnyApproval() {
+    void aDegradedVerifiedSearchMakesNoAskAfterApproval() {
         when(planner.plan(QUESTION)).thenReturn(List.of(QUESTION));
+        when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
+                .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.search(any())).thenReturn(WeKnoraResult.degraded("weknora-timeout"));
 
         String response = tools.askKnowledge(QUESTION, null, context(worker()));
 
         assertThat(response).contains("\"ok\":false").contains("WEKNORA_DEGRADED")
                 .contains("weknora-timeout");
+        verify(approvalGate).request(any(), eq("ask_knowledge"), anyString(), any());
         verify(weKnoraClient).search(any());
-        verify(approvalGate, never()).request(any(), anyString(), anyString(), any());
         verify(weKnoraClient, never()).ask(any());
         assertThat(singleAudit().getDetails()).contains("\"outcome\":\"degraded-search\"");
     }
 
     /**
-     * F2: a clean but empty verified search is also a refusal. An empty result means the verified
-     * corpus did not support the question, so the ask must not spend a card or a grant on it.
+     * Approval-first: a clean but empty verified search also makes no ask call after approval.
      */
     @Test
-    void anEmptyVerifiedSearchBlocksBeforeAnyApproval() {
+    void anEmptyVerifiedSearchMakesNoAskAfterApproval() {
         when(planner.plan(QUESTION)).thenReturn(List.of(QUESTION));
+        when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
+                .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.search(any())).thenReturn(WeKnoraResult.empty());
 
         String response = tools.askKnowledge(QUESTION, null, context(worker()));
 
         assertThat(response).contains("\"ok\":false").contains("WEKNORA_DEGRADED")
                 .contains("weknora-no-hits");
+        verify(approvalGate).request(any(), eq("ask_knowledge"), anyString(), any());
         verify(weKnoraClient).search(any());
-        verify(approvalGate, never()).request(any(), anyString(), anyString(), any());
         verify(weKnoraClient, never()).ask(any());
         assertThat(singleAudit().getDetails()).contains("\"outcome\":\"degraded-search\"");
     }
 
     /**
-     * F2: the verified search runs before the operator decision, and the ask after it. The hits
-     * only contribute a count to the audit row; their content reaches neither the audit nor the
-     * answer envelope.
+     * Approval-first ordering: the operator decision precedes the verified search, and the ask
+     * follows it. The hits only contribute a count to the audit row; their content reaches
+     * neither the audit nor the answer envelope.
      */
     @Test
-    void theVerifiedSearchRunsBeforeApprovalAndTheAskAfterIt() {
+    void theApprovalPrecedesTheVerifiedSearchAndTheAsk() {
         when(planner.plan(QUESTION)).thenReturn(List.of(QUESTION));
         when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
                 .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
@@ -301,8 +303,8 @@ class AskKnowledgeToolsTest {
         assertThat(tools.askKnowledge(QUESTION, null, context(worker()))).contains("\"ok\":true");
 
         InOrder order = inOrder(weKnoraClient, approvalGate);
-        order.verify(weKnoraClient).search(any());
         order.verify(approvalGate).request(any(), eq("ask_knowledge"), anyString(), any());
+        order.verify(weKnoraClient).search(any());
         order.verify(weKnoraClient).ask(any());
 
         ArgumentCaptor<WeKnoraQuery> search = ArgumentCaptor.forClass(WeKnoraQuery.class);
@@ -414,8 +416,9 @@ class AskKnowledgeToolsTest {
         assertThat(tools.askKnowledge(QUESTION, null, context(worker())))
                 .contains("\"ok\":false").contains("RATE_LIMITED");
         verify(approvalGate, times(1)).request(any(), eq("ask_knowledge"), anyString(), any());
-        // F2: the first attempt's pre-approval search ran once; the rate-limited attempt ran neither.
-        verify(weKnoraClient, times(1)).search(any());
+        // Approval-first: the denied attempt makes no upstream call; the rate-limited attempt
+        // never reaches the gate either.
+        verify(weKnoraClient, never()).search(any());
         verify(weKnoraClient, never()).ask(any());
 
         ArgumentCaptor<org.springframework.context.ApplicationEvent> event =

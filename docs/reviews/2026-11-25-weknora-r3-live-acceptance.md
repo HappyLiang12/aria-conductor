@@ -704,6 +704,15 @@ What it does not establish: the sentinel-refusal branch (the model timed out ins
 the sentinel, so that branch remains unit-test-only), any answer-quality or reference claim, and
 criteria 1-5, none of which was rerun. Verdict for this probe: plumbing-level only.
 
+**Ordering correction (2026-12-02, after an independent code review).** The shipped ordering was
+changed back to approval-first: `McpApprovalGate.request` now precedes `retriever.search`, so a
+denied, expired, timed-out or operator-direct call makes no upstream call at all, including the
+verified search. The probe above (search before the card) is historical for the superseded
+ordering and is not evidence for the final head. The corrected ordering is covered by
+`AskKnowledgeToolsTest` (deny/operator-direct -> `verifyNoInteractions(weKnoraClient)`;
+gate -> search -> ask), but no post-correction live ask was rerun. The ordering rows below are
+therefore unit-level PASS / live NOT VERIFIED for the final head.
+
 ## Result summary
 
 | # | Criterion | Result |
@@ -711,6 +720,7 @@ criteria 1-5, none of which was rerun. Verdict for this probe: plumbing-level on
 | 1 | Planner retrieval returns `h2-database-file-path.md`, text-only, via the alias plan | PASS — retrieval was vector-only (the keyword arm was rejected upstream on every fusion) |
 | 2a | Operator-direct `ask_knowledge` refused, no approval row | PASS |
 | 2b | Worker PENDING card, DENY returns FORBIDDEN, no WeKnora ask | PASS (operator-issued MCP call carrying the run's worker token) |
+| 2·order | Approval precedes search and ask; deny/operator-direct make no upstream call, including search | PASS at unit level; live NOT VERIFIED for the final head (the probe above used the superseded search-first ordering) |
 | 2c | Approved ask returns an answer with verified references and session id | PASS for the plumbing only — all five references are `chunk_type=summary`; the answer says the command is absent from its passages; two earlier approved calls hit the model's output cap, are audited `ok`, and are not counted |
 | 2d | Missing pins and caller-supplied KB selector refused before upstream | PASS |
 | 2d | Mismatched pins refused live | NOT VERIFIED (not producible live; a second backend's session is unissued, not mismatched — see 2d) |
@@ -753,4 +763,8 @@ Observed limitations, reported rather than inferred away:
 - **True cross-pin session mismatch (2d).** Not producible on this deployment; unit test only.
 - **F5 is a point-in-time read.** The pinned agent's verified-only configuration is an operator
   obligation; nothing in Aria re-checks it, and it was read once, not monitored.
+- **Corrected approval-first ordering live.** The final head gates before the verified search, so
+  deny/operator-direct/timeout make no upstream call; this is proven by
+  `AskKnowledgeToolsTest` (unit) but the post-correction ordering was not rerun live. The earlier
+  search-first probe is superseded.
 - No acceptance criterion was rerun after the fix wave, and no claim above is a post-fix PASS.

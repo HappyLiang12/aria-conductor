@@ -59,11 +59,11 @@ import java.util.concurrent.ConcurrentHashMap;
  *       session never leave the JVM through that document, an audit record or a log line; the
  *       hints come only from the operator's alias dictionary (Ruling 17), never from the
  *       planner's normalized, stopword or sentence forms of the question;</li>
- *   <li>before the approval it runs the verified search as a degradation gate — a degraded
- *       <em>or empty</em> search returns {@code WEKNORA_DEGRADED} with no approval row, no
- *       card, no grant and no ask call (spec failure table; this supersedes Ruling 19's
- *       clean-empty-proceeds choice). A clean non-empty search then proceeds to the ask. The
- *       search hits are a gate and an audit count, never content;</li>
+ *   <li>after the approval it runs the verified search as a degradation gate — a degraded
+ *       <em>or empty</em> search returns {@code WEKNORA_DEGRADED} with no ask call. A denied,
+ *       expired or timed-out approval makes no upstream call at all, including the search. A
+ *       clean non-empty search then proceeds to the ask. The search hits are a gate and an
+ *       audit count, never content;</li>
  *   <li>because the pinned ask agent has no hint channel, the operator dictionary's alias
  *       queries are appended to the upstream question as a short focused-terms suffix. That
  *       suffix is operator-authored dictionary text, never the raw or normalized question, so
@@ -212,23 +212,22 @@ public class AskKnowledgeTools implements McpTool {
             auditedHints = hints;
             Instant expiresAt = clock.instant().plusSeconds(ask().approvalTimeoutSeconds());
 
-            // Spec failure table (supersedes Ruling 19's clean-empty-proceeds choice): the
-            // verified search runs BEFORE the approval, so a degraded or empty search never
-            // consumes a card or a grant and never asks upstream.
+            String payload = approvalPayload(question, hints, issuedSession, actor, expiresAt);
+            McpApprovalGate.ApprovalTicket ticket =
+                    approvalGate.request(actor, TOOL_NAME, payload, expiresAt);
+
+            // Approval first: a denied, expired or timed-out decision must make no upstream
+            // call at all, including the verified search. Once approved, a degraded or empty
+            // search makes no ask call.
             WeKnoraResult search = retriever.search(question, Sensitivity.INTERNAL);
             int searchHits = search == null ? 0 : search.hits().size();
             if (search == null || search.degradedReason() != null || search.hits().isEmpty()) {
                 String reason = search == null ? "weknora-degraded"
                         : search.degradedReason() != null ? search.degradedReason() : "weknora-no-hits";
-                publishAudit(question, hints, null, "degraded-search", List.of(), 0, start);
-                return error("WEKNORA_DEGRADED", "The verified search before the ask degraded or found "
-                        + "no verified passage (" + reason + "); no approval is requested and no "
-                        + "upstream ask is made", null);
+                publishAudit(question, hints, ticket, "degraded-search", List.of(), 0, start);
+                return error("WEKNORA_DEGRADED", "The verified search after approval degraded or found "
+                        + "no verified passage (" + reason + "); no upstream ask is made", null);
             }
-
-            String payload = approvalPayload(question, hints, issuedSession, actor, expiresAt);
-            McpApprovalGate.ApprovalTicket ticket =
-                    approvalGate.request(actor, TOOL_NAME, payload, expiresAt);
 
             WeKnoraAskResult result = weKnoraClient.ask(new WeKnoraAskQuery(
                     properties.url(), properties.token(), upstreamQuestion(question, hints), issuedSession,

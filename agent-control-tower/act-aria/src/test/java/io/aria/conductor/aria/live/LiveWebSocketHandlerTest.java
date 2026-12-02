@@ -389,6 +389,15 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void aBridgeErrorControlYieldsItsCodeForTheLog() {
+        handler = handler(5000);
+        assertThat(handler.eventCode("{\"type\":\"error\",\"code\":\"turn_timeout\",\"retryable\":false}"))
+                .isEqualTo("turn_timeout");
+        assertThat(handler.eventCode("not json")).isEqualTo("unparseable");
+        assertThat(handler.eventCode("{\"type\":\"error\"}")).isEqualTo("?");
+    }
+
+    @Test
     void aNewerSocketForTheSameConversationClosesTheOlderOneWith4003() throws Exception {
         WebSocketSession first = session("s1", null, null);
         handler = handler(5000);

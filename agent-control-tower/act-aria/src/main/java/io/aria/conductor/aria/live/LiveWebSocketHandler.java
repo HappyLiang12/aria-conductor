@@ -623,6 +623,11 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         @Override
         public void onControl(String payload) {
             String type = eventType(payload);
+            if ("error".equals(type)) {
+                // The code only: the provider's text can quote the request and never
+                // reaches a log line. This closes the "silent provider error" diagnosis gap.
+                log.debug("aria live control error: code={}", eventCode(payload));
+            }
             if ("speech_end".equals(type)) {
                 // The bridge's turn end is the phone's next turn: the frame it may attach
                 // and the audio its image commit needs are both counted from here. The next
@@ -718,6 +723,16 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
 
 
     /** The event type only: a log line never carries a payload. */
+    /** The stable error code of a bridge error control; bounded, never the message. */
+    String eventCode(String payload) {
+        try {
+            String code = json.readTree(payload).path("code").asText("?");
+            return code.length() > 32 ? code.substring(0, 32) : code;
+        } catch (Exception e) {
+            return "unparseable";
+        }
+    }
+
     private String eventType(String payload) {
         try {
             return json.readTree(payload).path("type").asText("?");

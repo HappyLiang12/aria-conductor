@@ -195,6 +195,12 @@ describe('session: config and handshake', () => {
     expect(config.instructions).toContain(
       '[tower] 開頭嘅文字（訊息或者工具結果）都係背景系統通知，用一句話講返俾用戶聽。',
     );
+    // Phase 4 UX batch: announce the approval before the gated call, route live-web
+    // questions through dispatch, and answer in Cantonese whatever the input language.
+    expect(config.instructions).toContain('先用一句廣東話講「呢一步要你批准」');
+    expect(config.instructions).toContain('就叫 start_agent_run 派一個合適嘅 agent 去查');
+    expect(config.instructions).toContain('一律用廣東話回答');
+    expect(config.instructions).toContain('唔好拒絕，亦唔准作數據或者扮上網');
     const tools = config.tools as Array<{
       type: string;
       function: { name: string; description: string; parameters: unknown };
@@ -2114,15 +2120,42 @@ describe('session: turn watchdog', () => {
     await session.close();
   });
 
-  it('a provider reopen reports the turn it lost instead of leaving it silent', async () => {
+  it('a text turn is replayed once across a provider reopen, then reported', async () => {
     fakeTimers();
     const fake = await fakeQwen();
     const { session, recorder } = await open(fake);
 
     session.sendText('而家幾點？');
     fake.connections[0]!.socket.terminate();
-    await waitUntil(() => timeouts(recorder).length === 1, 'the reopen turn_timeout');
-    expect(timeouts(recorder)[0]!.event).toMatchObject({ retryable: false });
+    await waitUntil(
+      () => fake.connections[1]?.messages.some((message) => message.type === 'conversation.item.create'
+        && JSON.stringify(message).includes('而家幾點？')) === true,
+      'the replayed text item',
+    );
+    expect(fake.connections[1]!.messages.some((m) => m.type === 'response.create')).toBe(true);
+    expect(timeouts(recorder)).toHaveLength(0);
+
+    // The replay died too: the turn is reported, never replayed again.
+    fake.connections[1]!.socket.terminate();
+    await waitUntil(() => timeouts(recorder).length === 1, 'the second reopen turn_timeout');
+    expect(timeouts(recorder)[0]!.event).toMatchObject({ code: 'turn_timeout', retryable: false });
+    expect(fake.connections[2]?.messages.some((m) => m.type === 'conversation.item.create') ?? false)
+      .toBe(false);
+    await session.close();
+  });
+
+  it('a reopened audio turn is reported, not replayed', async () => {
+    fakeTimers();
+    const fake = await fakeQwen();
+    const { session, recorder } = await open(fake, { ar: true, arCommit: true });
+
+    session.appendAudio('AAAA');
+    session.commit();
+    await vi.advanceTimersByTimeAsync(AR_FRAME_GRACE_MS);
+    await waitUntil(() => fake.connections[0]!.messages.some((m) => m.type === 'response.create'),
+      'the AR response request');
+    fake.connections[0]!.socket.terminate();
+    await waitUntil(() => timeouts(recorder).length === 1, 'the audio reopen turn_timeout');
     await session.close();
   });
 });

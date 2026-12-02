@@ -303,6 +303,9 @@ const INSTRUCTIONS = [
   '問時間要用 get_time 嘅 now（本地時間），唔好自己推算時區。',
   '工具結果返嚟之後，用一句話講重點，唔需要讀出全部內容。',
   '[tower] 開頭嘅文字（訊息或者工具結果）都係背景系統通知，用一句話講返俾用戶聽。',
+  '如果你要用 start_agent_run 或者 run_skill（要你批准嘅工具），先用一句廣東話講「呢一步要你批准」，然後即刻叫工具，講完唔好停低等。',
+  '用戶問即時或要上網先攞到嘅資料（天氣、新聞、價格、匯率、賽果等），而現有工具冇答案，就叫 start_agent_run 派一個合適嘅 agent 去查；唔知揀邊個就用 list_agents。批准之後講一句「已經叫 agent 查緊」，唔好拒絕，亦唔准作數據或者扮上網。',
+  '叫完 agent 之後唔好講已完成；完成或者失敗會另外通知。無論用戶用英文、普通話定廣東話，一律用廣東話回答。',
   '有圖嘅時候，用戶講『睇下／邊度／邊個』，先叫 highlight_target，再用一句最多 15 字講出答案。冇圖或者唔肯定，就講睇唔到，唔准估框。',
 ].join('\n');
 
@@ -427,6 +430,14 @@ export function startSession(options: SessionOptions): LiveSession {
   /** Per-turn watchdog: timers while a phone turn awaits its answer (Phase 3 bugfix). */
   let watchNoCreated: ReturnType<typeof setTimeout> | null = null;
   let watchTotal: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * Phase 4/#2: a text turn that never got a response survives one provider reopen: the
+   * text is re-issued on the new session once. A replayed turn that fails again is a
+   * visible `turn_timeout`, never a loop.
+   */
+  let lastTurnText: string | null = null;
+  let pendingTextReplay: string | null = null;
+  let turnReplayUsed = false;
   /** TOWER texts that asked for idle: injected one at a time whenever nothing is speaking. */
   let pendingTowers: string[] = [];
   let pendingAudio = 0;
@@ -466,6 +477,7 @@ export function startSession(options: SessionOptions): LiveSession {
       return;
     }
     clearTurnWatch();
+    lastTurnText = null;
     emit({
       kind: 'control',
       event: {
@@ -697,8 +709,17 @@ export function startSession(options: SessionOptions): LiveSession {
 
   /** Nothing about the previous provider session survives into the next one. */
   const resetProviderState = () => {
-    // A turn still awaiting its answer died with the session: report it rather than hang.
-    failTurn();
+    // A turn still awaiting its answer died with the session. A text turn is replayed once
+    // on the new session (Phase 4/#2); anything else is reported as turn_timeout.
+    if ((watchNoCreated !== null || watchTotal !== null) && lastTurnText !== null
+        && !turnReplayUsed) {
+      pendingTextReplay = lastTurnText;
+      turnReplayUsed = true;
+      lastTurnText = null;
+      clearTurnWatch();
+    } else {
+      failTurn();
+    }
     pendingImage = null;
     // The chunks held for a switch died with the socket they would have joined.
     audioGate = null;
@@ -780,6 +801,9 @@ export function startSession(options: SessionOptions): LiveSession {
     send({ type: 'input_audio_buffer.commit' });
     pendingLoud = false;
     send({ type: 'response.create' });
+    // Audio cannot be replayed on a rebuilt session: an AR turn fails visibly instead.
+    lastTurnText = null;
+    turnReplayUsed = false;
     armTurnWatch();
   };
 
@@ -932,6 +956,8 @@ export function startSession(options: SessionOptions): LiveSession {
     }
     if (outstandingCalls.size === 0) {
       send({ type: 'response.create' });
+      lastTurnText = null;
+      turnReplayUsed = false;
       armTurnWatch();
     }
   };
@@ -982,6 +1008,7 @@ export function startSession(options: SessionOptions): LiveSession {
     if (event.type === 'response.created') {
       responseActive = true;
       // The provider accepted the request: only the no-output total still applies.
+      lastTurnText = null;
       if (watchNoCreated !== null) {
         clearTimeout(watchNoCreated);
         watchNoCreated = null;
@@ -1061,6 +1088,8 @@ export function startSession(options: SessionOptions): LiveSession {
     }
     if (event.type === 'response.done') {
       responseActive = false;
+      lastTurnText = null;
+      turnReplayUsed = false;
       clearTurnWatch();
       flushIdleTowers();
     }
@@ -1144,6 +1173,17 @@ export function startSession(options: SessionOptions): LiveSession {
               arApplied = handshakeAr;
               if (firstOpenedAt === null) {
                 firstOpenedAt = clock();
+              }
+              if (pendingTextReplay !== null) {
+                // #2: the turn that died with the old socket is asked again, once.
+                const text = pendingTextReplay;
+                pendingTextReplay = null;
+                send({
+                  type: 'conversation.item.create',
+                  item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+                });
+                send({ type: 'response.create' });
+                armTurnWatch();
               }
               settle(null);
             } else if (arUpdateInFlight !== null) {
@@ -1302,6 +1342,8 @@ export function startSession(options: SessionOptions): LiveSession {
         item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
       });
       send({ type: 'response.create' });
+      lastTurnText = text;
+      turnReplayUsed = false;
       armTurnWatch();
     },
 

@@ -23,6 +23,8 @@ public class WorkflowResponse {
     private Instant createdAt;
     private Instant completedAt;
     private boolean isTemplate;
+    /** Opt-in chain-level sign-off (see {@code CreateWorkflowRequest.finalReview}). */
+    private boolean finalReview;
     private UUID knowledgeItemId;
     private String description;
 

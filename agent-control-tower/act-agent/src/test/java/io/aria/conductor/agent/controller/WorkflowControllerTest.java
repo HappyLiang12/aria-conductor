@@ -63,6 +63,47 @@ class WorkflowControllerTest extends WebMvcTestBase {
                 .andExpect(jsonPath("$.status").value("RUNNING"));
     }
 
+    /**
+     * Opt-in chain sign-off: the REST body carries `finalReview`, the service
+     * receives it and the created chain reports it back.
+     */
+    @Test
+    void createWorkflow_roundTripsOptInFinalReview() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(workflowService.createAndStart(any())).thenAnswer(inv -> {
+            CreateWorkflowRequest request = inv.getArgument(0);
+            return WorkflowResponse.builder().id(id).name(request.getName())
+                    .status(WorkflowChain.Status.RUNNING).currentStepIndex(0).totalSteps(1)
+                    .finalReview(request.isFinalReview()).build();
+        });
+
+        CreateWorkflowRequest optedIn = validCreate();
+        optedIn.setFinalReview(true);
+        mvc.perform(post("/api/v1/workflows")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(optedIn)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.finalReview").value(true));
+    }
+
+    @Test
+    void createWorkflow_defaultsFinalReviewOffWhenTheBodyOmitsIt() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(workflowService.createAndStart(any())).thenAnswer(inv -> {
+            CreateWorkflowRequest request = inv.getArgument(0);
+            return WorkflowResponse.builder().id(id).name(request.getName())
+                    .status(WorkflowChain.Status.RUNNING).currentStepIndex(0).totalSteps(1)
+                    .finalReview(request.isFinalReview()).build();
+        });
+
+        mvc.perform(post("/api/v1/workflows")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"plain-flow\",\"steps\":[{\"agentId\":\""
+                                + UUID.randomUUID() + "\",\"promptTemplate\":\"do step\"}]}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.finalReview").value(false));
+    }
+
     @Test
     void createWorkflow_blankName_returns400() throws Exception {
         CreateWorkflowRequest bad = validCreate();

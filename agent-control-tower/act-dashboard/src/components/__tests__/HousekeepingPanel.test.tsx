@@ -105,6 +105,56 @@ describe('HousekeepingPanel (H1)', () => {
     const dialog = await screen.findByRole('heading', { name: /dry-run preview/i });
     expect(dialog.closest('.modal-dialog')?.textContent).not.toMatch(/r-1/);
     expect(dialog.closest('.modal-dialog')?.textContent).toMatch(/old run · FAILED · 30h/);
+
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+
+    // the confirmation modal names the selected categories, never the ids
+    fireEvent.click(screen.getByRole('button', { name: /execute cleanup/i }));
+    const confirm = await screen.findByRole('heading', { name: /destructive batch/i });
+    expect(confirm.closest('.modal-dialog')?.textContent).not.toMatch(/r-1/);
+    expect(confirm.closest('.modal-dialog')?.textContent).toMatch(/runs, kanban, agents/);
+  });
+
+  it('keeps ids out of the receipt line', async () => {
+    exec.mockResolvedValue({
+      categories: [{ key: 'runs', cleared: 2, failed: 0, skipped: 0 }],
+      executedAt: 't',
+    });
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
+    await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /execute cleanup/i }));
+    fireEvent.click(screen.getByRole('button', { name: /approve|confirm/i }));
+
+    const receipt = await screen.findByText(/runs: cleared=2 failed=0 skipped=0/);
+    expect(receipt.textContent).not.toMatch(/r-1/);
+  });
+
+  it('keeps ids out of the websocket receipt', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <HousekeepingPanel />
+      </QueryClientProvider>,
+    );
+
+    mockCtx = {
+      lastMessage: {
+        type: 'audit.HOUSEKEEPING_EXECUTED',
+        payload: { details: 'runs: cleared=2 failed=0 skipped=0' },
+        timestamp: 't2',
+      },
+      isConnected: true,
+    };
+    view.rerender(
+      <QueryClientProvider client={qc}>
+        <HousekeepingPanel />
+      </QueryClientProvider>,
+    );
+
+    const receipt = await screen.findByText(/runs: cleared=2 failed=0 skipped=0/);
+    expect(receipt.textContent).not.toMatch(/r-1/);
   });
 
   it('execute requires the confirm modal', async () => {

@@ -25,11 +25,14 @@ export interface BoardBatchActions {
 export interface BoardColumnProps {
   column: BoardColumnDef;
   items: KanbanItem[];
+  /** REVIEW only: finished cards with no open ask, folded below the decisions. */
+  results?: KanbanItem[];
   draggingId: string | null;
   legalTargets: KanbanStatus[];
   onDragOver: (event: DragEvent<HTMLDivElement>, key: KanbanStatus) => void;
   onDrop: (key: KanbanStatus) => void;
   renderCard: (item: KanbanItem) => ReactNode;
+  renderResultCard?: (item: KanbanItem) => ReactNode;
   batch?: BoardBatchActions;
 }
 
@@ -42,17 +45,20 @@ export interface BoardColumnProps {
 export function BoardColumn({
   column,
   items,
+  results = [],
   draggingId,
   legalTargets,
   onDragOver,
   onDrop,
   renderCard,
+  renderResultCard,
   batch,
 }: BoardColumnProps): ReactElement {
   const legal = draggingId !== null && legalTargets.includes(column.key);
   const illegal = draggingId !== null && !legalTargets.includes(column.key);
   const gateClass = column.isGate ? ' gate' : '';
   const dropClass = `${legal ? ' drop-legal' : ''}${illegal ? ' drop-illegal' : ''}`;
+  const resultCards = renderResultCard ?? renderCard;
 
   return (
     <div
@@ -67,9 +73,11 @@ export function BoardColumn({
           <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {column.label}
           </span>
-          <Badge variant="secondary" className="tabular-nums">{items.length}</Badge>
+          <Badge variant="secondary" className="tabular-nums">
+            {column.isGate ? `${items.length} decision${items.length === 1 ? '' : 's'}` : items.length}
+          </Badge>
         </header>
-        {column.isGate && items.length > 0 && batch && (
+        {column.isGate && items.length + results.length > 0 && batch && (
         <div
           className="flex flex-col gap-1 border-b p-2"
           title={batch.heldByAsk > 0
@@ -107,6 +115,18 @@ export function BoardColumn({
       )}
         <div className="flex min-h-[60px] flex-1 flex-col gap-2 p-2">
           {items.map((item) => renderCard(item))}
+          {column.isGate && results.length > 0 && (
+            // Finished cards with no open ask are results, not decisions: they
+            // stay reachable but never offer approve/deny.
+            <details className="review-results border-t border-border/60 pt-2" data-testid="review-results">
+              <summary className="cursor-pointer px-1 py-1 text-xs font-medium text-muted-foreground">
+                {results.length} result{results.length === 1 ? '' : 's'}
+              </summary>
+              <div className="mt-2 flex flex-col gap-2">
+                {results.map((item) => resultCards(item))}
+              </div>
+            </details>
+          )}
         </div>
       </Card>
     </div>

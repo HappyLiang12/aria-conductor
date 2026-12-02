@@ -14,6 +14,11 @@ export interface KanbanCardProps {
   item: KanbanItem;
   /** The card sits in the REVIEW gate column. */
   isGate: boolean;
+  /**
+   * A REVIEW card with no open ask is a completed result, not a decision:
+   * it renders no approve/deny row. Defaults to true for every other card.
+   */
+  showDecisions?: boolean;
   dragging: boolean;
   flash: CardFlash;
   agentName?: string;
@@ -57,6 +62,7 @@ function priorityBadge(priority: KanbanPriority): { variant: BadgeVariant; class
 export function KanbanCard({
   item,
   isGate,
+  showDecisions = true,
   dragging,
   flash,
   agentName,
@@ -138,7 +144,7 @@ export function KanbanCard({
           )}
         </div>
       </button>
-      {item.status === 'REVIEW' && (
+      {item.status === 'REVIEW' && showDecisions && (
         // Full quick decision lives on the card face: approve, request changes
         // (inline composer) and deny without opening the drawer/workspace.
         <div className="card-approve flex flex-wrap items-center gap-1" onClick={(event) => event.stopPropagation()}>

@@ -12,6 +12,8 @@ const CARD = {
   priority: 'HIGH',
   assignee: 'dev-agent',
   labels: null,
+  // An open ask keeps this a decision card: results render no approve/deny row.
+  pendingAskCount: 1,
   linkedRunId: 'run-kb',
   linkedAgentId: null,
   createdAt: '2026-10-27T08:00:00Z',

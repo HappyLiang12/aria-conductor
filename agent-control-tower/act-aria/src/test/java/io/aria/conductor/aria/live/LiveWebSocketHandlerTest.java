@@ -389,6 +389,28 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void aNewerSocketForTheSameConversationClosesTheOlderOneWith4003() throws Exception {
+        WebSocketSession first = session("s1", null, null);
+        handler = handler(5000);
+        handler.afterConnectionEstablished(first);
+        handler.handleTextMessage(first, new TextMessage(HELLO));
+        assertThat(json.readTree(allTexts(first).get(0)).path("type").asText()).isEqualTo("ready");
+
+        WebSocketSession second = session("s2", null, null);
+        handler.afterConnectionEstablished(second);
+        handler.handleTextMessage(second, new TextMessage(HELLO));
+
+        // One conversation, one live socket: the old one stops as "superseded", the new
+        // one keeps its ready and its bridge.
+        org.mockito.ArgumentCaptor<org.springframework.web.socket.CloseStatus> close =
+                org.mockito.ArgumentCaptor.forClass(org.springframework.web.socket.CloseStatus.class);
+        verify(first).close(close.capture());
+        assertThat(close.getValue().getCode()).isEqualTo(4003);
+        assertThat(json.readTree(allTexts(second).get(0)).path("type").asText()).isEqualTo("ready");
+        verify(second, never()).close(any());
+    }
+
+    @Test
     void anArFrameAfterHelloIsForwardedToTheBridge() throws Exception {
         WebSocketSession session = opened();
 

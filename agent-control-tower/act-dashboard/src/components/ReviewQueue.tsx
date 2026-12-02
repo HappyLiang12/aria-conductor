@@ -139,9 +139,15 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
                   'Approval request'
                 )}
               </div>
+              {/* The native registration reason is a correlation sentence
+                  ("Native permission request <request> from session <session>
+                  for tool <tool>"); its ids are diagnostics, not copy. The row
+                  already names the kind (pill), tool, risk and expiry (facts),
+                  the request id travels in the Copy request payload, and the
+                  sentence itself is never rendered. */}
               <div className="desc mb-2 text-[11px] text-muted-foreground">
                 {permission
-                  ? sanitizeTechnicalText(approval.reason || 'Awaiting human verification before tool execution proceeds.')
+                  ? 'Awaiting human verification before tool execution proceeds.'
                   : sanitizeTechnicalText(approval.content ?? approval.reason ?? 'Review requested — open the run for context.')}
               </div>
               {permission && (

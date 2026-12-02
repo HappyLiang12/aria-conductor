@@ -7,10 +7,22 @@ import ReviewQueue from '../ReviewQueue';
 import client from '../../api/client';
 import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../../api/operatorSession';
 import { formatTimestamp } from '../../utils/formatTime';
-import { sanitizeTechnicalText } from '../../utils/reference';
+import { sanitizeTechnicalText, UUID_PATTERN } from '../../utils/reference';
 import type { Approval } from '../../types';
 
 vi.mock('../DiffPreview', () => ({ default: () => null }));
+
+/** The 8-character mixed hex slice the pre-contract surfaces printed. */
+const SHORT_ID_SLICE = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{8}\b/i;
+
+function stubClipboard() {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+  return writeText;
+}
 
 // ---------------------------------------------------------------------------
 // Task 15 fix round 1 (I1): native permission asks reach this global pending
@@ -232,7 +244,7 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('keeps the native pill, facts and reason rendering untouched (regression guard)', async () => {
+  it('keeps the native pill and facts but never prints the registration reason', async () => {
     serve([nativeAsk()]);
     ui();
 
@@ -243,7 +255,11 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
     expect(
       screen.getByText(`expires ${formatTimestamp(NATIVE_ASK_EXPIRES_AT)}`),
     ).toBeInTheDocument();
-    expect(screen.getByText(NATIVE_ASK_REASON)).toBeInTheDocument();
+    // The correlation sentence (request + session) is diagnostics, not copy.
+    expect(screen.queryByText(NATIVE_ASK_REASON)).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Awaiting human verification before tool execution proceeds.'),
+    ).toBeInTheDocument();
   });
 
   it('shows the neutral sentence when both content and reason are absent', async () => {
@@ -256,6 +272,95 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
     expect(
       screen.queryByText('Awaiting human verification before tool execution proceeds.'),
     ).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// No-id contract: production correlation is UUID-shaped. The queue must not
+// print a request/session UUID or an 8-character id slice — the raw ids stay in
+// the Copy request payload for debugging.
+// ---------------------------------------------------------------------------
+
+const REQUEST_UUID = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
+const SESSION_UUID = '9c8b7a65-4321-4def-8abc-0123456789ab';
+const RUN_UUID = 'b4a1c2d3-e4f5-4a6b-8c7d-9e0f1a2b3c4d';
+
+function nativeAskWithUuids(): Approval {
+  return {
+    ...nativeAsk(),
+    reason:
+      `Native permission request ${REQUEST_UUID} from session ${SESSION_UUID} for tool write_file (NATIVE_TOOL)`,
+  } as Approval;
+}
+
+describe('ReviewQueue hides technical ids (no-id contract)', () => {
+  beforeEach(() => {
+    requests.length = 0;
+    localStorage.clear();
+    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+    localStorage.clear();
+    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+  });
+
+  it('never renders the request or session UUID of a native permission ask', async () => {
+    serve([nativeAskWithUuids()]);
+    ui();
+
+    expect(await screen.findByText('Native permission · NATIVE_TOOL')).toBeInTheDocument();
+    expect(screen.getByText('tool write_file')).toBeInTheDocument();
+
+    const visible = document.body.textContent ?? '';
+    expect(visible).not.toMatch(UUID_PATTERN);
+    expect(visible).not.toMatch(SHORT_ID_SLICE);
+    expect(screen.queryByText(new RegExp(REQUEST_UUID))).not.toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(SESSION_UUID))).not.toBeInTheDocument();
+    expect(screen.queryByText(/from session/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the request UUID in the Copy request payload', async () => {
+    const writeText = stubClipboard();
+    serve([nativeAskWithUuids()]);
+    ui();
+
+    await userEvent.click(await screen.findByRole('button', { name: /copy request/i }));
+
+    expect(writeText).toHaveBeenCalledTimes(1);
+    const payload = writeText.mock.calls[0][0] as string;
+    expect(payload).toContain(REQUEST_UUID);
+    expect(screen.getByRole('button', { name: /copy request copied/i })).toBeInTheDocument();
+    expect(document.body.textContent ?? '').not.toMatch(UUID_PATTERN);
+  });
+
+  it('strips a UUID run correlation from a REVIEW_REQUEST content', async () => {
+    serve([
+      {
+        ...reviewRequestAsk(),
+        content: `Run ${RUN_UUID} completed (FAILED) - awaiting your review: parser fix`,
+      } as Approval,
+    ]);
+    ui();
+
+    expect(
+      await screen.findByText('Run completed (FAILED) - awaiting your review: parser fix'),
+    ).toBeInTheDocument();
+    const visible = document.body.textContent ?? '';
+    expect(visible).not.toMatch(UUID_PATTERN);
+    expect(visible).not.toMatch(SHORT_ID_SLICE);
+    expect(screen.queryByText(/b4a1c2d3/)).not.toBeInTheDocument();
+  });
+
+  it('never prints a run id slice on a populated gate row', async () => {
+    serve([{ ...gateAsk(), runId: RUN_UUID } as Approval]);
+    ui();
+
+    await screen.findByText('Review');
+    expect(document.body.textContent ?? '').not.toMatch(UUID_PATTERN);
+    expect(document.body.textContent ?? '').not.toMatch(SHORT_ID_SLICE);
   });
 });
 

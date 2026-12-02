@@ -40,8 +40,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>The current {@code Run} and {@code Approval} entities select the
  * error-contract columns that V72 adds and the usage/tool-payload columns that
- * V76 adds after the pinned target; {@link SchemaCompatConfig} applies those
- * scripts right after the pinned migration so the old-schema context can boot.
+ * V76 adds after the pinned target, and {@code Approval} also selects the
+ * {@code workflow_chain_id} chain scope (with its index) that V85 adds;
+ * {@link SchemaCompatConfig} applies those scripts right after the pinned
+ * migration so the old-schema context can boot.
  *
  * <p>The class-level {@code @Sql} overrides {@link BaseH2IntegrationTest}'s
  * cleanup: the inherited script also purges {@code context_manifests}, a V81
@@ -71,7 +73,8 @@ class ReviewAskRepairMigrationIntegrationTest extends BaseH2IntegrationTest {
                 // never has.
                 for (String script : new String[] {
                         "db/migration/V72__run_error_contract.sql",
-                        "db/migration/V76__sdd_approval_tool_payload.sql"}) {
+                        "db/migration/V76__sdd_approval_tool_payload.sql",
+                        "db/migration/V85__workflow_final_review.sql"}) {
                     try (Connection connection = dataSource.getConnection()) {
                         ScriptUtils.executeSqlScript(connection, new ClassPathResource(script));
                     } catch (SQLException e) {

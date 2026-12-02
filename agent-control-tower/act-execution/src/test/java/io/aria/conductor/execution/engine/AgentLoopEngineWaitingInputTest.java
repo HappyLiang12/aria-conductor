@@ -14,6 +14,7 @@ import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanRepository;
+import io.aria.conductor.execution.approval.ApprovalGate;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.runtime.RunInputCoordinator;
@@ -71,7 +72,10 @@ class AgentLoopEngineWaitingInputTest {
     void setUp() {
         engine = new AgentLoopEngine(
                 runRepository, null /* AgentRepository */, null /* SessionStateManager */,
-                null /* ApprovalGate */, null /* PermissionCoordinator */, trajectoryRepository,
+                // The real gate (no run lock: this slice has no Run rows) so the
+                // clarification ask opens through the one-open-decision-per-run slot.
+                new ApprovalGate(approvalRepository, null /* ToolCallRepository */, eventPublisher),
+                null /* PermissionCoordinator */, trajectoryRepository,
                 eventPublisher, null /* WorkflowService */, null /* WorkflowChainRepository */,
                 null /* ContextAssembler */, null /* ConversationHistoryLoader */,
                 null /* ContextManifestService */, null /* ContextProperties */,
@@ -205,6 +209,36 @@ class AgentLoopEngineWaitingInputTest {
     }
 
     @Test
+    void aRunThatAlreadyOwnsAnOpenDecisionRefusesTheSecondClarificationAndIsWoken() {
+        // Single decision model (task 7): at most one open decision per run. A second
+        // question must not stack behind the first — the operator answers one decision,
+        // not a queue — and the run is woken instead of being parked behind an ask no
+        // surface shows (the same fail-closed rule as a failed ask write).
+        UUID runId = UUID.randomUUID();
+        Run run = runIn(runId, UUID.randomUUID(), RunStatus.RUNNING);
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of());
+        engine.addToActiveContextsForTest(runId, run.getAgentId());
+        Approval existing = Approval.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL)
+                .askType(Approval.AskType.QUESTION)
+                .source(ApprovalSource.CLARIFICATION)
+                .content("Which DB?")
+                .build();
+        when(approvalRepository.findOpenDecisionsForRun(runId)).thenReturn(List.of(existing));
+
+        engine.onRunWaitingForInput(new RunWaitingForInputEvent(this, runId, "Which schema?"));
+
+        verify(approvalRepository, never()).save(any(Approval.class));
+        verify(inputCoordinator).recordTerminationIntent(runId);
+        verify(runRepository, never()).updateStatusUnlessTerminal(eq(runId), eq(RunStatus.WAITING_INPUT),
+                any(), anyList());
+        assertThat(run.getStatus()).isNotEqualTo(RunStatus.WAITING_INPUT);
+    }
+
+    @Test
     void inputReceivedFlipsTheRunBackToRunning() {
         UUID runId = UUID.randomUUID();
         Run run = runIn(runId, UUID.randomUUID(), RunStatus.WAITING_INPUT);
@@ -226,6 +260,15 @@ class AgentLoopEngineWaitingInputTest {
         UUID runId = UUID.randomUUID();
         Run run = runIn(runId, UUID.randomUUID(), RunStatus.CANCELLED);
         when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        // The ask persists (mirror @PrePersist) before the status write is attempted,
+        // so this test exercises the refusal of the park write, not a failed ask.
+        when(approvalRepository.save(any(Approval.class))).thenAnswer(invocation -> {
+            Approval ask = invocation.getArgument(0);
+            if (ask.getId() == null) {
+                ask.setId(UUID.randomUUID());
+            }
+            return ask;
+        });
         engine.addToActiveContextsForTest(runId, run.getAgentId());
 
         engine.onRunWaitingForInput(new RunWaitingForInputEvent(this, runId, "Which DB?"));

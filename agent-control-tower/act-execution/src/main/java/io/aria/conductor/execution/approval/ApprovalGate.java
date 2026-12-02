@@ -8,11 +8,15 @@ import io.aria.conductor.common.model.ToolCallStatus;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -30,13 +34,68 @@ public class ApprovalGate {
     private final ApprovalRepository approvalRepository;
     private final ToolCallRepository toolCallRepository;
     private final ApplicationEventPublisher eventPublisher;
+    /** Serializes decision creation per run; null in the pre-single-decision test seam. */
+    private final DecisionScopeLockRepository decisionScopeLocks;
 
+    @Autowired
     public ApprovalGate(ApprovalRepository approvalRepository,
                         ToolCallRepository toolCallRepository,
-                        ApplicationEventPublisher eventPublisher) {
+                        ApplicationEventPublisher eventPublisher,
+                        DecisionScopeLockRepository decisionScopeLocks) {
         this.approvalRepository = approvalRepository;
         this.toolCallRepository = toolCallRepository;
         this.eventPublisher = eventPublisher;
+        this.decisionScopeLocks = decisionScopeLocks;
+    }
+
+    /** Test seam: no run lock is taken (the pre-single-decision wiring). */
+    public ApprovalGate(ApprovalRepository approvalRepository,
+                        ToolCallRepository toolCallRepository,
+                        ApplicationEventPublisher eventPublisher) {
+        this(approvalRepository, toolCallRepository, eventPublisher, null);
+    }
+
+    /**
+     * Opens one run-scoped human decision, enforcing "at most one open decision
+     * per run".
+     *
+     * <p>The run row is locked first, so two writers cannot both read an empty
+     * run and both insert; the loser observes the winner's PENDING row and gets
+     * {@link Optional#empty()}. The legacy post-run {@code REVIEW_REQUEST} is not
+     * a decision and never blocks the slot.
+     *
+     * <p>Callers document their own refusal rule: a permission ask is refused
+     * (throws upstream), a duplicate clarification is refused and the engine
+     * wakes the parked run instead of stranding it behind an ask no surface
+     * shows, and a chain final review is simply not opened (the repository
+     * insert carries the same run guard).
+     *
+     * @return the persisted ask, or empty when the run already has an open decision
+     */
+    @Transactional
+    public Optional<Approval> openRunDecision(Approval ask) {
+        Objects.requireNonNull(ask, "ask");
+        UUID runId = Objects.requireNonNull(ask.getRunId(), "runId");
+        if (decisionScopeLocks != null) {
+            decisionScopeLocks.lockRun(runId);
+        }
+        if (!approvalRepository.findOpenDecisionsForRun(runId).isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(approvalRepository.save(ask));
+    }
+
+    /** The run's open decision, if any (oldest first). */
+    @Transactional(readOnly = true)
+    public Optional<Approval> openDecisionForRun(UUID runId) {
+        return approvalRepository.findOpenDecisionsForRun(Objects.requireNonNull(runId, "runId"))
+                .stream().findFirst();
+    }
+
+    /** Every open decision of the run; used by tests and diagnostics, never for counting. */
+    @Transactional(readOnly = true)
+    public List<Approval> openDecisionsForRun(UUID runId) {
+        return approvalRepository.findOpenDecisionsForRun(Objects.requireNonNull(runId, "runId"));
     }
 
     /**

@@ -89,4 +89,59 @@ class FinalReviewDecisionRepositoryTest extends DataJpaTestBase {
                 second, ApprovalStatus.PENDING, Approval.AskType.FINAL_REVIEW)).isPresent();
     }
 
+    /**
+     * Task 7: the same statement also enforces one open decision per run. A
+     * completing run that still owns an open decision (a question, another
+     * review) is not handed a second one; the chain's review is simply not
+     * opened.
+     */
+    @Test
+    void aRunThatAlreadyOwnsAnOpenDecisionGetsNoFinalReview() {
+        UUID chainId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        repository.save(Approval.builder()
+                .runId(runId)
+                .status(ApprovalStatus.PENDING)
+                .askType(Approval.AskType.QUESTION)
+                .reason("Which database?")
+                .build());
+        flushAndClear();
+
+        int inserted = repository.insertFinalReviewIfAbsent(UUID.randomUUID(), runId, chainId,
+                "Workflow chain completed - final review requested: chain", "context",
+                "Final review of chain " + chainId, NOW);
+
+        assertThat(inserted).as("the run's open question keeps its slot").isZero();
+        flushAndClear();
+        assertThat(repository.findByWorkflowChainIdAndStatusAndAskType(
+                chainId, ApprovalStatus.PENDING, Approval.AskType.FINAL_REVIEW)).isEmpty();
+        assertThat(repository.findOpenDecisionsForRun(runId))
+                .extracting(Approval::getAskType)
+                .containsExactly(Approval.AskType.QUESTION);
+    }
+
+    /**
+     * The legacy post-run {@code REVIEW_REQUEST} is a board review, not a human
+     * decision (V86 expires the pending ones): it never blocks the run's slot.
+     */
+    @Test
+    void aLegacyReviewRequestDoesNotBlockTheFinalReview() {
+        UUID chainId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        repository.save(Approval.builder()
+                .runId(runId)
+                .status(ApprovalStatus.PENDING)
+                .askType(Approval.AskType.REVIEW_REQUEST)
+                .reason("legacy review")
+                .build());
+        flushAndClear();
+
+        assertThat(repository.insertFinalReviewIfAbsent(UUID.randomUUID(), runId, chainId,
+                "Workflow chain completed - final review requested: chain", "context",
+                "Final review of chain " + chainId, NOW)).isEqualTo(1);
+        flushAndClear();
+        assertThat(repository.findByWorkflowChainIdAndStatusAndAskType(
+                chainId, ApprovalStatus.PENDING, Approval.AskType.FINAL_REVIEW)).isPresent();
+    }
+
 }

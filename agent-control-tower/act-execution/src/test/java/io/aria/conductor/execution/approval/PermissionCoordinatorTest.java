@@ -532,6 +532,33 @@ class PermissionCoordinatorTest {
         assertThat(permissionRow(first).getToolName()).isEqualTo(TOOL);
     }
 
+    /**
+     * Single decision model (task 7): a run owns at most one open decision, so a second
+     * permission ask for the same run is refused — fail closed, before the ledger row is
+     * written — instead of stacking a queue behind the first. The operator answers one
+     * decision; the existing ask keeps the slot.
+     */
+    @Test
+    void aSecondOpenPermissionAskForOneRunIsRefused() {
+        coordinator = coordinator(T0);
+        UUID first = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
+        Approval existing = approvalStore.get(first);
+        when(approvalRepository.findOpenDecisionsForRun(RUN_ID)).thenReturn(List.of(existing));
+
+        NativePermission second = new NativePermission(RUN_ID, SESSION_ID, "1", "shell_exec",
+                PermissionTarget.NATIVE_TOOL, "{}", OFFERED, EXPIRES_AT);
+
+        assertThatThrownBy(() -> coordinator.register(second))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already has an open decision")
+                .hasMessageContaining("shell_exec");
+
+        assertThat(approvalStore).as("the second ask is never persisted").hasSize(1);
+        assertThat(permissionStore).as("no ledger row for the refused ask").hasSize(1);
+        assertThat(requestedEvents).as("no second operator card").hasSize(1);
+        assertThat(approvalStore.get(first).getStatus()).isEqualTo(ApprovalStatus.PENDING);
+    }
+
     // ------------------------------------------------------------------
     // read-only platform-tool auto-approval (operator decision 2026-09-29)
     // ------------------------------------------------------------------

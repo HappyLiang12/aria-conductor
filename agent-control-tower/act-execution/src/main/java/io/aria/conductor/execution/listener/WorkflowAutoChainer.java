@@ -551,6 +551,9 @@ public class WorkflowAutoChainer {
      * so a retried publish (duplicate {@code RunCompletedEvent}, a replayed
      * completion, a concurrent publisher) never opens a second row — and the V85
      * partial unique index refuses one at the database if the guard is raced.
+     * The same statement refuses the review when the completing run still owns
+     * an open decision (single decision model: at most one PENDING per run), so
+     * a blocked run is never handed a second one.
      *
      * <p>A writer failure is reported, never escalated: the chain has completed,
      * and losing the ask must not turn the completion into an error.
@@ -572,7 +575,8 @@ public class WorkflowAutoChainer {
             if (inserted > 0) {
                 log.info("Opened the final review for chain {} (run {})", chain.getId(), runId);
             } else {
-                log.debug("Chain {} already has an open final review; nothing opened", chain.getId());
+                log.debug("Chain {} already has an open final review (or its completing run"
+                        + " already owns an open decision); nothing opened", chain.getId());
             }
         } catch (RuntimeException e) {
             log.warn("Could not open the final review for chain {}: {}", chain.getId(), e.getMessage());

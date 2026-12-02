@@ -12,6 +12,7 @@ import org.springframework.stereotype.Repository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -70,6 +71,38 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
 
     /** HITL ask surface: asks linked to a kanban card. */
     List<Approval> findByKanbanItemId(String kanbanItemId);
+
+    /** The open (PENDING) chain-level decision, if any: at most one per chain. */
+    Optional<Approval> findByWorkflowChainIdAndStatusAndAskType(
+            UUID workflowChainId, ApprovalStatus status, Approval.AskType askType);
+
+    /**
+     * The one-final-review-per-chain write (single decision model). Insert-if-absent
+     * in a single statement: a duplicate publish, a retried completion event or a
+     * concurrent publisher inserts no second row and reads 0. The V85 partial
+     * unique index is the database-level backstop for an interleaving this
+     * statement still loses.
+     *
+     * <p>Callers must be @Transactional; the statement bypasses the persistence
+     * context (nothing is loaded or flushed).
+     *
+     * @return 1 when the decision was opened, 0 when the chain already had one
+     */
+    @Modifying
+    @Query(value = "insert into approvals (id, run_id, status, reason, requested_at, approval_type, ask_type, "
+            + "source, content, context_md, workflow_chain_id) "
+            + "select :id, :runId, 'PENDING', :reason, :now, 'TOOL_CALL', 'FINAL_REVIEW', 'LEGACY_GATE', "
+            + ":content, :contextMd, :chainId "
+            + "where not exists (select 1 from approvals a where a.workflow_chain_id = :chainId "
+            + "and a.status = 'PENDING' and a.ask_type = 'FINAL_REVIEW')",
+            nativeQuery = true)
+    int insertFinalReviewIfAbsent(@Param("id") UUID id,
+                                  @Param("runId") UUID runId,
+                                  @Param("chainId") UUID chainId,
+                                  @Param("content") String content,
+                                  @Param("contextMd") String contextMd,
+                                  @Param("reason") String reason,
+                                  @Param("now") Instant now);
 
     List<Approval> findByStatusAndKanbanItemId(ApprovalStatus status, String kanbanItemId);
 

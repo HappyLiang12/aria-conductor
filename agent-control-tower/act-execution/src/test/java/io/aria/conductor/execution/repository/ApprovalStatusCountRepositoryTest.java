@@ -34,6 +34,44 @@ class ApprovalStatusCountRepositoryTest extends DataJpaTestBase {
         assertThat(repository.countByStatus(ApprovalStatus.EXPIRED)).isZero();
     }
 
+    @Test
+    void countPendingDecisionsCountsEveryHumanDecisionButTheLegacyPostRunReview() {
+        Approval.ApprovalType type = Approval.ApprovalType.TOOL_CALL;
+        repository.save(ask(ApprovalStatus.PENDING, Approval.AskType.APPROVAL, type));
+        repository.save(ask(ApprovalStatus.PENDING, Approval.AskType.QUESTION, type));
+        repository.save(ask(ApprovalStatus.PENDING, Approval.AskType.FINAL_REVIEW, type));
+        // The legacy post-run sign-off is a board review, not a decision.
+        repository.save(ask(ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST, type));
+        // A decided row is history.
+        repository.save(ask(ApprovalStatus.APPROVED, Approval.AskType.APPROVAL, type));
+        repository.save(ask(ApprovalStatus.EXPIRED, Approval.AskType.REVIEW_REQUEST, type));
+        flushAndClear();
+
+        assertThat(repository.countPendingDecisions()).isEqualTo(3);
+    }
+
+    @Test
+    void countPendingDecisionsIsTheOpenCountNotAZeroFallback() {
+        // The 0-vs-12 regression: twelve open decisions must read 12, never 0
+        // and never a locally derived number.
+        for (int i = 0; i < 12; i++) {
+            repository.save(ask(ApprovalStatus.PENDING, Approval.AskType.APPROVAL,
+                    Approval.ApprovalType.TOOL_CALL));
+        }
+        flushAndClear();
+
+        assertThat(repository.countPendingDecisions()).isEqualTo(12);
+    }
+
+    private Approval ask(ApprovalStatus status, Approval.AskType askType, Approval.ApprovalType type) {
+        return Approval.builder()
+                .runId(UUID.randomUUID())
+                .status(status)
+                .askType(askType)
+                .approvalType(type)
+                .build();
+    }
+
     private Approval approval(ApprovalStatus status) {
         return Approval.builder()
                 .runId(UUID.randomUUID())

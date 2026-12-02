@@ -10,7 +10,7 @@ After opening the Dashboard URL printed by your start script (local dev: `http:/
 
 | Area | What it does |
 |------|-------------|
-| **TopBar** | Live KPIs: Active Agents, Running Runs, Approvals Pending, Recorded tokens |
+| **TopBar** | Live KPIs: Active Agents, Running Runs, Decisions, Recorded tokens |
 | **RailNav** (left sidebar) | 10 navigation buttons + Settings gear |
 | **Main panel** | Content area for the selected view |
 | **Aria FAB** (bottom-right) | Opens the Aria AI assistant panel |

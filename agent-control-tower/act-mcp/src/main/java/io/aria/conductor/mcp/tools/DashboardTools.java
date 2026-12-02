@@ -29,7 +29,7 @@ public class DashboardTools implements McpTool {
     private final McpProperties mcpProperties;
 
     @Tool(name = "get_dashboard_summary",
-            description = "Get the dashboard summary: active (healthy + degraded) agents, the healthy/degraded split, running runs, blocking pending approvals and recorded tokens. Same shape and definitions as GET /api/v1/dashboard/summary.")
+            description = "Get the dashboard summary: active (healthy + degraded) agents, the healthy/degraded split, running runs, the one pending-decisions count (all open human decisions), the legacy post-run review count, and recorded tokens. Same shape and definitions as GET /api/v1/dashboard/summary.")
     public String getDashboardSummary() {
         try {
             long healthyAgents = agentRepository.countByHealthStatus(HealthStatus.HEALTHY);
@@ -41,13 +41,16 @@ public class DashboardTools implements McpTool {
             // is live work, only blocking asks count, and runs own token usage.
             long runningRuns = runRepository.countByStatus(RunStatus.RUNNING)
                     + runRepository.countByStatus(RunStatus.WAITING_INPUT);
-            long pendingApprovals = approvalRepository.countByStatusAndAskTypeNot(
+            // Same definitions as DashboardController: one authority for open
+            // decisions, with the legacy post-run REVIEW_REQUEST counted separately.
+            long pendingDecisions = approvalRepository.countPendingDecisions();
+            long pendingReviews = approvalRepository.countByStatusAndAskType(
                     ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
             long totalTokensBurned = runRepository.sumReportedUsage();
             long runsWithoutUsage = runRepository.countWithoutReportedUsage();
 
             return ToolResponses.ok(new DashboardSummary(activeAgents, healthyAgents, degradedAgents,
-                    runningRuns, pendingApprovals, totalTokensBurned, runsWithoutUsage));
+                    runningRuns, pendingDecisions, pendingReviews, totalTokensBurned, runsWithoutUsage));
         } catch (Exception e) {
             return ToolResponses.error("DASHBOARD_SUMMARY_FAILED", e.getMessage(), e, mcpProperties.isDebug());
         }

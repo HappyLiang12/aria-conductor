@@ -7,7 +7,7 @@ import { WebSocketContext, ConnectionBanner, Layout } from '../Layout';
 vi.mock('@/api/dashboard', () => ({
   getSummary: vi.fn().mockResolvedValue({
     activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
-    runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
+    runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
   }),
 }));
 vi.mock('@/api/adk', () => ({
@@ -119,7 +119,7 @@ describe('Layout shell', () => {
     expect(document.querySelector('.top-stack')).not.toBeNull();
     expect(screen.getByTestId('kpi-active-agents')).toBeInTheDocument();
     expect(screen.getByTestId('kpi-running-runs')).toBeInTheDocument();
-    expect(screen.getByTestId('kpi-pending-approvals')).toBeInTheDocument();
+    expect(screen.getByTestId('kpi-decisions')).toBeInTheDocument();
     expect(screen.getByTestId('kpi-tokens')).toBeInTheDocument();
 
     const page = await screen.findByText('page body');

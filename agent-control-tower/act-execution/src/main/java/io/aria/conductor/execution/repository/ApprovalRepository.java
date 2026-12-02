@@ -23,10 +23,20 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
     long countByStatus(ApprovalStatus status);
 
     /**
-     * Blocking pending asks: every PENDING row except the display-only post-run
-     * {@code REVIEW_REQUEST}, which blocks nothing and is surfaced as a board review.
+     * The single authority for the operator's open decisions: every PENDING human
+     * decision — approvals, questions/clarifications and chain-level
+     * {@code FINAL_REVIEW}s. The legacy post-run {@code REVIEW_REQUEST} is the one
+     * exclusion: it is a display-only board review that blocks nothing (V86
+     * expires the pending ones). Every surface that shows "decisions waiting"
+     * (REST summary, MCP summary, the Aria live tool, the top bar) reads this.
      */
-    long countByStatusAndAskTypeNot(ApprovalStatus status, Approval.AskType askType);
+    @Query("select count(a) from Approval a " +
+           "where a.status = io.aria.conductor.common.model.ApprovalStatus.PENDING " +
+           "and a.askType <> io.aria.conductor.common.model.Approval.AskType.REVIEW_REQUEST")
+    long countPendingDecisions();
+
+    /** PENDING rows of one ask kind; zero after V86 for the legacy {@code REVIEW_REQUEST}. */
+    long countByStatusAndAskType(ApprovalStatus status, Approval.AskType askType);
 
     List<Approval> findByRunId(UUID runId);
     List<Approval> findByStatusAndExpiresAtBefore(ApprovalStatus status, Instant expiresAtBefore);

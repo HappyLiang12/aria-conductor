@@ -271,12 +271,14 @@ export default function OpsPage() {
     return {
       activeAgents: s?.activeAgents ?? 0,
       runningRuns: s?.runningRuns ?? 0,
-      pendingApprovals: s?.pendingApprovals ?? (pendingQ.data?.length ?? 0),
+      // One authority: the backend's open-decision count. Never the local list
+      // length — that fallback is a different (filtered) number.
+      pendingDecisions: s?.pendingDecisions ?? 0,
       tokens: s?.totalTokensBurned ?? 0,
       completedToday,
       failedToday,
     };
-  }, [summaryQ.data, runsQ.data, pendingQ.data]);
+  }, [summaryQ.data, runsQ.data]);
 
   const briefingNarrative = useMemo(() => {
     const hr = now.getHours();
@@ -284,8 +286,8 @@ export default function OpsPage() {
     const tail =
       briefing.failedToday > 0
         ? `${briefing.failedToday} run${briefing.failedToday === 1 ? '' : 's'} failed — investigate.`
-        : briefing.pendingApprovals > 0
-          ? `${briefing.pendingApprovals} approval${briefing.pendingApprovals === 1 ? '' : 's'} awaiting your call.`
+        : briefing.pendingDecisions > 0
+          ? `${briefing.pendingDecisions} decision${briefing.pendingDecisions === 1 ? '' : 's'} awaiting your call.`
           : 'All systems nominal.';
     return `${greeting}. ${briefing.activeAgents} agent${briefing.activeAgents === 1 ? '' : 's'} on deck, ${briefing.runningRuns} active run${briefing.runningRuns === 1 ? '' : 's'}. ${tail}`;
   }, [briefing, now]);
@@ -618,7 +620,7 @@ export default function OpsPage() {
                   <BriefStat label="Active agents" value={briefing.activeAgents} tone="brand" />
                   <BriefStat label="Running" value={briefing.runningRuns} tone="amber" />
                   <BriefStat label="Completed today" value={briefing.completedToday} tone="green" />
-                  <BriefStat label="Pending reviews" value={briefing.pendingApprovals} tone="purple" />
+                  <BriefStat label="Pending decisions" value={briefing.pendingDecisions} tone="purple" />
                 </div>
 
                 {briefing.failedToday > 0 && (

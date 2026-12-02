@@ -5,7 +5,7 @@ import MorningBriefing from '../MorningBriefing';
 import type { WsEvent } from '../../types';
 
 vi.mock('../../api/dashboard', () => ({
-  getSummary: vi.fn().mockResolvedValue({ totalTokensBurned: 0, activeAgents: 0, pendingApprovals: 0, runningRuns: 0 }),
+  getSummary: vi.fn().mockResolvedValue({ totalTokensBurned: 0, activeAgents: 0, pendingDecisions: 0, pendingReviews: 0, runningRuns: 0 }),
 }));
 let kanbanData: unknown[] = [];
 vi.mock('../../api/kanban', () => ({
@@ -71,13 +71,13 @@ describe('MorningBriefing briefing signals (single HITL signal, D7)', () => {
     mockCtx = { lastMessage: null, isConnected: false };
   });
 
-  it('counts REVIEW cards waiting on review and never surfaces pendingApprovals', async () => {
+  it('counts REVIEW cards waiting on review and never surfaces the decision count', async () => {
     const { getSummary } = await import('../../api/dashboard');
-    // Non-zero pendingApprovals proves the second HITL signal is truly gone,
+    // A non-zero pendingDecisions proves the second HITL signal is truly gone,
     // not just zero by coincidence.
     vi.mocked(getSummary).mockResolvedValue({
       totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
-      pendingApprovals: 5, runningRuns: 3,
+      pendingDecisions: 5, pendingReviews: 0, runningRuns: 3,
     });
     kanbanData = [
       // F24: only the card with an open ask is waiting on the operator; the
@@ -113,7 +113,7 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
     const { getSummary } = await import('../../api/dashboard');
     vi.mocked(getSummary).mockResolvedValue({
       totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
-      pendingApprovals: 0, runningRuns: 0,
+      pendingDecisions: 0, pendingReviews: 0, runningRuns: 0,
     });
     kanbanData = [
       { id: 'k-1', title: 'a', priority: 'MEDIUM', status: 'IN_PROGRESS' },

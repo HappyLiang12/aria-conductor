@@ -174,7 +174,8 @@ class ActIntegrationTest extends BaseH2IntegrationTest {
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody()).containsKey("activeAgents");
         assertThat(response.getBody()).containsKey("runningRuns");
-        assertThat(response.getBody()).containsKey("pendingApprovals");
+        assertThat(response.getBody()).containsKey("pendingDecisions");
+        assertThat(response.getBody()).containsKey("pendingReviews");
         assertThat(response.getBody()).containsKey("totalTokensBurned");
     }
 

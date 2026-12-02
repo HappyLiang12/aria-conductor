@@ -131,7 +131,7 @@ export function ShellTopBar() {
   const kpiDetail = kpiTitle(summaryPhase);
   const activeAgents = summary?.activeAgents;
   const runningRuns = summary?.runningRuns;
-  const pendingApprovals = summary?.pendingApprovals;
+  const pendingDecisions = summary?.pendingDecisions;
   const tokensBurned = summary?.totalTokensBurned;
   // A zero total beside runs that reported nothing is a silence, not a
   // measurement — render the silence, not a false zero. A positive total is
@@ -246,7 +246,7 @@ export function ShellTopBar() {
       <div className="ml-auto hidden items-center gap-1 md:flex">
         <Kpi testId="kpi-active-agents" label="Agents" value={kpiValue(summaryPhase, activeAgents)} title={kpiDetail} />
         <Kpi testId="kpi-running-runs" label="Running Runs" value={kpiValue(summaryPhase, runningRuns)} title={kpiDetail} />
-        <Kpi testId="kpi-pending-approvals" label="Approvals Pending" value={kpiValue(summaryPhase, pendingApprovals)} title={kpiDetail} />
+        <Kpi testId="kpi-decisions" label="Decisions" value={kpiValue(summaryPhase, pendingDecisions)} title={kpiDetail} />
         <Kpi
           testId="kpi-tokens"
           label="Recorded tokens"

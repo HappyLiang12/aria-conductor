@@ -9,7 +9,8 @@ import { test, expect, type Page } from '@playwright/test';
 const SUMMARY = {
   activeAgents: 1,
   runningRuns: 0,
-  pendingApprovals: 0,
+  pendingDecisions: 0,
+  pendingReviews: 0,
   totalTokensBurned: 0,
 };
 

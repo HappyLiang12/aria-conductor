@@ -66,7 +66,7 @@ async function stubApi(page: Page) {
     if (pathname.startsWith('/api/v1/runs/')) return json([]);
     if (pathname === '/api/v1/adk/providers') return json([]);
     if (pathname === '/api/v1/dashboard/summary') {
-      return json({ activeAgents: 2, runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0 });
+      return json({ activeAgents: 2, runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0 });
     }
     if (pathname.startsWith('/api/v1/dashboard/')) return json([]);
     if (pathname === '/api/v1/aria/notifications/count') return json({ unreadCount: 0 });

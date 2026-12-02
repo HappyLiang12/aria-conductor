@@ -31,7 +31,7 @@ const OPENCODE: AdkProviderInfo = {
 
 const SUMMARY = {
   activeAgents: 4, healthyAgents: 3, degradedAgents: 1,
-  runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0,
+  runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0,
 };
 
 /** A probe that never settles: the honest badge must not guess while it is in flight. */
@@ -49,7 +49,7 @@ beforeEach(() => {
 function mockSummary(overrides: Partial<DashboardSummary>) {
   mockedGetSummary.mockResolvedValue({
     activeAgents: 4, healthyAgents: 3, degradedAgents: 1,
-    runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
+    runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
     ...overrides,
   } as never);
 }
@@ -133,7 +133,7 @@ describe('ShellTopBar health signals', () => {
 });
 
 describe('ShellTopBar KPI honesty', () => {
-  const ids = ['kpi-active-agents', 'kpi-running-runs', 'kpi-pending-approvals', 'kpi-tokens'] as const;
+  const ids = ['kpi-active-agents', 'kpi-running-runs', 'kpi-decisions', 'kpi-tokens'] as const;
 
   it('renders an em dash for every KPI while the summary is loading', () => {
     mockedGetSummary.mockReturnValue(new Promise(() => {}) as never);
@@ -158,7 +158,7 @@ describe('ShellTopBar KPI honesty', () => {
   it('renders a real zero only for an authoritative zero', async () => {
     mockedGetSummary.mockResolvedValue({
       activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
-      runningRuns: 0, pendingApprovals: 0, totalTokensBurned: 0,
+      runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0,
     } as never);
     renderShellTopBar();
     await waitFor(() => {

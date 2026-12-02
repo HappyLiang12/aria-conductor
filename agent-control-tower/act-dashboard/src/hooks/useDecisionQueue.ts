@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listApprovals } from '../api/approvals';
+import { getSummary } from '../api/dashboard';
 import { listKanbanItems } from '../api/kanban';
 import { nativePermissionOf } from '../components/NativePermissionAsk';
 import { mergeStableOrder } from '../utils/stableOrder';
@@ -70,16 +71,20 @@ function joinCard(
  * The operator's decision queue: one row per pending approval.
  *
  * The approval is the row identity. The card join is only display context, so
- * an approval with no card still renders and stays decidable. Counts are only
- * authoritative when both sources succeeded; a failed join never becomes a
- * zero count or an all-clear.
+ * an approval with no card still renders and stays decidable.
+ *
+ * Both counts come from the backend summary (`pendingDecisions` /
+ * `pendingReviews`, one repository query behind each), never from the rows on
+ * screen: a row list is paginated/filtered detail, so deriving the count here is
+ * how a 12-decision queue once rendered 0. The count is only authoritative when
+ * every source succeeded; a failed or stale refresh is null, never a zero.
  */
 export function useDecisionQueue(options: { locked: boolean }): {
   rows: DecisionRow[];
   phase: QueryPhase;
   partial: boolean;
   count: number | null;
-  /** Post-run REVIEW_REQUEST asks: they block nothing and are surfaced as a board review. */
+  /** Legacy post-run REVIEW_REQUEST asks: they block nothing and are surfaced as a board review. */
   reviewCount: number | null;
   retry: () => void;
 } {
@@ -93,9 +98,15 @@ export function useDecisionQueue(options: { locked: boolean }): {
     queryFn: () => listKanbanItems(),
     refetchInterval: 12000,
   });
+  const summaryQuery = useQuery({
+    queryKey: ['dashboard-summary'],
+    queryFn: getSummary,
+    refetchInterval: 10000,
+  });
 
   const approvalPhase = queryPhase(approvalsQuery);
   const kanbanPhase = queryPhase(kanbanQuery);
+  const summaryPhase = queryPhase(summaryQuery);
   const phases = [approvalPhase, kanbanPhase];
   const partial =
     (approvalPhase === 'success' && (kanbanPhase === 'error' || kanbanPhase === 'stale'))
@@ -120,12 +131,13 @@ export function useDecisionQueue(options: { locked: boolean }): {
 
   const approvals = approvalsQuery.data ?? [];
   const blockingApprovals = approvals.filter((approval) => !isReviewRequest(approval));
-  // Review counts follow the same authority rule as decision counts: a stale
-  // refresh or a failed board join is not a fresh count.
-  const reviewCount =
-    phase === 'success' && !partial && approvalsQuery.data
-      ? approvals.length - blockingApprovals.length
-      : null;
+  // The backend summary is the one authority for both counts. A failed, stale or
+  // partial refresh withholds the number instead of substituting a derived one.
+  const summary = summaryQuery.data;
+  const countsAuthoritative =
+    phase === 'success' && !partial && summaryPhase === 'success' && summary !== undefined;
+  const count = countsAuthoritative ? summary.pendingDecisions : null;
+  const reviewCount = countsAuthoritative ? summary.pendingReviews : null;
 
   const rows = blockingApprovals
     .map((approval): DecisionRow => {
@@ -165,8 +177,6 @@ export function useDecisionQueue(options: { locked: boolean }): {
     previousRef.current = merged;
   }, [merged]);
 
-  const count = phase === 'success' && !partial ? merged.length : null;
-
   return {
     rows: merged,
     phase,
@@ -176,6 +186,7 @@ export function useDecisionQueue(options: { locked: boolean }): {
     retry: () => {
       void approvalsQuery.refetch();
       void kanbanQuery.refetch();
+      void summaryQuery.refetch();
     },
   };
 }

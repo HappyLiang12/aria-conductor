@@ -225,7 +225,10 @@ export interface DashboardSummary {
   healthyAgents: number;
   degradedAgents: number;
   runningRuns: number;
-  pendingApprovals: number;
+  /** Open human decisions: the one authoritative count, computed by the backend. */
+  pendingDecisions: number;
+  /** Legacy post-run REVIEW_REQUEST rows; a board review count, not a decision. */
+  pendingReviews: number;
   totalTokensBurned: number;
   /**
    * How many runs reported no usable measurement. A zero token total beside a

@@ -326,9 +326,7 @@ class LiveToolExecutorTest {
         when(agentRepository.countByHealthStatus(HealthStatus.HEALTHY)).thenReturn(3L);
         when(agentRepository.countByHealthStatus(HealthStatus.DEGRADED)).thenReturn(1L);
         when(runRepository.countByStatus(RunStatus.RUNNING)).thenReturn(2L);
-        Approval pending = new Approval();
-        pending.setStatus(ApprovalStatus.PENDING);
-        when(approvalRepository.findByStatus(ApprovalStatus.PENDING)).thenReturn(List.of(pending));
+        when(approvalRepository.countPendingDecisions()).thenReturn(1L);
         when(runRepository.sumReportedUsage()).thenReturn(9_000L);
         when(runRepository.countWithoutReportedUsage()).thenReturn(4L);
 
@@ -337,7 +335,7 @@ class LiveToolExecutorTest {
         assertThat(value.path("healthyAgents").asLong()).isEqualTo(3L);
         assertThat(value.path("degradedAgents").asLong()).isEqualTo(1L);
         assertThat(value.path("runningRuns").asLong()).isEqualTo(2L);
-        assertThat(value.path("pendingApprovals").asLong()).isEqualTo(1L);
+        assertThat(value.path("pendingDecisions").asLong()).isEqualTo(1L);
         assertThat(value.path("totalTokensBurned").asLong()).isEqualTo(9_000L);
         assertThat(value.path("runsWithoutUsage").asLong()).isEqualTo(4L);
         assertThat(value.path("activeAgents").asLong()).isEqualTo(3L);

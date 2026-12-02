@@ -217,6 +217,7 @@ export type ErrorCode =
   | 'provider_rate_limited'
   | 'provider_unavailable'
   | 'session_expired'
+  | 'turn_timeout'
   | 'bridge_internal';
 
 /** A provider or lifecycle failure; `message` is never a provider string. */

@@ -95,6 +95,14 @@ export const AR_UPDATE_SETTLE_MS = 2_000;
 export const AR_EOS_SPEECH_PEAK = 1_200;
 export const AR_EOS_SPEECH_MS = 200;
 export const AR_EOS_SILENCE_MS = 600;
+/**
+ * A turn that produced no answer must not hold the phone in 思考中: the bridge reports
+ * `turn_timeout` (retryable:false) when no `response.created` arrives within this window,
+ * or when a created response produces no output/audio within this total. The phone's own
+ * watchdog (20 s) is the last resort behind it.
+ */
+export const TURN_CREATED_MS = 5_000;
+export const TURN_TOTAL_MS = 15_000;
 /** How long a close frame may take before the socket is torn down. */
 const CLOSE_GRACE_MS = 500;
 /** The fixed read errors' arg names mirror `LiveToolExecutor` (`id`). */
@@ -416,6 +424,9 @@ export function startSession(options: SessionOptions): LiveSession {
   let pendingSends: Array<Record<string, unknown>> = [];
   /** A response is streaming right now: an idle TOWER waits for its `response.done`. */
   let responseActive = false;
+  /** Per-turn watchdog: timers while a phone turn awaits its answer (Phase 3 bugfix). */
+  let watchNoCreated: ReturnType<typeof setTimeout> | null = null;
+  let watchTotal: ReturnType<typeof setTimeout> | null = null;
   /** TOWER texts that asked for idle: injected one at a time whenever nothing is speaking. */
   let pendingTowers: string[] = [];
   let pendingAudio = 0;
@@ -436,6 +447,47 @@ export function startSession(options: SessionOptions): LiveSession {
     if (!fataled && !closing) {
       options.onAction(action);
     }
+  };
+
+  /** One `turn_timeout` per watched turn; the next turn arms a fresh watch. */
+  const clearTurnWatch = () => {
+    if (watchNoCreated !== null) {
+      clearTimeout(watchNoCreated);
+      watchNoCreated = null;
+    }
+    if (watchTotal !== null) {
+      clearTimeout(watchTotal);
+      watchTotal = null;
+    }
+  };
+
+  const failTurn = () => {
+    if (watchNoCreated === null && watchTotal === null) {
+      return;
+    }
+    clearTurnWatch();
+    emit({
+      kind: 'control',
+      event: {
+        type: 'error',
+        v: PROTOCOL_VERSION,
+        code: 'turn_timeout',
+        retryable: false,
+        message: 'The turn ended without an answer',
+      },
+    });
+  };
+
+  /**
+   * A phone turn was asked for (text, an AR commit, or a continuation after a tool
+   * result). Silence from the provider becomes a visible per-turn error, never a hang.
+   */
+  const armTurnWatch = () => {
+    clearTurnWatch();
+    watchNoCreated = setTimeout(failTurn, TURN_CREATED_MS);
+    watchNoCreated.unref?.();
+    watchTotal = setTimeout(failTurn, TURN_TOTAL_MS);
+    watchTotal.unref?.();
   };
 
   const emitEvent = (event: PhoneEvent) => emit({ kind: 'control', event });
@@ -645,6 +697,8 @@ export function startSession(options: SessionOptions): LiveSession {
 
   /** Nothing about the previous provider session survives into the next one. */
   const resetProviderState = () => {
+    // A turn still awaiting its answer died with the session: report it rather than hang.
+    failTurn();
     pendingImage = null;
     // The chunks held for a switch died with the socket they would have joined.
     audioGate = null;
@@ -726,6 +780,7 @@ export function startSession(options: SessionOptions): LiveSession {
     send({ type: 'input_audio_buffer.commit' });
     pendingLoud = false;
     send({ type: 'response.create' });
+    armTurnWatch();
   };
 
   const clearReopen = () => {
@@ -877,6 +932,7 @@ export function startSession(options: SessionOptions): LiveSession {
     }
     if (outstandingCalls.size === 0) {
       send({ type: 'response.create' });
+      armTurnWatch();
     }
   };
 
@@ -925,6 +981,17 @@ export function startSession(options: SessionOptions): LiveSession {
   const dispatch = (event: Record<string, unknown>) => {
     if (event.type === 'response.created') {
       responseActive = true;
+      // The provider accepted the request: only the no-output total still applies.
+      if (watchNoCreated !== null) {
+        clearTimeout(watchNoCreated);
+        watchNoCreated = null;
+      }
+    }
+    if (event.type === 'response.audio.delta' || event.type === 'response.audio_transcript.delta'
+        || event.type === 'response.text.delta' || event.type === 'response.function_call_arguments.delta'
+        || event.type === 'response.function_call_arguments.done') {
+      // A producing response is not a hung one; the phone's own watchdog covers a mid-reply stall.
+      clearTurnWatch();
     }
     if (event.type === 'input_audio_buffer.committed') {
       // The provider's buffer is empty: a switch it held back may go now.
@@ -994,6 +1061,7 @@ export function startSession(options: SessionOptions): LiveSession {
     }
     if (event.type === 'response.done') {
       responseActive = false;
+      clearTurnWatch();
       flushIdleTowers();
     }
   };
@@ -1234,6 +1302,7 @@ export function startSession(options: SessionOptions): LiveSession {
         item: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
       });
       send({ type: 'response.create' });
+      armTurnWatch();
     },
 
     attachImage(dataBase64) {

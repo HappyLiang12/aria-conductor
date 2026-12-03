@@ -11,6 +11,10 @@ let kanbanData: unknown[] = [];
 vi.mock('../../api/kanban', () => ({
   listKanbanItems: vi.fn(() => Promise.resolve(kanbanData)),
 }));
+let runsData: unknown[] = [];
+vi.mock('../../api/runs', () => ({
+  listRuns: vi.fn(() => Promise.resolve(runsData)),
+}));
 
 let mockCtx: { lastMessage: WsEvent | null; isConnected: boolean } = {
   lastMessage: null,
@@ -110,6 +114,7 @@ describe('MorningBriefing briefing signals (single HITL signal, D7)', () => {
 describe('MorningBriefing briefing wording (each count names its source)', () => {
   beforeEach(async () => {
     mockCtx = { lastMessage: null, isConnected: false };
+    runsData = [];
     const { getSummary } = await import('../../api/dashboard');
     vi.mocked(getSummary).mockResolvedValue({
       totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
@@ -146,5 +151,25 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
     expect(await screen.findByText(/Quiet snapshot/i)).toBeVisible();
     expect(screen.queryByText(/cards done/i)).toBeNull();
     expect(screen.queryByText(/runs running/i)).toBeNull();
+  });
+
+  it('never calls a snapshot quiet while a run has failed', async () => {
+    kanbanData = [];
+    runsData = [
+      { id: 'r-1', agentId: 'a-1', status: 'FAILED' },
+      { id: 'r-2', agentId: 'a-1', status: 'COMPLETED' },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/1 failed run needs attention/i)).toBeVisible();
+    expect(screen.queryByText(/Quiet snapshot/i)).toBeNull();
+    // The other counts stay: a failure is added to the snapshot, not swapped for it.
+    expect(screen.getByText(/cards done/i)).toBeVisible();
+    expect(screen.getByText(/cards in review/i)).toBeVisible();
+    expect(screen.getByText(/runs running/i)).toBeVisible();
+    expect(screen.getByText(/cards in progress/i)).toBeVisible();
   });
 });

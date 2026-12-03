@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getSummary } from '../api/dashboard';
 import { listKanbanItems } from '../api/kanban';
+import { listRuns } from '../api/runs';
 import { useWebSocketContext } from './Layout';
 import { formatTimestamp } from '../utils/formatTime';
 import { isKanbanEvent, isRunLifecycleEvent } from '../utils/wsEvents';
@@ -33,6 +34,9 @@ export default function MorningBriefing() {
     }
     if (isRunLifecycleEvent(t)) {
       queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      // A failed run must reach the snapshot the moment it happens, not on the
+      // next poll — the quiet-snapshot claim depends on this list.
+      queryClient.invalidateQueries({ queryKey: ['runs-all'] });
     }
   }, [lastMessage, queryClient]);
   const { data: summary } = useQuery({
@@ -44,6 +48,14 @@ export default function MorningBriefing() {
   const { data: kanbanItems } = useQuery({
     queryKey: ['kanban-items'],
     queryFn: () => listKanbanItems(),
+    refetchInterval: 30000,
+  });
+
+  // The board and the run list are separate sources: a run can fail without a
+  // card moving, so "quiet" needs this count as well.
+  const { data: runs } = useQuery({
+    queryKey: ['runs-all'],
+    queryFn: listRuns,
     refetchInterval: 30000,
   });
 
@@ -62,8 +74,13 @@ export default function MorningBriefing() {
 
   const generatedAt = formatNow();
   const running = summary?.runningRuns ?? 0;
+  const failed = (runs ?? []).filter((r) => r.status === 'FAILED').length;
   const allZero =
-    stats.done === 0 && stats.review === 0 && stats.inProgress === 0 && running === 0;
+    stats.done === 0 &&
+    stats.review === 0 &&
+    stats.inProgress === 0 &&
+    running === 0 &&
+    failed === 0;
 
   return (
     <section id="panel-briefing">
@@ -78,6 +95,15 @@ export default function MorningBriefing() {
             </p>
           ) : (
           <ul className="m-0 list-disc space-y-1 pl-5">
+            {/* A failed run is the one count that needs the operator, so it leads
+                the snapshot whenever the run list reports one. */}
+            {failed > 0 && (
+              <li>
+                <b className="text-rose-700 dark:text-rose-400">
+                  {failed} failed run{failed === 1 ? '' : 's'} need{failed === 1 ? 's' : ''} attention
+                </b>
+              </li>
+            )}
             {/* The four counts come from two unrelated sources — kanban card columns
                 and run status — so each label names its own source; the wording must
                 not imply that "in progress" cards and "running" runs are one set. */}

@@ -404,15 +404,18 @@ class LiveWebSocketHandlerTest {
         handler.afterConnectionEstablished(first);
         handler.handleTextMessage(first, new TextMessage(
                 HELLO.replace("\"ar\":false", "\"ar\":false,\"approvalMode\":\"auto\"")));
-        assertThat(json.readTree(allTexts(first).get(0)).path("approvalMode").asText())
-                .isEqualTo("auto");
+        JsonNode autoReady = json.readTree(allTexts(first).get(0));
+        assertThat(autoReady.path("approvalMode").asText()).isEqualTo("auto");
+        assertThat(autoReady.path("approvalModeExpiresAt").asLong())
+                .isGreaterThan(System.currentTimeMillis());
 
         // Per socket: another socket that declares nothing stays ask.
         WebSocketSession second = session("s2", null, null);
         handler.afterConnectionEstablished(second);
         handler.handleTextMessage(second, new TextMessage(HELLO));
-        assertThat(json.readTree(allTexts(second).get(0)).path("approvalMode").asText())
-                .isEqualTo("ask");
+        JsonNode askReady = json.readTree(allTexts(second).get(0));
+        assertThat(askReady.path("approvalMode").asText()).isEqualTo("ask");
+        assertThat(askReady.path("approvalModeExpiresAt").isNull()).isTrue();
     }
 
     @Test
@@ -431,7 +434,10 @@ class LiveWebSocketHandlerTest {
                 .filter(text -> text.contains("\"approvalMode\""))
                 .filter(text -> text.contains("\"type\":\"approvalMode\""))
                 .findFirst().orElseThrow();
-        assertThat(json.readTree(echo).path("mode").asText()).isEqualTo("full");
+        JsonNode echoFrame = json.readTree(echo);
+        assertThat(echoFrame.path("mode").asText()).isEqualTo("full");
+        assertThat(echoFrame.path("approvalModeExpiresAt").asLong())
+                .isGreaterThan(System.currentTimeMillis());
     }
 
     @Test

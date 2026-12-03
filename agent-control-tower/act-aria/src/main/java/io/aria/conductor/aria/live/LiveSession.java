@@ -252,6 +252,10 @@ public final class LiveSession {
         this.approvalModeExpiresAt = expiresAt;
     }
 
+    public Instant approvalModeExpiresAt() {
+        return approvalModeExpiresAt;
+    }
+
     /** The mode in force now: an expired window reads as ask. */
     public ApprovalMode effectiveApprovalMode(Instant now) {
         ApprovalMode mode = approvalMode;

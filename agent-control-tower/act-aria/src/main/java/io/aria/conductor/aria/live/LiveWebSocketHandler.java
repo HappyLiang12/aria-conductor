@@ -10,6 +10,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.BinaryMessage;
 import org.springframework.web.socket.CloseStatus;
@@ -20,6 +21,7 @@ import org.springframework.web.socket.handler.TextWebSocketHandler;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -168,6 +170,9 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
      * on the bridge's reader thread, so the spoken turn cannot wait for it.
      */
     private final ExecutorService backups = Executors.newVirtualThreadPerTaskExecutor();
+    /** Phase 5.1: how long a declared auto/full mode stays in force. */
+    @Value("${aria.live.approval-mode-window-ms:1800000}")
+    private long approvalModeWindowMs = 1_800_000L;
 
     @Autowired
     public LiveWebSocketHandler(LiveProperties properties, LiveBridgeFactory bridges, ObjectMapper json,
@@ -368,6 +373,12 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             // skip the commit guard so the handshake already runs with no turn detection.
             live.arCommit(arCommit.booleanValue());
         }
+        // Phase 5.1: the live approval posture is declared per socket and re-declared on
+        // reconnect; an unknown value is ask, never an error.
+        JsonNode approvalMode = hello.get("approvalMode");
+        applyApprovalMode(live, ApprovalMode.parse(
+                approvalMode != null && approvalMode.isTextual() ? approvalMode.asText() : null));
+        live.clientAddress(clientAddress(live));
         // The opening turn starts empty: no frame, no audio of its own, no backup candidate.
         live.beginTurn();
         live.beginBackupTurn();
@@ -460,6 +471,8 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         // The acknowledgement the phone waits for before its first AR look: this socket's
         // bridge is started in manual mode (D5 amendment).
         ready.put("arCommit", live.arCommit());
+        // The accepted live approval posture (Phase 5.1); an expired window reads as ask.
+        ready.put("approvalMode", live.effectiveApprovalMode(Instant.now()).wireName());
         return ready;
     }
 
@@ -484,9 +497,41 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             }
             case "cancel" -> forward(live, Map.of("type", "cancel"));
             case "ar" -> ar(live, frame);
+            case "approvalMode" -> approvalMode(live, frame);
             case "frame" -> acceptFrame(live, frame);
             case "commit" -> commit(live, frame);
             default -> log.debug("aria live phone frame dropped: type={}", type.isBlank() ? "absent" : type);
+        }
+    }
+
+    /**
+     * A mid-session mode change (Phase 5.1), validated exactly like the hello declaration and
+     * echoed back so the phone can show what the server runs.
+     */
+    private void approvalMode(LiveSession live, JsonNode frame) {
+        JsonNode mode = frame.get("mode");
+        applyApprovalMode(live, ApprovalMode.parse(
+                mode != null && mode.isTextual() ? mode.asText() : null));
+        Map<String, Object> echo = new LinkedHashMap<>();
+        echo.put("type", "approvalMode");
+        echo.put("v", HELLO_VERSION);
+        echo.put("mode", live.effectiveApprovalMode(Instant.now()).wireName());
+        send(live, echo);
+    }
+
+    private void applyApprovalMode(LiveSession live, ApprovalMode mode) {
+        live.approvalMode(mode, mode.settlesPolicy()
+                ? Instant.now().plusMillis(approvalModeWindowMs) : null);
+    }
+
+    /** The client address for the audit line; trusted-proxy handling stays in the resolver. */
+    private static String clientAddress(LiveSession live) {
+        try {
+            var remote = live.ws() == null ? null : live.ws().getRemoteAddress();
+            return remote == null || remote.getAddress() == null
+                    ? null : remote.getAddress().getHostAddress();
+        } catch (RuntimeException e) {
+            return null;
         }
     }
 

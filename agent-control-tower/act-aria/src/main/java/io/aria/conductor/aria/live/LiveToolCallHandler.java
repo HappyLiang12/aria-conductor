@@ -140,6 +140,23 @@ public class LiveToolCallHandler implements LiveToolCallSink {
                 // because a gated tool has no way to know which turn asked it.
                 UUID parked = pending.runId() == null ? runId : pending.runId();
                 JsonNode pendingArguments = pending.arguments() == null ? arguments : pending.arguments();
+                ApprovalMode mode = session.effectiveApprovalMode(java.time.Instant.now());
+                if (mode.settlesPolicy()) {
+                    try {
+                        UUID policyApproval = approvals.policyApprove(parked, pending.toolName(),
+                                pendingArguments, pending.riskTier(), mode, session.clientAddress());
+                        // The write executes through the one approved path; no card, no park.
+                        router.executeApprovedCall(session, new LivePendingToolCall(parked,
+                                policyApproval, pending.toolName(), pending.riskTier(), callId,
+                                pendingArguments));
+                        return;
+                    } catch (RuntimeException e) {
+                        // Fail closed: an auto settlement that cannot be recorded falls back
+                        // to the operator card rather than running unrecorded.
+                        log.warn("live auto-approval failed; falling back to ask: tool={} reason={}",
+                                pending.toolName(), e.getClass().getSimpleName());
+                    }
+                }
                 UUID approvalId = pending.approvalId();
                 boolean created = approvalId == null;
                 if (created) {

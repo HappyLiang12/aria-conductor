@@ -331,6 +331,15 @@ public class LiveEventRouter {
      * model turn (the bridge makes one {@code response.create} per message).
      */
     private void approve(LiveSession session, LivePendingToolCall call) {
+        executeApprovedCall(session, call);
+    }
+
+    /**
+     * The single approved-execution path: a decided call (operator) and a policy-settled
+     * call (auto/full, Phase 5.1) both run the write exactly once, answer the bridge and the
+     * phone the same way. The approval row, when there is one, already carries the reason.
+     */
+    public void executeApprovedCall(LiveSession session, LivePendingToolCall call) {
         LiveToolExecutor.ToolOutcome outcome = tools.executeApproved(call.toolName(), call.arguments());
         boolean ok = outcome instanceof LiveToolExecutor.ToolOutcome.Value;
         if (outcome instanceof LiveToolExecutor.ToolOutcome.Value value && value.childRunId() != null) {

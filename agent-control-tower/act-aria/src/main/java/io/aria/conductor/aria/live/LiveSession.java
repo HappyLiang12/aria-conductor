@@ -1,5 +1,6 @@
 package io.aria.conductor.aria.live;
 
+import java.time.Instant;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.util.ArrayList;
@@ -232,6 +233,44 @@ public final class LiveSession {
 
     public void arCommit(boolean arCommit) {
         this.arCommit = arCommit;
+    }
+
+    /**
+     * The phone's live approval mode (Phase 5.1): per socket, re-declared on reconnect and
+     * discarded with the socket. {@code ASK} carries no expiry; auto and full expire with
+     * the window and then read as ask.
+     */
+    private volatile ApprovalMode approvalMode = ApprovalMode.ASK;
+    private volatile Instant approvalModeExpiresAt;
+
+    public ApprovalMode approvalMode() {
+        return approvalMode;
+    }
+
+    public void approvalMode(ApprovalMode mode, Instant expiresAt) {
+        this.approvalMode = mode == null ? ApprovalMode.ASK : mode;
+        this.approvalModeExpiresAt = expiresAt;
+    }
+
+    /** The mode in force now: an expired window reads as ask. */
+    public ApprovalMode effectiveApprovalMode(Instant now) {
+        ApprovalMode mode = approvalMode;
+        if (mode == ApprovalMode.ASK) {
+            return ApprovalMode.ASK;
+        }
+        Instant expiresAt = approvalModeExpiresAt;
+        return expiresAt != null && expiresAt.isAfter(now) ? mode : ApprovalMode.ASK;
+    }
+
+    /** The client address the resolver saw, for the audit line only. */
+    private volatile String clientAddress;
+
+    public String clientAddress() {
+        return clientAddress;
+    }
+
+    public void clientAddress(String clientAddress) {
+        this.clientAddress = clientAddress;
     }
 
     /**

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator, type Page } from '@playwright/test';
 import {
   apiCall,
   runExecutionBinding,
@@ -32,8 +32,19 @@ test.describe('Kanban board (Overview governed flow)', () => {
     await page.waitForLoadState('networkidle');
   });
 
-  const boardPanel = (page: import('@playwright/test').Page) =>
+  const boardPanel = (page: Page) =>
     page.locator('section.panel').filter({ hasText: 'Kanban Board' });
+
+  // A seeded/created TODO card may be auto-dispatched and settle into REVIEW.
+  // REVIEW results are folded into a disclosure; open it before asserting.
+  async function revealResultIfHidden(page: Page, target: Locator) {
+    if (await target.isVisible().catch(() => false)) return;
+    const results = page.locator('[data-col="REVIEW"] [data-testid="review-results"]');
+    if (await results.count()) {
+      const summary = results.locator('summary').first();
+      if (await summary.isVisible().catch(() => false)) await summary.click();
+    }
+  }
 
   test('board renders all governed-flow columns', async ({ page }) => {
     // Panels nest (outer wrapper is also section.panel), so assert the h2 at
@@ -57,6 +68,7 @@ test.describe('Kanban board (Overview governed flow)', () => {
     // D1: card may be auto-dispatched (TODO→IN_PROGRESS) and D8 may complete
     // to REVIEW. Accept any governed column as valid.
     const card = page.locator(`[data-card="${item.id}"]`);
+    await revealResultIfHidden(page, card);
     await expect(card).toBeVisible();
     await expect(card.locator('.t')).toHaveText(item.title);
   });
@@ -73,10 +85,11 @@ test.describe('Kanban board (Overview governed flow)', () => {
     await page.locator('.kanban-form-row').filter({ hasText: 'Title' }).locator('input').fill(title);
     await page.locator('.modal-dialog').getByRole('button', { name: 'Create in Todo' }).click();
     await expect(page.locator('.modal-dialog')).toBeHidden({ timeout: 15_000 });
-    // D1: card may be auto-dispatched from TODO. Check card exists anywhere.
-    await expect(
-      page.locator('.card .t').filter({ hasText: title }),
-    ).toBeVisible({ timeout: 20_000 });
+    // D1: card may be auto-dispatched from TODO. Check card exists anywhere;
+    // a REVIEW result sits inside the folded results disclosure.
+    const created = page.locator('.card .t').filter({ hasText: title });
+    await revealResultIfHidden(page, created);
+    await expect(created).toBeVisible({ timeout: 20_000 });
   });
 
   test('dispatch then pause via API transitions (agent-gated pickup)', async ({ page, request }) => {

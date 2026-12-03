@@ -56,6 +56,18 @@ retire of the gate DB's e2e agents. Java restart required.
 - [ ] Test: null → filled once; second run no-op; a pre-set description is untouched;
   unknown ids ignored.
 
+### Task 3b: Default and invalid agent id on the live write
+
+**Files:** `.../live/LiveToolExecutor.java`, tests
+
+- [ ] Tests: `start_agent_run` with no/blank `agentId` → `PendingApproval` whose arguments
+  already carry `00000000-0000-0000-0000-000000000001`; an invalid UUID → `Failure` whose
+  message names the default id; a valid id is unchanged; `run_skill` unchanged.
+- [ ] Implement: resolve/default inside the **gated** validation so the approval row stores
+  the resolved arguments; keep `executeApproved` validating the resolved id. The MCP/REST
+  write paths keep requiring an explicit id.
+- [ ] Run the executor tests.
+
 ### Task 4: Bridge instruction
 
 **Files:** `packages/qwen-live-bridge/src/session.ts`, `test/session.test.ts`
@@ -70,7 +82,7 @@ retire of the gate DB's e2e agents. Java restart required.
   (`retire_agent`/REST); verify `list_agents` shows only real agents.
 - [ ] Do not touch 8080 or any other database.
 
-### Task 6: Window deploy and acceptance
+### Task 6: Window deploy and acceptance (includes 3b)
 
 - [ ] Build: `mvn -pl act-aria install -DskipTests`, then
   `mvn -f agent-control-tower/act-app/pom.xml clean package -DskipTests`; verify the boot jar

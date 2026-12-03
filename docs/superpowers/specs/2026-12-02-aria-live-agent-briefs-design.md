@@ -81,6 +81,21 @@ selection.
   is touched.
 - Ordering makes the list robust even before the cleanup lands.
 
+## 3.4 Default and invalid identifier on the live write (same window)
+
+The field run on 2026-12-03 (20:21 HKT) showed a second failure class: the model called
+`start_agent_run` with a missing or invalid `agentId`, the gate rejected the arguments, no
+approval was created, and the model still claimed a dispatch. The live tier therefore gets a
+narrow, deterministic rule (the MCP/REST write paths are unchanged):
+
+- **Missing agent id** (absent, null or blank) → the live `start_agent_run` defaults to the
+  reserved Aria agent `00000000-0000-0000-0000-000000000001`. The **approval row carries the
+  resolved id**, so the card always shows which agent will run; the operator still decides.
+- **Present but not a UUID** → a `Failure` whose message names the problem and the default
+  (`agentId must be a UUID; omit it to use the default agent 00000000-…-0001`), so the model
+  can retry inside the same response instead of pretending.
+- `run_skill` is unaffected (it has no agent id); the recovery default stays Aria.
+
 ## 4. Instruction (b)
 
 Add one line to the bridge `INSTRUCTIONS` (dist-only), after the dispatch line:

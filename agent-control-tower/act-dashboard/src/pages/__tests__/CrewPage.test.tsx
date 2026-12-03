@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CrewPage from '../CrewPage';
@@ -26,6 +26,7 @@ vi.mock('../../components/AgentCard', () => ({
     selected?: boolean;
   }) => (
     <div data-testid="agent-card">
+      <span>{agent.name}</span>
       {onSelect && (
         <input
           aria-label={`select ${agent.name}`}
@@ -488,6 +489,72 @@ describe('CrewPage token surfaces (Wave 2 B1)', () => {
 
     const fleet = await screen.findByRole('heading', { name: /Agents on Crew/ });
     expect(fleet.closest('[data-slot="card"]')).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D2: test/stale fixtures belong to the harness, not the home crew. The real
+// crew renders first in the grid; test/stale agents fold into one collapsed
+// <details> section and stay reachable.
+// ---------------------------------------------------------------------------
+describe('CrewPage real crew vs test/stale agents (D2)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const realCrew = [
+    { id: 'a-1', name: 'SDD BA Agent', healthStatus: 'HEALTHY' },
+    { id: 'a-2', name: 'Developer Agent', healthStatus: 'HEALTHY' },
+    { id: 'a-3', name: 'QA Agent', healthStatus: 'HEALTHY' },
+    { id: 'a-4', name: 'Release Steward', healthStatus: 'DEGRADED' },
+  ];
+  const testCrew = [
+    { id: 't-1', name: 'e2e-agent-1', healthStatus: 'HEALTHY' },
+    { id: 't-2', name: 'Wf checkout', healthStatus: 'HEALTHY' },
+    { id: 't-3', name: 'Nightly Fixture', healthStatus: 'HEALTHY', origin: 'E2E' },
+  ];
+
+  async function renderWith(agents: unknown[]) {
+    const { listAgents } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue(agents);
+    const { container } = ui();
+    await waitFor(() => expect(screen.getAllByTestId('agent-card').length).toBeGreaterThan(0));
+    return container;
+  }
+
+  it('renders the 4 real crew cards first and folds the test agents into a collapsed section', async () => {
+    const container = await renderWith([...realCrew, ...testCrew]);
+
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details as HTMLDetailsElement).not.toHaveAttribute('open');
+    expect(within(details as HTMLElement).getByText(`Test / stale (${testCrew.length})`)).toBeInTheDocument();
+
+    // The primary grid carries exactly the real crew.
+    const primaryCards = container.querySelectorAll('.crew-grid [data-testid="agent-card"]');
+    expect(primaryCards).toHaveLength(realCrew.length);
+    expect(primaryCards[0].textContent).toContain('SDD BA Agent');
+
+    // Every test/stale card is still rendered (reachable), inside the details.
+    expect(within(details as HTMLElement).getAllByTestId('agent-card')).toHaveLength(testCrew.length);
+    expect(within(details as HTMLElement).queryByText('e2e-agent-1')).toBeInTheDocument();
+    expect(within(details as HTMLElement).queryByText('Wf checkout')).toBeInTheDocument();
+    expect(within(details as HTMLElement).queryByText('Nightly Fixture')).toBeInTheDocument();
+  });
+
+  it('lets an explicit origin win over a misleading name', async () => {
+    const container = await renderWith([
+      { id: 'a-real', name: 'e2e-canary', healthStatus: 'HEALTHY', origin: 'USER' },
+      { id: 't-real', name: 'Production Agent', healthStatus: 'HEALTHY', origin: 'E2E' },
+    ]);
+
+    const primaryCards = container.querySelectorAll('.crew-grid [data-testid="agent-card"]');
+    expect(primaryCards).toHaveLength(1);
+    expect(primaryCards[0].textContent).toContain('e2e-canary');
+
+    const details = container.querySelector('details') as HTMLElement;
+    expect(within(details).getByText('Test / stale (1)')).toBeInTheDocument();
+    expect(within(details).getByText('Production Agent')).toBeInTheDocument();
   });
 });
 

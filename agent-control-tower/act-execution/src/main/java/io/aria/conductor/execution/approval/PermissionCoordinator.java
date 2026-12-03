@@ -458,6 +458,7 @@ public class PermissionCoordinator {
      * and policy marker and a metadata line names the owner. Delivery to the owning session is
      * the same as an operator decision.
      */
+    @Transactional
     public Optional<PermissionReply> decideAsPolicy(UUID approvalId, PermissionChoice choice,
                                                     String policyMarker) {
         Objects.requireNonNull(approvalId, "approvalId");

@@ -58,7 +58,7 @@ public class LivePermissionAutoDecider {
                         event.getApprovalId(), event.getRunId(), mode.wireName(), session.clientAddress());
             } catch (RuntimeException e) {
                 log.warn("live native ask auto-settle failed: approval={} reason={}",
-                        event.getApprovalId(), e.getClass().getSimpleName());
+                        event.getApprovalId(), e.toString());
             }
             return;
         }

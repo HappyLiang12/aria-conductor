@@ -22,6 +22,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -457,8 +458,14 @@ public class PermissionCoordinator {
      * it owns. The decision is policy, never an operator's: the row's reason carries the mode
      * and policy marker and a metadata line names the owner. Delivery to the owning session is
      * the same as an operator decision.
+     *
+     * <p>The caller is an {@code AFTER_COMMIT} listener: the ask's own transaction is completed
+     * but its synchronization (and bound EntityManager) is still on the thread, so a REQUIRED
+     * transaction would silently reuse that dead EntityManager and the locked decision finder
+     * would fail with "no transaction in progress". REQUIRES_NEW suspends that leftover state
+     * and binds a fresh EntityManager for the decision.
      */
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<PermissionReply> decideAsPolicy(UUID approvalId, PermissionChoice choice,
                                                     String policyMarker) {
         Objects.requireNonNull(approvalId, "approvalId");

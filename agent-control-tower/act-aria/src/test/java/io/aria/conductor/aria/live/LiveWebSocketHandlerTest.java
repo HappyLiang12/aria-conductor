@@ -398,6 +398,43 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void helloApprovalModeIsEchoedInReadyPerSocket() throws Exception {
+        WebSocketSession first = session("s1", null, null);
+        handler = handler(5000);
+        handler.afterConnectionEstablished(first);
+        handler.handleTextMessage(first, new TextMessage(
+                HELLO.replace("\"ar\":false", "\"ar\":false,\"approvalMode\":\"auto\"")));
+        assertThat(json.readTree(allTexts(first).get(0)).path("approvalMode").asText())
+                .isEqualTo("auto");
+
+        // Per socket: another socket that declares nothing stays ask.
+        WebSocketSession second = session("s2", null, null);
+        handler.afterConnectionEstablished(second);
+        handler.handleTextMessage(second, new TextMessage(HELLO));
+        assertThat(json.readTree(allTexts(second).get(0)).path("approvalMode").asText())
+                .isEqualTo("ask");
+    }
+
+    @Test
+    void anUnknownApprovalModeIsAskAndAControlFrameIsEchoed() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(
+                HELLO.replace("\"ar\":false", "\"ar\":false,\"approvalMode\":\"turbo\"")));
+        assertThat(json.readTree(allTexts(session).get(0)).path("approvalMode").asText())
+                .isEqualTo("ask");
+
+        handler.handleTextMessage(session,
+                new TextMessage("{\"type\":\"approvalMode\",\"v\":1,\"mode\":\"full\"}"));
+        String echo = allTexts(session).stream()
+                .filter(text -> text.contains("\"approvalMode\""))
+                .filter(text -> text.contains("\"type\":\"approvalMode\""))
+                .findFirst().orElseThrow();
+        assertThat(json.readTree(echo).path("mode").asText()).isEqualTo("full");
+    }
+
+    @Test
     void aNewerSocketForTheSameConversationClosesTheOlderOneWith4003() throws Exception {
         WebSocketSession first = session("s1", null, null);
         handler = handler(5000);

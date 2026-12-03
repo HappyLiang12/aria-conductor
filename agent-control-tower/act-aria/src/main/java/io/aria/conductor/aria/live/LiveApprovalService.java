@@ -73,6 +73,35 @@ public class LiveApprovalService {
     }
 
     /**
+     * Phase 5.1: an auto/full socket settles the gated call policy-side. The row is written
+     * APPROVED with a stable reason naming the mode and policy (never an operator decision),
+     * so the ask is attributable without a decidedBy column; the caller executes the write
+     * exactly once through the approved path.
+     */
+    public UUID policyApprove(UUID runId, String toolName, JsonNode arguments, String riskTier,
+                              ApprovalMode mode, String clientAddress) {
+        Instant now = Instant.now();
+        Approval approval = Approval.builder()
+                .id(UUID.randomUUID())
+                .runId(runId)
+                .status(ApprovalStatus.APPROVED)
+                .approvalType(Approval.ApprovalType.TOOL_CALL)
+                .askType(Approval.AskType.APPROVAL)
+                .reason("auto-approved by live approvalMode=" + mode.wireName()
+                        + " (policy=live.approval-mode)")
+                .toolName(toolName)
+                .arguments(boundedArguments(arguments))
+                .riskTier(riskTier)
+                .requestedAt(now)
+                .decidedAt(now)
+                .build();
+        approvals.save(approval);
+        log.info("live approval auto-settled: approval={} run={} tool={} mode={} remote={}",
+                approval.getId(), runId, toolName, mode.wireName(), clientAddress);
+        return approval.getId();
+    }
+
+    /**
      * Releases a PENDING ask whose run can no longer take the decision: the park was
      * refused (a cancel or a close won the race), the turn was finalized, the socket
      * closed, or the run ended elsewhere. Without this the row would stay an actionable

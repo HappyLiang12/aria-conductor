@@ -452,6 +452,32 @@ public class PermissionCoordinator {
         }
     }
 
+    /**
+     * Phase 5.1: a live socket whose approvalMode is auto/full settles a native ask of a run
+     * it owns. The decision is policy, never an operator's: the row's reason carries the mode
+     * and policy marker and a metadata line names the owner. Delivery to the owning session is
+     * the same as an operator decision.
+     */
+    public Optional<PermissionReply> decideAsPolicy(UUID approvalId, PermissionChoice choice,
+                                                    String policyMarker) {
+        Objects.requireNonNull(approvalId, "approvalId");
+        Objects.requireNonNull(choice, "choice");
+        Objects.requireNonNull(policyMarker, "policyMarker");
+        Instant now = clock.instant();
+        Optional<PermissionReply> reply;
+        synchronized (decisionMonitor) {
+            reply = decideLocked(approvalId, choice, now);
+        }
+        // Best-effort attribution: the reason is rewritten to the policy marker after the
+        // settle (the status/delivery facts are unchanged). PROD-AUDIT's decidedBy column is
+        // the durable fix and remains a production gate.
+        approvals.findById(approvalId).ifPresent(approval -> {
+            approval.setReason(policyMarker);
+            approvals.save(approval);
+        });
+        return reply;
+    }
+
     private Optional<PermissionReply> decideLocked(UUID approvalId, PermissionChoice choice, Instant now) {
         Approval approval = decisionLocks.findByIdForDecision(approvalId)
                 .orElseThrow(() -> new IllegalArgumentException("Approval not found: " + approvalId));

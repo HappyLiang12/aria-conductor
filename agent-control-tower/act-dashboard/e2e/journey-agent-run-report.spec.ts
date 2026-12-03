@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiCall, seedAgent, seedRun, uniqueName } from './fixtures';
+import { apiCall, expandTestStaleAgents, seedAgent, seedRun, uniqueName } from './fixtures';
 
 /**
  * Journey: create agent → run → approve → report.
@@ -28,7 +28,10 @@ test('1. agent created via API appears on the crew roster', async ({ page, reque
 
   await page.goto('/crew');
   await page.waitForLoadState('networkidle');
-  await expect(page.locator('.crew-grid').getByText(agentName).first()).toBeVisible({ timeout: 15_000 });
+  // D2: the seeded agent carries `origin: E2E`, so the Crew page folds it into
+  // the collapsed Test / stale section; expand that disclosure to see the card.
+  const rail = await expandTestStaleAgents(page);
+  await expect(rail.locator(`.crew-card[data-agent="${agentId}"]`)).toBeVisible({ timeout: 15_000 });
 });
 
 test('2. run starts and reaches a real state (fails fast without a key)', async ({ page, request }) => {

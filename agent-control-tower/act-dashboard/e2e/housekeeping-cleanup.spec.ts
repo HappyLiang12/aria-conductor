@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiCall, dispatchSeededCard, pollRunTerminal, seedAgent, seedKanbanItem, transitionKanban, transitionKanbanSettled, uniqueName } from './fixtures';
+import { apiCall, dispatchSeededCard, expandTestStaleAgents, pollRunTerminal, seedAgent, seedKanbanItem, transitionKanban, transitionKanbanSettled, uniqueName } from './fixtures';
 
 /**
  * Housekeeping e2e (no-LLM gate track): scan renders counts, kanban quick-clear
@@ -75,6 +75,9 @@ test.describe('Housekeeping cleanup', () => {
 
     await page.goto('/crew');
     await page.waitForLoadState('networkidle');
+    // D2: the leftover is an `origin: E2E` agent, folded into the collapsed
+    // Test / stale section. Expand it so the preset selection's card is visible.
+    await expandTestStaleAgents(page);
 
     const sel = page.getByRole('button', { name: /select cleanup candidates \([1-9]\d*\)/i });
     const add = page.getByRole('button', { name: /add agent/i });
@@ -106,6 +109,9 @@ test.describe('Housekeeping cleanup', () => {
 
     await page.goto('/crew');
     await page.waitForLoadState('networkidle');
+    // D2: the seeded leftover is folded into the collapsed Test / stale section,
+    // so open it before looking for the card.
+    await expandTestStaleAgents(page);
     const card = page
       .locator('.crew-card')
       .filter({ hasText: agent.name });

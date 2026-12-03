@@ -378,6 +378,9 @@ export function ReviewResultView({
   // FAILED/CANCELLED/ACTIVE run must never read as "Run completed".
   const effectiveOutcome = runOutcome ?? item.runOutcome;
   const outcome = knownRunOutcome(effectiveOutcome);
+  // D3: a result with no linked run has no agent claim to make and no sign-off
+  // step to name (manual sign-off is gone). It reads as the neutral facts.
+  const hasLinkedRun = Boolean(item.linkedRunId);
 
   return (
     <div
@@ -389,13 +392,15 @@ export function ReviewResultView({
         <CardHeader>
           <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-sm font-semibold">
             <RunOutcomeChip outcome={effectiveOutcome} />{' '}
-            {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Run result'}
+            {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Result'}
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           <div className="text-xs text-muted-foreground">
-            agent {item.assignee ?? 'Unknown agent'}
-            {outcome ? ` · run: ${outcome.toLowerCase()}` : ''}
+            {hasLinkedRun
+              ? `agent ${item.assignee ?? 'Unknown agent'}`
+              : 'No linked run'}
+            {hasLinkedRun && outcome ? ` · run: ${outcome.toLowerCase()}` : ''}
             {` · ${formatTimestamp(item.updatedAt)}`}
           </div>
         </CardContent>

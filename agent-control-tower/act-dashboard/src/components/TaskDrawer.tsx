@@ -388,14 +388,13 @@ export function TaskDrawer() {
                 Status
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {/* F24: badge REVIEW only while an ask is open. A finished card
-                    still parked in REVIEW is waiting for sign-off, not review. */}
+                {/* D3: manual sign-off is gone. A finished card parked in
+                    REVIEW is still REVIEW; no sign-off step is claimed. F24
+                    still keeps the ask signal exclusive to reviewNeedsHuman. */}
                 <span
                   className={reviewNeedsHuman(item) ? 'pill warn' : 'pill'}
                 >
-                  {item.status === 'REVIEW' && !reviewNeedsHuman(item)
-                    ? 'Awaiting sign-off'
-                    : STATUS_LABEL[item.status]}
+                  {STATUS_LABEL[item.status]}
                 </span>
                 <span className={PRIORITY_TONE[item.priority]}>{item.priority}</span>
                 {item.assignee && (

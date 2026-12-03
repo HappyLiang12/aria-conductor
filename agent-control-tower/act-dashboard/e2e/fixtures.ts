@@ -1,4 +1,5 @@
-import type { APIRequestContext, Page } from '@playwright/test';
+import { expect } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
 /**
  * Phase E shared fixtures (Task 17: governed cores + deterministic harness).
@@ -180,6 +181,34 @@ export async function seedAgent(
     throw new Error(`seedAgent failed: HTTP ${status} ${JSON.stringify(data)}`);
   }
   return data;
+}
+
+/**
+ * The Crew page's `Test / stale (N)` disclosure (D2). Stable hook, not copy:
+ * the label carries a count, so text matching would be brittle by construction.
+ */
+export const CREW_TEST_RAIL = '[data-testid="crew-test-rail"]';
+
+/**
+ * Expand the Crew page's folded `Test / stale (N)` section and answer it.
+ *
+ * Every seeded agent carries `origin: 'E2E'` (see {@link ephemeralTestData}), and
+ * D2 deliberately folds that origin — and `e2e-*`/`Wf*` names — out of the home
+ * crew grid into this one collapsed `<details>`. A spec that wants to SEE its own
+ * fixture therefore opens the disclosure, exactly as an operator does; the
+ * fixtures are not re-promoted into the grid for the harness. Call it after the
+ * page has loaded (`goto` + `networkidle`) and before locating the card.
+ */
+export async function expandTestStaleAgents(page: Page): Promise<Locator> {
+  const rail = page.locator(CREW_TEST_RAIL);
+  await expect(rail).toBeVisible({ timeout: 15_000 });
+  if (!(await rail.evaluate((el) => (el as HTMLDetailsElement).open))) {
+    await rail.locator('summary').click();
+  }
+  // `<details>` reveals its content synchronously, but the cards lay out a tick
+  // later (telemetry arrives from its own query); wait for paint, not for intent.
+  await expect(rail.locator('.crew-card').first()).toBeVisible({ timeout: 15_000 });
+  return rail;
 }
 
 export interface SeedWorkflowOpts {

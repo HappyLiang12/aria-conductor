@@ -103,8 +103,12 @@ function routeGets(options: {
   entities?: (status: string | undefined) => unknown;
   proposals?: (status: string | undefined) => unknown;
   detail?: unknown;
+  agents?: unknown;
 }) {
   get.mockImplementation((url: string, config?: { params?: Record<string, string> }) => {
+    if (url === '/api/v1/agents') {
+      return ok(options.agents ?? []);
+    }
     if (url === '/api/v1/memory/entities') {
       return ok(options.entities ? options.entities(config?.params?.status) : []);
     }
@@ -352,8 +356,55 @@ describe('MemoryPage — a capped page is never presented as a total', () => {
   });
 });
 
-describe('MemoryPage — entity creation', () => {
-  it('opens the create dialog, validates the required fields, then posts the entity body', async () => {
+// D4: agent memory entities carry an `agent:<uuid>` canonical key. The operator
+// must read the agent's name, never the UUID; the technical key stays behind
+// Copy reference for debugging.
+describe('MemoryPage — agent canonical keys render a name (D4)', () => {
+  const AGENT_ID = '3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b';
+
+  it('shows the agent display name instead of the agent:<uuid> canonical key', async () => {
+    routeGets({
+      entities: () => [
+        entity({
+          id: 'e-agent',
+          kind: 'AGENT',
+          canonicalKey: `agent:${AGENT_ID}`,
+          displayName: 'Atlas memory',
+        }),
+      ],
+      agents: [{ id: AGENT_ID, name: 'Atlas-7' }],
+    });
+    ui();
+
+    expect(await screen.findByText('Atlas-7')).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(AGENT_ID))).not.toBeInTheDocument();
+    expect(screen.queryByText(`agent:${AGENT_ID}`)).not.toBeInTheDocument();
+    // The technical key is one action away, not on the surface.
+    expect(
+      screen.getByRole('button', { name: /copy reference for Atlas-7/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('falls back to the neutral Agent label when the agent is not in the roster', async () => {
+    routeGets({
+      entities: () => [
+        entity({
+          id: 'e-agent',
+          kind: 'AGENT',
+          canonicalKey: `agent:${AGENT_ID}`,
+          displayName: 'Retired agent memory',
+        }),
+      ],
+      agents: [],
+    });
+    ui();
+
+    expect(await screen.findByText('Agent')).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(AGENT_ID))).not.toBeInTheDocument();
+  });
+});
+
+describe('MemoryPage — entity creation', () => {  it('opens the create dialog, validates the required fields, then posts the entity body', async () => {
     routeGets({});
     ui();
 

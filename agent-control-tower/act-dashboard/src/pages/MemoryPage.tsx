@@ -18,17 +18,20 @@ import {
   type MemorySensitivity,
 } from '../api/memory';
 import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from '../api/operatorSession';
+import { listAgents } from '../api/agents';
 import { presentError } from '../api/errorPresentation';
 import ErrorNotice from '../components/ErrorNotice';
 import { StateNotice } from '../components/StateNotice';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OperatorSessionNotice } from '../components/AriaProposalCard';
+import { CopyReferenceButton } from '../components/TechnicalReference';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
+import { agentRef } from '../utils/reference';
 
 /**
  * The memory operator page (spec C1/C2, F11).
@@ -120,6 +123,18 @@ function filterTabClass(active: boolean): string {
 const TABLE_HEAD = 'px-3 py-2 text-left text-xs font-medium text-muted-foreground';
 const TABLE_CELL = 'border-t border-border/60 px-3 py-2 text-sm text-foreground';
 
+/**
+ * D4: an agent memory entity's canonical key is `agent:<uuid>` — harness
+ * vocabulary, not operator copy. The id is pulled out for the Copy-reference
+ * payload; the surface renders the roster name (or the neutral "Agent").
+ */
+const AGENT_CANONICAL_KEY =
+  /^agent:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+function agentIdOfCanonicalKey(key: string): string | null {
+  return AGENT_CANONICAL_KEY.exec(key.trim())?.[1] ?? null;
+}
+
 const EMPTY_FORM: CreateMemoryEntityRequest = {
   kind: 'PERSON',
   canonicalKey: '',
@@ -170,6 +185,24 @@ export function MemoryPage() {
     queryKey: ['memory-proposals', proposalStatus],
     queryFn: () => listMemoryProposals(proposalStatus),
   });
+
+  // D4: the roster is the only source of agent names. A failed read leaves the
+  // neutral fallback in place; it never prints the uuid as a substitute.
+  const { data: agents } = useQuery({
+    queryKey: ['agents'],
+    queryFn: listAgents,
+  });
+
+  const agentNameById = useMemo(
+    () => new Map((agents ?? []).map((a) => [a.id, a.name])),
+    [agents],
+  );
+
+  const displayCanonicalKey = (key: string): string => {
+    const agentId = agentIdOfCanonicalKey(key);
+    if (!agentId) return key;
+    return agentNameById.get(agentId) ?? 'Agent';
+  };
 
   const entities = useMemo(() => entitiesQuery.data ?? [], [entitiesQuery.data]);
   const proposals = useMemo(() => proposalsQuery.data ?? [], [proposalsQuery.data]);
@@ -421,10 +454,21 @@ export function MemoryPage() {
                 </tr>
               </thead>
               <tbody>
-                {entities.map((row) => (
+                {entities.map((row) => {
+                  const agentId = agentIdOfCanonicalKey(row.canonicalKey);
+                  return (
                   <tr key={row.id}>
                     <td className={`cell-primary ${TABLE_CELL} font-medium`}>{row.displayName}</td>
-                    <td className={`cell-mono ${TABLE_CELL} font-mono text-xs text-muted-foreground`}>{row.canonicalKey}</td>
+                    <td className={`cell-mono ${TABLE_CELL} font-mono text-xs text-muted-foreground`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        {displayCanonicalKey(row.canonicalKey)}
+                        {agentId && (
+                          <CopyReferenceButton
+                            reference={agentRef(agentId, agentNameById.get(agentId))}
+                          />
+                        )}
+                      </span>
+                    </td>
                     <td className={TABLE_CELL}>{row.kind}</td>
                     <td className={TABLE_CELL}>
                       <span className={statusPill(row.status)}>{row.status}</span>
@@ -464,7 +508,8 @@ export function MemoryPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -784,7 +829,7 @@ export function MemoryPage() {
         message={
           <>
             You are about to <strong>retire</strong> {retireTarget?.displayName} (
-            {retireTarget?.canonicalKey}). It stays readable as retired but no longer reaches a
+            {displayCanonicalKey(retireTarget?.canonicalKey ?? '')}). It stays readable as retired but no longer reaches a
             prompt.
           </>
         }

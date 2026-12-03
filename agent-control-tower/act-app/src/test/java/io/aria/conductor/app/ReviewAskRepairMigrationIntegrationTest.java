@@ -74,6 +74,7 @@ class ReviewAskRepairMigrationIntegrationTest extends BaseH2IntegrationTest {
                 for (String script : new String[] {
                         "db/migration/V72__run_error_contract.sql",
                         "db/migration/V76__sdd_approval_tool_payload.sql",
+                        "db/migration/V84__agent_test_origin.sql",
                         "db/migration/V85__workflow_final_review.sql"}) {
                     try (Connection connection = dataSource.getConnection()) {
                         ScriptUtils.executeSqlScript(connection, new ClassPathResource(script));

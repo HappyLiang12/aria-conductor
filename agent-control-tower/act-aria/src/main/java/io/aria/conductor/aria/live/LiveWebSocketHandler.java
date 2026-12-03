@@ -473,6 +473,7 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         ready.put("arCommit", live.arCommit());
         // The accepted live approval posture (Phase 5.1); an expired window reads as ask.
         ready.put("approvalMode", live.effectiveApprovalMode(Instant.now()).wireName());
+        ready.put("approvalModeExpiresAt", approvalModeExpiresAt(live));
         return ready;
     }
 
@@ -516,7 +517,15 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         echo.put("type", "approvalMode");
         echo.put("v", HELLO_VERSION);
         echo.put("mode", live.effectiveApprovalMode(Instant.now()).wireName());
+        echo.put("approvalModeExpiresAt", approvalModeExpiresAt(live));
         send(live, echo);
+    }
+
+    /** Absolute expiry for a non-ask mode, epoch ms; null when the socket runs ask. */
+    private static Long approvalModeExpiresAt(LiveSession live) {
+        ApprovalMode effective = live.effectiveApprovalMode(Instant.now());
+        return effective == ApprovalMode.ASK || live.approvalModeExpiresAt() == null
+                ? null : live.approvalModeExpiresAt().toEpochMilli();
     }
 
     private void applyApprovalMode(LiveSession live, ApprovalMode mode) {

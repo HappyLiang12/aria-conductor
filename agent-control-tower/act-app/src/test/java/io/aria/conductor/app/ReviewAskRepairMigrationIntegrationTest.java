@@ -9,16 +9,25 @@ import org.springframework.boot.autoconfigure.flyway.FlywayMigrationStrategy;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.support.EncodedResource;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.test.context.jdbc.Sql;
 
 import javax.sql.DataSource;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -64,26 +73,40 @@ class ReviewAskRepairMigrationIntegrationTest extends BaseH2IntegrationTest {
     @TestConfiguration
     static class SchemaCompatConfig {
 
+        /**
+         * Applies the real migrations after the pinned target so the booted context sees
+         * the entities' current columns and tables (agents V84, the memory schema, the
+         * provider sensitivity ceiling, ...). V66 itself stays pending: it is the data
+         * repair this test exercises, and applying it here would erase the pre-state. Every
+         * applied script is the repository's own migration, never a copy.
+         */
         @Bean
-        FlywayMigrationStrategy addPostTargetColumnsAfterThePinnedMigration(DataSource dataSource) {
+        FlywayMigrationStrategy addPostTargetSchemaAfterThePinnedMigration(DataSource dataSource) {
             return flyway -> {
                 flyway.migrate();
-                // The real scripts, not copies: a drift between the shim and the
-                // migrations would let this context boot on a schema production
-                // never has.
-                for (String script : new String[] {
-                        "db/migration/V72__run_error_contract.sql",
-                        "db/migration/V76__sdd_approval_tool_payload.sql",
-                        "db/migration/V84__agent_test_origin.sql",
-                        "db/migration/V85__workflow_final_review.sql"}) {
-                    try (Connection connection = dataSource.getConnection()) {
-                        ScriptUtils.executeSqlScript(connection, new ClassPathResource(script));
-                    } catch (SQLException e) {
-                        throw new IllegalStateException("Failed to apply " + script
-                                + " after the pinned migration", e);
+                try {
+                    Resource[] found = new PathMatchingResourcePatternResolver()
+                            .getResources("classpath:db/migration/V*.sql");
+                    List<Resource> later = Arrays.stream(found)
+                            .filter(resource -> versionOf(resource) > 66)
+                            .sorted(Comparator.comparingInt(SchemaCompatConfig::versionOf))
+                            .toList();
+                    for (Resource script : later) {
+                        try (Connection connection = dataSource.getConnection()) {
+                            ScriptUtils.executeSqlScript(connection,
+                                    new EncodedResource(script, StandardCharsets.UTF_8));
+                        }
                     }
+                } catch (IOException | SQLException e) {
+                    throw new IllegalStateException("Failed to apply the post-target migrations", e);
                 }
             };
+        }
+
+        static int versionOf(Resource resource) {
+            String name = resource.getFilename();
+            Matcher matcher = Pattern.compile("^V(\\d+)__").matcher(name == null ? "" : name);
+            return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
         }
     }
 

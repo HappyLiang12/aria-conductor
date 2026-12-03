@@ -513,15 +513,16 @@ describe('ReviewWorkspace linked run usage (F9)', () => {
 // ---------------------------------------------------------------------------
 
 describe('ReviewWorkspace REVIEW badge vs open asks (F24)', () => {
-  it('does not badge REVIEW for a finished card without open asks', async () => {
+  it('does not badge REVIEW as an ask for a finished card and never claims a sign-off step', async () => {
     mockedGetKanbanItem.mockResolvedValue(
       mkItem({ status: 'REVIEW', pendingAskCount: 0, runOutcome: 'COMPLETED' }),
     );
     renderWorkspace();
     await openReview();
 
-    expect(await screen.findByText('Awaiting sign-off')).toBeInTheDocument();
-    expect(screen.queryByText('REVIEW')).not.toBeInTheDocument();
+    // D3: manual sign-off is gone — the card reads plainly as Review.
+    expect(await screen.findByText('REVIEW')).toBeInTheDocument();
+    expect(screen.queryByText('Awaiting sign-off')).not.toBeInTheDocument();
     // The run outcome still describes the card, without any decision control.
     expect(await screen.findByText('Run completed — result')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();

@@ -234,12 +234,10 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
         <div className="grid gap-3 p-3 lg:grid-cols-[1.4fr_1fr]">
           <div className="rf-spec max-h-[56vh] min-w-0 space-y-2 overflow-y-auto rounded-lg border! border-border! bg-muted/20! p-3!">
             <div className="rf-meta flex flex-wrap items-center gap-2">
-              {/* F24: REVIEW badges an open ask only; a finished card parked here
-                  is awaiting sign-off (the run outcome chip carries the result). */}
+              {/* D3: manual sign-off is gone; a finished REVIEW card reads as
+                  REVIEW. The run outcome chip still carries the result. */}
               <Badge variant={reviewNeedsHuman(item) ? 'secondary' : 'outline'}>
-                {item.status === 'REVIEW' && !reviewNeedsHuman(item)
-                  ? 'Awaiting sign-off'
-                  : item.status}
+                {item.status}
               </Badge>
               <Badge variant={item.priority === 'CRITICAL' || item.priority === 'HIGH' ? 'secondary' : 'outline'}>
                 {item.priority}

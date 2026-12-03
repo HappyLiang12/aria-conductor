@@ -316,14 +316,33 @@ describe('ReviewResultView run outcome (Task 7)', () => {
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
     expect(screen.queryByText('COMPLETED')).not.toBeInTheDocument();
     expect(screen.queryByText('FAILED')).not.toBeInTheDocument();
-    expect(screen.getByText('Run result')).toBeInTheDocument();
+    expect(screen.getByText('Result')).toBeInTheDocument();
   });
 
   it('claims nothing for an UNKNOWN outcome: no chip, no completion copy', () => {
     renderPanel(<ReviewResultView item={{ ...item, runOutcome: 'UNKNOWN' }} />);
     expect(screen.queryByText(/Run completed/i)).not.toBeInTheDocument();
     expect(screen.queryByText('UNKNOWN')).not.toBeInTheDocument();
-    expect(screen.getByText('Run result')).toBeInTheDocument();
+    expect(screen.getByText('Result')).toBeInTheDocument();
+  });
+
+  // D3: manual sign-off is gone, and a result with no run has no agent claim to
+  // make either. The surface states the neutral facts ("Result", "No linked
+  // run") instead of "Unknown agent" and never implies a sign-off step.
+  it('states neutral Result / No linked run for a result with no linked run', () => {
+    renderPanel(
+      <ReviewResultView
+        item={{ ...item, linkedRunId: null, assignee: null, runOutcome: null } as KanbanItem}
+      />,
+    );
+
+    expect(screen.getByText('Result')).toBeInTheDocument();
+    expect(screen.getByText(/No linked run/)).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown agent/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Awaiting sign-off/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
   });
 });
 

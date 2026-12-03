@@ -704,7 +704,7 @@ describe('TaskDrawer linked run usage (F9)', () => {
 // ---------------------------------------------------------------------------
 
 describe('TaskDrawer REVIEW badge vs open asks (F24)', () => {
-  it('does not badge Review for a finished ask-less card, and names the sign-off state', async () => {
+  it('does not badge Review as an ask for a finished ask-less card and never claims a sign-off step', async () => {
     mockedGetKanbanItem.mockResolvedValue(
       mkItem({ status: 'REVIEW', pendingAskCount: 0, runOutcome: 'COMPLETED' }),
     );
@@ -712,8 +712,24 @@ describe('TaskDrawer REVIEW badge vs open asks (F24)', () => {
     openTaskDrawerEvent();
 
     expect(await screen.findByText(/Run completed/)).toBeInTheDocument();
-    expect(screen.queryByText('Review')).not.toBeInTheDocument();
-    expect(screen.getByText('Awaiting sign-off')).toBeInTheDocument();
+    // D3: manual sign-off is gone — the status is plainly "Review".
+    expect(screen.getByText('Review')).toBeInTheDocument();
+    expect(screen.queryByText('Awaiting sign-off')).not.toBeInTheDocument();
+  });
+
+  it('states No linked run instead of Unknown agent for a result with no run', async () => {
+    mockedGetKanbanItem.mockResolvedValue(
+      mkItem({ status: 'REVIEW', pendingAskCount: 0, linkedRunId: null, assignee: undefined, runOutcome: null }),
+    );
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    expect(await screen.findByText('Result')).toBeInTheDocument();
+    expect(screen.getByText(/No linked run/)).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown agent/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Awaiting sign-off')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Deny' })).not.toBeInTheDocument();
   });
 
   it('keeps the Review badge for a card with an open ask', async () => {

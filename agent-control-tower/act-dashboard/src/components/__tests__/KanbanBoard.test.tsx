@@ -1171,13 +1171,19 @@ describe('KanbanBoard REVIEW badge vs open asks (F24)', () => {
     expect(openCard.textContent).toContain('Review');
     expect(openCard.textContent).toContain('ACTIVE');
     expect(openCard.textContent).toContain('2 asks');
+    // The decision card keeps its ask wording and never reads as a result.
+    expect(openCard.textContent).not.toContain('No linked run');
 
     // Finished card: no REVIEW badge, no fabricated ask count; the outcome and
-    // an explicit "no open asks" line carry the state instead.
+    // the neutral result label (the drawer's wording) carry the state instead.
     expect(finishedCard.textContent).not.toContain('Review');
     expect(finishedCard.textContent).not.toMatch(/\d+ asks/);
     expect(finishedCard.textContent).toContain('COMPLETED');
-    expect(finishedCard.textContent).toContain('no open asks');
+    expect(finishedCard.textContent).toContain('Result');
+    expect(finishedCard.textContent).toContain('No linked run');
+    // QA R1: manual sign-off is retired — the card face must not claim it.
+    expect(finishedCard.textContent).not.toContain('awaiting sign-off');
+    expect(finishedCard.textContent).not.toContain('no open asks');
   });
 });
 
@@ -1222,6 +1228,15 @@ describe('KanbanBoard REVIEW lane decisions vs results (Task 5)', () => {
     expect(within(resultCard).queryByLabelText('Expand review workspace')).toBeNull();
     // The result is still reachable: its card opener stays.
     expect(within(resultCard).getByLabelText('Open task Finished one')).toBeInTheDocument();
+    // QA R1: the folded result card states the neutral facts, not a retired
+    // manual sign-off step.
+    expect(resultCard.textContent).toContain('Result');
+    expect(resultCard.textContent).toContain('No linked run');
+    expect(resultCard.textContent).not.toContain('awaiting sign-off');
+    expect(resultCard.textContent).not.toContain('no open asks');
+    const decisionCard = lane.querySelector('[data-card="k-d0"]') as HTMLElement;
+    expect(decisionCard.textContent).toContain('1 asks');
+    expect(decisionCard.textContent).not.toContain('No linked run');
   });
 });
 

@@ -118,7 +118,11 @@ export function KanbanCard({
           <Badge variant="secondary" className="pill warn">Review</Badge>
         )}
         {item.status === 'REVIEW' && !reviewNeedsHuman(item) && (
-          <span className="owner text-xs text-muted-foreground">awaiting sign-off · no open asks</span>
+          // QA R1: manual sign-off is retired, so a result card states the
+          // neutral facts the drawer states — never a pending sign-off step.
+          <span className="owner text-xs text-muted-foreground">
+            {item.linkedRunId ? 'Result' : 'Result · No linked run'}
+          </span>
         )}
         {!!item.pendingAskCount && (
           <Badge variant="secondary" className="pill warn">{item.pendingAskCount} asks</Badge>

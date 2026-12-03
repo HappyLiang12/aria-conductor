@@ -17,6 +17,7 @@ import type {
 import { Users } from 'lucide-react';
 import { AgentCard } from '../components/AgentCard';
 import { AgentCatalog } from '../components/AgentCatalog';
+import { isTestOrStaleAgent } from '../components/AgentTeam';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import ErrorNotice from '../components/ErrorNotice';
 import { EmptyState } from '../components/layout/EmptyState';
@@ -315,6 +316,18 @@ export default function CrewPage() {
     [agents],
   );
 
+  // D2: test/stale fixtures are harness material, not the home crew. The real
+  // crew renders first in the grid; fixtures fold into a collapsed section so
+  // they stay reachable (and selectable) without crowding the roster.
+  const crewAgents = useMemo(
+    () => activeAgents.filter((a) => !isTestOrStaleAgent(a)),
+    [activeAgents],
+  );
+  const testAgents = useMemo(
+    () => activeAgents.filter(isTestOrStaleAgent),
+    [activeAgents],
+  );
+
   const telemetryByAgent = useMemo(() => {
     const map = new Map<string, AgentTelemetry>();
     if (telemetryList) {
@@ -527,7 +540,7 @@ export default function CrewPage() {
         </div>
 
         {/* Active agents */}
-        <SectionCard title="Agents on Crew" count={`${activeAgents.length} on crew`}>
+        <SectionCard title="Agents on Crew" count={`${crewAgents.length} on crew`}>
           {isLoading && (
             <div className="crew-empty px-3 py-7 text-center text-sm text-muted-foreground">Loading crew…</div>
           )}
@@ -546,9 +559,14 @@ export default function CrewPage() {
               />
             </div>
           )}
-          {!isLoading && activeAgents.length > 0 && (
+          {!isLoading && !queryError && activeAgents.length > 0 && crewAgents.length === 0 && (
+            <div className="crew-empty px-3 py-3 text-sm text-muted-foreground">
+              No home crew agents — test / stale agents are folded below.
+            </div>
+          )}
+          {!isLoading && crewAgents.length > 0 && (
             <div className="crew-grid grid grid-cols-1! gap-3 sm:grid-cols-2! xl:grid-cols-4!">
-              {activeAgents.map((a) => (
+              {crewAgents.map((a) => (
                 <AgentCard
                   key={a.id}
                   agent={a}
@@ -560,6 +578,28 @@ export default function CrewPage() {
                 />
               ))}
             </div>
+          )}
+          {/* D2: harness fixtures stay reachable, but collapsed and after the
+              real crew — the roster reads as the crew, not as the test history. */}
+          {!isLoading && testAgents.length > 0 && (
+            <details className="mt-3 border-t border-border/60 pt-2" data-testid="crew-test-rail">
+              <summary className="cursor-pointer px-0.5 py-1 text-xs font-medium text-muted-foreground">
+                Test / stale ({testAgents.length})
+              </summary>
+              <div className="crew-test-grid mt-2 grid grid-cols-1! gap-3 sm:grid-cols-2! xl:grid-cols-4!">
+                {testAgents.map((a) => (
+                  <AgentCard
+                    key={a.id}
+                    agent={a}
+                    telemetry={telemetryByAgent.get(a.id)}
+                    selected={selectedAgents.has(a.id)}
+                    onSelect={() =>
+                      setSelectedAgents((prev) => toggle(prev, a.id, !prev.has(a.id)))
+                    }
+                  />
+                ))}
+              </div>
+            </details>
           )}
           {selectedAgents.size > 0 && (
             <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-primary/40 px-3 py-2">

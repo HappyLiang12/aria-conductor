@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiCall, seedAgent } from './fixtures';
+import { apiCall, seedAgent, uniqueName } from './fixtures';
 
 /**
  * Crew page E2E — replaces the planned agents-crud spec (the standalone
@@ -19,10 +19,28 @@ test.describe('Crew page', () => {
   });
 
   test('API-seeded agent appears in the active roster', async ({ page, request }) => {
-    const agent = await seedAgent(request);
+    // D2: `e2e-`-named fixtures fold into the Test / stale section, so the
+    // active-roster assertion seeds a real crew name.
+    const agent = await seedAgent(request, uniqueName('crew-agent'));
     await page.goto('/crew');
     await page.waitForLoadState('networkidle');
     await expect(page.locator('.crew-grid').getByText(agent.name).first()).toBeVisible({ timeout: 15_000 });
+  });
+
+  test('test/stale fixtures fold into one collapsed section and stay reachable', async ({ page, request }) => {
+    // Default seed name is `e2e-agent-…`: harness material, not home crew.
+    const fixture = await seedAgent(request);
+    await page.goto('/crew');
+    await page.waitForLoadState('networkidle');
+
+    const rail = page.locator('[data-testid="crew-test-rail"]');
+    await expect(rail).toBeVisible({ timeout: 15_000 });
+    await expect(rail.locator('summary')).toContainText(/Test \/ stale \(\d+\)/);
+    // Collapsed by default, then reachable: the card is in the section, not the grid.
+    await expect(rail.getByText(fixture.name)).toBeHidden();
+    await rail.locator('summary').click();
+    await expect(rail.getByText(fixture.name)).toBeVisible();
+    await expect(page.locator('.crew-grid').getByText(fixture.name)).toHaveCount(0);
   });
 
   test('hire-from-catalog deploys a template agent into the roster', async ({ page, request }) => {

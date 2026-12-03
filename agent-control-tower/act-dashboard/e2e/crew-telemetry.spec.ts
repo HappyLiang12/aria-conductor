@@ -8,9 +8,22 @@ test.describe('Crew Telemetry Display', () => {
   });
 
   test('should display agent cards with telemetry data', async ({ page }) => {
-    // Wait for the crew grid to be visible (may appear after loading)
-    await page.waitForSelector('.crew-grid', { state: 'visible', timeout: 15_000 });
-    
+    // D2: real crew cards render in the grid; harness fixtures (e2e-*/Wf*) fold
+    // into a collapsed Test / stale section. Open that section when a database
+    // only holds fixtures, so the cards are reachable for this check.
+    const grid = page.locator('.crew-grid');
+    const rail = page.locator('[data-testid="crew-test-rail"]');
+    await Promise.race([
+      grid.waitFor({ state: 'visible', timeout: 15_000 }),
+      rail.waitFor({ state: 'visible', timeout: 15_000 }),
+    ]).catch(() => {});
+    if (await rail.isVisible()) {
+      // Expand (idempotently) so every card this test walks is visible.
+      await rail.evaluate((el) => {
+        (el as HTMLDetailsElement).open = true;
+      });
+    }
+
     // Verify agent cards are present
     const cards = page.locator('.crew-card');
     await expect(cards.first()).toBeVisible();
@@ -94,19 +107,30 @@ test.describe('Crew Telemetry Display', () => {
   });
 
   test('should show zero values for agents with no activity', async ({ page }) => {
-    // Wait for page to load — crew grid may or may not exist
+    // Wait for page to load — crew grid may or may not exist. D2: a database
+    // holding only harness fixtures folds them into the Test / stale section.
     const crewGrid = page.locator('.crew-grid');
     const crewEmpty = page.locator('.crew-empty');
-    
+    const testRail = page.locator('[data-testid="crew-test-rail"]');
+
     await Promise.race([
       crewGrid.waitFor({ state: 'visible', timeout: 15_000 }),
       crewEmpty.waitFor({ state: 'visible', timeout: 15_000 }),
+      testRail.waitFor({ state: 'visible', timeout: 15_000 }),
     ]).catch(() => {
       // If neither appears in time, the test handles it gracefully below
     });
 
-    const hasGrid = await crewGrid.isVisible();
-    const hasEmpty = await crewEmpty.isVisible();
+    let hasGrid = await crewGrid.isVisible();
+    if (await testRail.isVisible()) {
+      await testRail.evaluate((el) => {
+        (el as HTMLDetailsElement).open = true;
+      });
+      hasGrid = true;
+    }
+    // The "no home crew agents" notice shares .crew-empty; it is not the
+    // zero-agents empty state when the folded section actually holds cards.
+    const hasEmpty = !hasGrid && (await crewEmpty.isVisible());
 
     if (hasGrid) {
       // Agents exist — verify that telemetry is rendered (even if zero)

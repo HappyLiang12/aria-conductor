@@ -3,6 +3,8 @@ package io.aria.conductor.aria.live;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import io.aria.conductor.agent.dto.AgentResponse;
 import io.aria.conductor.agent.dto.RunResponse;
@@ -91,8 +93,23 @@ public class LiveToolExecutor {
 
     /** One tool result must stay small enough for a voice turn's transcript. */
     public static final int MAX_OUTPUT_CHARS = 2 * 1024;
+    private static final UUID DEFAULT_LIVE_AGENT_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000001");
+    private static final String DEFAULT_LIVE_AGENT_HINT =
+            "agentId must be a UUID; omit it to use the default agent "
+                    + "00000000-0000-0000-0000-000000000001";
 
-    static final int MAX_AGENTS = 10;
+    static final int MAX_AGENTS = 8;
+    /** The reserved agents listed first, with their brief. */
+    private static final java.util.List<UUID> CURATED_AGENT_ORDER = java.util.List.of(
+            UUID.fromString("00000000-0000-0000-0000-000000000001"),
+            UUID.fromString("ba000000-0000-0000-0000-000000000001"),
+            UUID.fromString("de000000-0000-0000-0000-000000000002"),
+            UUID.fromString("aa000000-0000-0000-0000-000000000003"));
+    /** Full entries (with the brief); the rest of the cap is name-only. */
+    static final int CURATED_FULL_ENTRIES = 4;
+    static final int MAX_AGENT_DESCRIPTION_CHARS = 160;
+    static final int MAX_LIST_SKILLS = 5;
     static final int MAX_APPROVALS = 5;
     static final int MAX_STEPS = 5;
     static final int MAX_RUNS = 10;
@@ -244,9 +261,12 @@ public class LiveToolExecutor {
     private static ToolOutcome gated(String name, JsonNode args) {
         switch (name) {
             case "start_agent_run" -> {
-                requireUuid(args, "agentId");
-                requireText(args, "prompt");
-                optionalPositiveInt(args, "maxIterations");
+                ObjectNode effective = withDefaultAgent(args);
+                requireUuid(effective, "agentId");
+                requireText(effective, "prompt");
+                optionalPositiveInt(effective, "maxIterations");
+                // The approval row must show the agent that will really run.
+                return new ToolOutcome.PendingApproval(null, null, name, WRITE_RISK_TIER, effective);
             }
             case "run_skill" -> {
                 requireText(args, "skillId");
@@ -257,6 +277,31 @@ public class LiveToolExecutor {
             }
         }
         return new ToolOutcome.PendingApproval(null, null, name, WRITE_RISK_TIER, args);
+    }
+
+    /**
+     * The live write's default target: a missing or blank `agentId` is the reserved Aria
+     * agent, resolved before the approval is created so the card shows the real target. A
+     * present value that is not a UUID is refused with a message naming the default, so the
+     * model can correct itself inside the same response.
+     */
+    private static ObjectNode withDefaultAgent(JsonNode args) {
+        ObjectNode effective = args != null && args.isObject()
+                ? ((ObjectNode) args).deepCopy()
+                : JsonNodeFactory.instance.objectNode();
+        JsonNode node = effective.get("agentId");
+        boolean missing = node == null || node.isNull()
+                || (node.isTextual() && node.asText().isBlank());
+        if (missing) {
+            effective.put("agentId", DEFAULT_LIVE_AGENT_ID.toString());
+            return effective;
+        }
+        try {
+            UUID.fromString(node.asText().trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(DEFAULT_LIVE_AGENT_HINT);
+        }
+        return effective;
     }
 
     // --- approved writes ------------------------------------------------------------------
@@ -384,19 +429,50 @@ public class LiveToolExecutor {
         return view;
     }
 
+    /**
+     * The agent list as the live model needs it to choose by fit: the reserved agents first
+     * (Aria, SDD BA, DEV, QA), each with a bounded brief — description, up to five skill
+     * names and the execution mode — then up to four more agents as name-only entries. The
+     * shape stays under the live output cap; `get_agent` carries the full detail.
+     */
     private List<Map<String, Object>> agentsView() {
-        List<AgentResponse> agents = agentService.listAgents();
+        List<AgentResponse> agents = new ArrayList<>(agentService.listAgents());
+        agents.sort(Comparator
+                .comparingInt((AgentResponse agent) -> curatedRank(agent.getId()))
+                .thenComparingInt(agent -> agent.getRole() == null || agent.getRole().isBlank() ? 1 : 0)
+                .thenComparing(agent -> agent.getName() == null ? "" : agent.getName()));
         List<Map<String, Object>> view = new ArrayList<>();
-        for (AgentResponse agent : agents.subList(0, Math.min(agents.size(), MAX_AGENTS))) {
+        for (AgentResponse agent : agents) {
+            if (view.size() >= MAX_AGENTS) {
+                break;
+            }
             Map<String, Object> entry = new LinkedHashMap<>();
             entry.put("id", agent.getId());
             entry.put("name", agent.getName());
-            entry.put("role", agent.getRole());
-            entry.put("agentType", agent.getAgentType());
-            entry.put("healthStatus", agent.getHealthStatus());
+            if (view.size() < CURATED_FULL_ENTRIES) {
+                entry.put("role", agent.getRole());
+                if (agent.getDescription() != null && !agent.getDescription().isBlank()) {
+                    entry.put("description", clip(agent.getDescription(), MAX_AGENT_DESCRIPTION_CHARS));
+                }
+                List<String> skills = agent.getSkills() == null ? List.of() : agent.getSkills();
+                entry.put("skills", skills.subList(0, Math.min(skills.size(), MAX_LIST_SKILLS)));
+                if (agent.getExecutionMode() != null) {
+                    entry.put("executionMode", agent.getExecutionMode().name());
+                }
+                entry.put("healthStatus", agent.getHealthStatus());
+            }
             view.add(entry);
         }
         return view;
+    }
+
+    private static int curatedRank(UUID id) {
+        int index = id == null ? -1 : CURATED_AGENT_ORDER.indexOf(id);
+        return index >= 0 ? index : CURATED_AGENT_ORDER.size();
+    }
+
+    private static String clip(String value, int max) {
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     /**
@@ -414,6 +490,9 @@ public class LiveToolExecutor {
         view.put("model", agent.getModel());
         view.put("provider", agent.getProvider());
         view.put("healthStatus", agent.getHealthStatus());
+        if (agent.getDescription() != null && !agent.getDescription().isBlank()) {
+            view.put("description", clip(agent.getDescription(), MAX_AGENT_DESCRIPTION_CHARS));
+        }
         List<String> skills = agent.getSkills() == null ? List.of() : agent.getSkills();
         view.put("skills", skills.subList(0, Math.min(skills.size(), MAX_AGENT_SKILLS)));
         return view;

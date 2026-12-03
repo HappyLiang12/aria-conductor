@@ -207,6 +207,8 @@ describe('session: config and handshake', () => {
     expect(config.instructions).toContain('唔准叫用戶提供 agent ID');
     expect(config.instructions).toContain('00000000-0000-0000-0000-000000000001');
     expect(config.instructions).toContain('如果叫唔到工具，就坦白講暫時做唔到');
+    // Agent briefs: choose by role/description/skills and say which and why.
+    expect(config.instructions).toContain('揀 agent 要用 list_agents 睇 role、description 同 skills');
     const tools = config.tools as Array<{
       type: string;
       function: { name: string; description: string; parameters: unknown };

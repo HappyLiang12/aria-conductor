@@ -14,6 +14,7 @@ import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
@@ -509,6 +510,85 @@ class LiveToolExecutorTest {
         assertThat(value.path("healthStatus").asText()).isEqualTo("HEALTHY");
         assertThat(value.path("skills").size()).isEqualTo(LiveToolExecutor.MAX_AGENT_SKILLS);
         assertThat(raw).doesNotContain("DO-NOT-PRINT").doesNotContain("/secret/path");
+    }
+
+    @Test
+    void listAgentsCuratesTheBriefAndCapsTheTail() throws Exception {
+        UUID aria = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID ba = UUID.fromString("ba000000-0000-0000-0000-000000000001");
+        List<AgentResponse> agents = new ArrayList<>();
+        agents.add(AgentResponse.builder().id(ba).name("SDD BA Agent").role("ba")
+                .description("業務分析：" + "x".repeat(200))
+                .skills(List.of("s1", "s2", "s3", "s4", "s5", "s6"))
+                .executionMode(ExecutionMode.HOST).healthStatus(HealthStatus.HEALTHY)
+                .agentType(AgentType.ADK).build());
+        agents.add(AgentResponse.builder().id(aria).name("Aria")
+                .description("控制塔主助手").executionMode(ExecutionMode.HOST)
+                .healthStatus(HealthStatus.HEALTHY).agentType(AgentType.ADK).build());
+        for (int i = 0; i < 10; i++) {
+            agents.add(AgentResponse.builder().id(UUID.randomUUID()).name("extra-" + i)
+                    .role("worker").healthStatus(HealthStatus.HEALTHY)
+                    .agentType(AgentType.ADK).build());
+        }
+        when(agentService.listAgents()).thenReturn(agents);
+
+        JsonNode value = json.readTree(
+                ((LiveToolExecutor.ToolOutcome.Value) executor.execute("list_agents", null)).json());
+
+        // Reserved order first (Aria before BA here only because Aria ranks 0), full briefs.
+        assertThat(value.size()).isEqualTo(LiveToolExecutor.MAX_AGENTS);
+        assertThat(value.get(0).path("name").asText()).isEqualTo("Aria");
+        assertThat(value.get(0).path("description").asText()).isEqualTo("控制塔主助手");
+        assertThat(value.get(0).path("executionMode").asText()).isEqualTo("HOST");
+        assertThat(value.get(1).path("name").asText()).isEqualTo("SDD BA Agent");
+        assertThat(value.get(1).path("description").asText())
+                .hasSize(LiveToolExecutor.MAX_AGENT_DESCRIPTION_CHARS);
+        assertThat(value.get(1).path("skills").size()).isEqualTo(LiveToolExecutor.MAX_LIST_SKILLS);
+        assertThat(value.get(1).has("agentType")).isFalse();
+        // Beyond the four full entries the tail is name-only.
+        assertThat(value.get(4).has("description")).isFalse();
+        assertThat(value.get(4).has("role")).isFalse();
+        assertThat(value.get(4).has("id")).isTrue();
+    }
+
+    @Test
+    void getAgentCarriesTheClippedDescription() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(agentService.getAgent(id)).thenReturn(AgentResponse.builder()
+                .id(id).name("Aria").description("d".repeat(300)).build());
+        JsonNode value = json.readTree(
+                ((LiveToolExecutor.ToolOutcome.Value) executor.execute("get_agent",
+                        json.readTree("{\"id\":\"" + id + "\"}"))).json());
+        assertThat(value.path("description").asText())
+                .hasSize(LiveToolExecutor.MAX_AGENT_DESCRIPTION_CHARS);
+    }
+
+    @Test
+    void startAgentRunDefaultsAMissingAgentIdBeforeTheApproval() throws Exception {
+        LiveToolExecutor.ToolOutcome outcome = executor.execute("start_agent_run",
+                json.readTree("{\"prompt\":\"check weather\"}"));
+        LiveToolExecutor.ToolOutcome.PendingApproval pending =
+                (LiveToolExecutor.ToolOutcome.PendingApproval) outcome;
+        assertThat(pending.arguments().path("agentId").asText())
+                .isEqualTo("00000000-0000-0000-0000-000000000001");
+        verifyNoInteractions(writes);
+
+        LiveToolExecutor.ToolOutcome blank = executor.execute("start_agent_run",
+                json.readTree("{\"agentId\":\"  \",\"prompt\":\"x\"}"));
+        assertThat(((LiveToolExecutor.ToolOutcome.PendingApproval) blank)
+                .arguments().path("agentId").asText())
+                .isEqualTo("00000000-0000-0000-0000-000000000001");
+    }
+
+    @Test
+    void startAgentRunRefusesAnInvalidAgentIdWithTheDefaultHint() throws Exception {
+        LiveToolExecutor.ToolOutcome outcome = executor.execute("start_agent_run",
+                json.readTree("{\"agentId\":\"not-a-uuid\",\"prompt\":\"x\"}"));
+        assertThat(outcome).isInstanceOf(LiveToolExecutor.ToolOutcome.Failure.class);
+        assertThat(((LiveToolExecutor.ToolOutcome.Failure) outcome).message())
+                .contains("omit it to use the default agent")
+                .contains("00000000-0000-0000-0000-000000000001");
+        verifyNoInteractions(writes);
     }
 
     // --- ops tier writes (spec X15) --------------------------------------------------------

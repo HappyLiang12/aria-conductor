@@ -447,6 +447,9 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         // whether the phone drives its own turns from the first look (D5 amendment).
         hello.put("ar", live.arOn());
         hello.put("arCommit", live.arCommit());
+        // Issue #166: the model must know a mode that already settles approvals, or it
+        // speaks an ask the server decided before the card could appear.
+        hello.put("approvalMode", live.effectiveApprovalMode(Instant.now()).wireName());
         hello.put("context", entries);
         try {
             return json.writeValueAsString(hello);
@@ -519,6 +522,11 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         echo.put("mode", live.effectiveApprovalMode(Instant.now()).wireName());
         echo.put("approvalModeExpiresAt", approvalModeExpiresAt(live));
         send(live, echo);
+        // Issue #166: carry the settled mode down to the bridge so the instructions in
+        // force match what the server actually does.
+        if (live.bridge() != null) {
+            live.bridge().send("{\"type\":\"mode\",\"mode\":\"" + echo.get("mode") + "\"}");
+        }
     }
 
     /** Absolute expiry for a non-ask mode, epoch ms; null when the socket runs ask. */

@@ -15,8 +15,10 @@ import {
 import { cancelRun } from '../api/runs';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu';
+import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
+import type { ApprovalMode } from '../types';
 import { useWebSocketContext } from '../components/Layout';
 import { ConversationSidebar } from '../components/main-chat/ConversationSidebar';
 import { ProgressTimeline } from '../components/main-chat/ProgressTimeline';
@@ -27,6 +29,39 @@ import { AriaThread, activeApprovalSeeds } from '../chat/AriaThread';
 import { PendingApprovalWatcher } from '../components/chat/PendingApprovalWatcher';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
+
+/**
+ * The approval authority of a chat is stored per conversation, so reopening a
+ * conversation keeps the choice that was made for it. A new chat starts at the
+ * backend default (AUTO); the uppercase REST enum is what travels on the stream.
+ */
+const DEFAULT_APPROVAL_MODE: ApprovalMode = 'AUTO';
+const APPROVAL_MODE_STORAGE_PREFIX = 'aria:approval-mode:';
+const APPROVAL_MODES: readonly string[] = ['ASK', 'AUTO', 'FULL'];
+
+function approvalModeKey(conversationId: string): string {
+  return `${APPROVAL_MODE_STORAGE_PREFIX}${conversationId}`;
+}
+
+/** The conversation's stored mode; absent, unreadable or unknown means AUTO. */
+function readApprovalMode(conversationId: string): ApprovalMode {
+  try {
+    const raw = window.localStorage.getItem(approvalModeKey(conversationId));
+    return raw !== null && APPROVAL_MODES.includes(raw) ? (raw as ApprovalMode) : DEFAULT_APPROVAL_MODE;
+  } catch {
+    // Private mode / disabled storage: the in-memory choice still works.
+    return DEFAULT_APPROVAL_MODE;
+  }
+}
+
+function writeApprovalMode(conversationId: string | null, mode: ApprovalMode): void {
+  if (!conversationId) return;
+  try {
+    window.localStorage.setItem(approvalModeKey(conversationId), mode);
+  } catch {
+    // Storage is an enhancement; the current selection lives in React state.
+  }
+}
 
 /**
  * The empty chat's starting points. They fill the composer instead of sending:
@@ -332,6 +367,11 @@ export default function MainChatPage() {
     () => typeof window !== 'undefined' && window.innerWidth <= 900,
   );
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  // The mode shown in the composer and sent with each turn; the ref is what the
+  // long-lived `trackedStream` reads, so a change applies to the next turn
+  // without rebuilding the adapter (the runtime captures it at mount).
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>(DEFAULT_APPROVAL_MODE);
+  const [pendingFullMode, setPendingFullMode] = useState(false);
 
   const { progress, replay } = useLiveProgress(activeRunId);
   const { subscribe } = useWebSocketContext();
@@ -357,6 +397,8 @@ export default function MainChatPage() {
   const loadTokenRef = useRef(0);
   const lastSearchRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const approvalModeRef = useRef<ApprovalMode>(DEFAULT_APPROVAL_MODE);
+  const approvalControlRef = useRef<HTMLDivElement>(null);
   const adoptRef = useRef<(id: string) => void>(() => {});
   const wasRunningRef = useRef(false);
 
@@ -375,11 +417,23 @@ export default function MainChatPage() {
     }
   }, []);
 
+  /**
+   * Update the composer's mode immediately and store it for the conversation
+   * that owns the next turn (the open one, or the draft a new chat is using).
+   */
+  const applyApprovalMode = useCallback((mode: ApprovalMode) => {
+    approvalModeRef.current = mode;
+    setApprovalMode(mode);
+    writeApprovalMode(conversationIdRef.current ?? draftId, mode);
+  }, [draftId]);
+
   /** Adopt the id the first turn was sent under, once, without reloading history. */
   const adoptConversation = useCallback((id: string) => {
     if (conversationIdRef.current) return;
     conversationIdRef.current = id;
     setConversationId(id);
+    // The draft's choice belongs to the conversation the turn just created.
+    writeApprovalMode(id, approvalModeRef.current);
     lastSearchRef.current = new URLSearchParams({ conversationId: id }).toString();
     setSearchParams({ conversationId: id }, { replace: true });
   }, [setSearchParams]);
@@ -420,6 +474,10 @@ export default function MainChatPage() {
     const token = ++loadTokenRef.current;
     conversationIdRef.current = id;
     setConversationId(id);
+    // The choice belongs to the conversation, not the page: restore its own.
+    const storedMode = readApprovalMode(id);
+    approvalModeRef.current = storedMode;
+    setApprovalMode(storedMode);
     lastSearchRef.current = new URLSearchParams({ conversationId: id }).toString();
     setSearchParams({ conversationId: id }, { replace: true });
     setHistoryLoading(true);
@@ -463,7 +521,13 @@ export default function MainChatPage() {
     conversationIdRef.current = null;
     activeRunIdRef.current = null;
     setConversationId(null);
-    setDraftId(entryId());
+    const nextDraftId = entryId();
+    setDraftId(nextDraftId);
+    // A new chat is a fresh scope: the previous conversation's mode stays with
+    // that conversation; the draft starts at the default.
+    approvalModeRef.current = DEFAULT_APPROVAL_MODE;
+    setApprovalMode(DEFAULT_APPROVAL_MODE);
+    writeApprovalMode(nextDraftId, DEFAULT_APPROVAL_MODE);
     lastSearchRef.current = '';
     setSearchParams({}, { replace: true });
     setEntries([]);
@@ -561,7 +625,13 @@ export default function MainChatPage() {
           },
         },
         signal,
-        { ...options, skillId, isCancelled: () => cancelledRef.current },
+        {
+          ...options,
+          skillId,
+          isCancelled: () => cancelledRef.current,
+          // Read at send time: the choice made for the next turn travels with it.
+          approvalMode: approvalModeRef.current,
+        },
       );
     },
     [],
@@ -572,6 +642,7 @@ export default function MainChatPage() {
     () => createAriaAdapter({
       conversationId: adapterId,
       getHistory: () => historyRef.current,
+      getApprovalMode: () => approvalModeRef.current,
       stream: trackedStream,
     }),
     [adapterId, trackedStream],
@@ -709,6 +780,21 @@ export default function MainChatPage() {
       setListError(err instanceof Error ? err.message : String(err));
     }
   }, [pendingDelete, refreshConversations, startNewChat]);
+
+  const confirmFullMode = useCallback(() => {
+    setPendingFullMode(false);
+    applyApprovalMode('FULL');
+    // The dialog restores focus to its opener — the radio that was checked
+    // before the confirmation (AUTO/ASK). After confirming, FULL is the checked
+    // segment, so focus belongs there; the next frame runs after that restore.
+    requestAnimationFrame(() => {
+      approvalControlRef.current
+        ?.querySelector<HTMLButtonElement>('[data-approval-mode="FULL"]')
+        ?.focus();
+    });
+  }, [applyApprovalMode]);
+
+  const cancelFullMode = useCallback(() => setPendingFullMode(false), []);
 
   const handleKeyDown = useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.open) {
@@ -903,7 +989,23 @@ export default function MainChatPage() {
               aria-controls={slash.open ? 'slash-command-listbox' : undefined}
               aria-describedby="mc-scope-note"
             />
-            <div className="mc-compose-actions flex w-full items-center gap-2">
+            <div className="mc-compose-actions flex w-full flex-wrap items-center gap-2">
+              {/* The approval authority sits with the turn it governs: the
+                  scope note above says approvals are required, and this states
+                  how much authority this turn's run has. */}
+              <div
+                ref={approvalControlRef}
+                className="mc-approval-mode flex min-w-0 items-center gap-2"
+              >
+                <span className="text-xs text-muted-foreground">Approval</span>
+                <ApprovalModeControl
+                  value={approvalMode}
+                  onChange={applyApprovalMode}
+                  onFullRequest={() => setPendingFullMode(true)}
+                  // A dispatched run's authority is frozen for its lifetime.
+                  disabled={busy}
+                />
+              </div>
               <div className="ml-auto flex items-center gap-2">
                 {busy ? (
                   <button
@@ -933,6 +1035,15 @@ export default function MainChatPage() {
           </div>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={pendingFullMode}
+        danger
+        title="Use Full approval mode?"
+        message="Every tool action this run takes will run without asking — including writes and destructive operations. Plan and finalize checkpoints still pause for you. This applies to this conversation from the next turn."
+        onConfirm={confirmFullMode}
+        onCancel={cancelFullMode}
+      />
 
       <ConfirmDialog
         open={pendingDelete !== null}

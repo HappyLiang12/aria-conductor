@@ -1,0 +1,214 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { ReactNode } from 'react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import MainChatPage from '../MainChatPage';
+import type { StreamCallbacks } from '../../api/aria';
+import type { WsEvent } from '../../types';
+
+vi.mock('../../api/aria', () => ({
+  streamMessage: vi.fn(),
+}));
+vi.mock('../../api/ariaConversations', () => ({
+  listConversations: vi.fn(),
+  getLatestConversation: vi.fn(),
+  getConversationTimeline: vi.fn(),
+  getConversationActiveRun: vi.fn(),
+  deleteConversation: vi.fn(),
+}));
+vi.mock('../../api/runs', () => ({
+  cancelRun: vi.fn().mockResolvedValue({}),
+  getRunProgress: vi.fn().mockResolvedValue([]),
+  getRunToolCalls: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('../../api/skills', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+
+vi.mock('../../chat/AriaThread', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../chat/AriaThread')>();
+  return {
+    ...actual,
+    AriaThread: ({ indicator }: { indicator?: ReactNode }) => (
+      <div className="mc-stack">thread{indicator}</div>
+    ),
+  };
+});
+
+type WsHandler = (event: WsEvent) => void;
+const wsHandlers: WsHandler[] = [];
+const wsContext = {
+  lastMessage: null as WsEvent | null,
+  isConnected: true,
+  subscribe: (handler: WsHandler) => {
+    wsHandlers.push(handler);
+    return {
+      unsubscribe: () => {
+        const index = wsHandlers.indexOf(handler);
+        if (index >= 0) wsHandlers.splice(index, 1);
+      },
+    };
+  },
+};
+vi.mock('../../components/Layout', () => ({
+  useWebSocketContext: () => wsContext,
+}));
+
+import { streamMessage } from '../../api/aria';
+import {
+  getConversationActiveRun,
+  getConversationTimeline,
+  getLatestConversation,
+  listConversations,
+} from '../../api/ariaConversations';
+import { getRunProgress } from '../../api/runs';
+
+const mockStream = streamMessage as unknown as ReturnType<typeof vi.fn>;
+const mockList = listConversations as unknown as ReturnType<typeof vi.fn>;
+const mockLatest = getLatestConversation as unknown as ReturnType<typeof vi.fn>;
+const mockTimeline = getConversationTimeline as unknown as ReturnType<typeof vi.fn>;
+const mockActiveRun = getConversationActiveRun as unknown as ReturnType<typeof vi.fn>;
+const mockProgress = getRunProgress as unknown as ReturnType<typeof vi.fn>;
+
+const STORAGE_PREFIX = 'aria:approval-mode:';
+
+function renderPage(initialEntry = '/aria') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <MainChatPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const radio = (name: RegExp) => screen.getByRole('radio', { name });
+
+/** The last turn's stream options — where the approval mode travels. */
+function lastStreamOptions() {
+  const call = mockStream.mock.calls[mockStream.mock.calls.length - 1];
+  return call?.[5] as { approvalMode?: string } | undefined;
+}
+
+async function sendMessage(text: string) {
+  const textarea = screen.getByPlaceholderText(/Message Aria/);
+  const callsBefore = mockStream.mock.calls.length;
+  // userEvent types through React so the composer state is committed first.
+  await userEvent.clear(textarea);
+  await userEvent.type(textarea, text);
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => expect(mockStream.mock.calls.length).toBe(callsBefore + 1));
+}
+
+async function openLatest() {
+  renderPage();
+  await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  window.localStorage.clear();
+  wsHandlers.length = 0;
+  mockList.mockResolvedValue([
+    { conversationId: 'conv-1', title: 'Deploy the crew', lastMessageAt: '2026-11-20T10:00:00Z', runCount: 2 },
+    { conversationId: 'conv-2', title: 'Check runs', lastMessageAt: '2026-11-21T10:00:00Z', runCount: 1 },
+  ]);
+  mockLatest.mockResolvedValue({ conversationId: 'conv-1', lastMessageAt: '2026-11-20T10:00:00Z', runCount: 2 });
+  mockTimeline.mockResolvedValue([
+    { role: 'user', content: 'Deploy the crew', timestamp: '2026-11-20T09:59:00Z', runId: 'run-0' },
+    { role: 'assistant', content: 'Crew deployed.', timestamp: '2026-11-20T10:00:00Z', runId: 'run-0' },
+  ]);
+  mockProgress.mockResolvedValue([]);
+  mockActiveRun.mockResolvedValue(null);
+  mockStream.mockResolvedValue(undefined);
+});
+
+describe('MainChatPage approval mode', () => {
+  it('sends AUTO by default and keeps a changed mode for the next run', async () => {
+    await openLatest();
+
+    expect(radio(/auto/i)).toBeChecked();
+
+    await sendMessage('hello');
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
+
+    await userEvent.click(radio(/ask/i));
+    expect(radio(/ask/i)).toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
+
+    await sendMessage('hello again');
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
+  });
+
+  it('restores a conversation mode and resets a new chat to AUTO', async () => {
+    await openLatest();
+    await userEvent.click(radio(/ask/i));
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
+
+    // Reopening another conversation without a stored mode keeps the AUTO default.
+    mockTimeline.mockResolvedValue([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Check runs' }));
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-2'));
+    expect(radio(/auto/i)).toBeChecked();
+
+    // Back to the first conversation: its own stored choice comes back.
+    mockTimeline.mockResolvedValue([]);
+    await userEvent.click(screen.getByRole('button', { name: 'Deploy the crew' }));
+    await waitFor(() => expect(mockTimeline.mock.calls.filter((call) => call[0] === 'conv-1').length).toBe(2));
+    expect(radio(/ask/i)).toBeChecked();
+
+    // A new chat is a fresh scope: AUTO again, and the next request carries it.
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(radio(/auto/i)).toBeChecked();
+    expect(screen.queryByRole('radio', { name: /ask/i, checked: true })).toBeNull();
+
+    await sendMessage('fresh start');
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
+  });
+
+  it('confirms FULL, stores it only on confirm, and focuses the FULL segment afterwards', async () => {
+    await openLatest();
+    expect(radio(/auto/i)).toBeChecked();
+
+    // Requesting FULL first opens the explanation; nothing is stored yet.
+    await userEvent.click(radio(/full/i));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/full/i)).not.toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBeNull();
+
+    // Cancelling leaves the previous mode, its checked state and focus intact.
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/auto/i)).toHaveFocus();
+
+    // Confirming stores FULL and lands focus on the newly checked segment, not
+    // on the radio the dialog restored focus to (the previously checked AUTO).
+    await userEvent.click(radio(/full/i));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(radio(/full/i)).toBeChecked());
+    expect(radio(/auto/i)).not.toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('FULL');
+    await waitFor(() => expect(radio(/full/i)).toHaveFocus());
+    expect(radio(/full/i)).toHaveAttribute('tabindex', '0');
+
+    await sendMessage('go all the way');
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'FULL' }));
+  });
+
+  it('locks the selector while a turn is running', async () => {
+    // Hold the stream open so the page stays busy.
+    mockStream.mockImplementation((_conversationId: string, _message: string, _history: unknown,
+      _callbacks: StreamCallbacks, signal?: AbortSignal) => new Promise<void>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    await openLatest();
+    await sendMessage('long job');
+
+    expect(radio(/ask/i)).toBeDisabled();
+    expect(radio(/auto/i)).toBeDisabled();
+    expect(radio(/full/i)).toBeDisabled();
+  });
+});

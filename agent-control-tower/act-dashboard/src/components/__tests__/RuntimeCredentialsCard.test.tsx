@@ -187,6 +187,41 @@ describe('RuntimeCredentialsCard', () => {
     expect(screen.getByRole('button', { name: 'Test credential' })).toBeEnabled();
   });
 
+  // L5 (live QA): a disabled "Test credential" with no button-specific reason
+  // made the control look broken. The paragraph above the buttons already
+  // explains the limitation; the button itself must point at it, and describe
+  // itself as disabled for that reason.
+  it('gives the disabled credential test its own reason, pointing at the note above', async () => {
+    mockedGet.mockResolvedValue({
+      ...CONFIGURED,
+      testSupported: false,
+      testUnavailableReason: BACKEND_SERVED_REASON,
+    });
+    ui();
+
+    const note = await screen.findByTestId('credential-test-unavailable');
+    const button = screen.getByRole('button', { name: 'Test credential' });
+    expect(button).toBeDisabled();
+    const title = button.getAttribute('title') ?? '';
+    expect(title).toMatch(/disabled/i);
+    expect(title).toMatch(/save-time validation is unavailable/i);
+    expect(title).toMatch(/note above/i);
+    // The accessible description is the rendered limitation, not a bare state.
+    expect(button.getAttribute('aria-describedby')).toBe(note.id);
+    expect(note.id).not.toBe('');
+  });
+
+  it('leaves an enabled credential test without a disabled reason or description', async () => {
+    mockedGet.mockResolvedValue({ ...CONFIGURED, testSupported: true, testUnavailableReason: null });
+    ui();
+    await screen.findByText('••••••••');
+
+    const button = screen.getByRole('button', { name: 'Test credential' });
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('title');
+    expect(button).not.toHaveAttribute('aria-describedby');
+  });
+
   // Backend older than the T53 contract: the field is absent. The card must
   // still explain the disabled test instead of drawing a bare "not supported".
   it('falls back to a local reason when an older backend omits the field', async () => {

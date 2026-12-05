@@ -33,6 +33,13 @@ import { formatTimestamp } from '../utils/formatTime';
 /** Fixed display mask owned by the UI; no server-provided string is rendered here. */
 export const MASKED_CREDENTIAL_DISPLAY = '••••••••';
 
+/**
+ * The limitation note above the buttons. The disabled test button points at it
+ * by id, so a disabled control has a reason a screen reader can read out
+ * (L5: the paragraph existed, the button itself said nothing).
+ */
+export const TEST_UNAVAILABLE_NOTE_ID = 'credential-test-unavailable-note';
+
 export const CREDENTIAL_QUERY_KEY = ['qoder-runtime-credential'];
 
 /**
@@ -241,6 +248,7 @@ export function RuntimeCredentialsCard() {
                 pre-validate the token. The backend serves the wording. */}
             {testUnavailable && (
               <div
+                id={TEST_UNAVAILABLE_NOTE_ID}
                 data-testid="credential-test-unavailable"
                 className="mt-2 text-[11.5px] text-muted-foreground"
               >
@@ -256,6 +264,13 @@ export function RuntimeCredentialsCard() {
                 variant="outline"
                 className="btn"
                 disabled={test.isPending || testUnavailable !== null}
+                aria-describedby={testUnavailable ? TEST_UNAVAILABLE_NOTE_ID : undefined}
+                title={
+                  testUnavailable
+                    ? 'Disabled: save-time validation is unavailable — only a dispatched run verifies '
+                      + 'this credential. The note above the buttons states the exact limitation.'
+                    : undefined
+                }
                 onClick={() => {
                   setNotice(null);
                   setError(null);

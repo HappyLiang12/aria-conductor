@@ -15,12 +15,14 @@ import {
   listKanbanItems,
   getKanbanItem,
   createKanbanItem,
+  updateKanbanItem,
   transitionKanbanItem,
 } from '../kanban';
 import type { CreateKanbanItemRequest, TransitionKanbanRequest } from '../../types';
 
 const get = client.get as Mock;
 const post = client.post as Mock;
+const put = client.put as Mock;
 
 describe('kanban api', () => {
   beforeEach(() => {
@@ -56,6 +58,16 @@ describe('kanban api', () => {
 
     await expect(createKanbanItem(req)).resolves.toEqual({ id: 'k-new', title: 'Ship tests' });
     expect(post).toHaveBeenCalledWith('/api/v1/kanban/items', req);
+  });
+
+  it('updateKanbanItem PUTs the card approval mode to the encoded item path', async () => {
+    put.mockResolvedValue({ data: { id: 'k 9', approvalMode: 'AUTO' } });
+
+    await expect(updateKanbanItem('k 9', { approvalMode: 'AUTO' })).resolves.toEqual({
+      id: 'k 9',
+      approvalMode: 'AUTO',
+    });
+    expect(put).toHaveBeenCalledWith('/api/v1/kanban/items/k%209', { approvalMode: 'AUTO' });
   });
 
   it('transitionKanbanItem POSTs the transition request', async () => {

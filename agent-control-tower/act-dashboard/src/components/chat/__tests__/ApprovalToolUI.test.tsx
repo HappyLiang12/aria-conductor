@@ -128,7 +128,32 @@ describe('ApprovalToolUI', () => {
     await waitFor(() => expect(decideApproval).toHaveBeenCalledWith('a1', { approved: false }));
   });
 
-  it('refuses to guess a decision for an always-scope option', () => {
+  // H3: the core offers a session-wide option, but `decideApproval` records one
+  // allow-once decision and the backend refuses an allow-always selection — so
+  // the card must not paint a "session" affordance it cannot honour.
+  it('does not offer a session-wide option the decide API cannot honour', () => {
+    render(
+      <ApprovalToolUI
+        {...withArgs({
+          approvalId: 'a1',
+          toolName: 'bash',
+          optionsJson: JSON.stringify([
+            { optionId: 'proceed_always', kind: 'allow_always', name: 'Allow for this session' },
+            { optionId: 'proceed_once', kind: 'allow_once', name: 'Allow once' },
+            { optionId: 'cancel', kind: 'reject_once', name: 'Cancel' },
+          ]),
+        })}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /session|always/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+    // N2: the core's `cancel` option denies the ask, so it is painted `Deny`.
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
+  });
+
+  // H3: a set with nothing decidable left falls back to the two decisions the
+  // API does support rather than painting a disabled promise.
+  it('falls back to allow/deny when every offered option widens scope', () => {
     render(
       <ApprovalToolUI
         {...withArgs({
@@ -140,7 +165,9 @@ describe('ApprovalToolUI', () => {
         })}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Always allow' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /always/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^allow$/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /^deny$/i })).toBeEnabled();
   });
 
   it('maps an ALLOW_ONCE backend option to an approval', async () => {
@@ -177,8 +204,50 @@ describe('ApprovalToolUI', () => {
         })}
       />,
     );
-    await userEvent.click(screen.getByRole('button', { name: /cancel/i }));
+    // N2: the option id says "cancel", but the decision it records is a denial.
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
     await waitFor(() => expect(decideApproval).toHaveBeenCalledWith('a1', { approved: false }));
+  });
+
+  // N2: painted verbatim, the core's refusal read as "cancel the run" — the
+  // button denies the ask and leaves the run going, so it says Deny and keeps
+  // the core's own wording in the title. Stop on the composer owns the run.
+  it('paints the core “Cancel” refusal as Deny and denies the ask, not the run', async () => {
+    const { decideApproval } = await import('../../../api/approvals');
+    render(
+      <ApprovalToolUI
+        {...withArgs({
+          approvalId: 'a1',
+          toolName: 'bash',
+          optionsJson: JSON.stringify([
+            { optionId: 'proceed_once', kind: 'allow_once', name: 'Proceed once' },
+            { optionId: 'cancel', kind: 'reject_once', name: 'Cancel' },
+          ]),
+        })}
+      />,
+    );
+    const deny = screen.getByRole('button', { name: 'Deny' });
+    expect(screen.queryByRole('button', { name: /^cancel/i })).not.toBeInTheDocument();
+    expect(deny).toHaveAttribute('title', expect.stringContaining('Cancel'));
+    expect(deny).toHaveAttribute('title', expect.stringContaining('run keeps going'));
+    await userEvent.click(deny);
+    await waitFor(() => expect(decideApproval).toHaveBeenCalledWith('a1', { approved: false }));
+    // The card offers no run control: denying an ask never cancels the run.
+    expect(screen.queryByRole('button', { name: /stop|cancel run|abort run/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/denied/i)).toBeInTheDocument();
+  });
+
+  it('keeps an explicit denial wording the core chose', () => {
+    render(
+      <ApprovalToolUI
+        {...withArgs({
+          approvalId: 'a1',
+          toolName: 'bash',
+          optionsJson: JSON.stringify([{ optionId: 'cancel', kind: 'reject_once', name: 'Reject' }]),
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument();
   });
 
   it('falls back to allow/deny when optionsJson is unparseable', () => {

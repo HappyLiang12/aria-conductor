@@ -24,16 +24,22 @@ export interface ApprovalArgs {
   /**
    * The decision set the core offered, verbatim (`PermissionOption` rows:
    * `{ optionId, choice: "ALLOW_ONCE" | "DENY" }`, or ACP-shaped
-   * `{ id, kind, label }`). Absent or unreadable → Allow/Deny fallback.
+   * `{ id, kind, label }`). Absent or unreadable → Allow/Deny fallback. An
+   * option wider than one call (`allow_always`, allow-for-session) is not
+   * rendered: the decide API records one allow-once or one denial and has no
+   * session grant to give (H3).
    */
   optionsJson?: string;
 }
 
 /** One decision the core offered, with the boolean this card can post for it. */
 interface OfferedOption {
+  /** What the button says — the decision it records, never a wider promise. */
   label: string;
-  /** `null` when the option cannot be expressed as `{ approved: boolean }`. */
-  approved: boolean | null;
+  /** Only the two decisions `decideApproval` can record are offered. */
+  approved: boolean;
+  /** The core's own wording when `label` had to be repainted (N2). */
+  coreLabel?: string;
 }
 
 /** Words that mean "authorize this one call". */
@@ -79,13 +85,15 @@ function humanize(id: string): string {
 }
 
 /**
- * The boolean decision an offered option stands for.
+ * The boolean decision an offered option stands for, or `null` when it stands
+ * for none.
  *
- * A rejection word wins over an allow word (`reject_once` carries both), and an
- * option that widens scope (`allow_always`) or negates (“not …”) resolves to
- * `null`: `decideApproval` only accepts `{ approved: boolean }`, so allowing
- * always cannot be honoured here, and claiming it could is exactly the kind of
- * dishonest affordance this card exists to avoid.
+ * A rejection word wins over an allow word (`reject_once` carries both). An
+ * option that widens scope (`allow_always`, allow-for-session) and one that
+ * negates (“not …”) resolve to `null`: `decideApproval` only accepts
+ * `{ approved: boolean }` and records one allow-once decision, so a
+ * session-wide grant cannot be honoured here, and claiming it could is exactly
+ * the kind of dishonest affordance this card exists to avoid.
  */
 function decisionOf(option: Record<string, unknown>): boolean | null {
   const tokens = [
@@ -110,7 +118,31 @@ function labelOf(option: Record<string, unknown>, index: number): string {
   return `Option ${index + 1}`;
 }
 
-/** The offered options, or an empty list when `optionsJson` carries none. */
+/**
+ * Words that read as "cancel the run" rather than "deny this ask".
+ *
+ * The core names its refusal `Cancel`; painted verbatim above a live run, that
+ * button looks like the Stop control (N2: an operator expected the run to be
+ * cancelled, but pressing it denied the ask). Stop on the composer owns the
+ * run; this card only ever settles the ask.
+ */
+const RUN_CANCEL_WORDS = new Set(['cancel', 'cancelled', 'canceled', 'abort', 'dismiss', 'stop']);
+
+/** The label to paint for a decision: a run-cancel word on a denial reads `Deny`. */
+function paintLabel(label: string, approved: boolean): string {
+  if (approved) return label;
+  return words(label).some((token) => RUN_CANCEL_WORDS.has(token)) ? 'Deny' : label;
+}
+
+/**
+ * The offered options the operator can actually settle, or an empty list.
+ *
+ * An option `decideApproval` cannot express (a session-wide "always" grant, a
+ * negation) is not painted at all: the decide API records one allow-once or one
+ * denial, so rendering such a button would promise an authority the backend
+ * does not have (H3). When nothing decidable is left, the Allow/Deny fallback
+ * stands in — the same two decisions the API does support.
+ */
 function parseOptions(optionsJson: string | undefined): OfferedOption[] {
   if (!optionsJson) return [];
   let parsed: unknown;
@@ -123,7 +155,11 @@ function parseOptions(optionsJson: string | undefined): OfferedOption[] {
   return parsed.flatMap((entry, index) => {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return [];
     const option = entry as Record<string, unknown>;
-    return [{ label: labelOf(option, index), approved: decisionOf(option) }];
+    const approved = decisionOf(option);
+    if (approved === null) return [];
+    const coreLabel = labelOf(option, index);
+    const label = paintLabel(coreLabel, approved);
+    return [{ label, approved, ...(label === coreLabel ? {} : { coreLabel }) }];
   });
 }
 
@@ -260,14 +296,14 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
             <Button
               key={`${index}-${option.label}`}
               size="sm"
-              variant={option.approved === true ? 'default' : 'outline'}
-              disabled={option.approved === null || state === 'submitting'}
+              variant={option.approved ? 'default' : 'outline'}
+              disabled={state === 'submitting'}
               title={
-                option.approved === null
-                  ? 'This offered option cannot be expressed as a single approve/deny decision.'
+                option.coreLabel
+                  ? `Denies this ask; the run keeps going — the core offered it as “${option.coreLabel}”.`
                   : undefined
               }
-              onClick={() => option.approved !== null && void decide(option.approved)}
+              onClick={() => void decide(option.approved)}
             >
               {option.label}
             </Button>

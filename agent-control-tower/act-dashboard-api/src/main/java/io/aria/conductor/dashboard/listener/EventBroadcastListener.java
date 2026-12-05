@@ -21,9 +21,12 @@ import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
 import io.aria.conductor.common.event.AuditLogEvent;
 import io.aria.conductor.common.event.WorkflowAdvancedEvent;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.RunProgressEventEntity;
 import io.aria.conductor.common.repository.RunProgressEventRepository;
 import io.aria.conductor.dashboard.dto.WsBroadcastEvent;
+import io.aria.conductor.execution.approval.RunApprovalPolicy;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
@@ -32,6 +35,7 @@ import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -41,13 +45,19 @@ public class EventBroadcastListener {
     private final SimpMessagingTemplate messagingTemplate;
     private final RunProgressEventRepository progressRepository;
     private final ObjectMapper objectMapper;
+    private final ApprovalRepository approvals;
+    private final RunApprovalPolicy approvalPolicy;
 
     public EventBroadcastListener(SimpMessagingTemplate messagingTemplate,
                                   RunProgressEventRepository progressRepository,
-                                  ObjectMapper objectMapper) {
+                                  ObjectMapper objectMapper,
+                                  ApprovalRepository approvals,
+                                  RunApprovalPolicy approvalPolicy) {
         this.messagingTemplate = messagingTemplate;
         this.progressRepository = progressRepository;
         this.objectMapper = objectMapper;
+        this.approvals = approvals;
+        this.approvalPolicy = approvalPolicy;
     }
 
     @EventListener
@@ -94,8 +104,21 @@ public class EventBroadcastListener {
         broadcast("run.waiting_input", data);
     }
 
+    /**
+     * An ask the run's recorded mode settles policy-side is not a decision waiting for the
+     * operator, so it opens no {@code approval.requested} frame: that frame drives the
+     * "Approval Needed" toast and can render an actionable chat card, which the spec forbids
+     * for a policy-settled ask. The same {@link RunApprovalPolicy} verdict the settle decider,
+     * the SSE card and the notification listener use gates this broadcast; {@code ASK}, an
+     * {@code AUTO} destructive/unknown-tier ask and a human checkpoint (SPEC_REVIEW,
+     * clarification, review) still broadcast. An unreadable row still broadcasts: a frame the
+     * client can reconcile is better than a silently stuck ask.
+     */
     @EventListener
     public void onApprovalRequested(ApprovalRequestedEvent event) {
+        if (settledByRunMode(event.getApprovalId())) {
+            return;
+        }
         Map<String, Object> data = new HashMap<>();
         data.put("approvalId", event.getApprovalId().toString());
         data.put("runId", event.getRunId().toString());
@@ -103,6 +126,17 @@ public class EventBroadcastListener {
         data.put("toolCallId", event.getToolCallId() != null ? event.getToolCallId().toString() : null);
         data.put("approvalType", event.getApprovalType() != null ? event.getApprovalType() : "TOOL_CALL");
         broadcast("approval.requested", data);
+    }
+
+    /** True when the recorded run mode answers this ask; a failed read keeps the broadcast. */
+    private boolean settledByRunMode(UUID approvalId) {
+        try {
+            Optional<Approval> row = approvals.findById(approvalId);
+            return row.isPresent() && approvalPolicy.settlesPolicySide(row.get());
+        } catch (RuntimeException e) {
+            log.warn("Approval broadcast policy check failed for {}: {}", approvalId, e.toString());
+            return false;
+        }
     }
 
     @EventListener

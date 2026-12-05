@@ -22,17 +22,27 @@ import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
 import io.aria.conductor.common.event.WorkflowAdvancedEvent;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
+import io.aria.conductor.common.model.ApprovalSource;
+import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.RiskTier;
 import io.aria.conductor.common.model.RunProgressEventEntity;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.common.repository.RunProgressEventRepository;
 import io.aria.conductor.dashboard.dto.WsBroadcastEvent;
+import io.aria.conductor.execution.approval.RunApprovalModeReader;
+import io.aria.conductor.execution.approval.RunApprovalPolicy;
+import io.aria.conductor.execution.pipeline.ToolRiskResolver;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -42,6 +52,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -54,13 +65,20 @@ class EventBroadcastListenerTest {
 
     private SimpMessagingTemplate messagingTemplate;
     private RunProgressEventRepository progressRepository;
+    private ApprovalRepository approvals;
+    private RunApprovalModeReader modes;
+    private ToolRiskResolver risks;
     private EventBroadcastListener listener;
 
     @BeforeEach
     void setUp() {
         messagingTemplate = mock(SimpMessagingTemplate.class);
         progressRepository = mock(RunProgressEventRepository.class);
-        listener = new EventBroadcastListener(messagingTemplate, progressRepository, new ObjectMapper());
+        approvals = mock(ApprovalRepository.class);
+        modes = mock(RunApprovalModeReader.class);
+        risks = mock(ToolRiskResolver.class);
+        listener = new EventBroadcastListener(messagingTemplate, progressRepository, new ObjectMapper(),
+                approvals, new RunApprovalPolicy(modes, risks));
     }
 
     private WsBroadcastEvent captureBroadcast() {
@@ -345,6 +363,117 @@ class EventBroadcastListenerTest {
         assertThat(event.type()).isEqualTo("approval.requested");
         assertThat(event.data()).containsEntry("toolCallId", null)
                 .containsEntry("approvalType", "SPEC_REVIEW");
+    }
+
+    /**
+     * Final-review gap: the {@code approval.requested} frame drives the deterministic
+     * "Approval Needed" toast and can render an actionable chat card, so an ask the run's
+     * recorded mode settles policy-side must not broadcast it. Same predicate as the settle
+     * decider / SSE card / notification listener; the other direction (ASK and an AUTO
+     * destructive tier) is asserted next to it as the positive control.
+     */
+    @Test
+    void onApprovalRequested_autoWriteAskSettlesPolicySide_doesNotBroadcast() {
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        when(approvals.findById(approvalId))
+                .thenReturn(Optional.of(toolAsk(approvalId, runId, "write_file")));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.AUTO);
+        when(risks.knows("write_file")).thenReturn(true);
+        when(risks.resolve("write_file")).thenReturn(RiskTier.WRITE_LOCAL);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, UUID.randomUUID()));
+
+        verifyNoInteractions(messagingTemplate);
+    }
+
+    @Test
+    void onApprovalRequested_fullDestructiveAskSettlesPolicySide_doesNotBroadcast() {
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        when(approvals.findById(approvalId))
+                .thenReturn(Optional.of(toolAsk(approvalId, runId, "bash")));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.FULL);
+        when(risks.knows("bash")).thenReturn(true);
+        when(risks.resolve("bash")).thenReturn(RiskTier.DESTRUCTIVE);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, UUID.randomUUID()));
+
+        verifyNoInteractions(messagingTemplate);
+    }
+
+    @Test
+    void onApprovalRequested_askModeStillBroadcasts() {
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        when(approvals.findById(approvalId))
+                .thenReturn(Optional.of(toolAsk(approvalId, runId, "write_file")));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.ASK);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, UUID.randomUUID()));
+
+        WsBroadcastEvent event = captureBroadcast();
+        assertThat(event.type()).isEqualTo("approval.requested");
+        assertThat(event.data()).containsEntry("approvalId", approvalId.toString());
+    }
+
+    @Test
+    void onApprovalRequested_autoDestructiveAskStillBroadcasts() {
+        // Fail-closed: AUTO answers a known non-destructive tier only, so a destructive ask
+        // stays with the operator and its frame must still reach the dashboard.
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        when(approvals.findById(approvalId))
+                .thenReturn(Optional.of(toolAsk(approvalId, runId, "bash")));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.AUTO);
+        when(risks.knows("bash")).thenReturn(true);
+        when(risks.resolve("bash")).thenReturn(RiskTier.DESTRUCTIVE);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, UUID.randomUUID()));
+
+        assertThat(captureBroadcast().type()).isEqualTo("approval.requested");
+    }
+
+    @Test
+    void onApprovalRequested_specReviewRowStillBroadcasts() {
+        // A human checkpoint is never settled by the run mode, even when the run is FULL.
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        Approval specReview = Approval.builder()
+                .id(approvalId).runId(runId).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.SPEC_REVIEW)
+                .source(ApprovalSource.LEGACY_GATE)
+                .build();
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(specReview));
+
+        listener.onApprovalRequested(
+                new ApprovalRequestedEvent(this, approvalId, runId, null, "SPEC_REVIEW"));
+
+        WsBroadcastEvent event = captureBroadcast();
+        assertThat(event.type()).isEqualTo("approval.requested");
+        assertThat(event.data()).containsEntry("approvalType", "SPEC_REVIEW");
+    }
+
+    @Test
+    void onApprovalRequested_unreadableRowStillBroadcasts() {
+        // A failed policy read must not silence the frame: an extra frame the client can
+        // reconcile is better than an ask that never reaches the dashboard.
+        UUID approvalId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        when(approvals.findById(any(UUID.class))).thenThrow(new IllegalStateException("db is gone"));
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, UUID.randomUUID()));
+
+        assertThat(captureBroadcast().type()).isEqualTo("approval.requested");
+    }
+
+    private static Approval toolAsk(UUID id, UUID runId, String tool) {
+        return Approval.builder()
+                .id(id).runId(runId).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL).askType(Approval.AskType.APPROVAL)
+                .source(ApprovalSource.ACP_PERMISSION)
+                .toolName(tool)
+                .build();
     }
 
     @Test

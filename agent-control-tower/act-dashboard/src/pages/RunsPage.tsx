@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect } from 'react';
+import { Fragment, useState, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listRuns, createRun, cancelRun, pauseRun, resumeRun, getRunTrajectory, getRunToolCalls } from '../api/runs';
@@ -195,6 +195,22 @@ export function RunsPage() {
     setSearchParams(params, { replace: true });
   };
 
+  /**
+   * Both close paths (the header toggle and the form's Cancel) route through here.
+   * A confirmed FULL belongs to the form session that confirmed it: keeping it
+   * would reopen the form with FULL already checked, bypassing the confirmation
+   * the next run is supposed to require (mirrors KanbanBoard.closeCreateModal).
+   * Other fields survive an accidental dismissal.
+   */
+  const closeStartForm = useCallback(() => {
+    setShowForm(false);
+    setFormErrors({});
+    setPendingFullMode(false);
+    setForm((current) =>
+      current.approvalMode === 'FULL' ? { ...current, approvalMode: 'AUTO' } : current,
+    );
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const errors: Record<string, string> = {};
@@ -235,7 +251,7 @@ export function RunsPage() {
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <button
             className="btn btn-primary inline-flex h-8 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80"
-            onClick={() => setShowForm(!showForm)}
+            onClick={() => (showForm ? closeStartForm() : setShowForm(true))}
           >
             {showForm ? 'Cancel' : '+ Start Run'}
           </button>
@@ -332,7 +348,7 @@ export function RunsPage() {
             <button
               className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
               type="button"
-              onClick={() => { setShowForm(false); setFormErrors({}); }}
+              onClick={closeStartForm}
             >
               Cancel
             </button>

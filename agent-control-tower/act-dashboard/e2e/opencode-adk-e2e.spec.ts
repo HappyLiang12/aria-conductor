@@ -167,7 +167,10 @@ test('OpenCode core: create agent → runtime switch → run → verify', async 
   expect(targetOption, `run form should list '${agentName}' (got: ${options.join(', ')})`).toBeTruthy();
   await agentSelect.selectOption({ label: targetOption! });
 
-  // Fill prompt
+  // Fill prompt. This spec exercises the operator approval path, so choose ASK
+  // explicitly: dashboard runs now default to AUTO and would settle the two
+  // governed asks before settleRunApproval can hand them to the operator.
+  await page.locator('main .form-card').getByRole('radio', { name: /^ask$/i }).click();
   await page.locator('main .form-card textarea').fill('What is 2+2? Reply with just the number.');
 
   await page.screenshot({ path: 'e2e/screenshots/oc-06-create-run.png' });

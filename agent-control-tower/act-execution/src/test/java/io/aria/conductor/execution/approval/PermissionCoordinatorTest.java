@@ -256,6 +256,20 @@ class PermissionCoordinatorTest {
                 "{\"path\":\"notes.txt\",\"content\":\"hello\"}", OFFERED, EXPIRES_AT);
     }
 
+    /**
+     * The recorded Qoder Windows shape: one generic {@code mcp_call} tool whose
+     * inbox names the MCP tool it calls. A null {@code innerToolName} is the
+     * wrapper with no tool named.
+     */
+    private static NativePermission wrapperAsk(String requestId, String innerToolName) {
+        String payload = innerToolName == null
+                ? "{\"toolCallId\":\"call_1\",\"toolName\":\"mcp_call\",\"input\":{}}"
+                : "{\"toolCallId\":\"call_1\",\"toolName\":\"mcp_call\",\"input\":{\"toolName\":\""
+                        + innerToolName + "\",\"arguments\":{}}}";
+        return new NativePermission(RUN_ID, SESSION_ID, requestId, "mcp_call",
+                PermissionTarget.NATIVE_TOOL, payload, OFFERED, EXPIRES_AT);
+    }
+
     // ------------------------------------------------------------------
     // registration
     // ------------------------------------------------------------------
@@ -433,6 +447,126 @@ class PermissionCoordinatorTest {
         assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
         assertThat(approvalStore.get(approvalId).getRiskTier()).isNull();
         assertThat(requestedEvents).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------
+    // the generic MCP dispatcher (H3)
+    // ------------------------------------------------------------------
+
+    /**
+     * Some Qoder builds report one generic {@code mcp_call} tool and name the MCP
+     * tool only in that call's input (`e2e/qoder/slice-a/03-mcp-auth.md`); others
+     * name the MCP tool directly. A platform read is therefore the same read-only
+     * ask in both shapes: settled by policy with the tool's own name on the row,
+     * never a card. Governing the wrapper left every platform read gated as
+     * unknown while the card called it READ (H3).
+     */
+    @Test
+    void aReadOnlyPlatformToolBehindTheGenericMcpDispatcherIsAutoApproved() {
+        String inner = "mcp__aria-conductor__recall_memory";
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(inner)).thenReturn(RiskTier.READ);
+        coordinator = coordinatorWithRisk(T0, resolver);
+
+        UUID approvalId = coordinator.register(wrapperAsk(REQUEST_ID, inner));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+        assertThat(approval.getReason())
+                .as("the read-only allowlist resolves through the wrapped tool name")
+                .isEqualTo(PermissionCoordinator.AUTO_APPROVE_REASON);
+        assertThat(approval.getToolName())
+                .as("the row names the tool that will run, not the wrapper")
+                .isEqualTo(inner);
+        assertThat(approval.getRiskTier()).isEqualTo("READ");
+        assertThat(permissionRow(approvalId).getToolName()).isEqualTo(inner);
+        assertThat(permissionRow(approvalId).getSelectedOptionId()).isEqualTo("proceed_once");
+        assertThat(requestedEvents).as("a read is never a decision").isEmpty();
+        verify(resolver, never()).resolve("mcp_call");
+    }
+
+    /**
+     * The tier alone settles a read the operator's allowlist does not name (the
+     * 2026-12-02 single decision model): a READ tool behind the wrapper is still
+     * never a card.
+     */
+    @Test
+    void aReadTierToolBehindTheGenericMcpDispatcherSettlesEvenOffTheAllowlist() {
+        String inner = "mcp__aria-conductor__peek_notes";
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(inner)).thenReturn(RiskTier.READ);
+        coordinator = coordinatorWithRisk(T0, resolver);
+
+        UUID approvalId = coordinator.register(wrapperAsk(REQUEST_ID, inner));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+        assertThat(approval.getReason()).isEqualTo(PermissionCoordinator.READ_ONLY_AUTO_REASON);
+        assertThat(requestedEvents).isEmpty();
+    }
+
+    /** A platform write behind the wrapper keeps its gate and its reviewed tier. */
+    @Test
+    void aWritePlatformToolBehindTheGenericMcpDispatcherStaysGated() {
+        String inner = "mcp__aria-conductor__remember_fact";
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(inner)).thenReturn(RiskTier.WRITE_LOCAL);
+        coordinator = coordinatorWithRisk(T0, resolver);
+
+        UUID approvalId = coordinator.register(wrapperAsk(REQUEST_ID, inner));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.PENDING);
+        assertThat(approval.getToolName()).isEqualTo(inner);
+        assertThat(approval.getRiskTier()).isEqualTo("WRITE_LOCAL");
+        assertThat(requestedEvents).hasSize(1);
+    }
+
+    /**
+     * A wrapper naming a tool no layer classifies stays gated and unclassified:
+     * the platform never invents a READ authority for a call it cannot name.
+     */
+    @Test
+    void anUnclassifiedToolBehindTheGenericMcpDispatcherStaysGated() {
+        coordinator = coordinatorWithRisk(T0, mock(ToolRiskResolver.class));
+
+        UUID approvalId = coordinator.register(wrapperAsk(REQUEST_ID, "mcp__aria-conductor__mystery"));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.PENDING);
+        assertThat(approval.getRiskTier()).isNull();
+        assertThat(requestedEvents).hasSize(1);
+    }
+
+    /** A wrapper that names no tool keeps the wrapper's own (unknown) identity. */
+    @Test
+    void aWrapperThatNamesNoToolKeepsTheWrapper() {
+        coordinator = coordinatorWithRisk(T0, mock(ToolRiskResolver.class));
+
+        UUID approvalId = coordinator.register(wrapperAsk(REQUEST_ID, null));
+
+        Approval approval = approvalStore.get(approvalId);
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.PENDING);
+        assertThat(approval.getToolName()).isEqualTo("mcp_call");
+        assertThat(approval.getRiskTier()).isNull();
+    }
+
+    /**
+     * A repeated wrapper ask is the same correlation, not a changed payload: the
+     * row records the governed name, so idempotency must compare against it.
+     */
+    @Test
+    void aRepeatedWrapperAskIsIdempotent() {
+        String inner = "mcp__aria-conductor__recall_memory";
+        ToolRiskResolver resolver = mock(ToolRiskResolver.class);
+        when(resolver.resolve(inner)).thenReturn(RiskTier.READ);
+        coordinator = coordinatorWithRisk(T0, resolver);
+
+        UUID first = coordinator.register(wrapperAsk(REQUEST_ID, inner));
+        UUID again = coordinator.register(wrapperAsk(REQUEST_ID, inner));
+
+        assertThat(again).isEqualTo(first);
+        assertThat(requestedEvents).isEmpty();
     }
 
     /**

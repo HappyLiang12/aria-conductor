@@ -535,6 +535,26 @@ class ApprovalControllerTest extends WebMvcTestBase {
     }
 
     /**
+     * H3: an ask whose tool no layer classifies and whose row carries no reviewed
+     * tier is served unclassified, not READ. `resolve` answers READ for a name it
+     * does not know, and that default labelled a gated ask as a read on the card.
+     */
+    @Test
+    void getApproval_unknownToolWithNoStoredTier_isUnclassified() throws Exception {
+        UUID id = UUID.randomUUID();
+        Approval approval = anApproval().withId(id).build();
+        approval.setToolName("mcp_call");
+        when(approvalRepository.findById(id)).thenReturn(Optional.of(approval));
+        when(toolRiskResolver.knows("mcp_call")).thenReturn(false);
+
+        mvc.perform(get("/api/v1/approvals/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.toolName").value("mcp_call"))
+                .andExpect(jsonPath("$.riskTier").isEmpty())
+                .andExpect(jsonPath("$.toolPolicy").isEmpty());
+    }
+
+    /**
      * The decision route is operator-only. A legacy (gate) approval keeps its
      * existing decision semantics once the operator credential is presented.
      */

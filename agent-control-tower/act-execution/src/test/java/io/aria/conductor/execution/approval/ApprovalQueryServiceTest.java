@@ -95,4 +95,25 @@ class ApprovalQueryServiceTest {
         approval.setRiskTier(riskTier);
         return approval;
     }
+
+    /**
+     * H3: a name no layer classifies and a row with no reviewed tier is
+     * unclassified, not READ. `resolve` answers READ for anything it does not
+     * know, and reporting that would label a gated ask as a read the gate never
+     * agreed to (the card showed "READ" above a pending decision).
+     */
+    @Test
+    void listLeavesATrulyUnknownNameUnclassifiedRatherThanDefaultingToRead() {
+        Approval unknown = ask("mcp_call", null);
+        when(approvalRepository.findByStatus(ApprovalStatus.PENDING)).thenReturn(List.of(unknown));
+        when(toolRiskResolver.knows("mcp_call")).thenReturn(false);
+
+        List<ApprovalController.ApprovalDetail> details = service.list(ApprovalStatus.PENDING);
+
+        assertThat(details).singleElement().satisfies(detail -> {
+            assertThat(detail.toolName()).isEqualTo("mcp_call");
+            assertThat(detail.riskTier()).as("unknown is never read-only by display").isNull();
+            assertThat(detail.toolPolicy()).isNull();
+        });
+    }
 }

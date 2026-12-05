@@ -14,6 +14,16 @@ vi.mock('../../api/agents', () => ({
 }));
 vi.mock('../../api/dashboard', () => ({
   getAgentTelemetry: vi.fn().mockResolvedValue([]),
+  getSummary: vi.fn().mockResolvedValue({
+    activeAgents: 0,
+    healthyAgents: 0,
+    degradedAgents: 0,
+    runningRuns: 0,
+    pendingDecisions: 0,
+    pendingReviews: 0,
+    totalTokensBurned: 0,
+    runsWithoutUsage: 0,
+  }),
 }));
 vi.mock('../../api/adk', () => ({
   listAdkProviders: vi.fn().mockResolvedValue([]),
@@ -476,6 +486,50 @@ describe('CrewPage crew activity section', () => {
     // Labels are the shared StatTile casing; the old `.cell .l` markup is gone.
     expect(container.querySelector('.crew-cost .cell')).toBeNull();
     expect(screen.getByText('started across crew')).toBeInTheDocument();
+  });
+});
+
+// L3 (live QA): the header said "not reported" for recorded tokens while the
+// crew tile said "0". A zero total beside runs that recorded no measurement is
+// a silence, not a measurement, so the tile must render the silence.
+describe('CrewPage crew activity token truth (L3)', () => {
+  const silentCrewSummary = {
+    activeAgents: 0,
+    healthyAgents: 0,
+    degradedAgents: 0,
+    runningRuns: 0,
+    pendingDecisions: 0,
+    pendingReviews: 0,
+    totalTokensBurned: 0,
+    runsWithoutUsage: 6,
+  };
+
+  it('shows not reported instead of a zero when runs recorded no usage', async () => {
+    const { getAgentTelemetry, getSummary } = await import('../../api/dashboard');
+    (getAgentTelemetry as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getSummary as ReturnType<typeof vi.fn>).mockResolvedValue(silentCrewSummary);
+
+    ui();
+
+    expect(await screen.findByText('not reported')).toBeInTheDocument();
+    expect(screen.getByText('6 runs reported no usage')).toBeInTheDocument();
+    expect(screen.queryByText('aggregate across crew')).not.toBeInTheDocument();
+  });
+
+  it('keeps a real zero when no run was silent about usage', async () => {
+    const { getAgentTelemetry, getSummary } = await import('../../api/dashboard');
+    (getAgentTelemetry as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getSummary as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ...silentCrewSummary,
+      runsWithoutUsage: 0,
+    });
+
+    ui();
+
+    const tile = (await screen.findByText('Tokens · today')).closest('[data-slot="stat-tile"]') as HTMLElement;
+    await waitFor(() => expect(within(tile).getByText('0')).toBeInTheDocument());
+    expect(screen.queryByText('not reported')).not.toBeInTheDocument();
+    expect(screen.getByText('aggregate across crew')).toBeInTheDocument();
   });
 });
 

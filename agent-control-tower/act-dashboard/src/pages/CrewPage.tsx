@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
-import { getAgentTelemetry } from '../api/dashboard';
+import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { isOperatorRejection, apiErrorMessage } from '../api/operatorSession';
 import { sanitizeTechnicalText } from '../utils/reference';
+import { TOKEN_COUNT_NOT_REPORTED } from '../utils/tokenUsage';
 import type {
   Agent,
   AgentCore,
@@ -274,6 +275,17 @@ export default function CrewPage() {
     retry: 2,
   });
 
+  // L3 (live QA): the crew tile painted "0" under a header that said "not
+  // reported". The summary already carries the one authoritative silence count
+  // (`runsWithoutUsage`, the same field the header reads), and both queries
+  // share its cache key, so the tile can render the silence instead of a zero
+  // that reads as a measurement.
+  const { data: dashboardSummary } = useQuery({
+    queryKey: ['dashboard-summary'],
+    queryFn: getSummary,
+    refetchInterval: 30_000,
+  });
+
   const createMutation = useMutation({
     mutationFn: async (body: CreateAgentRequest): Promise<Agent> => {
       const agent = await createAgent(body);
@@ -363,6 +375,11 @@ export default function CrewPage() {
     () => activeAgents.filter((a) => a.name.startsWith('e2e-') || a.healthStatus === 'UNHEALTHY'),
     [activeAgents],
   );
+
+  // A zero total beside runs that recorded nothing is a silence, not a
+  // measurement: the tile says so, and discloses how many runs were silent.
+  const silentRuns = dashboardSummary?.runsWithoutUsage ?? 0;
+  const tokensUnrecorded = costSummary.totalTokens === 0 && silentRuns > 0;
 
   const selectLeftovers = () => {
     if (leftoverAgents.length === 0) {
@@ -522,8 +539,13 @@ export default function CrewPage() {
             <div className="crew-cost grid gap-2.5 p-0! sm:grid-cols-3">
               <StatTile
                 label="Tokens · today"
-                value={formatTokens(costSummary.totalTokens)}
-                detail="aggregate across crew"
+                value={tokensUnrecorded ? TOKEN_COUNT_NOT_REPORTED : formatTokens(costSummary.totalTokens)}
+                valueClassName={tokensUnrecorded ? 'text-base text-muted-foreground' : undefined}
+                detail={
+                  silentRuns > 0
+                    ? `${silentRuns} run${silentRuns === 1 ? '' : 's'} reported no usage`
+                    : 'aggregate across crew'
+                }
               />
               <StatTile
                 label="Runs · today"

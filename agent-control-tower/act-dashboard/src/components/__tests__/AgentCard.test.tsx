@@ -192,6 +192,38 @@ describe('AgentCard day stats', () => {
     expect(screen.queryByText(/spend/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
   });
+
+  // L3 (live QA): runs that recorded no measurement rendered as "0" tokens.
+  // A zero total over runs is the absence of a measurement, not a measured zero.
+  it('renders not reported for a zero token total beside recorded runs', () => {
+    render(
+      <AgentCard
+        agent={baseAgent}
+        telemetry={{ agentId: 'a-1', totalTokensToday: 0, runCountToday: 3 }}
+        {...cardProps}
+      />,
+    );
+
+    const tokens = screen.getByText('Tokens today').parentElement as HTMLElement;
+    expect(tokens).toHaveTextContent('Not reported');
+    // The run count is still a measurement and stays a number.
+    expect(screen.getByText('Runs today').parentElement).toHaveTextContent('3');
+    expect(tokens).not.toHaveTextContent(/^0$/);
+  });
+
+  it('keeps a real zero when the agent had no runs at all', () => {
+    render(
+      <AgentCard
+        agent={baseAgent}
+        telemetry={{ agentId: 'a-1', totalTokensToday: 0, runCountToday: 0 }}
+        {...cardProps}
+      />,
+    );
+
+    // A quiet day stays quiet; no token stat is drawn at all.
+    expect(screen.queryByText('Tokens today')).not.toBeInTheDocument();
+    expect(screen.getByText('Quiet today')).toBeInTheDocument();
+  });
 });
 
 /**

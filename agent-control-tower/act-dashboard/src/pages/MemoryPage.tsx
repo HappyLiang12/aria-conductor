@@ -26,6 +26,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { OperatorSessionNotice } from '../components/AriaProposalCard';
 import { CopyReferenceButton } from '../components/TechnicalReference';
 import { PageHeader } from '../components/layout/PageHeader';
+import { VaultHealthNotice } from '../components/VaultHealthNotice';
 import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -367,6 +368,9 @@ export function MemoryPage() {
           </>
         }
       />
+
+      {/* M2: the verified vault's real state, not just a line in raw tool JSON. */}
+      <VaultHealthNotice scope="memory" />
 
       {refused && (
         <OperatorSessionNotice

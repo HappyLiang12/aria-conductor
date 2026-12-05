@@ -15,6 +15,7 @@ import { StateNotice } from '../components/StateNotice';
 import { useWebSocketContext } from '../components/Layout';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageHeader } from '../components/layout/PageHeader';
+import { VaultHealthNotice } from '../components/VaultHealthNotice';
 import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -332,6 +333,9 @@ export function KnowledgePage() {
           </>
         }
       />
+
+      {/* M2: the verified read paths behind this library, with their real state. */}
+      <VaultHealthNotice scope="knowledge" />
 
       {itemsError && (
         <ErrorNotice presented={presentError(itemsError, 'Failed to load the knowledge library.')} />

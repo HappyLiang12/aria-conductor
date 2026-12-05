@@ -12,6 +12,7 @@ import io.aria.conductor.dashboard.memory.dto.MemoryRelationView;
 import io.aria.conductor.dashboard.memory.dto.PatchEntityRequest;
 import io.aria.conductor.dashboard.memory.dto.RetireFactRequest;
 import io.aria.conductor.dashboard.memory.dto.SupersedeFactRequest;
+import io.aria.conductor.dashboard.memory.dto.VaultStatusView;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
 import io.aria.conductor.execution.security.OperatorAuthorityResolver;
@@ -98,6 +99,7 @@ public class MemoryController {
     private final MemoryKnowledgeLinkRepository links;
     private final MemoryAssertionRepository assertions;
     private final OperatorAuthorityResolver operatorAuthority;
+    private final VaultStatusService vaultStatusService;
     private final ObjectMapper mapper;
 
     public MemoryController(MemoryCommandService command,
@@ -110,6 +112,7 @@ public class MemoryController {
                             MemoryKnowledgeLinkRepository links,
                             MemoryAssertionRepository assertions,
                             OperatorAuthorityResolver operatorAuthority,
+                            VaultStatusService vaultStatusService,
                             ObjectMapper mapper) {
         this.command = command;
         this.query = query;
@@ -121,6 +124,7 @@ public class MemoryController {
         this.links = links;
         this.assertions = assertions;
         this.operatorAuthority = operatorAuthority;
+        this.vaultStatusService = vaultStatusService;
         this.mapper = mapper;
     }
 
@@ -357,6 +361,19 @@ public class MemoryController {
         return manifests.findByRunIdOrderByTurnNumberAsc(id).stream()
                 .map(row -> MemoryMapper.manifestView(row, mapper))
                 .toList();
+    }
+
+    // ---------------------------------------------------------------- vault status
+
+    /**
+     * QA M2: the verified read paths behind memory and knowledge, with the real
+     * configured mode and, for an enabled path, the outcome of a live health
+     * probe. Read authority is resolved like every other read on this surface.
+     */
+    @GetMapping("/vault-status")
+    public VaultStatusView vaultStatus(HttpServletRequest request) {
+        operatorAuthority.resolveOperator(request, false);
+        return vaultStatusService.status();
     }
 
     // ---------------------------------------------------------------- helpers

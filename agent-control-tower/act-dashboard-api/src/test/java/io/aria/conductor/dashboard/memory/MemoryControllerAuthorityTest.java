@@ -98,6 +98,7 @@ class MemoryControllerAuthorityTest {
     private final MemoryRelationRepository relations = mock(MemoryRelationRepository.class);
     private final MemoryKnowledgeLinkRepository links = mock(MemoryKnowledgeLinkRepository.class);
     private final MemoryAssertionRepository assertions = mock(MemoryAssertionRepository.class);
+    private final VaultStatusService vaultStatus = mock(VaultStatusService.class);
     private final ActorTokenService actorTokens = mock(ActorTokenService.class);
     private final OperatorSessionService sessions = new OperatorSessionService(
             "operator-bearer-secret", Duration.ofHours(8), "http://localhost:5173", false,
@@ -111,6 +112,7 @@ class MemoryControllerAuthorityTest {
                 .standaloneSetup(new MemoryController(command, query, proposals, recall, lifecycle,
                         manifests, relations, links, assertions,
                         new OperatorAuthorityResolver(sessions, actorTokens, ""),
+                        vaultStatus,
                         new ObjectMapper().findAndRegisterModules()))
                 .setControllerAdvice(new MemoryExceptionHandler())
                 .build();

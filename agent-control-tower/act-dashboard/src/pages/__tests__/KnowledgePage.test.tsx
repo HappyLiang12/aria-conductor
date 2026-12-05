@@ -15,6 +15,9 @@ vi.mock('../../api/knowledge', () => ({
 vi.mock('../../api/agents', () => ({
   listAgents: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('../../api/vault', () => ({
+  getVaultStatus: vi.fn().mockResolvedValue({ sources: [] }),
+}));
 vi.mock('../../components/Layout', () => ({
   useWebSocketContext: () => ({
     lastMessage: null,
@@ -25,6 +28,7 @@ vi.mock('../../components/Layout', () => ({
 
 import { listKnowledge, createKnowledge, updateKnowledge, batchReviewKnowledge } from '../../api/knowledge';
 import { listAgents } from '../../api/agents';
+import { getVaultStatus } from '../../api/vault';
 
 function mkItem(over: Partial<KnowledgeItem> = {}): KnowledgeItem {
   return {
@@ -394,5 +398,58 @@ describe('KnowledgePage truthful ownership (Task 11)', () => {
     expect(screen.queryByText('Unattributed')).not.toBeInTheDocument();
     expect(screen.queryByText(/No agents registered yet/i)).not.toBeInTheDocument();
     expect(spaceButtons()).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// QA M2: vault degradation (qmd-error / qmd-disabled) existed only in raw tool
+// JSON. The knowledge surface states each read path's real state.
+// ---------------------------------------------------------------------------
+describe('KnowledgePage vault health (M2)', () => {
+  const source = (over: Record<string, unknown> = {}) => ({
+    id: 'knowledge-vault',
+    label: 'Knowledge vault',
+    enabled: true,
+    endpoint: 'http://127.0.0.1:8181',
+    collections: ['knowledge-verified'],
+    state: 'AVAILABLE',
+    reason: null,
+    checkedAt: '2026-12-03T09:00:00Z',
+    ...over,
+  });
+
+  it('shows the knowledge vault and WeKnora states with their real reasons', async () => {
+    vi.mocked(getVaultStatus).mockResolvedValueOnce({
+      sources: [
+        { ...source({ state: 'DEGRADED', reason: 'qmd-error' }) },
+        // The memory vault belongs to the Memory page, not this one.
+        { ...source({ id: 'memory-vault', label: 'Verified memory vault' }) },
+        {
+          ...source({
+            id: 'knowledge-weknora', label: 'Knowledge (WeKnora)', enabled: true,
+            state: 'UNCONFIGURED', reason: 'weknora-unconfigured', collections: [],
+          }),
+        },
+      ] as never,
+    });
+    ui();
+
+    const vault = await screen.findByTestId('vault-source-knowledge-vault');
+    expect(vault).toHaveAttribute('data-vault-state', 'DEGRADED');
+    expect(vault).toHaveTextContent(/qmd-error/);
+
+    const weknora = screen.getByTestId('vault-source-knowledge-weknora');
+    expect(weknora).toHaveAttribute('data-vault-state', 'UNCONFIGURED');
+    expect(weknora).toHaveTextContent(/weknora-unconfigured/);
+
+    expect(screen.queryByTestId('vault-source-memory-vault')).not.toBeInTheDocument();
+  });
+
+  it('never invents a healthy vault when the status read fails', async () => {
+    vi.mocked(getVaultStatus).mockRejectedValueOnce(new Error('status read failed'));
+    ui();
+
+    expect(await screen.findByTestId('vault-health-unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/vault available/i)).not.toBeInTheDocument();
   });
 });

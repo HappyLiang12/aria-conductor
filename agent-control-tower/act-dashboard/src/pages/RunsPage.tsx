@@ -1,6 +1,8 @@
 import { Fragment, useState, useEffect } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listRuns, createRun, cancelRun, pauseRun, resumeRun, getRunTrajectory, getRunToolCalls } from '../api/runs';
+import { runContextManifest, type MemoryManifestView, type MemoryManifestSection } from '../api/memory';
 import { formatTimestamp } from '../utils/formatTime';
 import { listAgents } from '../api/agents';
 import { useWebSocketContext } from '../components/Layout';
@@ -13,7 +15,7 @@ import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from '../components/TechnicalReference';
-import type { CreateRunRequest, RunStatus, SessionTrajectory, ToolCall } from '../types';
+import type { CreateRunRequest, Run, RunStatus, SessionTrajectory, ToolCall } from '../types';
 
 const TH_CLASS =
   'border-b border-border bg-muted/50 px-3 py-2 text-left text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase';
@@ -23,13 +25,57 @@ const BTN_CLASS =
 const INPUT_CLASS =
   'w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40';
 
+/**
+ * H2: how a turn's context was assembled (`GET /memory/runs/{id}/context-manifest`)
+ * is operator copy, not harness vocabulary. Section ids and degraded codes are
+ * mapped to human labels; an id with no mapping is humanised rather than hidden,
+ * and the raw code stays beside the label as the reason trail. No manifest id,
+ * conversation id or agent id is ever rendered.
+ */
+const SECTION_LABELS: Record<string, string> = {
+  memory: 'Memory (governed)',
+  'memory:qmd': 'Verified memory (vault)',
+  knowledge: 'Knowledge (approved items)',
+  'knowledge:qmd': 'Knowledge (vault)',
+  'knowledge:weknora': 'Knowledge (WeKnora)',
+  'policy.agent': 'Agent policy',
+  'policy.client': 'Client policy',
+  'policy.aria': 'Aria policy',
+  identity: 'Identity',
+  goal: 'Goal',
+  state: 'Run state',
+  workspace: 'Workspace',
+  tools: 'Tool catalog',
+  skills: 'Skills',
+  'tool-catalog': 'Tool catalog',
+};
+
+const DEGRADED_LABELS: Record<string, string> = {
+  'memory-recall-degraded': 'Verified memory read degraded',
+  'knowledge-recall-degraded': 'Knowledge read degraded',
+  'weknora-unconfigured': 'WeKnora is not configured',
+};
+
+/** Human label for a section id or degraded/dropped code; never an empty string. */
+function humanContextLabel(id: string): string {
+  const known = SECTION_LABELS[id] ?? DEGRADED_LABELS[id];
+  if (known) return known;
+  const words = id.replace(/[:._-]+/g, ' ').trim();
+  if (words === '') return 'Context source';
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function RunsPage() {
   const queryClient = useQueryClient();
   const { lastMessage } = useWebSocketContext();
+  // H2: `?run=<id>` is the run's permalink. The id may live in the URL and in
+  // an href, never in visible copy.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedRunId = searchParams.get('run');
   const [showForm, setShowForm] = useState(false);
   const [filterStatus, setFilterStatus] = useState<RunStatus | ''>('');
   const [filterAgent, setFilterAgent] = useState<string>('');
-  const [expandedRun, setExpandedRun] = useState<string | null>(null);
+  const [expandedRun, setExpandedRun] = useState<string | null>(linkedRunId);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<PresentedError | null>(null);
 
@@ -103,6 +149,22 @@ export function RunsPage() {
       queryClient.invalidateQueries({ queryKey: ['run-toolcalls', runId] });
     }
   }, [lastMessage, expandedRun, queryClient]);
+
+  // H2: a permalink opened in a fresh tab (or a link inside the app) expands the
+  // run it names. The URL stays the source of truth for what is open.
+  useEffect(() => {
+    if (linkedRunId) setExpandedRun(linkedRunId);
+  }, [linkedRunId]);
+
+  /** Expands/collapses a run and keeps the permalink in step with the panel. */
+  const toggleRun = (runId: string) => {
+    const next = expandedRun === runId ? null : runId;
+    setExpandedRun(next);
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set('run', next);
+    else params.delete('run');
+    setSearchParams(params, { replace: true });
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -292,7 +354,17 @@ export function RunsPage() {
                             reference={runRef(run.id, 'run')}
                             className={BTN_CLASS}
                           />
-                          <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => setExpandedRun(expandedRun === run.id ? null : run.id)}>
+                          {/* H2: a real permalink — the id travels in the href
+                              only, so an operator can reopen or share this run. */}
+                          <Link
+                            to={`/runs?run=${encodeURIComponent(run.id)}`}
+                            className={`btn btn-sm ${BTN_CLASS}`}
+                            title="Open this run's permalink"
+                            aria-label={`Open run for ${agentMap.get(run.agentId)?.name ?? 'this agent'}`}
+                          >
+                            Open run
+                          </Link>
+                          <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => toggleRun(run.id)}>
                             {expandedRun === run.id ? 'Hide' : 'Details'}
                           </button>
                           {run.status === 'RUNNING' && (
@@ -330,11 +402,12 @@ export function RunsPage() {
   );
 }
 
-function RunDetailView({ runId, run, agentName }: { runId: string; run: { status: string; totalTokensUsed: number | null; errorMessage: string | null; errorSurface?: string | null; errorCode?: string | null }; agentName: string }) {
+function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode'>; agentName: string }) {
   // S3: live while RUNNING (5s), stops at terminal status.
   const live = run.status === 'RUNNING';
   const [trajCollapsed, setTrajCollapsed] = useState(false);
   const [toolsCollapsed, setToolsCollapsed] = useState(false);
+  const [manifestCollapsed, setManifestCollapsed] = useState(false);
   const { data: trajectory, isLoading: trajLoading, error: trajError } = useQuery({
     queryKey: ['run-trajectory', runId],
     queryFn: () => getRunTrajectory(runId),
@@ -345,6 +418,16 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: { status
   const { data: toolCalls, isLoading: toolsLoading, error: toolsError } = useQuery({
     queryKey: ['run-toolcalls', runId],
     queryFn: () => getRunToolCalls(runId),
+    enabled: true,
+    refetchInterval: live ? 5000 : false,
+  });
+
+  // H2: the assembly metadata each turn received (sections, sizes, truncation,
+  // degraded/dropped reasons). This is the operator's traceability view; the
+  // existing service view carries no prompt content.
+  const { data: manifests, isLoading: manifestLoading, error: manifestError } = useQuery({
+    queryKey: ['run-context-manifest', runId],
+    queryFn: () => runContextManifest(runId),
     enabled: true,
     refetchInterval: live ? 5000 : false,
   });
@@ -458,6 +541,82 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: { status
           </>)}
         </div>
       </div>
+
+      {/* H2: how each turn's context was assembled — the traceability view QA
+          could only reach through raw tool JSON before. */}
+      <div className="detail-manifest rounded-xl border border-border bg-muted/30 p-3">
+        <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+          Context Manifest
+          <span className="flex-1" />
+          <button
+            type="button"
+            className="tgl rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground normal-case hover:text-foreground"
+            onClick={() => setManifestCollapsed((v) => !v)}
+          >
+            {manifestCollapsed ? '▸ expand' : '▾ collapse'}
+          </button>
+        </h4>
+        {!manifestCollapsed && (<>
+          {manifestLoading && <div className="mini-spinner text-xs text-muted-foreground">Loading...</div>}
+          {manifestError && (
+            <ErrorNotice presented={presentError(manifestError, 'Failed to load the context manifest.')} />
+          )}
+          {!manifestLoading && !manifestError && (!manifests || manifests.length === 0) && (
+            <div className="empty-mini text-xs text-muted-foreground">No context manifest recorded for this run.</div>
+          )}
+          {manifests && manifests.length > 0 && (
+            <div className="manifest-list space-y-2">
+              {manifests.map((turn) => (
+                <ManifestTurn key={turn.turnNumber} turn={turn} />
+              ))}
+            </div>
+          )}
+        </>)}
+      </div>
+    </div>
+  );
+}
+
+/** One turn's assembly metadata: human labels first, codes as the reason trail. */
+function ManifestTurn({ turn }: { turn: MemoryManifestView }) {
+  return (
+    <div className="manifest-turn rounded-lg border border-border bg-card p-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-muted-foreground">
+        <span className="font-semibold tracking-wide text-foreground uppercase">Turn #{turn.turnNumber}</span>
+        <span className="tabular-nums">{turn.estimatedTokens.toLocaleString()} est. tokens</span>
+        <span className="tabular-nums">budget {turn.maxChars.toLocaleString()} chars</span>
+        {turn.adapter && <span>via {turn.adapter}</span>}
+        {turn.createdAt && <span className="ml-auto tabular-nums">{formatTimestamp(turn.createdAt)}</span>}
+      </div>
+      <ul className="manifest-sections mt-1.5 space-y-1">
+        {turn.sections.map((section: MemoryManifestSection) => (
+          <li key={section.id} className="flex flex-wrap items-baseline gap-1.5 text-foreground">
+            <span className="font-medium">{humanContextLabel(section.id)}</span>
+            {section.sources.length > 0 && (
+              <span className="text-muted-foreground">{section.sources.join(' · ')}</span>
+            )}
+            <span className="ml-auto tabular-nums text-muted-foreground">
+              {section.chars.toLocaleString()} chars · {section.tokens.toLocaleString()} tokens
+            </span>
+            {section.truncated && <span className="text-warning">truncated</span>}
+          </li>
+        ))}
+      </ul>
+      {turn.degraded.length > 0 && (
+        <div className="manifest-degraded mt-1.5 text-warning">
+          Degraded:{' '}
+          {turn.degraded.map((code) => (
+            <span key={code} className="mr-2">
+              {humanContextLabel(code)} <code className="font-mono text-[10.5px] text-muted-foreground">{code}</code>
+            </span>
+          ))}
+        </div>
+      )}
+      {turn.dropped.length > 0 && (
+        <div className="manifest-dropped mt-1 text-muted-foreground">
+          Dropped over budget: {turn.dropped.map((code) => humanContextLabel(code)).join(', ')}
+        </div>
+      )}
     </div>
   );
 }

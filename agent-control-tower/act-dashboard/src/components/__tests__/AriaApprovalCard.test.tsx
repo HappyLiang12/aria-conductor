@@ -192,6 +192,28 @@ describe('AriaApprovalCard', () => {
     expect(screen.getByText('git push --force origin main')).toBeInTheDocument();
   });
 
+  it('keeps a native ask request id and raw options out of visible copy', () => {
+    render(
+      <AriaApprovalCard
+        item={{
+          ...pendingAsk,
+          args: JSON.stringify({
+            requestId: 'per_244a66b0e001uikP3ZCaHRA0vv',
+            toolName: 'external_directory',
+            options: [{ optionId: 'once', kind: 'allow_once' }],
+            patterns: ['/tmp/*'],
+          }),
+        }}
+        onSettled={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('patterns: /tmp/*')).toBeInTheDocument();
+    expect(screen.queryByText(/requestId/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/per_244a66b0e001uikP3ZCaHRA0vv/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/options/)).not.toBeInTheDocument();
+  });
+
   it('says the arguments are being read, then that they could not be read — never "no arguments"', () => {
     const { rerender } = render(
       <AriaApprovalCard item={{ ...pendingAsk, args: undefined, argsStatus: 'reading' }} onSettled={vi.fn()} />,

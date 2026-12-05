@@ -71,7 +71,13 @@ function reportedTokenCount(run: { totalTokensUsed: number | null; usageState?: 
 function humanContextLabel(id: string): string {
   const known = SECTION_LABELS[id] ?? DEGRADED_LABELS[id];
   if (known) return known;
-  const words = id.replace(/[:._-]+/g, ' ').trim();
+  // A section id may carry the correlation id it belongs to
+  // (`knowledge:<uuid>`); that id is not a human label.
+  const words = sanitizeTechnicalText(id)
+    .replace(/\[id\]/gi, ' ')
+    .replace(/[:._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (words === '') return 'Context source';
   return words.charAt(0).toUpperCase() + words.slice(1);
 }

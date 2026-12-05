@@ -230,7 +230,7 @@ public class KanbanReviewCardListener {
      * per-tool linkage; only the card face is rewritten.
      */
     private void refreshFaceForAsk(String cardId, Approval approval, ApprovalRequestedEvent event) {
-        CardFace face = faceFor(approval, event.getRunId());
+        CardFace face = faceFor(approval);
         kanbanService.update(cardId, UpdateKanbanItemRequest.builder()
                 .title(face.title())
                 .description(face.description())
@@ -253,7 +253,7 @@ public class KanbanReviewCardListener {
      * @return the created card's id when the backfill link landed, else {@code null}
      */
     private String createCard(Approval approval, ApprovalRequestedEvent event) {
-        CardFace face = faceFor(approval, event.getRunId());
+        CardFace face = faceFor(approval);
         KanbanItem card = kanbanService.create(CreateKanbanItemRequest.builder()
                 .title(face.title())
                 .description(face.description())
@@ -270,20 +270,19 @@ public class KanbanReviewCardListener {
      * deciding, not just "tool call". Review asks keep the readable
      * approval-type title; they have no tool correlation.
      */
-    private CardFace faceFor(Approval approval, UUID runId) {
-        String runLabel = " (run " + runId.toString().substring(0, 8) + ")";
+    private CardFace faceFor(Approval approval) {
         Optional<AcpPermissionRequest> permission = permissions.findByApprovalId(approval.getId());
         if (permission.isPresent()) {
             // F7: the card stores the whole (already redacted and bounded) argument
             // document; the old 200-character excerpt cut the tool name out of the
             // very payload the reviewer needed. The card face truncates for display.
-            return new CardFace("Review: tool call - " + permission.get().getToolName() + runLabel,
+            return new CardFace("Review: tool call - " + permission.get().getToolName(),
                     permission.get().getArgumentsJson());
         }
         String type = approval.getApprovalType() != null
                 ? approval.getApprovalType().name().toLowerCase().replace('_', ' ')
                 : "approval";
-        return new CardFace("Review: " + type + runLabel, approval.getContent());
+        return new CardFace("Review: " + type, approval.getContent());
     }
 
     /** What a review card says about one ask; never persisted as such. */

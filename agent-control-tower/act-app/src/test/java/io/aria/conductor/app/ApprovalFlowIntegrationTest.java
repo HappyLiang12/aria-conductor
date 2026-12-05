@@ -137,7 +137,9 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
 
     @Test
     void approveJourney_listsPendingDetail_thenApproveUpdatesApprovalAndToolCall() {
-        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
+        // bash is a native tool the ToolRiskResolver knows (DESTRUCTIVE), unlike an
+        // arbitrary live-only name, which an un-persisted row reports as unclassified (H3).
+        Approval approval = seedPendingApproval("bash", "{\"cmd\":\"ls\"}");
 
         // Pending queue exposes the enriched detail for an informed decision
         Map<String, Object> detail = findById(listPending(), approval.getId());
@@ -145,9 +147,11 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
         assertThat(detail.get("status")).isEqualTo("PENDING");
         assertThat(detail.get("runId")).isEqualTo(approval.getRunId().toString());
         assertThat(detail.get("toolCallId")).isEqualTo(approval.getToolCallId().toString());
-        assertThat(detail.get("toolName")).isEqualTo("shell_exec");
+        assertThat(detail.get("toolName")).isEqualTo("bash");
         assertThat(detail.get("arguments")).isEqualTo("{\"cmd\":\"ls\"}");
-        assertThat(detail.get("riskTier")).as("risk tier is resolved for known tool names").isNotNull();
+        assertThat(detail.get("riskTier"))
+                .as("risk tier is resolved for known tool names")
+                .isEqualTo("DESTRUCTIVE");
 
         // Decide APPROVE (with the operator credential)
         ResponseEntity<Map> decide = decide(approval.getId(), true, "looks safe");
@@ -188,6 +192,22 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
         assertThat(detail.get("toolPolicy"))
                 .as("the catalog's policy is carried; the no-catalog fallback is null")
                 .isEqualTo("OPERATOR_ONLY");
+    }
+
+    // ==================== unknown name with no persisted tier (H3) ====================
+
+    /**
+     * H3: a name the resolver does not know and a row with no persisted tier is
+     * reported unclassified (null) instead of inheriting the resolver's READ default,
+     * which would label a gated ask as a read the gate never agreed to.
+     */
+    @Test
+    void pendingUnknownTool_withNoPersistedTier_reportsNoRiskTier() {
+        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
+
+        Map<String, Object> detail = findById(listPending(), approval.getId());
+        assertThat(detail).as("seeded approval must appear in pending list").isNotNull();
+        assertThat(detail.get("riskTier")).as("unknown tool with no persisted tier stays unclassified").isNull();
     }
 
     // ==================== DENY path ====================

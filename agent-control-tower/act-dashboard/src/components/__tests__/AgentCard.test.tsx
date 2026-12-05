@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AgentCard } from '../AgentCard';
+import { formatTimestamp } from '../../utils/formatTime';
 import type { Agent } from '../../types';
 
 const baseAgent: Agent = {
@@ -223,6 +224,62 @@ describe('AgentCard day stats', () => {
     // A quiet day stays quiet; no token stat is drawn at all.
     expect(screen.queryByText('Tokens today')).not.toBeInTheDocument();
     expect(screen.getByText('Quiet today')).toBeInTheDocument();
+  });
+});
+
+/**
+ * L6 (live QA): the crew card carried only a lifecycle pill and a core/mode
+ * badge — no model, no last-seen. These are the real fields the agent API
+ * serves; nothing here is a heartbeat, and a missing field says so instead of
+ * disappearing.
+ */
+describe('AgentCard identity facts (L6)', () => {
+  it('shows the model the agent records', () => {
+    render(<AgentCard agent={{ ...baseAgent, model: 'gpt-4o-mini' }} {...cardProps} />);
+
+    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument();
+  });
+
+  it('says model not set rather than leaving the field out', () => {
+    render(<AgentCard agent={{ ...baseAgent, model: '' }} {...cardProps} />);
+
+    expect(screen.getByText('model not set')).toBeInTheDocument();
+  });
+
+  it('shows the last recorded probe as the last-seen signal', () => {
+    render(
+      <AgentCard
+        agent={{ ...baseAgent, lastProbedAt: '2026-09-16T12:00:00Z' }}
+        {...cardProps}
+      />,
+    );
+
+    const seen = screen.getByText(/last probed/i);
+    // Same formatter the rest of the dashboard uses, so the assertion is
+    // timezone-independent.
+    expect(seen).toHaveTextContent(`last probed ${formatTimestamp('2026-09-16T12:00:00Z')}`);
+    // The wording must not claim a live connection.
+    expect(seen.getAttribute('title') ?? '').toMatch(/not a (live )?heartbeat/i);
+  });
+
+  it('says never probed when the API serves no probe timestamp', () => {
+    render(<AgentCard agent={{ ...baseAgent, lastProbedAt: null }} {...cardProps} />);
+
+    expect(screen.getByText(/last probed/i)).toHaveTextContent('never probed');
+  });
+
+  it('keeps Registered a lifecycle label and dates it in the title', () => {
+    render(
+      <AgentCard
+        agent={{ ...baseAgent, createdAt: '2026-01-02T12:00:00Z' }}
+        {...cardProps}
+      />,
+    );
+
+    const pill = screen.getByText('Registered');
+    const title = pill.closest('[title]')?.getAttribute('title') ?? '';
+    expect(title).toMatch(/lifecycle/i);
+    expect(title).toContain(formatTimestamp('2026-01-02T12:00:00Z'));
   });
 });
 

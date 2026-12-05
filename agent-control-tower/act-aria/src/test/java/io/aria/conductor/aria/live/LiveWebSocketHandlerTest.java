@@ -473,6 +473,42 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void aLiveTurnAnsweredWithoutToolsIsPersistedForTheTimeline() throws Exception {
+        LiveTranscriptService transcripts = mock(LiveTranscriptService.class);
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.transcripts(transcripts);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(HELLO));
+
+        bridge.listener.onControl("{\"type\":\"speech_end\",\"v\":1,\"tMs\":1}");
+        bridge.listener.onControl(
+                "{\"type\":\"input_transcript\",\"v\":1,\"final\":true,\"text\":\"今日天氣點？\"}");
+        bridge.listener.onControl(
+                "{\"type\":\"output_transcript\",\"v\":1,\"final\":true,\"text\":\"今日多雲。\"}");
+
+        verify(transcripts).beginTurn(any(LiveSession.class));
+        verify(transcripts).holdUser(any(LiveSession.class), eq("conv-live"), eq("今日天氣點？"));
+        verify(transcripts).holdAssistant(any(LiveSession.class), eq("conv-live"), eq("今日多雲。"));
+    }
+
+    @Test
+    void aToolCallMarksTheTurnAsTheRunsToReplay() throws Exception {
+        LiveTranscriptService transcripts = mock(LiveTranscriptService.class);
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.transcripts(transcripts);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(HELLO));
+
+        bridge.listener.onToolCall(
+                "{\"type\":\"tool_call\",\"id\":\"call_1\",\"name\":\"start_agent_run\",\"arguments\":\"{}\"}");
+
+        verify(transcripts).noteToolCall(any(LiveSession.class));
+        verify(transcripts, never()).holdAssistant(any(LiveSession.class), anyString(), anyString());
+    }
+
+    @Test
     void aNewerSocketForTheSameConversationClosesTheOlderOneWith4003() throws Exception {
         WebSocketSession first = session("s1", null, null);
         handler = handler(5000);

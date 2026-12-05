@@ -160,6 +160,22 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
     private final LiveLocator locator;
     /** Phase 4: the child runs this socket approved; null in the test seams that do not wire them. */
     private LiveDispatchService dispatches;
+
+    /**
+     * Issue #166: the live turn's transcript store. Optional so the direct-instantiation
+     * constructors (and tests) keep working; {@link LiveTranscriptService#NONE} keeps no
+     * transcripts rather than guessing.
+     */
+    private LiveTranscriptService liveTranscripts = LiveTranscriptService.NONE;
+
+    /** Test seam: wire a transcript store without the Spring context. */
+    void transcripts(LiveTranscriptService service) {
+        this.liveTranscripts = service;
+    }
+
+    private LiveTranscriptService transcripts() {
+        return liveTranscripts != null ? liveTranscripts : LiveTranscriptService.NONE;
+    }
     private final ScheduledExecutorService deadlines = Executors.newSingleThreadScheduledExecutor(runnable -> {
         Thread thread = new Thread(runnable, "aria-live-hello-deadline");
         thread.setDaemon(true);
@@ -178,11 +194,12 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
     public LiveWebSocketHandler(LiveProperties properties, LiveBridgeFactory bridges, ObjectMapper json,
             LiveContextSource context, LiveSessionRegistry registry,
             ObjectProvider<LiveToolCallSink> toolCalls, LiveFrames frames, ObjectProvider<LiveLocator> locator,
-            ObjectProvider<LiveDispatchService> dispatches) {
+            ObjectProvider<LiveDispatchService> dispatches, ObjectProvider<LiveTranscriptService> liveTranscripts) {
         this(properties, bridges, json, context, registry,
                 toolCalls.getIfAvailable(() -> LiveToolCallSink.NONE), frames,
                 locator.getIfAvailable(() -> LiveLocator.NONE));
         this.dispatches = dispatches.getIfAvailable();
+        this.liveTranscripts = liveTranscripts.getIfAvailable(() -> LiveTranscriptService.NONE);
     }
 
     LiveWebSocketHandler(LiveProperties properties, LiveBridgeFactory bridges, ObjectMapper json) {
@@ -332,6 +349,7 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         }
         live.cancelHelloDeadline();
         live.markClosed();
+        transcripts().forget(live);
         if (dispatches != null) {
             // The socket is gone: its child runs' frames have no reader, and their timers
             // must not fire into a closed socket. The runs themselves keep going.
@@ -696,6 +714,7 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
                 // utterance also asks its own question, so the backup's transcript resets —
                 // unless the phone's own commit already opened this utterance, in which case
                 // this is the same boundary and the commit's frame stays attached.
+                transcripts().beginTurn(live);
                 live.beginTurn();
                 live.speechEnded();
             }
@@ -703,6 +722,11 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
                 // The backup locator's question (spec D6): only the final transcript counts,
                 // and it is held on the socket, never logged.
                 finalTranscript(live, payload);
+                persistTranscript(live, type, payload);
+            }
+            if ("output_transcript".equals(type)) {
+                // Issue #166: the answered turn's spoken text, for the conversation timeline.
+                persistTranscript(live, type, payload);
             }
             if ("ar_render".equals(type)) {
                 // The display tool's audit trace (spec D2): the render id and nothing else.
@@ -726,6 +750,7 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
 
         @Override
         public void onToolCall(String json) {
+            transcripts().noteToolCall(live);
             try {
                 toolCalls.onToolCall(live, json);
             } catch (RuntimeException e) {
@@ -824,6 +849,31 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             }
         } catch (IOException e) {
             // Not a transcript this class can read: the backup simply does not arm.
+        }
+    }
+
+    /**
+     * Issue #166: records the turn's final transcripts. A turn that answered without a tool
+     * call has no run, so the conversation timeline would otherwise lose it.
+     */
+    private void persistTranscript(LiveSession live, String type, String payload) {
+        LiveTranscriptService service = transcripts();
+        if (service == LiveTranscriptService.NONE) {
+            return;
+        }
+        try {
+            JsonNode event = json.readTree(payload == null ? "" : payload);
+            if (!event.path("final").asBoolean(false)) {
+                return;
+            }
+            String text = event.path("text").asText("");
+            if ("input_transcript".equals(type)) {
+                service.holdUser(live, live.conversationId(), text);
+            } else {
+                service.holdAssistant(live, live.conversationId(), text);
+            }
+        } catch (IOException e) {
+            // Not a transcript this class can read: nothing is recorded.
         }
     }
 

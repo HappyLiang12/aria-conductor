@@ -53,6 +53,8 @@ public class AriaConversationController {
     private final AriaService ariaService;
     private final io.aria.conductor.agent.service.RunService runService;
     private final ApprovalRepository approvalRepository;
+    /** Issue #166: the live turns that have no run to replay them. */
+    private final io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts;
     private final OperatorAuthorityResolver operatorAuthority;
 
     public AriaConversationController(RunRepository runRepository,
@@ -63,6 +65,7 @@ public class AriaConversationController {
                                        AriaService ariaService,
                                        io.aria.conductor.agent.service.RunService runService,
                                        ApprovalRepository approvalRepository,
+                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts,
                                        OperatorAuthorityResolver operatorAuthority) {
         this.runRepository = runRepository;
         this.conversationRunRepository = conversationRunRepository;
@@ -72,6 +75,7 @@ public class AriaConversationController {
         this.ariaService = ariaService;
         this.runService = runService;
         this.approvalRepository = approvalRepository;
+        this.liveTranscripts = liveTranscripts;
         this.operatorAuthority = operatorAuthority;
     }
 
@@ -243,13 +247,12 @@ public class AriaConversationController {
     @GetMapping("/{conversationId}")
     public ResponseEntity<List<TimelineEntry>> getTimeline(@PathVariable String conversationId) {
         List<Run> runs = runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
-        if (runs.isEmpty()) {
-            return ResponseEntity.ok(List.of());
-        }
 
         List<UUID> runIds = runs.stream().map(Run::getId).toList();
-        List<SessionTrajectory> trajectories = trajectoryRepository
-                .findByRunIdInOrderByTurnNumberAsc(runIds);
+        // A conversation with no runs may still have live transcripts; it asks no run query.
+        List<SessionTrajectory> trajectories = runIds.isEmpty()
+                ? List.of()
+                : trajectoryRepository.findByRunIdInOrderByTurnNumberAsc(runIds);
 
         // The repository returns trajectories globally ordered by turnNumber; grouping
         // preserves that within-run order for each run.
@@ -258,7 +261,11 @@ public class AriaConversationController {
 
         // Assemble per run, in runs order (createdAt asc): a FAILED run's synthetic
         // error entry lands directly after that run's messages, never after a later run's.
+        // Each entry carries its run's createdAt as the merge key (issue #166): live turns
+        // with no run are interleaved by their own timestamp, and a stable sort keeps every
+        // run's entries together in the order they were assembled.
         List<TimelineEntry> timeline = new ArrayList<>();
+        List<Instant> timelineAt = new ArrayList<>();
         for (Run run : runs) {
             // One read per run: the tool status of a restored tool row lives on its
             // tool_calls row, keyed by the deterministic id derived from the raw id.
@@ -295,6 +302,7 @@ public class AriaConversationController {
                         .toolCallId(rawToolCallId)
                         .toolStatus(status != null ? status.name() : null)
                         .build());
+                timelineAt.add(run.getCreatedAt());
             }
             // A recorded tool call without a trajectory row must not vanish on reload.
             // The live path records the tool_calls row even when it cannot write the
@@ -307,7 +315,7 @@ public class AriaConversationController {
                 String toolCallId = call.getId().toString();
                 String status = call.getStatus() != null ? call.getStatus().name() : null;
                 if (!trajectoryCallRows.contains(call.getId())) {
-                    timeline.add(TimelineEntry.builder()
+                    addTimeline(timeline, timelineAt, run.getCreatedAt(), TimelineEntry.builder()
                             .role("tool")
                             .content("tool_call: " + toolName
                                     + (arguments == null || arguments.isBlank() ? "" : " " + arguments))
@@ -323,7 +331,7 @@ public class AriaConversationController {
                 String result = call.getResult();
                 if (terminal && result != null && !result.isBlank()
                         && !trajectoryResultRows.contains(call.getId())) {
-                    timeline.add(TimelineEntry.builder()
+                    addTimeline(timeline, timelineAt, run.getCreatedAt(), TimelineEntry.builder()
                             .role("tool")
                             .content(result)
                             .timestamp(call.getCreatedAt() != null
@@ -345,10 +353,38 @@ public class AriaConversationController {
                         .error(true)
                         .retryPrompt(run.getPromptSeed())
                         .build());
+                timelineAt.add(run.getCreatedAt());
             }
         }
 
-        return ResponseEntity.ok(timeline);
+        // Issue #166: a live turn the first loop answered without dispatching has no run;
+        // its stored transcript is the only replay of it.
+        for (io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity live :
+                liveTranscripts.findByConversationIdOrderByCreatedAtAsc(conversationId)) {
+            timeline.add(TimelineEntry.builder()
+                    .role(live.getRole())
+                    .content(live.getContent())
+                    .timestamp(live.getCreatedAt())
+                    .build());
+            timelineAt.add(live.getCreatedAt());
+        }
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < timeline.size(); i++) {
+            order.add(i);
+        }
+        order.sort((a, b) -> {
+            Instant atA = timelineAt.get(a);
+            Instant atB = timelineAt.get(b);
+            int byTime = (atA == null ? Instant.EPOCH : atA)
+                    .compareTo(atB == null ? Instant.EPOCH : atB);
+            return byTime != 0 ? byTime : Integer.compare(a, b);
+        });
+        List<TimelineEntry> merged = new ArrayList<>(timeline.size());
+        for (int index : order) {
+            merged.add(timeline.get(index));
+        }
+
+        return ResponseEntity.ok(merged);
     }
 
     /**
@@ -429,6 +465,7 @@ public class AriaConversationController {
         toolCallRepository.deleteByRunIdIn(runIds);
         trajectoryRepository.deleteByRunIdIn(runIds);
         auditEventRepository.deleteByConversationId(conversationId);
+        liveTranscripts.deleteByConversationId(conversationId);
 
         // The conversation itself: a set-based UPDATE (never a load-and-save, which
         // would flush a status read before the verified cancels committed). Keyed to
@@ -466,5 +503,12 @@ public class AriaConversationController {
         return ariaService.composeSynthesisPrompt(conversationId, dispatchedByRunId)
                 .map(prompt -> ResponseEntity.ok(Map.of("prompt", prompt)))
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    /** Keeps the merge key list in lockstep with the timeline entries it sorts (issue #166). */
+    private static void addTimeline(List<TimelineEntry> timeline, List<Instant> timelineAt,
+                                    Instant at, TimelineEntry entry) {
+        timeline.add(entry);
+        timelineAt.add(at);
     }
 }

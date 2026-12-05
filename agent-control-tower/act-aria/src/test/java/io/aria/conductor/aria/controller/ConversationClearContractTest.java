@@ -58,6 +58,8 @@ class ConversationClearContractTest extends DataJpaTestBase {
     private ToolCallRepository toolCalls;
     @Autowired
     private AuditEventRepository auditEvents;
+    @Autowired
+    private io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts;
 
     private final AriaService ariaService = mock(AriaService.class);
     private final io.aria.conductor.agent.service.RunService runService =
@@ -69,7 +71,8 @@ class ConversationClearContractTest extends DataJpaTestBase {
     @BeforeEach
     void setUp() {
         controller = new AriaConversationController(runs, conversationRuns, trajectories, auditEvents,
-                toolCalls, ariaService, runService, mock(ApprovalRepository.class), operatorAuthority);
+                toolCalls, ariaService, runService, mock(ApprovalRepository.class), liveTranscripts,
+                operatorAuthority);
         when(operatorAuthority.resolveOperator(any(), anyBoolean()))
                 .thenReturn(ActorPrincipal.operator(null));
     }
@@ -120,6 +123,26 @@ class ConversationClearContractTest extends DataJpaTestBase {
         assertThat(trajectories.findByRunIdInOrderByTurnNumberAsc(List.of(clearedTurn.getId())))
                 .as("the transcript itself is purged")
                 .isEmpty();
+    }
+
+    @Test
+    void clearPurgesTheClearedConversationsLiveTranscriptsOnly() {
+        Instant base = Instant.parse("2026-12-04T08:00:00Z");
+        runs.saveAndFlush(run("conv-live-x", RunStatus.COMPLETED, base, "q", "a"));
+        liveTranscripts.save(new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                "conv-live-x", "user", "q", base));
+        liveTranscripts.save(new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                "conv-live-y", "user", "other", base));
+        flushAndClear();
+
+        assertThat(controller.deleteConversation("conv-live-x", new MockHttpServletRequest())
+                .getStatusCode().value()).isEqualTo(204);
+        flushAndClear();
+
+        assertThat(liveTranscripts.findByConversationIdOrderByCreatedAtAsc("conv-live-x")).isEmpty();
+        assertThat(liveTranscripts.findByConversationIdOrderByCreatedAtAsc("conv-live-y"))
+                .extracting(io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity::getContent)
+                .containsExactly("other");
     }
 
     private ConversationSummary latest() {

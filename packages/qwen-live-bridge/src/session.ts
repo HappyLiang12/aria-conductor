@@ -28,6 +28,8 @@ export interface SessionOptions {
   context?: ContextEntry[];
   /** The phone's AR mode from `hello.ar` (spec D5); absent is AR-off. */
   ar?: boolean;
+  /** The socket's approval mode (Phase 5.1); absent is ask. */
+  approvalMode?: ApprovalMode;
   /** The phone drives every AR turn itself, first look included (D5 amendment). */
   arCommit?: boolean;
   onAction: (action: SessionAction) => void;
@@ -50,6 +52,12 @@ export interface LiveSession {
    * Phase 2 auto-commit is back. A configured session is reconfigured in place (D4).
    */
   setAr(on: boolean): void;
+  /**
+   * The socket's approval mode changed (Phase 5.1): ask announces before a gated call;
+   * auto/full tell the model the server settles, so no false ask is spoken. A configured
+   * session updates its instructions in place.
+   */
+  setApprovalMode(mode: ApprovalMode): void;
   cancel(): void;
   toolResult(id: string, ok: boolean, output: string): void;
   tower(text: string, mode?: 'idle' | 'interrupt'): void;
@@ -310,20 +318,44 @@ const HIGHLIGHT_TTL_MS = 8000;
  * line is the only instruction about a picture (spec D2): answer a look question with a
  * render, and say 睇唔到 rather than guessing a box when nothing can be placed.
  */
-const INSTRUCTIONS = [
+const INSTRUCTIONS_BASE = [
   '你是 Aria，香港廣東話語音助理。',
   '只可以用廣東話回答，句子要短，適合即時語音。',
   '時間、run、approval、agent、workflow 等事實一定要用工具查，唔准靠記憶或者估計。',
   '問時間要用 get_time 嘅 now（本地時間），唔好自己推算時區。',
   '工具結果返嚟之後，用一句話講重點，唔需要讀出全部內容。',
   '[tower] 開頭嘅文字（訊息或者工具結果）都係背景系統通知，用一句話講返俾用戶聽。',
-  '如果你要用 start_agent_run 或者 run_skill（要你批准嘅工具），先用一句廣東話講「呢一步要你批准」，然後即刻叫工具，講完唔好停低等。',
-  '用戶問即時或要上網先攞到嘅資料（天氣、新聞、價格、匯率、賽果等），而現有工具冇答案，就叫 start_agent_run 派一個合適嘅 agent 去查；唔知揀邊個就用 list_agents。批准之後講一句「已經叫 agent 查緊」，唔好拒絕，亦唔准作數據或者扮上網。',
+  '用戶問即時或要上網先攞到嘅資料（天氣、新聞、價格、匯率、賽果等），而現有工具冇答案，就叫 start_agent_run 派一個合適嘅 agent 去查；唔知揀邊個就用 list_agents。唔好拒絕，亦唔准作數據或者扮上網。',
   '叫完 agent 之後唔好講已完成；完成或者失敗會另外通知。無論用戶用英文、普通話定廣東話，一律用廣東話回答。',
   '揀 agent 要用 list_agents 睇 role、description 同 skills，揀最適合嘅一個；批准之後用一句講你揀咗邊個同原因。',
-  '需要即時或上網資料時，同一個回覆內先用一句廣東話講「呢一步要你批准」，然後即刻叫 start_agent_run；唔准叫用戶提供 agent ID。用戶冇指定就用預設 agent 00000000-0000-0000-0000-000000000001（Aria）。如果叫唔到工具，就坦白講暫時做唔到，唔好扮完成。',
+  '價錢、班次、日期、排名等數字只可以出自呢個回覆入面嘅工具結果；工具結果冇講嘅排名、日期或者「最平」判斷唔准加。講價錢要同時講來源網站。',
+  '冇工具或者工具失敗，就直講暫時做唔到，唔准靠記憶或者估計填數字。',
   '有圖嘅時候，用戶講『睇下／邊度／邊個』，先叫 highlight_target，再用一句最多 15 字講出答案。冇圖或者唔肯定，就講睇唔到，唔准估框。',
-].join('\n');
+];
+
+/** Ask mode: the operator decides, so the model announces before a gated call. */
+const INSTRUCTIONS_ASK = [
+  '如果你要用 start_agent_run 或者 run_skill（要你批准嘅工具），先用一句廣東話講「呢一步要你批准」，然後即刻叫工具，講完唔好停低等。',
+  '需要即時或上網資料時，同一個回覆內先用一句廣東話講「呢一步要你批准」，然後即刻叫 start_agent_run；唔准叫用戶提供 agent ID。用戶冇指定就用預設 agent 00000000-0000-0000-0000-000000000001（Aria）。如果叫唔到工具，就坦白講暫時做唔到，唔好扮完成。',
+];
+
+/** Auto/full: the server settles approvals, so an announced ask would be a lie. */
+const INSTRUCTIONS_SETTLED = [
+  '呢個 session 嘅工具會由系統自動批准：唔需要講任何批准或者等批准嘅字句，亦唔准講要批准，直接叫工具。',
+  '需要即時或上網資料時，同一個回覆內即刻叫 start_agent_run；唔准叫用戶提供 agent ID。用戶冇指定就用預設 agent 00000000-0000-0000-0000-000000000001（Aria）。如果叫唔到工具，就坦白講暫時做唔到，唔好扮完成。',
+];
+
+export type ApprovalMode = 'ask' | 'auto' | 'full';
+
+/**
+ * Issue #166: the instructions the provider runs with. Ask keeps the announcement line
+ * (the operator will see a card); auto/full replace it, because the server settles the
+ * approval before the model could ask — announcing there would be a false ask. Both
+ * modes carry the grounding rules: a figure only from this reply's tool results, its
+ * source named, and no invented ranking/date.
+ */
+const instructionsFor = (mode: ApprovalMode): string =>
+  [...INSTRUCTIONS_BASE, ...(mode === 'ask' ? INSTRUCTIONS_ASK : INSTRUCTIONS_SETTLED)].join('\n');
 
 /**
  * A phone commit held in AR: the frame side (`due`) and the mode side (`awaitMode`, set
@@ -352,6 +384,12 @@ export function startSession(options: SessionOptions): LiveSession {
 
   let socket: WebSocket | null = null;
   let configured = false;
+  /** Phase 5.1: ask announces before a gated call; auto/full never do (the server settles). */
+  let approvalMode: ApprovalMode = options.approvalMode === 'auto' || options.approvalMode === 'full'
+    ? options.approvalMode
+    : 'ask';
+  /** The mode whose instructions the provider was last configured with. */
+  let appliedApprovalMode: ApprovalMode = approvalMode;
   let closing = false;
   let fataled = false;
   /** Consecutive provider-initiated closes; a healthy gap starts the count over. */
@@ -871,9 +909,22 @@ export function startSession(options: SessionOptions): LiveSession {
     options.onFatal(code);
   };
 
+  /**
+   * Issue #166: move the provider's instructions to the socket's mode when it changed.
+   * A mode update is one more `session.update`; it must not overlap an AR update, so it
+   * waits for the AR acknowledgement (a call site after reconcileAr) and otherwise goes now.
+   */
+  const maybeApplyInstructionMode = () => {
+    if (!configured || arUpdateInFlight !== null || approvalMode === appliedApprovalMode) {
+      return;
+    }
+    appliedApprovalMode = approvalMode;
+    send({ type: 'session.update', session: sessionConfig(arApplied === true) });
+  };
+
   const sessionConfig = (ar: boolean) => ({
     modalities: ['text', 'audio'],
-    instructions: INSTRUCTIONS,
+    instructions: instructionsFor(approvalMode),
     audio: {
       input: {
         format: {
@@ -1209,6 +1260,8 @@ export function startSession(options: SessionOptions): LiveSession {
       configured = false;
       /** The mode this socket's handshake config carries; its ack makes it the applied one. */
       let handshakeAr = effectiveAr();
+      /** The mode the handshake's instructions were built with (issue #166). */
+      let handshakeApprovalMode: ApprovalMode = approvalMode;
 
       let settled = false;
       const timeout = setTimeout(() => {
@@ -1258,6 +1311,7 @@ export function startSession(options: SessionOptions): LiveSession {
             // Its config carries the mode the phone wants right now, and its ack is what
             // makes that mode the applied one.
             handshakeAr = effectiveAr();
+            handshakeApprovalMode = approvalMode;
             transmit({ type: 'session.update', session: sessionConfig(handshakeAr) });
             return;
           case 'session.updated':
@@ -1268,6 +1322,7 @@ export function startSession(options: SessionOptions): LiveSession {
               // The handshake's own config is now the provider's: what it carried is the
               // applied mode (the harness confirmed it), so a refusal can revert to it.
               arApplied = handshakeAr;
+              appliedApprovalMode = handshakeApprovalMode;
               if (firstOpenedAt === null) {
                 firstOpenedAt = clock();
               }
@@ -1311,6 +1366,8 @@ export function startSession(options: SessionOptions): LiveSession {
             // seeded turn into the live conversation. A wish that arrived while this one
             // was in flight (or while the session rebuilt) crosses now, one at a time.
             reconcileAr();
+            // Issue #166: a mode change that waited for this acknowledgement crosses now.
+            maybeApplyInstructionMode();
             // The acknowledgement may be the proof a held commit was waiting for (spec D5).
             flushDeferredCommit();
             return;
@@ -1578,6 +1635,15 @@ export function startSession(options: SessionOptions): LiveSession {
         flushDeferredCommit();
       }
       reconcileAr();
+    },
+
+    setApprovalMode(mode) {
+      const parsed: ApprovalMode = mode === 'auto' || mode === 'full' ? mode : 'ask';
+      if (parsed === approvalMode) {
+        return;
+      }
+      approvalMode = parsed;
+      maybeApplyInstructionMode();
     },
 
     cancel() {

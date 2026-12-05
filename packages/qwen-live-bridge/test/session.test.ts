@@ -123,6 +123,7 @@ async function open(fake: Awaited<ReturnType<typeof fakeQwen>>, options: {
   clock?: () => number;
   ar?: boolean;
   arCommit?: boolean;
+  approvalMode?: 'ask' | 'auto' | 'full';
 } = {}) {
   const recorder = createRecorder();
   const fatal: number[] = [];
@@ -137,6 +138,7 @@ async function open(fake: Awaited<ReturnType<typeof fakeQwen>>, options: {
     ...(options.clock === undefined ? {} : { clock: options.clock }),
     ...(options.ar === undefined ? {} : { ar: options.ar }),
     ...(options.arCommit === undefined ? {} : { arCommit: options.arCommit }),
+    ...(options.approvalMode === undefined ? {} : { approvalMode: options.approvalMode }),
   });
   sessions.push({ close: () => session.close() });
   await session.ready();
@@ -153,6 +155,52 @@ const waitUntil = async (check: () => boolean, label: string) => {
     await new Promise((resolve) => setImmediate(resolve));
   }
 };
+
+describe('session: approval mode and grounding rules', () => {
+  it('asks by default and carries the grounded-answer rules', async () => {
+    const fake = await fakeQwen();
+    await open(fake);
+    const config = fake.connections[0]!.messages.find((message) => message.type === 'session.update')!
+      .session as Record<string, unknown>;
+    const instructions = config.instructions as string;
+    expect(instructions).toContain('呢一步要你批准');
+    // Issue #166: a figure may only come from a tool result in the same reply, with its
+    // source named, and never an invented ranking/date.
+    expect(instructions).toContain('只可以出自呢個回覆入面嘅工具結果');
+    expect(instructions).toContain('工具結果冇講嘅排名');
+    expect(instructions).toContain('講價錢要同時講來源');
+  });
+
+  it('does not ask when the declared mode already settles approvals', async () => {
+    for (const mode of ['auto', 'full'] as const) {
+      const fake = await fakeQwen();
+      await open(fake, { approvalMode: mode });
+      const config = fake.connections[0]!.messages.find((message) => message.type === 'session.update')!
+        .session as Record<string, unknown>;
+      const instructions = config.instructions as string;
+      expect(instructions).not.toContain('呢一步要你批准');
+      expect(instructions).toContain('由系統自動批准');
+    }
+  });
+
+  it('re-sends the instructions when the mode changes mid-session', async () => {
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+    const connection = fake.connections[0]!;
+    const updates = () => connection.messages.filter((message) => message.type === 'session.update');
+
+    session.setApprovalMode('auto');
+    await waitUntil(() => updates().length === 2, 'instructions update for auto');
+    const autoInstructions = updates()[1]!.session as Record<string, unknown>;
+    expect(autoInstructions.instructions as string).not.toContain('呢一步要你批准');
+    expect(autoInstructions.instructions as string).toContain('由系統自動批准');
+
+    session.setApprovalMode('ask');
+    await waitUntil(() => updates().length === 3, 'instructions update back to ask');
+    expect((updates()[2]!.session as Record<string, unknown>).instructions as string)
+      .toContain('呢一步要你批准');
+  });
+});
 
 describe('session: config and handshake', () => {
   it('connects with the workspace header and the exact session config', async () => {

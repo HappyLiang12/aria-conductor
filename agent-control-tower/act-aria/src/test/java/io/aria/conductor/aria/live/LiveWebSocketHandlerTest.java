@@ -441,6 +441,38 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void theBridgeHelloCarriesTheEffectiveApprovalMode() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(
+                HELLO.replace("\"ar\":false", "\"ar\":false,\"approvalMode\":\"auto\"")));
+
+        String helloLine = bridge.sent.stream()
+                .filter(line -> line.contains("\"type\":\"hello\""))
+                .findFirst().orElseThrow();
+        // Issue #166: auto/full must reach the model, so it stops announcing an ask the
+        // server already settled.
+        assertThat(json.readTree(helloLine).path("approvalMode").asText()).isEqualTo("auto");
+    }
+
+    @Test
+    void anApprovalModeControlFrameTellsTheBridgeTheNewMode() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(HELLO));
+
+        handler.handleTextMessage(session,
+                new TextMessage("{\"type\":\"approvalMode\",\"v\":1,\"mode\":\"full\"}"));
+
+        String modeLine = bridge.sent.stream()
+                .filter(line -> line.contains("\"type\":\"mode\""))
+                .findFirst().orElseThrow();
+        assertThat(json.readTree(modeLine).path("mode").asText()).isEqualTo("full");
+    }
+
+    @Test
     void aNewerSocketForTheSameConversationClosesTheOlderOneWith4003() throws Exception {
         WebSocketSession first = session("s1", null, null);
         handler = handler(5000);

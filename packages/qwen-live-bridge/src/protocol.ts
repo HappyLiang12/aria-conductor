@@ -2,7 +2,7 @@
 // One JSON object per line. The Java reader is the authority for what it accepts
 // (`QwenLiveBridgeProcess.dispatch`), so every shape below mirrors a case there:
 //
-//   Java -> bridge : hello, audio{dir:"in"}, text, mic, ar, cancel, image, commit,
+//   Java -> bridge : hello, audio{dir:"in"}, text, mic, ar, mode, cancel, image, commit,
 //                    tool_result, tower, close
 //   bridge -> Java : audio{dir:"out"}, control{event}, tool_call, turn_done, fatal
 //
@@ -32,6 +32,11 @@ export interface HelloLine {
   type: 'hello';
   v: number;
   conversationId: string;
+  /**
+   * The socket's approval mode from the Java side (Phase 5.1): ask by default; auto/full
+   * tell the model the system settles approvals so it never speaks an ask.
+   */
+  approvalMode?: string;
   /** The phone's AR mode (spec D5); absent is AR-off. */
   ar?: boolean;
   /**
@@ -68,6 +73,12 @@ export interface MicLine {
 export interface ArLine {
   type: 'ar';
   on: boolean;
+}
+
+/** The socket's approval mode changed mid-session (Java -> bridge). */
+export interface ModeLine {
+  type: 'mode';
+  mode: 'ask' | 'auto' | 'full';
 }
 
 /** The phone's explicit barge-in mirror; idempotent against the provider's own VAD. */
@@ -114,6 +125,7 @@ export type InboundLine =
   | TextLine
   | MicLine
   | ArLine
+  | ModeLine
   | CancelLine
   | ImageLine
   | CommitLine

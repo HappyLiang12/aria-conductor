@@ -204,6 +204,10 @@ async function main(): Promise<void> {
       // and folds an `ar` received before hello into this field.
       ar: line.ar === true,
       arCommit: line.arCommit === true,
+      // Phase 5.1: ask by default; an auto/full socket never speaks an approval ask.
+      approvalMode: line.approvalMode === 'auto' || line.approvalMode === 'full'
+        ? line.approvalMode
+        : 'ask',
       onAction,
       onFatal,
     });
@@ -264,6 +268,15 @@ async function main(): Promise<void> {
         const current = session;
         if (current !== null) {
           defer(() => current.setAr(line.on === true));
+        }
+        return;
+      }
+      case 'mode': {
+        // Java forwards the socket's settled mode so the model stops announcing an ask
+        // the server already decided (issue #166).
+        const current = session;
+        if (current !== null) {
+          defer(() => current.setApprovalMode(line.mode));
         }
         return;
       }

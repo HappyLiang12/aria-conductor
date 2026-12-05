@@ -41,6 +41,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
@@ -60,6 +61,7 @@ class RunServiceTest {
     @Mock org.springframework.beans.factory.ObjectProvider<RunRuntimeControlPort> runtimeControlProvider;
     @Mock RunRuntimeControlPort runtimeControl;
     @Mock RunBindingReaderPort bindingReader;
+    @Mock io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository;
 
     private RunService service;
 
@@ -70,7 +72,7 @@ class RunServiceTest {
         // is exercised end to end. The SQL condition itself is proven against real H2
         // by RunRepositoryCancellationIntegrationTest.
         service = new RunService(runRepository, agentService, eventPublisher, runtimeControlProvider,
-                bindingReader, new RunCancellationWriter(runRepository, eventPublisher));
+                bindingReader, new RunCancellationWriter(runRepository, eventPublisher), toolCallRepository);
     }
 
     private Agent healthyAgent(UUID id) {
@@ -345,6 +347,28 @@ class RunServiceTest {
         assertThat(response.getStatus()).isEqualTo(RunStatus.RUNNING);
         assertThat(response.getTotalTokensUsed()).isEqualTo(123L);
         assertThat(response.getIterationCount()).isEqualTo(4);
+    }
+
+    @Test
+    void getRun_returnsTheRunsToolCallsForAudit() {
+        // Issue #166: an answer's tool calls must be visible on the run detail, so a
+        // reader can tell a grounded answer from an ungrounded one. Name and status only:
+        // arguments/results stay off the DTO.
+        UUID id = UUID.randomUUID();
+        Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.COMPLETED).build();
+        when(runRepository.findById(id)).thenReturn(Optional.of(run));
+        when(toolCallRepository.findByRunIdOrderByCreatedAtAsc(id)).thenReturn(List.of(
+                TestDataBuilder.aToolCall().withRunId(id).withToolName("webfetch")
+                        .withStatus(io.aria.conductor.common.model.ToolCallStatus.COMPLETED).build(),
+                TestDataBuilder.aToolCall().withRunId(id).withToolName("bash")
+                        .withStatus(io.aria.conductor.common.model.ToolCallStatus.DENIED).build()));
+
+        RunResponse response = service.getRun(id);
+
+        assertThat(response.getToolCalls())
+                .extracting(io.aria.conductor.agent.dto.RunToolCallSummary::getToolName,
+                        io.aria.conductor.agent.dto.RunToolCallSummary::getStatus)
+                .containsExactly(tuple("webfetch", "COMPLETED"), tuple("bash", "DENIED"));
     }
 
     @Test

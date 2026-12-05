@@ -56,6 +56,12 @@ public class RunResponse {
      */
     private String coreId;
     private String executionMode;
+    /**
+     * The run's tool calls, name/status only (issue #166): the detail endpoint's answer to
+     * "was this answer grounded in a tool result?". Null on list responses and on the
+     * direct-instantiation path; the detail endpoint always fills it (possibly empty).
+     */
+    private java.util.List<RunToolCallSummary> toolCalls;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant completedAt;

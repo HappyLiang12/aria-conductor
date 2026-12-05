@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { argumentView } from '@/utils/approvalArguments';
 import { announceApprovalSettled } from '@/utils/approvalSignals';
+import { ApprovalPolicyLabel } from '@/components/approval/ApprovalPolicyLabel';
 import { decisionErrorMessage, isUnsettleableAsk } from './decisionToolkit';
 
 /**
@@ -270,6 +271,10 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
         </Badge>
         <span className="font-medium">Approve {toolName}?</span>
         {toolPolicy && <Badge variant="outline">{toolPolicy}</Badge>}
+        {/* Read-only: an ask the dashboard run-mode policy already settled shows
+            its mode. An operator decision (or any other reason) renders
+            nothing here, so the card's wording and controls are unchanged. */}
+        <ApprovalPolicyLabel reason={approval?.reason} />
       </div>
       {expiresAt && (
         <p className="mt-1 text-xs text-muted-foreground">

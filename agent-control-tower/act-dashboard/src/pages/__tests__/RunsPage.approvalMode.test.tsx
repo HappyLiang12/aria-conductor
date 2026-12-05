@@ -3,7 +3,8 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { RunsPage } from '../RunsPage';
-import { createRun } from '../../api/runs';
+import { createRun, listRuns } from '../../api/runs';
+import type { Run } from '../../types';
 
 vi.mock('../../api/runs', () => ({
   listRuns: vi.fn().mockResolvedValue([]),
@@ -37,6 +38,25 @@ vi.mock('../../components/Layout', () => ({
 }));
 
 const mockedCreateRun = vi.mocked(createRun);
+const mockedListRuns = vi.mocked(listRuns);
+
+function mkRun(over: Partial<Run> = {}): Run {
+  return {
+    id: 'r-recorded',
+    agentId: 'a-1',
+    status: 'COMPLETED',
+    promptSeed: 'do the thing',
+    maxIterations: 10,
+    totalTokensUsed: 100,
+    usageState: 'REPORTED',
+    iterationCount: 3,
+    errorMessage: null,
+    finalOutput: 'done',
+    createdAt: '2026-12-01T00:00:00Z',
+    completedAt: '2026-12-01T00:05:00Z',
+    ...over,
+  };
+}
 
 function ui() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -117,5 +137,36 @@ describe('RunsPage Start Run approval mode', () => {
       expect.objectContaining({ approvalMode: 'FULL' }),
       expect.anything(),
     );
+  });
+});
+
+describe('RunsPage recorded approval mode', () => {
+  beforeEach(() => {
+    mockedListRuns.mockResolvedValue([]);
+  });
+
+  async function openRecordedRun(run: Run) {
+    mockedListRuns.mockResolvedValue([run]);
+    ui();
+    await screen.findByTestId(`run-row-${run.id}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+  }
+
+  it('shows the run’s recorded FULL mode in its detail view', async () => {
+    await openRecordedRun(mkRun({ approvalMode: 'FULL' }));
+    const badge = await screen.findByText('Full');
+    expect(badge).toHaveAttribute('data-approval-mode', 'FULL');
+  });
+
+  it('shows the recorded AUTO mode', async () => {
+    await openRecordedRun(mkRun({ approvalMode: 'AUTO' }));
+    const badge = await screen.findByText('Auto');
+    expect(badge).toHaveAttribute('data-approval-mode', 'AUTO');
+  });
+
+  it('reads a legacy run with no recorded mode as ASK', async () => {
+    await openRecordedRun(mkRun({ approvalMode: null }));
+    const badge = await screen.findByText('Ask');
+    expect(badge).toHaveAttribute('data-approval-mode', 'ASK');
   });
 });

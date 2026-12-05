@@ -4,6 +4,7 @@ import io.aria.conductor.dashboard.memory.dto.VaultSourceStatusView;
 import io.aria.conductor.dashboard.memory.dto.VaultStatusView;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -64,6 +65,7 @@ public class VaultStatusService {
     private final HealthProbe probe;
     private final Map<String, CachedSource> cache = new LinkedHashMap<>();
 
+    @Autowired
     public VaultStatusService(
             @Value("${aria.memory.qmd.enabled:false}") boolean memoryEnabled,
             @Value("${aria.memory.qmd.url:http://127.0.0.1:8181}") String memoryUrl,

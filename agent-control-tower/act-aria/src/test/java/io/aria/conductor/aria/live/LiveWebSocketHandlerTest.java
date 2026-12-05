@@ -493,6 +493,23 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void aTypedTurnHoldsTheUserTextForTheTimeline() throws Exception {
+        // A typed turn never produces an input_transcript (that is the audio path), so the
+        // text frame itself is the user line the transcript store must hold.
+        LiveTranscriptService transcripts = mock(LiveTranscriptService.class);
+        WebSocketSession session = session("s1", null, null);
+        handler = handler(5000);
+        handler.transcripts(transcripts);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage(HELLO));
+
+        handler.handleTextMessage(session, new TextMessage(
+                "{\"type\":\"text\",\"v\":1,\"text\":\"早晨\"}"));
+
+        verify(transcripts).holdUser(any(LiveSession.class), eq("conv-live"), eq("早晨"));
+    }
+
+    @Test
     void aToolCallMarksTheTurnAsTheRunsToReplay() throws Exception {
         LiveTranscriptService transcripts = mock(LiveTranscriptService.class);
         WebSocketSession session = session("s1", null, null);

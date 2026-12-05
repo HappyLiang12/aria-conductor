@@ -388,8 +388,10 @@ describe('MainChatPage empty-chat polish', () => {
     const note = document.getElementById('mc-scope-note');
     expect(note).not.toBeNull();
     expect(note!.tagName).toBe('P');
+    // The default mode is AUTO, so the scope note states what AUTO settles and
+    // what still asks; the mode-aware variants live in MainChatApprovalMode.test.
     expect(note).toHaveTextContent(
-      'Aria can act on the live system. Approvals are required before destructive actions.',
+      'Aria can act on the live system. Writes run automatically; destructive actions still ask.',
     );
     // The old all-caps, 0.6rem `.ai-hint` fine print must be gone.
     expect(note!.className).not.toContain('ai-hint');

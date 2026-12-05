@@ -315,6 +315,37 @@ describe('aria streamMessage tool result success flag', () => {
   });
 });
 
+describe('aria streamMessage approval mode', () => {
+  // Controller ruling: every dashboard caller declares the mode. An absent
+  // option used to leave the field out of the body, which the server reads as
+  // ASK — the floating panel would then run with less authority than the
+  // dashboard's AUTO default. Absent now means AUTO here; an explicit value
+  // passes through unchanged (the main Aria page sends its own selection).
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('defaults an absent mode to AUTO and forwards an explicit one unchanged', async () => {
+    const done = 'event: done\ndata: {"runId":"r1","conversationId":"c1","intent":""}\n\n';
+    fetchMock.mockResolvedValue(sseResponse([done]));
+
+    await streamMessage('c1', 'hi', [], {});
+    await streamMessage('c1', 'hi', [], {}, undefined, { approvalMode: 'FULL' });
+
+    const bodyOf = (index: number): Record<string, unknown> =>
+      JSON.parse(String((fetchMock.mock.calls[index][1] as RequestInit).body));
+    expect(bodyOf(0).approvalMode).toBe('AUTO');
+    expect(bodyOf(1).approvalMode).toBe('FULL');
+  });
+});
+
 describe('aria streamMessage attachments and pre-stream refusals', () => {
   // Attachments travel in the same JSON body as the turn; a refusal arrives
   // before the stream opens, as JSON with the reason the operator must see.

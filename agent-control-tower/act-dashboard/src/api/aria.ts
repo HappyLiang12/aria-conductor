@@ -141,8 +141,13 @@ export async function streamMessage(
     /**
      * The approval authority this turn's run inherits. Uppercase REST enum
      * (`ASK` | `AUTO` | `FULL`); the live glasses socket's lowercase names are
-     * a separate protocol and never travel here. Omitted leaves the backend
-     * default in place.
+     * a separate protocol and never travel here.
+     *
+     * Absent defaults to `AUTO` on the client: every dashboard caller (the main
+     * Aria page and the floating panel) declares a mode, so the server's
+     * absent-field default of `ASK` is reserved for API/MCP/external callers.
+     * The main Aria page passes its per-conversation selection; a caller that
+     * omits it gets the dashboard default rather than the stricter server one.
      */
     approvalMode?: ApprovalMode;
   },
@@ -160,7 +165,9 @@ export async function streamMessage(
         message,
         history,
         ...(options?.skillId ? { skillId: options.skillId } : {}),
-        ...(options?.approvalMode ? { approvalMode: options.approvalMode } : {}),
+        // Always explicit: see the option doc — absent means AUTO for a
+        // dashboard caller, never the server-side ASK fallback.
+        approvalMode: options?.approvalMode ?? 'AUTO',
         ...attachmentBody(options?.attachments),
       }),
       signal,

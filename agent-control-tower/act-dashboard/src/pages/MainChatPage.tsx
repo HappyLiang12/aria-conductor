@@ -38,6 +38,12 @@ const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.
 const DEFAULT_APPROVAL_MODE: ApprovalMode = 'AUTO';
 const APPROVAL_MODE_STORAGE_PREFIX = 'aria:approval-mode:';
 const APPROVAL_MODES: readonly string[] = ['ASK', 'AUTO', 'FULL'];
+/** The chip/segment wording, shared by the control and the active-run hint. */
+const APPROVAL_MODE_LABELS: Record<ApprovalMode, string> = {
+  ASK: 'Ask',
+  AUTO: 'Auto',
+  FULL: 'Full',
+};
 
 function approvalModeKey(conversationId: string): string {
   return `${APPROVAL_MODE_STORAGE_PREFIX}${conversationId}`;
@@ -338,6 +344,37 @@ function RuntimeBridge({ auiRef, onThread, onHistory }: {
   return null;
 }
 
+/**
+ * The composer's scope note. It states the posture of the mode that will
+ * govern the next run, so AUTO/FULL never read as "destructive actions ask"
+ * when their tool operations actually settle automatically.
+ */
+function ScopeNote({ mode }: { mode: ApprovalMode }) {
+  return (
+    <p id="mc-scope-note" className="mc-scope-note w-full px-1 text-sm leading-5 text-muted-foreground">
+      Aria can act on the live system.{' '}
+      {mode === 'ASK' && (
+        <>
+          <strong className="font-semibold text-foreground">Approvals are required</strong>{' '}
+          before destructive actions.
+        </>
+      )}
+      {mode === 'AUTO' && (
+        <>
+          <strong className="font-semibold text-foreground">Writes run automatically</strong>
+          {'; '}destructive actions still ask.
+        </>
+      )}
+      {mode === 'FULL' && (
+        <>
+          <strong className="font-semibold text-foreground">All tool operations run automatically</strong>
+          {'; '}only questions and reviews ask.
+        </>
+      )}
+    </p>
+  );
+}
+
 export default function MainChatPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [conversations, setConversations] = useState<ConversationListItem[]>([]);
@@ -371,6 +408,11 @@ export default function MainChatPage() {
   // long-lived `trackedStream` reads, so a change applies to the next turn
   // without rebuilding the adapter (the runtime captures it at mount).
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>(DEFAULT_APPROVAL_MODE);
+  // The mode the in-flight run was dispatched with. The selector stays live
+  // while a run is busy (a change governs the next run), so this pins what the
+  // active run keeps until it settles; null means no run or a re-adopted run
+  // whose recorded mode the active-run read does not expose.
+  const [activeRunMode, setActiveRunMode] = useState<ApprovalMode | null>(null);
   const [pendingFullMode, setPendingFullMode] = useState(false);
 
   const { progress, replay } = useLiveProgress(activeRunId);
@@ -466,6 +508,7 @@ export default function MainChatPage() {
     activeRunIdRef.current = null;
     setActiveRunId(null);
     setActiveRun(null);
+    setActiveRunMode(null);
     void refreshConversations();
     void reloadConversation();
   }, [refreshConversations, reloadConversation]);
@@ -488,6 +531,7 @@ export default function MainChatPage() {
     activeRunIdRef.current = null;
     setActiveRunId(null);
     setActiveRun(null);
+    setActiveRunMode(null);
     try {
       // The timeline holds settled turns only; the in-flight run and its
       // decisions come from their own read, so a reload mid-run restores the
@@ -537,6 +581,7 @@ export default function MainChatPage() {
     setInput('');
     setActiveRunId(null);
     setActiveRun(null);
+    setActiveRunMode(null);
     setMessageCount(0);
     setFinalReceived(false);
     historyRef.current = [];
@@ -642,7 +687,6 @@ export default function MainChatPage() {
     () => createAriaAdapter({
       conversationId: adapterId,
       getHistory: () => historyRef.current,
-      getApprovalMode: () => approvalModeRef.current,
       stream: trackedStream,
     }),
     [adapterId, trackedStream],
@@ -681,6 +725,7 @@ export default function MainChatPage() {
     // re-adopted after a reload (H1).
     if (!wasRunningRef.current) return;
     wasRunningRef.current = false;
+    setActiveRunMode(null);
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
       timeoutRef.current = null;
@@ -715,6 +760,10 @@ export default function MainChatPage() {
     if (!composer) return;
 
     pendingSkillIdRef.current = skillIdOverride ?? pendingSkillId;
+    // Pin the authority this turn runs under before the stream opens: the
+    // selector stays live during the run, so a later change must not be read
+    // as having governed the run already in flight.
+    setActiveRunMode(approvalModeRef.current);
     composer.setText(text);
     composer.send();
 
@@ -733,6 +782,7 @@ export default function MainChatPage() {
     // Read by the stream's close tail: a Stop must not surface as a dropped
     // connection even when the server has already closed the response.
     cancelledRef.current = true;
+    setActiveRunMode(null);
     // The adapter owns the one SSE request this turn opened.
     adapterRef.current?.cancel();
     // A run the page re-adopted has no local stream to settle it: Stop is its
@@ -967,12 +1017,10 @@ export default function MainChatPage() {
               </div>
             )}
             {/* The scope is stated where it is read — before the operator types
-                — in normal body copy instead of the old all-caps fine print. */}
-            <p id="mc-scope-note" className="mc-scope-note w-full px-1 text-sm leading-5 text-muted-foreground">
-              Aria can act on the live system.{' '}
-              <strong className="font-semibold text-foreground">Approvals are required</strong>{' '}
-              before destructive actions.
-            </p>
+                — in normal body copy instead of the old all-caps fine print.
+                The wording follows the selected mode, so AUTO/FULL never claim
+                that destructive actions still ask when they settle. */}
+            <ScopeNote mode={approvalMode} />
             <textarea
               ref={textareaRef}
               className="ai-compose-input w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
@@ -990,21 +1038,38 @@ export default function MainChatPage() {
               aria-describedby="mc-scope-note"
             />
             <div className="mc-compose-actions flex w-full flex-wrap items-center gap-2">
-              {/* The approval authority sits with the turn it governs: the
-                  scope note above says approvals are required, and this states
-                  how much authority this turn's run has. */}
+              {/* The approval authority sits with the turn it governs. The
+                  selector stays enabled during a run: a change applies to the
+                  next run, and the hint states the mode the active run keeps. */}
               <div
                 ref={approvalControlRef}
-                className="mc-approval-mode flex min-w-0 items-center gap-2"
+                className="mc-approval-mode flex min-w-0 flex-wrap items-center gap-2"
               >
                 <span className="text-xs text-muted-foreground">Approval</span>
                 <ApprovalModeControl
                   value={approvalMode}
                   onChange={applyApprovalMode}
                   onFullRequest={() => setPendingFullMode(true)}
-                  // A dispatched run's authority is frozen for its lifetime.
-                  disabled={busy}
                 />
+                {busy && (
+                  <span
+                    data-testid="approval-run-hint"
+                    className="mc-approval-run-hint text-xs text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    {activeRunMode ? (
+                      <>
+                        This run keeps{' '}
+                        <strong className="font-semibold text-foreground">
+                          {APPROVAL_MODE_LABELS[activeRunMode]}
+                        </strong>
+                        ; changes apply to the next run.
+                      </>
+                    ) : (
+                      'This run keeps the mode it started with; changes apply to the next run.'
+                    )}
+                  </span>
+                )}
               </div>
               <div className="ml-auto flex items-center gap-2">
                 {busy ? (
@@ -1040,7 +1105,7 @@ export default function MainChatPage() {
         open={pendingFullMode}
         danger
         title="Use Full approval mode?"
-        message="Every tool action this run takes will run without asking — including writes and destructive operations. Plan and finalize checkpoints still pause for you. This applies to this conversation from the next turn."
+        message="Every tool action this run takes will run without asking — including destructive tools, OPERATOR_ONLY/identity tools, and host-file operations that would otherwise be auto-denied. Only clarification, question, and review checkpoints will still stop for you. This applies to this conversation from the next turn."
         onConfirm={confirmFullMode}
         onCancel={cancelFullMode}
       />

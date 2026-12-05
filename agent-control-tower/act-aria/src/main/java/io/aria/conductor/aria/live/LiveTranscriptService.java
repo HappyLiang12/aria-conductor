@@ -41,20 +41,23 @@ public class LiveTranscriptService {
 
     /** A new turn boundary (speech end): nothing from the previous turn carries over. */
     public void beginTurn(Object socket) {
-        Turn previous = turns.put(socket, new Turn());
-        flushInterrupted(previous);
+        turns.put(socket, new Turn());
     }
 
-    /** The turn's final input transcript, held until the answer proves the turn had no call. */
+    /**
+     * The turn's final input transcript, written at once: a client that dies (RST, process
+     * kill) never reaches a boundary, and the utterance must still replay.
+     */
+    @Transactional
     public void holdUser(Object socket, String conversationId, String text) {
-        if (text == null || text.isBlank()) {
+        if (text == null || text.isBlank() || repository == null) {
             return;
         }
         Turn turn = turns.computeIfAbsent(socket, key -> new Turn());
         synchronized (turn) {
-            turn.conversationId = conversationId;
-            turn.userText = text;
-            turn.userAt = clock.instant();
+            turn.userSeen = true;
+            repository.save(new AriaLiveTranscriptEntity(
+                    conversationId, "user", text, clock.instant()));
         }
     }
 
@@ -72,51 +75,24 @@ public class LiveTranscriptService {
             return;
         }
         synchronized (turn) {
-            if (turn.userText == null) {
+            if (!turn.userSeen) {
                 // An answer with no user speech (a system-injected line) is not a
                 // conversation turn.
                 return;
             }
-            repository.save(new AriaLiveTranscriptEntity(
-                    turn.conversationId != null ? turn.conversationId : conversationId,
-                    "user", turn.userText,
-                    turn.userAt != null ? turn.userAt : clock.instant()));
-            turn.userText = null;
             turn.assistantPersisted = true;
             repository.save(new AriaLiveTranscriptEntity(
                     conversationId, "assistant", text, clock.instant()));
         }
     }
 
-    /** The socket is gone: an utterance that never got its answer still replay. */
+    /** The socket is gone: its turn state goes with it (the user line is already written). */
     public void forget(Object socket) {
-        flushInterrupted(turns.remove(socket));
-    }
-
-    /**
-     * A turn that ended (next utterance or socket close) without a finalized answer: the
-     * user still spoke, so the utterance is recorded rather than lost to the interruption.
-     */
-    private void flushInterrupted(Turn turn) {
-        if (turn == null || repository == null) {
-            return;
-        }
-        synchronized (turn) {
-            if (turn.assistantPersisted || turn.userText == null) {
-                return;
-            }
-            repository.save(new AriaLiveTranscriptEntity(
-                    turn.conversationId != null ? turn.conversationId : "unknown",
-                    "user", turn.userText,
-                    turn.userAt != null ? turn.userAt : clock.instant()));
-            turn.userText = null;
-        }
+        turns.remove(socket);
     }
 
     private static final class Turn {
-        String conversationId;
-        String userText;
-        Instant userAt;
+        boolean userSeen;
         boolean assistantPersisted;
     }
 }

@@ -1043,15 +1043,15 @@ export function startSession(options: SessionOptions): LiveSession {
    * called no tool is a fabricated completion. The bridge cannot undo the sentence the
    * user already heard, so it tells the model the truth and lets it correct itself once.
    */
-  const EXECUTION_CLAIM = /(已經?執行|幫你執行|執行咗|已經?完成|完成咗|搞掂|辦妥|已處理)/;
+  const EXECUTION_CLAIM = /(已經?執行|幫你執行|執行咗|已經?完成|完成咗|搞掂|辦妥|已處理|已經?叫咗|已經?叫了|叫咗\s*Aria|已經?派咗|已經?啟動咗|啟動咗\s*Aria)/i;
   const maybeCorrectExecutionClaim = () => {
     if (turnToolCalled || claimCorrectedThisTurn || recoveryUsed
         || !EXECUTION_CLAIM.test(responseOutputText)) {
       return;
     }
     claimCorrectedThisTurn = true;
-    injectTower('[tower] 系統檢查：你頭先講已經執行或者完成，但今次冇叫任何工具，所以其實未做；'
-      + '唔准講已完成。請用一句話坦白講未做，或者即刻叫 start_agent_run。');
+    injectTower('[tower] 系統檢查：你頭先講已經執行、完成、派咗或者叫咗 Aria，但今次冇叫任何工具，'
+      + '所以其實未做；唔准講已完成。請用一句話坦白講未做，或者即刻叫 start_agent_run。');
   };
 
   /** One TOWER message: a user item the model answers, exactly one response per message. */

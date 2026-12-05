@@ -49,6 +49,20 @@ class LiveTranscriptServiceTest {
     }
 
     @Test
+    void theUserLineIsWrittenAsSoonAsItIsFinal() {
+        // A killed client (RST, process death) must not cost the utterance: the user row
+        // is written at the final transcript, not when an answer appears.
+        service.beginTurn(socket);
+        service.holdUser(socket, "conv-6", "講一半就斷線");
+
+        ArgumentCaptor<AriaLiveTranscriptEntity> saved =
+                ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().getRole()).isEqualTo("user");
+        assertThat(saved.getValue().getContent()).isEqualTo("講一半就斷線");
+    }
+
+    @Test
     void recordsTheSpokenAnswerEvenWhenTheTurnDispatched() {
         // The dispatched child run carries no conversationId, so the live narrative (what
         // the user actually heard) is the replayable record; the run keeps the full answer.
@@ -64,8 +78,7 @@ class LiveTranscriptServiceTest {
     }
 
     @Test
-    void anInterruptedTurnStillRecordsTheUserLineAtTheNextBoundary() {
-        // Barged-in before the answer finalized: the utterance still happened and must replay.
+    void aNewTurnDoesNotDuplicateThePreviousUserLine() {
         service.beginTurn(socket);
         service.holdUser(socket, "conv-4", "Check flights to tokyo");
         service.beginTurn(socket);
@@ -73,20 +86,8 @@ class LiveTranscriptServiceTest {
         ArgumentCaptor<AriaLiveTranscriptEntity> saved =
                 ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
         verify(repository).save(saved.capture());
-        assertThat(saved.getValue().getRole()).isEqualTo("user");
+        assertThat(saved.getAllValues()).hasSize(1);
         assertThat(saved.getValue().getContent()).isEqualTo("Check flights to tokyo");
-    }
-
-    @Test
-    void closingTheSocketRecordsAnInterruptedTurnsUserLine() {
-        service.beginTurn(socket);
-        service.holdUser(socket, "conv-5", "半句就被掛斷");
-        service.forget(socket);
-
-        ArgumentCaptor<AriaLiveTranscriptEntity> saved =
-                ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
-        verify(repository).save(saved.capture());
-        assertThat(saved.getValue().getContent()).isEqualTo("半句就被掛斷");
     }
 
     @Test

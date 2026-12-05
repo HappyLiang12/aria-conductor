@@ -2335,6 +2335,24 @@ describe('session: approval-announcement recovery', () => {
     await session.close();
   });
 
+  it('corrects a dispatch claim that no tool call made', async () => {
+    // Glasses typed turns: the model said it had asked/started Aria while no tool call
+    // reached Java. The claim set must include dispatch verbs, not only execution.
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+
+    session.sendText('check flights to tokyo');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, {
+      type: 'response.audio_transcript.delta',
+      delta: '我已經叫咗 Aria 幫你查去東京嘅航班，佢會用瀏覽器搵最新資料。',
+    });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await waitUntil(() => correctionItems(fake).length === 1, 'the dispatch correction');
+
+    await session.close();
+  });
+
   it('never corrects a turn that called a tool', async () => {
     const fake = await fakeQwen();
     const { session } = await open(fake);

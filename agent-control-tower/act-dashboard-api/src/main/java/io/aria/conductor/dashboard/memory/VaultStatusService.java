@@ -18,9 +18,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * QA M2: the dashboard could only observe vault degradation in raw tool JSON.
@@ -63,7 +63,7 @@ public class VaultStatusService {
     private final String weknoraToken;
     private final long timeoutMs;
     private final HealthProbe probe;
-    private final Map<String, CachedSource> cache = new LinkedHashMap<>();
+    private final Map<String, CachedSource> cache = new ConcurrentHashMap<>();
 
     @Autowired
     public VaultStatusService(

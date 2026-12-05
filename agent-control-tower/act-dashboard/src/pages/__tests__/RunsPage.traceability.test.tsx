@@ -137,6 +137,33 @@ describe('RunsPage run traceability (H2)', () => {
     expect(within(panel).queryByText(/memory:qmd/)).not.toBeInTheDocument();
   });
 
+  it('keeps id-only context sources out of visible copy and shows a count', async () => {
+    // Policy sources are the agent UUID and memory recall sources are entity
+    // ids; a real manifest must not paint either one into the section row.
+    const agentUuid = '0b7c4a2e-3333-4d5f-8a9b-0123456789cd';
+    manifestMock.mockResolvedValue([manifest({
+      sections: [
+        { id: 'policy.agent', sources: [agentUuid], chars: 400, tokens: 100, truncated: false },
+        {
+          id: 'memory:qmd',
+          sources: [agentUuid, 'qmd://memory-verified/notes.md'],
+          chars: 900,
+          tokens: 240,
+          truncated: false,
+        },
+      ],
+    })]);
+    ui(['/runs?run=r-2']);
+
+    const panel = (await screen.findByText('Context Manifest')).closest('.detail-manifest') as HTMLElement;
+    await waitFor(() => expect(within(panel).getByText(/turn #1/i)).toBeInTheDocument());
+
+    expect(within(panel).getByText('qmd://memory-verified/notes.md')).toBeInTheDocument();
+    expect(within(panel).getByText('1 source')).toBeInTheDocument();
+    expect(panel.textContent).not.toContain(agentUuid);
+    expect(panel.textContent).not.toContain('[id]');
+  });
+
   it('states that no manifest was recorded instead of faking one', async () => {
     ui(['/runs?run=r-2']);
 

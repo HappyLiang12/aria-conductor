@@ -138,6 +138,42 @@ describe('RunsPage Start Run approval mode', () => {
       expect.anything(),
     );
   });
+
+  it('requires a fresh FULL confirmation after the Start Run form is closed', async () => {
+    // A confirmed FULL belongs to the form session that confirmed it. If a closed
+    // form kept it, reopening would show FULL already checked — bypassing the
+    // confirmation the next run is supposed to require (both close paths).
+    const group = await openStartRunForm();
+    fireEvent.click(within(group).getByRole('radio', { name: /full/i }));
+    const dialog = await screen.findByRole('dialog', { name: /full approval mode/i });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(within(group).getByRole('radio', { name: /full/i })).toBeChecked();
+
+    // Close path 1: the header toggle (it reads "Cancel" while the form is open).
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' })[0]);
+    expect(screen.queryByRole('radiogroup', { name: 'Approval mode' })).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Start Run' }));
+    const reopened = screen.getByRole('radiogroup', { name: 'Approval mode' });
+    expect(within(reopened).getByRole('radio', { name: /auto/i })).toBeChecked();
+
+    // Close path 2: the form's own Cancel button.
+    fireEvent.click(within(reopened).getByRole('radio', { name: /full/i }));
+    const dialogAgain = await screen.findByRole('dialog', { name: /full approval mode/i });
+    fireEvent.click(within(dialogAgain).getByRole('button', { name: 'Confirm' }));
+    expect(within(reopened).getByRole('radio', { name: /full/i })).toBeChecked();
+
+    const form = screen.getByRole('button', { name: 'Start Run' }).closest('form') as HTMLFormElement;
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: '+ Start Run' }));
+    const reopenedAgain = screen.getByRole('radiogroup', { name: 'Approval mode' });
+    expect(within(reopenedAgain).getByRole('radio', { name: /auto/i })).toBeChecked();
+
+    // FULL still needs a fresh confirmation on the reopened form.
+    fireEvent.click(within(reopenedAgain).getByRole('radio', { name: /full/i }));
+    expect(await screen.findByRole('dialog', { name: /full approval mode/i })).toBeInTheDocument();
+  });
 });
 
 describe('RunsPage recorded approval mode', () => {

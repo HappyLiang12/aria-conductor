@@ -453,3 +453,35 @@ describe('KnowledgePage vault health (M2)', () => {
     expect(screen.queryByText(/vault available/i)).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// QA L4: a space read "62 TOTAL / 1 LIVE" with the 61 retired items invisible
+// in the metrics. The total stays inclusive, and the excluded band is named.
+// ---------------------------------------------------------------------------
+describe('KnowledgePage space totals (L4)', () => {
+  beforeEach(() => {
+    vi.mocked(listAgents).mockResolvedValue([agentA] as never);
+  });
+
+  it('breaks the total down so retired items are visible, not hidden', async () => {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-live', name: 'Live skill', status: 'APPROVED', agentId: 'agent-a' } as never),
+      mkItem({ id: 'k-r1', name: 'Retired one', status: 'RETIRED', agentId: 'agent-a' } as never),
+      mkItem({ id: 'k-r2', name: 'Retired two', status: 'RETIRED', agentId: 'agent-a' } as never),
+    ]);
+    ui();
+
+    const space = await screen.findByRole('button', { name: /Agent A/ });
+    const metrics = Array.from(space.querySelectorAll('.metrics > div')) as HTMLElement[];
+    const byLabel = (label: RegExp) =>
+      metrics.find((cell) => label.test(cell.textContent ?? ''))?.textContent ?? '';
+
+    expect(byLabel(/total/i)).toMatch(/^3Total/i);
+    expect(byLabel(/live/i)).toMatch(/^1Live/i);
+    expect(byLabel(/retired/i)).toMatch(/^2Retired/i);
+    expect(screen.getByTestId('space-total-semantics')).toHaveTextContent(
+      /total counts every item/i,
+    );
+    expect(screen.getByTestId('space-total-semantics')).toHaveTextContent(/retired/i);
+  });
+});

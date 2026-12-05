@@ -85,6 +85,15 @@ function ownerOf(item: ExtendedKnowledgeItem, agents: Agent[]): Agent | null {
   return agents.find((a) => a.id === item.agentId) ?? null;
 }
 
+/**
+ * L4: the closed band of a space. Retired and rejected items no longer reach
+ * agents, but they are still data the operator owns — the count names them
+ * instead of letting Total silently absorb them.
+ */
+function retiredCount(items: KnowledgeItem[]): number {
+  return items.filter((i) => i.status === 'RETIRED' || i.status === 'REJECTED').length;
+}
+
 /** The single bucket key used by the space map and both filters. */
 function ownerKeyOf(item: ExtendedKnowledgeItem, agents: Agent[]): string {
   return ownerOf(item, agents)?.id ?? UNATTRIBUTED;
@@ -388,6 +397,7 @@ export function KnowledgePage() {
               const owned = itemsByAgent.get(a.id) ?? [];
               const draft = owned.filter((i) => i.status === 'DRAFT' || i.status === 'PENDING').length;
               const live = owned.filter((i) => i.status === 'APPROVED').length;
+              const retired = retiredCount(owned);
               const isActive = activeAgentId === a.id;
               return (
                 <button
@@ -408,7 +418,7 @@ export function KnowledgePage() {
                       <div className="sub truncate text-xs text-muted-foreground">{a.role || a.agentType}</div>
                     </div>
                   </div>
-                  <div className="metrics grid grid-cols-3 gap-2">
+                  <div className="metrics grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <b className="block text-sm text-foreground">{owned.length}</b>
                       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Total</span>
@@ -421,6 +431,10 @@ export function KnowledgePage() {
                       <b className="block text-sm text-foreground">{live}</b>
                       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Live</span>
                     </div>
+                    <div className="rounded-lg bg-muted/50 p-2" title="Retired and rejected items — still listed, never reaching agents">
+                      <b className="block text-sm text-foreground">{retired}</b>
+                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Retired</span>
+                    </div>
                   </div>
                 </button>
               );
@@ -429,6 +443,7 @@ export function KnowledgePage() {
               const owned = unattributedItems;
               const draft = owned.filter((i) => i.status === 'DRAFT' || i.status === 'PENDING').length;
               const live = owned.filter((i) => i.status === 'APPROVED').length;
+              const retired = retiredCount(owned);
               const isActive = activeAgentId === UNATTRIBUTED;
               return (
                 <button
@@ -452,7 +467,7 @@ export function KnowledgePage() {
                       <div className="sub text-xs text-muted-foreground">No owner recorded</div>
                     </div>
                   </div>
-                  <div className="metrics grid grid-cols-3 gap-2">
+                  <div className="metrics grid grid-cols-2 gap-2 sm:grid-cols-4">
                     <div className="rounded-lg bg-muted/50 p-2">
                       <b className="block text-sm text-foreground">{owned.length}</b>
                       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Total</span>
@@ -465,11 +480,20 @@ export function KnowledgePage() {
                       <b className="block text-sm text-foreground">{live}</b>
                       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Live</span>
                     </div>
+                    <div className="rounded-lg bg-muted/50 p-2" title="Retired and rejected items — still listed, never reaching agents">
+                      <b className="block text-sm text-foreground">{retired}</b>
+                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Retired</span>
+                    </div>
                   </div>
                 </button>
               );
             })()}
           </div>
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="space-total-semantics">
+            Total counts every item in the space — draft, in review, live and retired
+            (retired items stay listed and openable). Live counts approved items only,
+            the ones that reach agents and query_knowledge.
+          </p>
         </SectionCard>
       </section>
 

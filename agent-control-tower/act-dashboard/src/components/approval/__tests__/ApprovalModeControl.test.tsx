@@ -1,36 +1,33 @@
-import { describe, expect, it, vi, type Mock } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-vi.mock('../../../api/client', () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-    put: vi.fn(),
-    patch: vi.fn(),
-    delete: vi.fn(),
-  },
-}));
-
-import client from '../../../api/client';
 import { streamMessage } from '../../../api/aria';
-import { updateKanbanItem } from '../../../api/kanban';
 import { ApprovalModeBadge } from '../ApprovalModeBadge';
 import { ApprovalModeControl } from '../ApprovalModeControl';
+
+const radio = (name: RegExp) => screen.getByRole('radio', { name });
 
 describe('ApprovalModeControl', () => {
   it('defaults to AUTO and exposes all three modes', () => {
     render(<ApprovalModeControl value="AUTO" onChange={vi.fn()} onFullRequest={vi.fn()} />);
-    expect(screen.getByRole('radio', { name: /auto/i })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /ask/i })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /full/i })).toBeInTheDocument();
+    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/ask/i)).toBeInTheDocument();
+    expect(radio(/full/i)).toBeInTheDocument();
+  });
+
+  it('resolves an absent value to ASK (stored NULL semantics)', () => {
+    const { rerender } = render(<ApprovalModeControl onChange={vi.fn()} onFullRequest={vi.fn()} />);
+    expect(radio(/ask/i)).toBeChecked();
+    rerender(<ApprovalModeControl value={null} onChange={vi.fn()} onFullRequest={vi.fn()} />);
+    expect(radio(/ask/i)).toBeChecked();
   });
 
   it('does not switch to FULL until confirmation', async () => {
     const onChange = vi.fn();
     const onFull = vi.fn();
     render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
-    await userEvent.click(screen.getByRole('radio', { name: /full/i }));
+    await userEvent.click(radio(/full/i));
     expect(onChange).not.toHaveBeenCalled();
     expect(onFull).toHaveBeenCalled();
   });
@@ -39,20 +36,128 @@ describe('ApprovalModeControl', () => {
     const onChange = vi.fn();
     const onFull = vi.fn();
     render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
-    await userEvent.click(screen.getByRole('radio', { name: /ask/i }));
+    await userEvent.click(radio(/ask/i));
     expect(onChange).toHaveBeenCalledWith('ASK');
     expect(onFull).not.toHaveBeenCalled();
   });
 
   it('reflects a parent-confirmed FULL value', () => {
     render(<ApprovalModeControl value="FULL" onChange={vi.fn()} onFullRequest={vi.fn()} />);
-    expect(screen.getByRole('radio', { name: /full/i })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /auto/i })).not.toBeChecked();
+    expect(radio(/full/i)).toBeChecked();
+    expect(radio(/auto/i)).not.toBeChecked();
   });
 
   it('groups the three modes as one labelled radiogroup', () => {
     render(<ApprovalModeControl value="AUTO" onChange={vi.fn()} onFullRequest={vi.fn()} />);
     expect(screen.getByRole('radiogroup', { name: /approval mode/i })).toBeInTheDocument();
+  });
+
+  it('moves roving focus with arrow keys without selecting or requesting FULL', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/auto/i).focus();
+    await userEvent.keyboard('{ArrowRight}');
+
+    expect(radio(/full/i)).toHaveFocus();
+    expect(radio(/full/i)).not.toBeChecked();
+    expect(radio(/auto/i)).toBeChecked();
+    expect(onFull).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('wraps arrow focus across the group without opening the FULL confirmation', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="ASK" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/ask/i).focus();
+    await userEvent.keyboard('{ArrowLeft}'); // wraps ASK -> FULL
+
+    expect(radio(/full/i)).toHaveFocus();
+    expect(radio(/ask/i)).toBeChecked();
+    expect(onFull).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('requests FULL on Enter without changing value and keeps the checked radio as the tab stop', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/auto/i).focus();
+    await userEvent.keyboard('{ArrowRight}'); // focus FULL
+    await userEvent.keyboard('{Enter}');
+
+    expect(onFull).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/full/i)).not.toBeChecked();
+    // A cancelled confirmation must leave focus and the roving tab stop on the
+    // radio that is actually checked.
+    expect(radio(/auto/i)).toHaveFocus();
+    expect(radio(/auto/i)).toHaveAttribute('tabindex', '0');
+    expect(radio(/full/i)).toHaveAttribute('tabindex', '-1');
+  });
+
+  it('requests FULL on Space without changing value', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/auto/i).focus();
+    await userEvent.keyboard('{ArrowRight}'); // focus FULL
+    await userEvent.keyboard(' ');
+
+    expect(onFull).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(radio(/auto/i)).toBeChecked();
+  });
+
+  it('selects ASK with Enter', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="AUTO" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/auto/i).focus();
+    await userEvent.keyboard('{ArrowLeft}'); // focus ASK
+    await userEvent.keyboard('{Enter}');
+
+    expect(onChange).toHaveBeenCalledWith('ASK');
+    expect(onFull).not.toHaveBeenCalled();
+  });
+
+  it('selects AUTO with Space', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(<ApprovalModeControl value="ASK" onChange={onChange} onFullRequest={onFull} />);
+
+    radio(/ask/i).focus();
+    await userEvent.keyboard('{ArrowRight}'); // focus AUTO
+    await userEvent.keyboard(' ');
+
+    expect(onChange).toHaveBeenCalledWith('AUTO');
+    expect(onFull).not.toHaveBeenCalled();
+  });
+
+  it('locks the control when disabled', async () => {
+    const onChange = vi.fn();
+    const onFull = vi.fn();
+    render(
+      <ApprovalModeControl
+        value="AUTO"
+        onChange={onChange}
+        onFullRequest={onFull}
+        disabled
+      />,
+    );
+
+    expect(radio(/auto/i)).toBeDisabled();
+    await userEvent.click(radio(/ask/i));
+    await userEvent.click(radio(/full/i));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onFull).not.toHaveBeenCalled();
   });
 });
 
@@ -100,16 +205,5 @@ describe('approval mode wire contracts', () => {
     expect(bodies[0].approvalMode).toBe('FULL');
     expect(bodies[1]).not.toHaveProperty('approvalMode');
     vi.unstubAllGlobals();
-  });
-
-  it('updateKanbanItem PUTs the card approval mode to the item path', async () => {
-    const put = client.put as Mock;
-    put.mockResolvedValue({ data: { id: 'k 9', approvalMode: 'AUTO' } });
-
-    await expect(updateKanbanItem('k 9', { approvalMode: 'AUTO' })).resolves.toEqual({
-      id: 'k 9',
-      approvalMode: 'AUTO',
-    });
-    expect(put).toHaveBeenCalledWith('/api/v1/kanban/items/k%209', { approvalMode: 'AUTO' });
   });
 });

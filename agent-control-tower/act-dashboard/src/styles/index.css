@@ -22,6 +22,10 @@
   --text: #e6ecff;
   --text-dim: #9aa6c8;
   --text-mute: #6b7699;
+  /* Placeholder copy: 5.9:1 on #070b18 and 4.63:1 on the lightest surface
+     (#1a2342), clearing the 4.5:1 text minimum where --text-mute only reached
+     4.42:1 (live QA L1). body.light uses --muted-foreground instead. */
+  --text-placeholder: #808cb2;
   --brand: #0066B3;
   --brand-2: #4DA6D9;
   --accent: #003366;
@@ -1751,7 +1755,8 @@ body.light .ai-compose .row { background: #ffffff; }
   font-size: 12.5px; font-family: inherit; line-height: 1.5;
   min-height: 28px; max-height: 100px;
 }
-.ai-compose textarea::placeholder { color: var(--text-mute); }
+.ai-compose textarea::placeholder { color: var(--text-placeholder); }
+body.light .ai-compose textarea::placeholder { color: hsl(var(--muted-foreground)); }
 .ai-compose .send {
   background: linear-gradient(180deg, #b9a4ff, #6b4dd6);
   color: white; border: 0; border-radius: 9px;

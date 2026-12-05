@@ -411,6 +411,10 @@ export function startSession(options: SessionOptions): LiveSession {
    * with the bridge session, never with a provider reopen.
    */
   let commitObserved = options.arCommit === true;
+  /** Issue #166: did this turn call any tool? A claim of execution without one is false. */
+  let turnToolCalled = false;
+  /** At most one correction per turn, so the correction's own answer is never re-corrected. */
+  let claimCorrectedThisTurn = false;
   /** The mode the provider should run: the phone's wish, gated by the commit guard. */
   const effectiveAr = () => arDesired && commitObserved;
   /**
@@ -1034,6 +1038,22 @@ export function startSession(options: SessionOptions): LiveSession {
     });
   };
 
+  /**
+   * Issue #166: a final answer that claims it executed/completed something while the turn
+   * called no tool is a fabricated completion. The bridge cannot undo the sentence the
+   * user already heard, so it tells the model the truth and lets it correct itself once.
+   */
+  const EXECUTION_CLAIM = /(已經?執行|幫你執行|執行咗|已經?完成|完成咗|搞掂|辦妥|已處理)/;
+  const maybeCorrectExecutionClaim = () => {
+    if (turnToolCalled || claimCorrectedThisTurn || recoveryUsed
+        || !EXECUTION_CLAIM.test(responseOutputText)) {
+      return;
+    }
+    claimCorrectedThisTurn = true;
+    injectTower('[tower] 系統檢查：你頭先講已經執行或者完成，但今次冇叫任何工具，所以其實未做；'
+      + '唔准講已完成。請用一句話坦白講未做，或者即刻叫 start_agent_run。');
+  };
+
   /** One TOWER message: a user item the model answers, exactly one response per message. */
   const injectTower = (text: string) => {
     send({
@@ -1198,6 +1218,7 @@ export function startSession(options: SessionOptions): LiveSession {
       }
       if (translation.kind === 'tool_call') {
         toolCallSeenThisResponse = true;
+        turnToolCalled = true;
         clearStall();
         if (translation.name === HIGHLIGHT_TOOL) {
           // Display only: the bridge answers it; Java must never see the call.
@@ -1216,6 +1237,8 @@ export function startSession(options: SessionOptions): LiveSession {
         // a highlight turn ends with the tool response, and the spoken answer is a second
         // response in the same utterance.
         renderedThisTurn = false;
+        turnToolCalled = false;
+        claimCorrectedThisTurn = false;
       }
       if (translation.kind === 'turn_done') {
         // Backstop: a turn the provider ends without a further utterance still starts clean.
@@ -1240,6 +1263,7 @@ export function startSession(options: SessionOptions): LiveSession {
       clearStall();
       flushIdleTowers();
       maybeRecoverApproval();
+      maybeCorrectExecutionClaim();
     }
   };
 
@@ -1500,6 +1524,8 @@ export function startSession(options: SessionOptions): LiveSession {
       turnReplayUsed = false;
       lastUserUtterance = text;
       recoveryUsed = false;
+      turnToolCalled = false;
+      claimCorrectedThisTurn = false;
       armTurnWatch();
     },
 

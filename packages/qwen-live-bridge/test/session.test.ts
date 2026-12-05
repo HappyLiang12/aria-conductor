@@ -2316,6 +2316,55 @@ describe('session: approval-announcement recovery', () => {
     await session.close();
   });
 
+  const correctionItems = (fake: Awaited<ReturnType<typeof fakeQwen>>) =>
+    fake.connections[0]!.messages.filter((message) =>
+      message.type === 'conversation.item.create'
+      && JSON.stringify(message).includes('冇叫任何工具'));
+
+  it('corrects a claim of execution when the turn made no tool call', async () => {
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+
+    session.sendText('用 bash 執行 echo x');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, { type: 'response.audio_transcript.delta', delta: '我幫你執行咗，結果係 ok。' });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await waitUntil(() => correctionItems(fake).length === 1, 'the correction');
+
+    expect(JSON.stringify(correctionItems(fake)[0])).toContain('未做');
+    await session.close();
+  });
+
+  it('never corrects a turn that called a tool', async () => {
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+
+    session.sendText('用 bash 執行 echo x');
+    fake.send(0, { type: 'response.created', response: { id: 'resp_1' } });
+    fake.send(0, {
+      type: 'response.function_call_arguments.done',
+      call_id: 'call_1', name: 'start_agent_run',
+      arguments: JSON.stringify({ agentId: DEFAULT_AGENT, prompt: 'x' }),
+    });
+    fake.send(0, { type: 'response.audio_transcript.delta', delta: '已經執行咗。' });
+    fake.send(0, { type: 'response.done', response: { status: 'completed' } });
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(correctionItems(fake)).toHaveLength(0);
+    await session.close();
+  });
+
+  it('does not correct an ordinary answer', async () => {
+    const fake = await fakeQwen();
+    const { session } = await open(fake);
+
+    session.sendText('講句早晨');
+    await announceAndFinish(fake, '早晨呀，祝你今日順利。');
+
+    expect(correctionItems(fake)).toHaveLength(0);
+    await session.close();
+  });
+
   it('never recovers without the announcement', async () => {
     const fake = await fakeQwen();
     const { session, recorder } = await open(fake);

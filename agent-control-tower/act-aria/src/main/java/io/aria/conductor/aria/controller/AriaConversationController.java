@@ -8,11 +8,14 @@ import io.aria.conductor.aria.dto.TimelineEntry;
 import io.aria.conductor.aria.repository.ConversationRunRepository;
 import io.aria.conductor.aria.service.AriaService;
 import io.aria.conductor.aria.service.RunFailureReason;
+import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
 import io.aria.conductor.common.model.ToolCall;
 import io.aria.conductor.common.model.ToolCallStatus;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.security.OperatorAuthorityResolver;
@@ -26,6 +29,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -46,6 +50,7 @@ public class AriaConversationController {
     private final ToolCallRepository toolCallRepository;
     private final AriaService ariaService;
     private final io.aria.conductor.agent.service.RunService runService;
+    private final ApprovalRepository approvalRepository;
     private final OperatorAuthorityResolver operatorAuthority;
 
     public AriaConversationController(RunRepository runRepository,
@@ -55,6 +60,7 @@ public class AriaConversationController {
                                        ToolCallRepository toolCallRepository,
                                        AriaService ariaService,
                                        io.aria.conductor.agent.service.RunService runService,
+                                       ApprovalRepository approvalRepository,
                                        OperatorAuthorityResolver operatorAuthority) {
         this.runRepository = runRepository;
         this.conversationRunRepository = conversationRunRepository;
@@ -63,7 +69,68 @@ public class AriaConversationController {
         this.toolCallRepository = toolCallRepository;
         this.ariaService = ariaService;
         this.runService = runService;
+        this.approvalRepository = approvalRepository;
         this.operatorAuthority = operatorAuthority;
+    }
+
+    /**
+     * A decision the conversation's in-flight run is waiting on, shaped for the
+     * chat's own cards (H1). The card reads the ask by id for its arguments, so
+     * this carries only what the card needs to exist: the tool identity, the
+     * tier the chip shows, the offered options and the ask's kind.
+     */
+    public record ActiveRunApproval(UUID approvalId, String toolName, String riskTier, Instant expiresAt,
+                                    String optionsJson, String source, String askType,
+                                    String content, String contextMd) {
+    }
+
+    /** The run a conversation still has in flight and the decisions parked on it. */
+    public record ActiveRun(UUID runId, RunStatus status, List<ActiveRunApproval> approvals) {
+    }
+
+    /**
+     * The run this conversation still has in flight, with the decisions it waits
+     * on — the read a reload used to lack (H1).
+     *
+     * <p>The timeline endpoint holds settled turns only, so a client that opened
+     * a conversation while its run was RUNNING (a pending approval blocks the
+     * run, it does not end it) drew no working state, no Stop and no card, while
+     * the top bar still counted the run and its decision. This read is the seam
+     * that lets the page restore that state without inventing it: the newest
+     * non-terminal run of the conversation and its PENDING asks.
+     *
+     * <p>CLARIFICATION and tool-call APPROVAL asks are both returned (the chat
+     * renders them as its question and approval cards); a chain-scoped
+     * FINAL_REVIEW and the legacy REVIEW_REQUEST are not run-level cards, so
+     * they are not returned here. A settled ask is history, not a decision.
+     *
+     * <p>204 means "nothing in flight" — the same empty answer the sibling
+     * conversation reads use, so an idle conversation is not an error.
+     */
+    @GetMapping("/{conversationId}/active-run")
+    public ResponseEntity<ActiveRun> getActiveRun(@PathVariable String conversationId) {
+        Run active = null;
+        for (Run run : runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId)) {
+            RunStatus status = run.getStatus();
+            if (status == RunStatus.PENDING || status == RunStatus.RUNNING
+                    || status == RunStatus.WAITING_INPUT) {
+                active = run;
+            }
+        }
+        if (active == null) {
+            return ResponseEntity.noContent().build();
+        }
+        List<ActiveRunApproval> approvals = approvalRepository.findByRunId(active.getId()).stream()
+                .filter(approval -> approval.getStatus() == ApprovalStatus.PENDING)
+                .filter(approval -> approval.getAskType() == Approval.AskType.APPROVAL
+                        || approval.getAskType() == Approval.AskType.QUESTION)
+                .map(approval -> new ActiveRunApproval(approval.getId(), approval.getToolName(),
+                        approval.getRiskTier(), approval.getExpiresAt(), approval.getOptionsJson(),
+                        approval.getSource() != null ? approval.getSource().name() : null,
+                        approval.getAskType() != null ? approval.getAskType().name() : null,
+                        approval.getContent(), approval.getContextMd()))
+                .toList();
+        return ResponseEntity.ok(new ActiveRun(active.getId(), active.getStatus(), approvals));
     }
 
     /**

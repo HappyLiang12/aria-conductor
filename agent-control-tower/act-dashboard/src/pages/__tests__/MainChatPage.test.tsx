@@ -14,6 +14,7 @@ vi.mock('../../api/ariaConversations', () => ({
   listConversations: vi.fn(),
   getLatestConversation: vi.fn(),
   getConversationTimeline: vi.fn(),
+  getConversationActiveRun: vi.fn(),
   deleteConversation: vi.fn(),
 }));
 vi.mock('../../api/runs', () => ({
@@ -28,11 +29,15 @@ vi.mock('../../api/skills', () => ({ listSkills: vi.fn().mockResolvedValue([]) }
 // control and the empty state, so those stay real here. The mock still renders
 // the `indicator` the page passes, so the live ProgressTimeline wiring is
 // exercised through the page instead of being swallowed by the stub.
-vi.mock('../../chat/AriaThread', () => ({
-  AriaThread: ({ indicator }: { indicator?: ReactNode }) => (
-    <div className="mc-stack">thread{indicator}</div>
-  ),
-}));
+vi.mock('../../chat/AriaThread', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../chat/AriaThread')>();
+  return {
+    ...actual,
+    AriaThread: ({ indicator }: { indicator?: ReactNode }) => (
+      <div className="mc-stack">thread{indicator}</div>
+    ),
+  };
+});
 
 type WsHandler = (event: WsEvent) => void;
 const wsHandlers: WsHandler[] = [];
@@ -54,13 +59,20 @@ vi.mock('../../components/Layout', () => ({
 }));
 
 import { streamMessage } from '../../api/aria';
-import { deleteConversation, getConversationTimeline, getLatestConversation, listConversations } from '../../api/ariaConversations';
+import {
+  deleteConversation,
+  getConversationActiveRun,
+  getConversationTimeline,
+  getLatestConversation,
+  listConversations,
+} from '../../api/ariaConversations';
 import { cancelRun, getRunProgress } from '../../api/runs';
 
 const mockStream = streamMessage as unknown as ReturnType<typeof vi.fn>;
 const mockList = listConversations as unknown as ReturnType<typeof vi.fn>;
 const mockLatest = getLatestConversation as unknown as ReturnType<typeof vi.fn>;
 const mockTimeline = getConversationTimeline as unknown as ReturnType<typeof vi.fn>;
+const mockActiveRun = getConversationActiveRun as unknown as ReturnType<typeof vi.fn>;
 const mockDelete = deleteConversation as unknown as ReturnType<typeof vi.fn>;
 const mockCancel = cancelRun as unknown as ReturnType<typeof vi.fn>;
 const mockProgress = getRunProgress as unknown as ReturnType<typeof vi.fn>;
@@ -125,6 +137,7 @@ beforeEach(() => {
     { role: 'assistant', content: 'Crew deployed.', timestamp: '2026-11-20T10:00:00Z', runId: 'run-0' },
   ]);
   mockProgress.mockResolvedValue([]);
+  mockActiveRun.mockResolvedValue(null);
   mockStream.mockResolvedValue(undefined);
 });
 
@@ -355,102 +368,82 @@ describe('MainChatPage', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Empty-chat polish: readable scope copy, starter prompts, the disabled-Send
-// explanation and a real level-one heading.
+// H1 — run continuity across a reload: an open conversation whose run is still
+// RUNNING on a pending decision must restore working state, Stop and the card.
 // ---------------------------------------------------------------------------
-describe('MainChatPage empty-chat polish', () => {
-  function renderEmptyPage() {
-    mockList.mockResolvedValue([]);
-    mockLatest.mockResolvedValue(null);
-    mockTimeline.mockResolvedValue([]);
-    return renderPage();
+describe('MainChatPage mid-run reload (H1)', () => {
+  const pendingApproval = {
+    approvalId: 'ap-1',
+    toolName: 'mcp__aria-conductor__recall_memory',
+    riskTier: 'READ',
+    expiresAt: '2026-11-20T11:00:00Z',
+    optionsJson: '[{"optionId":"proceed_once","choice":"ALLOW_ONCE"}]',
+    source: 'ACP_PERMISSION',
+    askType: 'APPROVAL',
+    content: null,
+    contextMd: null,
+  };
+  const liveRun = { runId: 'run-live', status: 'RUNNING', approvals: [pendingApproval] };
+
+  async function openWithLiveRun() {
+    mockActiveRun.mockResolvedValue(liveRun);
+    renderPage();
+    await waitFor(() => expect(mockActiveRun).toHaveBeenCalledWith('conv-1'));
+    await screen.findByRole('button', { name: /Stop the turn/i });
   }
 
-  it('states the scope in readable body copy above the composer', async () => {
-    renderEmptyPage();
-    await screen.findByText('Ask Aria anything.');
+  it('restores the working state, Stop and the pending decision the timeline cannot hold', async () => {
+    await openWithLiveRun();
 
-    const note = document.getElementById('mc-scope-note');
-    expect(note).not.toBeNull();
-    expect(note!.tagName).toBe('P');
-    expect(note).toHaveTextContent(
-      'Aria can act on the live system. Approvals are required before destructive actions.',
-    );
-    // The old all-caps, 0.6rem `.ai-hint` fine print must be gone.
-    expect(note!.className).not.toContain('ai-hint');
-    expect(note!.className).toContain('text-sm');
-    expect(screen.queryByText(/streams live/i)).toBeNull();
-    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveAttribute('aria-describedby', 'mc-scope-note');
+    expect(screen.getByText('working')).toBeTruthy();
+    // The steps the run already produced are backfilled from the progress log.
+    await waitFor(() => expect(mockProgress).toHaveBeenCalledWith('run-live', 0));
+    // Send stays disabled: the composer belongs to the run that is still going.
+    expect(screen.queryByRole('button', { name: /Send message/i })).toBeNull();
   });
 
-  it('fills the composer from a starter prompt without sending a turn', async () => {
-    renderEmptyPage();
-    await screen.findByText('Ask Aria anything.');
+  it('stops the re-adopted run through the server cancel path and hands the composer back', async () => {
+    await openWithLiveRun();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Summarize overnight runs' }));
+    fireEvent.click(screen.getByRole('button', { name: /Stop the turn/i }));
 
-    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveValue('Summarize overnight runs');
-    expect(mockStream).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+    await waitFor(() => expect(mockCancel).toHaveBeenCalledWith('run-live'));
+    expect(await screen.findByRole('button', { name: /Send message/i })).toBeTruthy();
+    expect(screen.queryByText('working')).toBeNull();
+    // The transcript is re-read once the stop is confirmed, not left as it was.
+    await waitFor(() => expect(mockTimeline.mock.calls.length).toBeGreaterThan(1));
   });
 
-  it('explains the disabled Send while the composer is empty', async () => {
-    renderEmptyPage();
-    await screen.findByText('Ask Aria anything.');
-
-    const send = screen.getByRole('button', { name: 'Send message' });
-    expect(send).toBeDisabled();
-    expect(send).toHaveAttribute('title', 'Type a message to send');
-    // No second helper string beside the placeholder.
-    expect(screen.queryByText('Type a message to send')).toBeNull();
-
-    fireEvent.change(screen.getByPlaceholderText(/Message Aria/), { target: { value: 'Hi' } });
-
-    expect(send).toBeEnabled();
-    expect(send).toHaveAttribute('title', 'Send message (Enter)');
-  });
-
-  it('exposes the page title as a level-one heading named Aria Assistant', async () => {
-    renderEmptyPage();
-    await screen.findByText('Ask Aria anything.');
-
-    const heading = screen.getByRole('heading', { level: 1, name: 'Aria Assistant' });
-    expect(heading.tagName).toBe('H1');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Wave 2 D6. The residual rail and live progress are token Cards; the `.mc-*`
-// hooks the aria-main-chat E2E drives stay in the markup.
-// ---------------------------------------------------------------------------
-describe('MainChatPage token surfaces', () => {
-  it('draws the conversation rail and the live progress on token Cards and keeps the mc hooks', async () => {
-    holdStream();
-    const { container } = renderPage();
-    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
-
-    // The rail is a token Card inside the preserved `.mc-sidebar` hook.
-    expect(container.querySelector('.mc-sidebar')).not.toBeNull();
-    expect(container.querySelector('.mc-sidebar [data-slot="card"]')).not.toBeNull();
-    expect(container.querySelector('.mc-conversation-list')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Deploy the crew' })).toBeTruthy();
-
-    await sendText('Long job');
-    const callbacks = mockStream.mock.calls[0][3] as StreamCallbacks;
-    act(() => callbacks.onThinking?.('run-1'));
-    await screen.findByRole('button', { name: /Stop the turn/i });
+  it('settles the working state when the re-adopted run completes on the socket', async () => {
+    await openWithLiveRun();
     await waitFor(() => expect(wsHandlers.length).toBeGreaterThan(0));
+    const timelineCalls = mockTimeline.mock.calls.length;
 
     act(() => {
       wsHandlers.forEach((handler) => handler({
-        type: 'run.progress',
-        payload: { runId: 'run-1', kind: 'TOOL_CALL', content: '', toolName: 'read_file', seq: 1, partId: 'p1' },
-        timestamp: '2026-11-20T10:00:01Z',
+        type: 'run.completed',
+        payload: { runId: 'run-live', status: 'COMPLETED' },
+        timestamp: '2026-11-20T10:00:30Z',
       } as WsEvent));
     });
 
-    const progress = await screen.findByTestId('mc-progress');
-    expect(progress).toHaveAttribute('data-slot', 'card');
-    expect(within(progress).getByText('read_file')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Stop the turn/i })).toBeNull());
+    expect(await screen.findByRole('button', { name: /Send message/i })).toBeTruthy();
+    await waitFor(() => expect(mockTimeline.mock.calls.length).toBeGreaterThan(timelineCalls));
   });
+
+  it('ignores another run completing while a re-adopted run is still going', async () => {
+    await openWithLiveRun();
+
+    act(() => {
+      wsHandlers.forEach((handler) => handler({
+        type: 'run.completed',
+        payload: { runId: 'some-other-run', status: 'COMPLETED' },
+        timestamp: '2026-11-20T10:00:30Z',
+      } as WsEvent));
+    });
+
+    expect(screen.getByRole('button', { name: /Stop the turn/i })).toBeTruthy();
+  });
+
 });

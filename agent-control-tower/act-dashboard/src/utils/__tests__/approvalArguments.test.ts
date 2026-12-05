@@ -164,4 +164,37 @@ describe('approval arguments formatting', () => {
     expect(formatted).toContain('"command": "ls"');
     expect(formatted).not.toContain('per_no_shape');
   });
+
+  it('applies the no-shape native reduction to the Aria card summary too', () => {
+    const summary = argumentView(JSON.stringify({
+      requestId: 'per_no_shape',
+      options: [{ optionId: 'once', kind: 'allow_once' }],
+      command: 'ls',
+    })).summary;
+
+    expect(summary).toBe('command: ls');
+    expect(summary).not.toContain('per_no_shape');
+  });
+
+  it('recognizes string option rows as a native ask', () => {
+    const formatted = formatApprovalArguments(JSON.stringify({
+      requestId: 'per_string_options',
+      options: ['once'],
+      command: 'ls',
+    }));
+
+    expect(formatted).toContain('"command": "ls"');
+    expect(formatted).not.toContain('per_string_options');
+  });
+
+  it('does not mistake a tool input with an empty options list for a native ask', () => {
+    const summary = argumentView(JSON.stringify({
+      requestId: 'tool-field',
+      options: [],
+      command: 'ls',
+    })).summary;
+
+    expect(summary).toContain('requestId: tool-field');
+    expect(summary).toContain('command: ls');
+  });
 });

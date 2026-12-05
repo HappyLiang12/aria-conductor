@@ -143,9 +143,11 @@ function isNativeAskEnvelope(record: Record<string, unknown>): boolean {
   return record.type !== 'permission.request'
     && 'requestId' in record
     && Array.isArray(options)
-    && options.every((entry) => entry !== null
-      && typeof entry === 'object'
-      && ('optionId' in entry || 'kind' in entry || 'id' in entry));
+    && options.length > 0
+    && options.every((entry) => typeof entry === 'string'
+      || (entry !== null
+        && typeof entry === 'object'
+        && ('optionId' in entry || 'kind' in entry || 'id' in entry)));
 }
 
 /** The decision scope a flattened native ask carries, without its correlation fields. */

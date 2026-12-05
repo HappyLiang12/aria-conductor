@@ -137,4 +137,31 @@ describe('approval arguments formatting', () => {
     expect(summary).not.toContain('requestId');
     expect(summary).not.toContain('options');
   });
+
+  it('applies the same native-ask reduction on the Review surfaces', () => {
+    // ReviewQueue / ReviewPanels use formatApprovalArguments, not the Aria
+    // card's argumentView. The same flattened ask must not leak there either.
+    const formatted = formatApprovalArguments(JSON.stringify({
+      requestId: 'per_244a66b0e001uikP3ZCaHRA0vv',
+      toolName: 'bash',
+      options: [{ optionId: 'once', kind: 'allow_once' }],
+      patterns: ['/tmp/*'],
+    }));
+
+    expect(formatted).toContain('"patterns"');
+    expect(formatted).not.toContain('per_244a66b0e001uikP3ZCaHRA0vv');
+    expect(formatted).not.toContain('requestId');
+    expect(formatted).not.toContain('options');
+  });
+
+  it('recognizes a native ask without a toolName or patterns field', () => {
+    const formatted = formatApprovalArguments(JSON.stringify({
+      requestId: 'per_no_shape',
+      options: [{ optionId: 'once', kind: 'allow_once' }],
+      command: 'ls',
+    }));
+
+    expect(formatted).toContain('"command": "ls"');
+    expect(formatted).not.toContain('per_no_shape');
+  });
 });

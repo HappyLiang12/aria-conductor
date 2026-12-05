@@ -139,9 +139,20 @@ const NATIVE_ASK_METADATA = new Set([
 
 /** A flattened native permission ask, not the tool's own input object. */
 function isNativeAskEnvelope(record: Record<string, unknown>): boolean {
-  return 'requestId' in record
-    && Array.isArray(record.options)
-    && ('patterns' in record || 'toolName' in record);
+  const options = record.options;
+  return record.type !== 'permission.request'
+    && 'requestId' in record
+    && Array.isArray(options)
+    && options.every((entry) => entry !== null
+      && typeof entry === 'object'
+      && ('optionId' in entry || 'kind' in entry || 'id' in entry));
+}
+
+/** The decision scope a flattened native ask carries, without its correlation fields. */
+function nativeAskScope(record: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => !NATIVE_ASK_METADATA.has(key)),
+  );
 }
 
 /** The tool's own input, as the summary lines the operator decides on. */
@@ -190,10 +201,7 @@ export function argumentView(args: string): ArgumentView {
   }
   if (isNativeAskEnvelope(record)) {
     // Flattened native ask: only the scope it asks about is a decision input.
-    const scope = Object.fromEntries(
-      Object.entries(record).filter(([key]) => !NATIVE_ASK_METADATA.has(key)),
-    );
-    const summary = summarizeEntries(scope);
+    const summary = summarizeEntries(nativeAskScope(record));
     return summary === '' ? { summary: '', detail: '' } : { summary, detail: summary };
   }
   const summary = summarizeEntries(record);
@@ -224,6 +232,13 @@ export function formatApprovalArguments(raw: string | null | undefined): string 
     parsed = JSON.parse(trimmed);
   } catch {
     return bound(redactRawText(trimmed));
+  }
+
+  if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      && isNativeAskEnvelope(parsed as Record<string, unknown>)) {
+    const scope = nativeAskScope(parsed as Record<string, unknown>);
+    if (Object.keys(scope).length === 0) return null;
+    return bound(JSON.stringify(redactApprovalValue(scope), null, 2));
   }
 
   const payload = isPermissionRequestEnvelope(parsed) ? permissionRequestInput(parsed) : parsed;

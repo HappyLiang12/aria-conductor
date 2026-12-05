@@ -66,13 +66,16 @@ class AriaConversationControllerTest {
     private final io.aria.conductor.agent.service.RunService runService =
             mock(io.aria.conductor.agent.service.RunService.class);
     private final ApprovalRepository approvalRepository = mock(ApprovalRepository.class);
+    private final io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts =
+            mock(io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository.class);
     private final OperatorAuthorityResolver operatorAuthority = mock(OperatorAuthorityResolver.class);
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new AriaConversationController(
                 runRepository, conversationRunRepository, trajectoryRepository, auditEventRepository,
-                toolCallRepository, ariaService, runService, approvalRepository, operatorAuthority))
+                toolCallRepository, ariaService, runService, approvalRepository, liveTranscripts,
+                operatorAuthority))
                 .setControllerAdvice(new GlobalExceptionHandler(new MockEnvironment()))
                 .build();
         // The operator path is the default: every existing case below is the local operator.
@@ -157,6 +160,48 @@ class AriaConversationControllerTest {
                 .andExpect(jsonPath("$[0].role").value("user"))
                 .andExpect(jsonPath("$[1].role").value("assistant"))
                 .andExpect(jsonPath("$[2].runId").value(secondRun.getId().toString()));
+    }
+
+    @Test
+    void timeline_includesALiveTurnThatHasNoRun() throws Exception {
+        // Issue #166: a turn the first loop answered without dispatching has no run; its
+        // stored transcript is the only replay of it.
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-live")).thenReturn(List.of());
+        when(liveTranscripts.findByConversationIdOrderByCreatedAtAsc("conv-live")).thenReturn(List.of(
+                new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                        "conv-live", "user", "今日天氣點？", Instant.parse("2026-12-04T08:00:00Z")),
+                new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                        "conv-live", "assistant", "今日多雲。", Instant.parse("2026-12-04T08:00:02Z"))));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-live"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].role").value("user"))
+                .andExpect(jsonPath("$[0].content").value("今日天氣點？"))
+                .andExpect(jsonPath("$[1].role").value("assistant"))
+                .andExpect(jsonPath("$[1].content").value("今日多雲。"));
+    }
+
+    @Test
+    void timeline_mergesLiveTurnsWithRunsByTime() throws Exception {
+        Instant base = Instant.parse("2026-12-04T08:00:00Z");
+        Run run = run("conv-mix", RunStatus.COMPLETED, base);
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-mix"))
+                .thenReturn(List.of(run));
+        when(trajectoryRepository.findByRunIdInOrderByTurnNumberAsc(List.of(run.getId())))
+                .thenReturn(List.of(trajectory(run.getId(), 1, "user", "dispatched turn")));
+        when(liveTranscripts.findByConversationIdOrderByCreatedAtAsc("conv-mix")).thenReturn(List.of(
+                new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                        "conv-mix", "user", "before the run", base.minusSeconds(30)),
+                new io.aria.conductor.aria.persistence.AriaLiveTranscriptEntity(
+                        "conv-mix", "assistant", "after the run", base.plusSeconds(30))));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-mix"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].content").value("before the run"))
+                .andExpect(jsonPath("$[1].content").value("dispatched turn"))
+                .andExpect(jsonPath("$[2].content").value("after the run"));
     }
 
     @Test

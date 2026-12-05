@@ -60,6 +60,8 @@ class ConversationClearWriterWindowTest extends DataJpaTestBase {
     private ToolCallRepository toolCalls;
     @Autowired
     private AuditEventRepository auditEvents;
+    @Autowired
+    private io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts;
 
     private final AriaService ariaService = mock(AriaService.class);
     private final io.aria.conductor.agent.service.RunService runService =
@@ -71,7 +73,8 @@ class ConversationClearWriterWindowTest extends DataJpaTestBase {
     @BeforeEach
     void setUp() {
         controller = new AriaConversationController(runs, conversationRuns, trajectories, auditEvents,
-                toolCalls, ariaService, runService, mock(ApprovalRepository.class), operatorAuthority);
+                toolCalls, ariaService, runService, mock(ApprovalRepository.class), liveTranscripts,
+                operatorAuthority);
         when(operatorAuthority.resolveOperator(any(), anyBoolean()))
                 .thenReturn(ActorPrincipal.operator(null));
     }

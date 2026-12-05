@@ -74,6 +74,7 @@ class FailureReasonParityTest {
                 toolCallRepository, mock(AriaService.class),
                 mock(io.aria.conductor.agent.service.RunService.class),
                 mock(ApprovalRepository.class),
+                mock(io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository.class),
                 // T42 item 4 added the authority resolver for the destructive DELETE route. This
                 // test exercises the timeline READ, which resolves no authority, so a bare mock is
                 // enough and no stub is added: an unnecessary stub would hide a future gate on reads.

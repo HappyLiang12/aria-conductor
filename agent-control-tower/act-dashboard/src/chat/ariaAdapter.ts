@@ -1,6 +1,5 @@
 import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react';
 import { streamMessage, type StreamError, type StreamErrorDetail } from '@/api/aria';
-import type { ApprovalMode } from '@/types';
 
 type History = Array<{ role: string; content: string }>;
 
@@ -29,12 +28,6 @@ export interface AriaAdapter extends ChatModelAdapter {
 export function createAriaAdapter(options: {
   conversationId: string;
   getHistory: () => History;
-  /**
-   * The approval authority of the turn, read when the turn opens. A getter, not
-   * a value: the runtime captures this adapter at mount, so the page's selector
-   * must be able to change between turns without remounting the thread.
-   */
-  getApprovalMode?: () => ApprovalMode;
   stream?: typeof streamMessage;
 }): AriaAdapter {
   const stream = options.stream ?? streamMessage;
@@ -100,9 +93,7 @@ export function createAriaAdapter(options: {
         onMessage: (content) => { output = content; notify(); },
         onDone: () => { finished = true; notify(); },
         onError: (error) => { failure = error; finished = true; notify(); },
-      }, controller.signal, options.getApprovalMode
-        ? { approvalMode: options.getApprovalMode() }
-        : undefined)
+      }, controller.signal)
         .catch((error: unknown) => {
           if ((error as DOMException)?.name !== 'AbortError') {
             failure = error instanceof Error ? error.message : String(error);

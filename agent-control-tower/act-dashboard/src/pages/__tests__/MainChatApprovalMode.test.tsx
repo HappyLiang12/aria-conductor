@@ -198,17 +198,66 @@ describe('MainChatPage approval mode', () => {
     expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'FULL' }));
   });
 
-  it('locks the selector while a turn is running', async () => {
+  it('keeps the selector enabled during a run and pins the mode that run started with', async () => {
     // Hold the stream open so the page stays busy.
+    let settle = () => {};
     mockStream.mockImplementation((_conversationId: string, _message: string, _history: unknown,
-      _callbacks: StreamCallbacks, signal?: AbortSignal) => new Promise<void>((_resolve, reject) => {
-      signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+      _callbacks: StreamCallbacks) => new Promise<void>((resolve) => {
+      settle = resolve;
     }));
     await openLatest();
     await sendMessage('long job');
 
-    expect(radio(/ask/i)).toBeDisabled();
-    expect(radio(/auto/i)).toBeDisabled();
-    expect(radio(/full/i)).toBeDisabled();
+    // Changing the mode is allowed while a run is active: it governs the next run.
+    expect(radio(/ask/i)).not.toBeDisabled();
+    expect(radio(/auto/i)).not.toBeDisabled();
+    expect(radio(/full/i)).not.toBeDisabled();
+    expect(screen.getByTestId('approval-run-hint')).toHaveTextContent(
+      'This run keeps Auto; changes apply to the next run.',
+    );
+
+    await userEvent.click(radio(/ask/i));
+    expect(radio(/ask/i)).toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
+    // The active run still keeps AUTO — the hint says so after the change too.
+    expect(screen.getByTestId('approval-run-hint')).toHaveTextContent(
+      'This run keeps Auto; changes apply to the next run.',
+    );
+
+    // Settling the run clears the hint; the next turn carries the new mode.
+    settle();
+    await waitFor(() => expect(screen.queryByTestId('approval-run-hint')).toBeNull());
+    await sendMessage('after settle');
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
+  });
+
+  it('states the scope note for the mode that governs the next run', async () => {
+    await openLatest();
+    const note = () => document.getElementById('mc-scope-note');
+    expect(note()).toHaveTextContent(
+      'Aria can act on the live system. Writes run automatically; destructive actions still ask.',
+    );
+
+    await userEvent.click(radio(/ask/i));
+    expect(note()).toHaveTextContent(
+      'Aria can act on the live system. Approvals are required before destructive actions.',
+    );
+
+    await userEvent.click(radio(/full/i));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(radio(/full/i)).toBeChecked());
+    expect(note()).toHaveTextContent(
+      'Aria can act on the live system. All tool operations run automatically; only questions and reviews ask.',
+    );
+  });
+
+  it('names destructive, OPERATOR_ONLY/identity and host-file operations in the FULL confirmation', async () => {
+    await openLatest();
+    await userEvent.click(radio(/full/i));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/destructive/i);
+    expect(dialog).toHaveTextContent(/OPERATOR_ONLY\/identity/i);
+    expect(dialog).toHaveTextContent(/host-file/i);
+    expect(dialog).toHaveTextContent(/clarification, question, and review/i);
   });
 });

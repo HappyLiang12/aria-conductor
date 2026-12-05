@@ -174,7 +174,7 @@ describe('ApprovalModeBadge', () => {
 });
 
 describe('approval mode wire contracts', () => {
-  it('sends the uppercase REST enum on the Aria stream only when supplied', async () => {
+  it('sends the uppercase REST enum, defaulting an absent mode to AUTO', async () => {
     const bodies: Record<string, unknown>[] = [];
     const sse =
       'event: done\ndata: {"runId":"r1","conversationId":"c1","intent":""}\n\n';
@@ -203,7 +203,9 @@ describe('approval mode wire contracts', () => {
     await streamMessage('c1', 'hi', [], {}, undefined, {});
 
     expect(bodies[0].approvalMode).toBe('FULL');
-    expect(bodies[1]).not.toHaveProperty('approvalMode');
+    // Absent leaves the server default (ASK) in place for API/MCP callers, but a
+    // dashboard caller must declare AUTO; the controller ruling lives here.
+    expect(bodies[1].approvalMode).toBe('AUTO');
     vi.unstubAllGlobals();
   });
 });

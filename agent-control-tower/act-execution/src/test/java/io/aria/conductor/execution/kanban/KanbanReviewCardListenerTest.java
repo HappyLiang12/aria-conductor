@@ -26,6 +26,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -293,6 +294,54 @@ class KanbanReviewCardListenerTest {
         // CANCELLED is terminal: the terminal card cannot come back.
         verify(kanbanService).create(any(CreateKanbanItemRequest.class));
         verify(kanbanService, never()).transition(any(), any());
+    }
+
+    /**
+     * The live DB carried several DONE cards for one run — the duplicates this
+     * fix stopped creating. Reusing the newest of them would rewrite history: the
+     * new ask would take a settled card's face and walk it back to Review. With
+     * more than one candidate the mirror cannot tell which is the run's card, so
+     * it creates a card for the new ask and leaves the old ones as they are.
+     */
+    @Test
+    void severalDoneCardsForAnActiveRun_areLeftAlone_andTheAskGetsItsOwnCard() {
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
+        KanbanItem older = card("card-old-1", KanbanStatus.DONE, Instant.parse("2026-12-01T03:00:00Z"));
+        KanbanItem newer = card("card-old-2", KanbanStatus.DONE, Instant.parse("2026-12-02T03:00:00Z"));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(older, newer));
+        runIs(RunStatus.RUNNING);
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-new", KanbanStatus.REVIEW));
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new")).thenReturn(1);
+        // Apply any transition the listener attempts to the card it names, so a
+        // historical card walked back to Review would actually read as moved.
+        doAnswer(invocation -> {
+            String cardId = invocation.getArgument(0);
+            KanbanStatus step = invocation.getArgument(1);
+            for (KanbanItem historical : List.of(older, newer)) {
+                if (historical.getId().equals(cardId)) {
+                    historical.setStatus(step);
+                }
+            }
+            return null;
+        }).when(kanbanService).transition(any(), any());
+
+        listener.onApprovalRequested(event());
+
+        // The ask is surfaced on a card of its own, not on either historical one.
+        ArgumentCaptor<CreateKanbanItemRequest> created =
+                ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
+        verify(kanbanService, times(1)).create(created.capture());
+        assertThat(created.getValue().getLinkedRunId()).isEqualTo(RUN_ID.toString());
+        verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new");
+        // Neither historical card is rewritten or moved: the ambiguity must not
+        // cost a settled card its face or its DONE status.
+        verify(kanbanService, never()).update(any(), any());
+        verify(kanbanService, never()).transition(any(), any());
+        assertThat(older.getStatus()).isEqualTo(KanbanStatus.DONE);
+        assertThat(older.getTitle()).isEqualTo("Card card-old-1");
+        assertThat(newer.getStatus()).isEqualTo(KanbanStatus.DONE);
+        assertThat(newer.getTitle()).isEqualTo("Card card-old-2");
     }
 
     // ---- behavior 2b: a settled ask never gains a card ----

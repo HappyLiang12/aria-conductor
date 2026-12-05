@@ -1,5 +1,6 @@
 package io.aria.conductor.execution.kanban;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -64,6 +65,15 @@ public class KanbanItem {
 
     @Column(name = "linked_agent_id", length = 36)
     private String linkedAgentId;
+
+    /**
+     * Approval posture chosen on the dashboard card before dispatch. NULL means
+     * {@link ApprovalMode#ASK} for legacy/API cards; dispatch copies the recorded value
+     * onto the run it creates.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_mode", length = 16)
+    private ApprovalMode approvalMode;
 
     /** Agent template requested at creation (assignment hint for pickup). */
     @Column(name = "agent_template_id", length = 100)

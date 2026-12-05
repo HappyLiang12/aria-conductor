@@ -1,5 +1,6 @@
 package io.aria.conductor.aria.live;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -8,19 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ApprovalModeTest {
 
-    @Test
-    void parsesCaseInsensitivelyAndFailsToAsk() {
-        assertThat(ApprovalMode.parse("auto")).isEqualTo(ApprovalMode.AUTO);
-        assertThat(ApprovalMode.parse(" FULL ")).isEqualTo(ApprovalMode.FULL);
-        assertThat(ApprovalMode.parse("ask")).isEqualTo(ApprovalMode.ASK);
-        assertThat(ApprovalMode.parse("turbo")).isEqualTo(ApprovalMode.ASK);
-        assertThat(ApprovalMode.parse(null)).isEqualTo(ApprovalMode.ASK);
-        assertThat(ApprovalMode.parse("")).isEqualTo(ApprovalMode.ASK);
-        assertThat(ApprovalMode.AUTO.wireName()).isEqualTo("auto");
-        assertThat(ApprovalMode.ASK.settlesPolicy()).isFalse();
-        assertThat(ApprovalMode.FULL.settlesPolicy()).isTrue();
-    }
-
+    /** The enum itself is covered in act-common; this keeps the live socket's timebox honest. */
     @Test
     void aModeExpiresBackToAskAndAskHasNoWindow() {
         LiveSession session = new LiveSession("s1", "conv", null, null);

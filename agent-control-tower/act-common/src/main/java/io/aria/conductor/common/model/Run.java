@@ -53,6 +53,15 @@ public class Run {
     @Column(name = "dispatched_by_run_id", columnDefinition = "UUID")
     private UUID dispatchedByRunId;
 
+    /**
+     * The approval posture fixed when the run was created (dashboard approval modes).
+     * NULL means {@link ApprovalMode#ASK}: legacy rows and API/MCP/live-created runs
+     * that declared no mode. Immutable for the lifetime of the run.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_mode", length = 16)
+    private ApprovalMode approvalMode;
+
     @Builder.Default
     private int maxIterations = 50;
 

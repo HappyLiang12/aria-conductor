@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.security.CredentialRedactor;

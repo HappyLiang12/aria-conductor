@@ -12,6 +12,7 @@ import { RuntimeBadge } from '../components/RuntimeBadge';
 import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
 import { SectionCard } from '../components/layout/SectionCard';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
+import { ApprovalModeBadge } from '../components/approval/ApprovalModeBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
@@ -454,7 +455,7 @@ export function RunsPage() {
   );
 }
 
-function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode'>; agentName: string }) {
+function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode' | 'approvalMode'>; agentName: string }) {
   // S3: live while RUNNING (5s), stops at terminal status.
   const live = run.status === 'RUNNING';
   const [trajCollapsed, setTrajCollapsed] = useState(false);
@@ -498,6 +499,13 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Status</span>
               <StatusBadge status={run.status} />
+            </div>
+            {/* The mode the run was dispatched with — recorded, so it never
+                follows a later change to the start-form selector. A legacy run
+                with no stored mode reads as ASK, the backend default. */}
+            <div className="detail-info-item flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Approval</span>
+              <ApprovalModeBadge mode={run.approvalMode} />
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Tokens Used</span>

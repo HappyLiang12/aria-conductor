@@ -24,6 +24,7 @@ import { agentRef, runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
 import { ApprovalModeControl } from './approval/ApprovalModeControl';
 import { ApprovalModeBadge } from './approval/ApprovalModeBadge';
+import { ApprovalPolicyLabel, policyApprovalMode } from './approval/ApprovalPolicyLabel';
 import type { ApprovalMode, KanbanItem, KanbanPriority, KanbanStatus } from '../types';
 
 /* -------------------------------------------------------------------------- */
@@ -207,6 +208,13 @@ export function TaskDrawer() {
     enabled: open && Boolean(itemId),
   });
   const pendingAsks = (asksQuery.data ?? []).filter((a) => a.status === 'PENDING');
+
+  // Asks the dashboard run-mode policy settled for this card's run. Only the
+  // recorded marker qualifies, so an operator decision never picks up this
+  // label — its wording stays exactly as it was.
+  const policySettledAsks = (asksQuery.data ?? []).filter(
+    (ask) => policyApprovalMode(ask.reason) !== null,
+  );
 
   // Defect D4: the card's linked run is fetched on demand so the drawer can show
   // the run's actual work output (status, effort, tokens, result) instead of an
@@ -479,6 +487,26 @@ export function TaskDrawer() {
                   <span className="text-[11px] text-muted-foreground">Saving…</span>
                 )}
               </div>
+              {/* Read-only: asks this card's run had settled by the run-mode
+                  policy, labelled with the mode that settled them. An operator
+                  decision records a different reason and is not listed here. */}
+              {policySettledAsks.length > 0 && (
+                <div
+                  className="policy-settled-asks flex flex-col gap-1"
+                  data-testid="task-policy-settled"
+                >
+                  {policySettledAsks.map((ask) => (
+                    <div
+                      key={ask.id}
+                      className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground"
+                    >
+                      <ApprovalPolicyLabel reason={ask.reason} />
+                      <span className="cell-mono">{ask.toolName ?? 'tool'}</span>
+                      <span>settled by the run’s mode, not by you.</span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {approvalMutation.error && (
                 <ErrorNotice
                   presented={presentError(

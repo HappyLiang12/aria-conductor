@@ -17,7 +17,6 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -36,9 +35,11 @@ import java.util.concurrent.Executor;
  * card settled to DONE, which is D7's ruling — turns up with no open card when
  * the next tool call asks, and creating a fresh card for it stacked the board
  * with one identical "Review: tool call" card per ask (17 in the live QA run).
- * As long as the run is still active, such a card is reused: its face is
- * refreshed for the new ask and it is walked back DONE -> TODO -> IN_PROGRESS ->
- * REVIEW through the same transition matrix. A card closed after the run
+ * As long as the run is still active and it has exactly one DONE card, that card
+ * is reused: its face is refreshed for the new ask and it is walked back
+ * DONE -> TODO -> IN_PROGRESS -> REVIEW through the same transition matrix. A run
+ * with several DONE cards offers no unambiguous card to reuse — the new ask gets
+ * its own card, so none of that history is rewritten. A card closed after the run
  * finished is history and is never reopened — that ask gets its own card.
  * Historical duplicates are left alone; operator housekeeping owns cleanup.
  *
@@ -197,22 +198,29 @@ public class KanbanReviewCardListener {
     }
 
     /**
-     * The run's newest DONE card, but only while its run can still raise asks —
-     * that is the card an earlier ask settled, and the one this ask reuses
-     * instead of stacking another. A CANCELLED card is terminal and a finished
-     * run's card is history; neither is touched.
+     * The run's DONE card, but only while it is unambiguous: exactly one DONE
+     * card exists and the run can still raise asks — that is the card an earlier
+     * ask settled, and the one this ask reuses instead of stacking another.
+     *
+     * <p>Several DONE cards means the run already carries history the board
+     * dedupe did not create (17 in the live QA run). Picking the newest of them
+     * would rewrite one historical card's face and walk it back to Review, so
+     * the mirror refuses to guess: no reuse, and the new ask gets its own card.
+     * Historical cards stay untouched either way, as an operator owns cleanup.
+     * A CANCELLED card is terminal and a finished run's card is history; neither
+     * is touched.
      */
     private Optional<KanbanItem> reuseCandidate(List<KanbanItem> cards) {
-        Optional<KanbanItem> newestDone = cards.stream()
+        List<KanbanItem> doneCards = cards.stream()
                 .filter(card -> card.getStatus() == KanbanStatus.DONE)
-                .max(Comparator.comparing(KanbanItem::getCreatedAt,
-                        Comparator.nullsFirst(Comparator.naturalOrder())));
-        if (newestDone.isEmpty()) {
+                .toList();
+        if (doneCards.size() != 1) {
             return Optional.empty();
         }
-        return runRepository.findById(UUID.fromString(newestDone.get().getLinkedRunId()))
+        KanbanItem doneCard = doneCards.getFirst();
+        return runRepository.findById(UUID.fromString(doneCard.getLinkedRunId()))
                 .filter(run -> ACTIVE_RUN_STATUSES.contains(run.getStatus()))
-                .map(run -> newestDone.get());
+                .map(run -> doneCard);
     }
 
     /**

@@ -64,7 +64,8 @@ class RunApprovalAutoDeciderSettleTransactionTest {
         RunApprovalAutoDecider runApprovalAutoDecider(ApprovalRepository approvals, ApprovalGate gate,
                                                       ToolRiskResolver risks,
                                                       PermissionCoordinator permissions) {
-            return new RunApprovalAutoDecider(approvals, runId -> ApprovalMode.FULL, risks,
+            return new RunApprovalAutoDecider(approvals,
+                    new RunApprovalPolicy(runId -> ApprovalMode.FULL, risks),
                     permissions, gate, Runnable::run);
         }
     }

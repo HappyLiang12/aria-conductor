@@ -10,6 +10,7 @@ import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.tool.ToolPolicy;
 import io.aria.conductor.execution.approval.PendingClarificationAsks;
+import io.aria.conductor.execution.approval.RunApprovalPolicy;
 import io.aria.conductor.execution.pipeline.ToolRiskResolver;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,12 @@ import java.util.UUID;
  * card. The engine raises both events for a clarification ask (it publishes
  * {@code ApprovalRequestedEvent} for the row it just persisted and the run also
  * parks), so without that gate one decision would render two cards.
+ *
+ * <p>A tool-permission ask the run's recorded mode will answer policy-side
+ * ({@link RunApprovalPolicy}) is not a decision for the operator, so it emits no
+ * {@code approval_required} card: the policy settles it through the same event
+ * path an operator decision takes. {@code ASK} and an {@code AUTO} destructive or
+ * unknown-tier ask still surface.
  *
  * <p>A signal is emitted only while the run has a live stream. The panel may
  * already be closed; in that case the ask still exists in the database and the
@@ -65,6 +72,7 @@ public class RunSignalSseListener {
     private final ApprovalRepository approvals;
     private final ToolRiskResolver toolRiskResolver;
     private final RunRepository runs;
+    private final RunApprovalPolicy approvalPolicy;
 
     /** {@code approval_required}: the run needs an operator decision. */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
@@ -81,6 +89,12 @@ public class RunSignalSseListener {
                     // RunWaitingForInputEvent; onApprovalRequested runs first, so emitting here
                     // would hand the panel a second decision surface for the same approvalId.
                     // The waiting_input signal (below) is this approval's card.
+                    return;
+                }
+                if (approvalPolicy.settlesPolicySide(row)) {
+                    // The run's recorded AUTO/FULL mode answers this tool permission ask, so an
+                    // actionable card would ask the operator to decide something already decided.
+                    // The RunApprovalAutoDecider settles it through the same event path.
                     return;
                 }
                 ToolPolicy policy = row.getToolName() != null

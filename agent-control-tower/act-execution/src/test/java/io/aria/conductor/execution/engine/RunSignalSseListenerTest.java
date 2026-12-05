@@ -5,11 +5,15 @@ import io.aria.conductor.common.event.ApprovalRequestedEvent;
 import io.aria.conductor.common.event.MemoryProposalCreatedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
 import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.RiskTier;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.tool.ToolPolicy;
+import io.aria.conductor.execution.approval.RunApprovalModeReader;
+import io.aria.conductor.execution.approval.RunApprovalPolicy;
 import io.aria.conductor.execution.pipeline.ToolRiskResolver;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,12 +63,14 @@ class RunSignalSseListenerTest {
     @Mock ApprovalRepository approvals;
     @Mock ToolRiskResolver resolver;
     @Mock RunRepository runs;
+    @Mock RunApprovalModeReader modes;
 
     private RunSignalSseListener listener;
 
     @BeforeEach
     void setUp() {
-        listener = new RunSignalSseListener(registry, approvals, resolver, runs);
+        listener = new RunSignalSseListener(registry, approvals, resolver, runs,
+                new RunApprovalPolicy(modes, resolver));
     }
 
     @Test
@@ -335,6 +341,92 @@ class RunSignalSseListenerTest {
     }
 
     @Test
+    void anAutoNonDestructiveAskIsSettledPolicySideSoItEmitsNoCard() {
+        // I1: the run's recorded AUTO mode answers this ask, so an actionable
+        // approval_required card would ask the operator to decide something the policy
+        // (RunApprovalAutoDecider, same predicate) has already settled.
+        UUID runId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        Approval row = toolAsk(approvalId, runId, ApprovalSource.ACP_PERMISSION, "write_file");
+        when(registry.hasStream(runId)).thenReturn(true);
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(row));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.AUTO);
+        when(resolver.knows("write_file")).thenReturn(true);
+        when(resolver.resolve("write_file")).thenReturn(RiskTier.WRITE_LOCAL);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, null));
+
+        verify(registry, never()).emit(any(), any(), any());
+    }
+
+    @Test
+    void aFullDestructiveAskIsSettledPolicySideSoItEmitsNoCard() {
+        UUID runId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        Approval row = toolAsk(approvalId, runId, ApprovalSource.LEGACY_GATE, "bash");
+        when(registry.hasStream(runId)).thenReturn(true);
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(row));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.FULL);
+        when(resolver.knows("bash")).thenReturn(true);
+        when(resolver.resolve("bash")).thenReturn(RiskTier.DESTRUCTIVE);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, null));
+
+        verify(registry, never()).emit(any(), any(), any());
+    }
+
+    @Test
+    void anAskRunStillEmitsTheCard() {
+        // Positive control: ASK is the fail-closed mode and the operator must see the ask.
+        UUID runId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        Approval row = toolAsk(approvalId, runId, ApprovalSource.ACP_PERMISSION, "write_file");
+        when(registry.hasStream(runId)).thenReturn(true);
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(row));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.ASK);
+        when(registry.emit(eq(runId), eq("approval_required"), any())).thenReturn(true);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, null));
+
+        verify(registry).emit(eq(runId), eq("approval_required"), any());
+    }
+
+    @Test
+    void anAutoDestructiveAskStillEmitsTheCard() {
+        // AUTO never settles a destructive tier: the card must stay actionable.
+        UUID runId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        Approval row = toolAsk(approvalId, runId, ApprovalSource.ACP_PERMISSION, "bash");
+        when(registry.hasStream(runId)).thenReturn(true);
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(row));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.AUTO);
+        when(resolver.knows("bash")).thenReturn(true);
+        when(resolver.resolve("bash")).thenReturn(RiskTier.DESTRUCTIVE);
+        when(registry.emit(eq(runId), eq("approval_required"), any())).thenReturn(true);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, null));
+
+        verify(registry).emit(eq(runId), eq("approval_required"), any());
+    }
+
+    @Test
+    void anAutoUnknownTierAskStillEmitsTheCard() {
+        // Fail-closed: an unclassified tool under AUTO stays with the operator.
+        UUID runId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        Approval row = toolAsk(approvalId, runId, ApprovalSource.ACP_PERMISSION, "some-worker-tool");
+        when(registry.hasStream(runId)).thenReturn(true);
+        when(approvals.findById(approvalId)).thenReturn(Optional.of(row));
+        when(modes.modeOf(runId)).thenReturn(ApprovalMode.AUTO);
+        when(resolver.knows("some-worker-tool")).thenReturn(false);
+        when(registry.emit(eq(runId), eq("approval_required"), any())).thenReturn(true);
+
+        listener.onApprovalRequested(new ApprovalRequestedEvent(this, approvalId, runId, null));
+
+        verify(registry).emit(eq(runId), eq("approval_required"), any());
+    }
+
+    @Test
     void bothSignalsRunOnlyAfterCommitSoThePanelCannotReadAnUncommittedAsk() {
         assertAfterCommit(annotatedListener("onApprovalRequested", ApprovalRequestedEvent.class));
         assertAfterCommit(annotatedListener("onRunWaitingForInput", RunWaitingForInputEvent.class));
@@ -444,6 +536,16 @@ class RunSignalSseListenerTest {
 
     private static Approval clarification(UUID runId, Instant requestedAt, String question) {
         return clarification(UUID.randomUUID(), runId, requestedAt, question);
+    }
+
+    /** A human tool-permission ask: the row shape the run-mode policy and this listener share. */
+    private static Approval toolAsk(UUID id, UUID runId, ApprovalSource source, String tool) {
+        return Approval.builder()
+                .id(id).runId(runId).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL).askType(Approval.AskType.APPROVAL)
+                .source(source)
+                .toolName(tool)
+                .build();
     }
 
     /** A run the engine did park: the status its conditional park write committed. */

@@ -161,10 +161,17 @@ export function ShellTopBar() {
         : 'bg-muted-foreground/50';
   const providerBadgeText =
     providerBadgeState === 'healthy'
-      ? `${healthyProviders} of ${providers?.length ?? 0} Providers Healthy`
+      ? `${healthyProviders} of ${providers?.length ?? 0} Agent cores healthy`
       : providerBadgeState === 'unavailable'
-        ? 'Providers Unavailable'
-        : 'Checking providers…';
+        ? 'Agent cores unavailable'
+        : 'Checking agent cores…';
+  // M1 (live QA): Configure → LLM Providers said "No LLM providers configured"
+  // under a header that said "2 of 2 Providers Healthy". Both were true, but
+  // they count different inventories, so the badge now names its own and points
+  // at the other one.
+  const providerBadgeTitle =
+    'Health of the agent cores that run agents (Qoder, OpenCode). '
+    + 'Model providers for platform LLM calls are configured in Configure → LLM Providers.';
 
   // What each verdict rests on: the menu lists the probes behind the badge.
   const providerEvidence = (provider: AdkProviderInfo) => {
@@ -214,7 +221,14 @@ export function ShellTopBar() {
         </Badge>
         <DropdownMenu>
           <DropdownMenuTrigger
-            render={<Button variant="outline" size="sm" className="gap-1.5 text-xs" />}
+            render={
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                title={providerBadgeTitle}
+              />
+            }
           >
             <span className={`size-1.5 rounded-full ${providerBadgeDot}`} aria-hidden="true" />
             {providerBadgeText}
@@ -222,7 +236,7 @@ export function ShellTopBar() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">
             <DropdownMenuGroup>
-              <DropdownMenuLabel>Provider probes</DropdownMenuLabel>
+              <DropdownMenuLabel>Agent core probes</DropdownMenuLabel>
               <DropdownMenuSeparator />
               {providers && providers.length > 0 ? (
                 providers.map((provider) => (
@@ -233,7 +247,7 @@ export function ShellTopBar() {
                 ))
               ) : (
                 <DropdownMenuItem disabled>
-                  {providers === undefined ? 'Checking providers…' : 'No providers registered'}
+                  {providers === undefined ? 'Checking agent cores…' : 'No agent cores registered'}
                 </DropdownMenuItem>
               )}
             </DropdownMenuGroup>

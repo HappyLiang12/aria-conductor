@@ -227,9 +227,9 @@ test.describe('UI refresh acceptance', () => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/');
-    await page.getByRole('button', { name: /Providers/ }).click();
+    await page.getByRole('button', { name: /Agent cores/ }).click();
 
-    await expect(page.getByText('Provider probes')).toBeVisible();
+    await expect(page.getByText('Agent core probes')).toBeVisible();
     expect(errors).toEqual([]);
   });
 

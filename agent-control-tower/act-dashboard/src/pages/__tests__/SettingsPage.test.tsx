@@ -183,6 +183,41 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
   });
 });
 
+describe('SettingsPage model-provider scope (M1)', () => {
+  // The live QA read "No LLM providers configured" as a contradiction of the
+  // header's "2 of 2 Providers Healthy". They count different inventories:
+  // this pane holds MODEL providers for platform LLM calls; the header badge
+  // counts AGENT CORES. The pane must say which one it is.
+  it('names the pane as model providers and points agent-core health elsewhere', () => {
+    ui();
+
+    expect(screen.getByRole('heading', { name: 'Model providers' })).toBeInTheDocument();
+    const note = screen.getByTestId('model-provider-scope');
+    expect(note).toHaveTextContent(/platform LLM calls/i);
+    expect(note).toHaveTextContent(/agent cores/i);
+    expect(note).toHaveTextContent(/header/i);
+  });
+
+  it('states exactly what the YAML fallback covers when no provider is active', async () => {
+    list.mockResolvedValue([]);
+    ui();
+
+    const fallback = await screen.findByTestId('model-provider-fallback');
+    expect(fallback).toHaveTextContent(/no active model provider/i);
+    expect(fallback).toHaveTextContent(/llm\.provider/);
+    expect(fallback).toHaveTextContent(/platform LLM calls/i);
+    // A missing model provider is not an unconfigured agent core.
+    expect(fallback).toHaveTextContent(/agent cores are unaffected|does not affect agent cores/i);
+  });
+
+  it('keeps the empty list an accurate model-provider statement', async () => {
+    list.mockResolvedValue([]);
+    ui();
+
+    expect(await screen.findByText(/No model providers configured/)).toBeInTheDocument();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Wave 2 C6: the provider form and the active-provider banner render on the
 // shadcn token surfaces. The `.form-card` hook and the field order the suite

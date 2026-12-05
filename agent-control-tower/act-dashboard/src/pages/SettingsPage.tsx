@@ -211,7 +211,21 @@ export function SettingsPage() {
   return (
     <div className="page">
       <div className="page-header">
-        <h2>Settings</h2>
+        <div>
+          <h2>Model providers</h2>
+          {/* M1 (live QA): this list is the MODEL providers behind platform LLM
+              calls, not the agent cores that run agents. Saying so here keeps
+              "No model providers configured" from reading as a contradiction of
+              the header's agent-core health badge. */}
+          <p
+            data-testid="model-provider-scope"
+            className="mt-1 max-w-2xl text-xs text-muted-foreground"
+          >
+            Used for platform LLM calls (reports, Aria). They are not agent cores: Qoder and
+            OpenCode run the agents, and their health is the <strong>Agent cores</strong> badge
+            in the header. The fleet runtime is applied on the Runtime tab.
+          </p>
+        </div>
         <Button size="sm" onClick={() => { setShowForm(true); setEditState({ open: false, provider: null }); setForm(emptyForm); setFormErrors({}); }}>
           + Add Provider
         </Button>
@@ -231,13 +245,19 @@ export function SettingsPage() {
         </Card>
       )}
 
-      {/* Fallback YAML Config Notice */}
+      {/* Fallback YAML Config Notice — the fallback covers platform LLM calls
+          only; agent cores resolve their own credentials and are unaffected. */}
       {!activeProvider && (
         <Card className="mb-4">
-          <div className="flex flex-wrap items-center gap-2 px-(--card-spacing) text-sm">
-            <span className="font-semibold text-card-foreground">No active provider configured.</span>
+          <div
+            data-testid="model-provider-fallback"
+            className="flex flex-wrap items-center gap-2 px-(--card-spacing) text-sm"
+          >
+            <span className="font-semibold text-card-foreground">No active model provider configured.</span>
             <span className="text-muted-foreground">
-              The system is using the default YAML configuration (llm.provider.* properties) as fallback.
+              Platform LLM calls (reports, Aria) fall back to the server&apos;s{' '}
+              <code className="rounded bg-muted px-1 py-0.5 text-foreground">llm.provider.*</code>{' '}
+              configuration — an active provider here overrides it. Agent cores are unaffected.
             </span>
           </div>
         </Card>
@@ -320,7 +340,10 @@ export function SettingsPage() {
       )}
 
       {providers && providers.length === 0 && !isLoading && (
-        <div className="empty-state">No LLM providers configured. Click "Add Provider" to get started.</div>
+        <div className="empty-state">
+          No model providers configured. Click &quot;Add Provider&quot; to get started — platform LLM
+          calls keep using the server&apos;s llm.provider.* fallback until one is active.
+        </div>
       )}
 
       {providers && providers.length > 0 && (

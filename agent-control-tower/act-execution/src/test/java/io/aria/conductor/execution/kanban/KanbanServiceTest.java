@@ -574,6 +574,25 @@ class KanbanServiceTest {
     }
 
     @Test
+    void update_echoesExplicitAskOnALinkedLegacyCardWithNoRecordedMode() {
+        // A legacy card carries NULL, which means ASK. A full-form PUT that
+        // echoes the normalized mode must be a no-op, not a 409.
+        stored.setLinkedRunId(LINKED_RUN_ID.toString());
+        stored.setApprovalMode(null);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem result = service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder()
+                        .title("Renamed after dispatch")
+                        .approvalMode(ApprovalMode.ASK)
+                        .build());
+
+        assertThat(result.getTitle()).isEqualTo("Renamed after dispatch");
+        assertThat(result.getApprovalMode()).isEqualTo(ApprovalMode.ASK);
+    }
+
+    @Test
     void update_rejectsADifferentApprovalModeOnADispatchedCard() {
         // The dispatched run recorded its mode; letting the card drift would
         // make it claim an authority that run never had (and the drawer's

@@ -106,6 +106,15 @@ public class RunKanbanAutoCreator {
     }
 
     private void createCardFor(RunStartedEvent event) {
+        // One card per run: a redelivered RunStartedEvent — or a card the review
+        // mirror already created for this run — must not stack a second mirror.
+        List<KanbanItem> existing = kanbanRepository.findByLinkedRunId(event.getRunId().toString());
+        if (!existing.isEmpty()) {
+            log.debug("Run {} already has {} linked card(s) — skipping the auto-card",
+                    event.getRunId(), existing.size());
+            return;
+        }
+
         // Use the run's promptSeed as a meaningful title (truncated)
         String title = runRepository.findById(event.getRunId())
                 .map(run -> {

@@ -125,13 +125,18 @@ public class RunService {
      * invented runtime snapshot.
      */
     private final RunBindingReaderPort bindingReader;
+    /**
+     * The run-detail audit read of tool calls (issue #166); null in the direct-instantiation
+     * (test) constructor, where the detail simply carries no tool-call list.
+     */
+    private final io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository;
 
     /** Direct-instantiation (test) constructor: no runtime-control port, no binding reader. */
     public RunService(RunRepository runRepository,
                       AgentService agentService,
                       ApplicationEventPublisher eventPublisher) {
         this(runRepository, agentService, eventPublisher, null, null,
-                new RunCancellationWriter(runRepository, eventPublisher));
+                new RunCancellationWriter(runRepository, eventPublisher), null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -140,13 +145,15 @@ public class RunService {
                       ApplicationEventPublisher eventPublisher,
                       ObjectProvider<RunRuntimeControlPort> runtimeControlProvider,
                       @org.springframework.lang.Nullable RunBindingReaderPort bindingReader,
-                      RunCancellationWriter cancellationWriter) {
+                      RunCancellationWriter cancellationWriter,
+                      @org.springframework.lang.Nullable io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository) {
         this.runRepository = runRepository;
         this.agentService = agentService;
         this.eventPublisher = eventPublisher;
         this.runtimeControlProvider = runtimeControlProvider;
         this.bindingReader = bindingReader;
         this.cancellationWriter = cancellationWriter;
+        this.toolCallRepository = toolCallRepository;
     }
 
     @Transactional
@@ -211,7 +218,19 @@ public class RunService {
     @Transactional(readOnly = true)
     public RunResponse getRun(UUID id) {
         Run run = findRunOrThrow(id);
-        return toResponse(run);
+        RunResponse response = toResponse(run);
+        if (toolCallRepository != null) {
+            response.setToolCalls(toolCallRepository.findByRunIdOrderByCreatedAtAsc(id).stream()
+                    .map(call -> io.aria.conductor.agent.dto.RunToolCallSummary.builder()
+                            .id(call.getId())
+                            .toolName(call.getToolName())
+                            .status(call.getStatus() != null ? call.getStatus().name() : null)
+                            .latencyMs(call.getLatencyMs())
+                            .createdAt(call.getCreatedAt())
+                            .build())
+                    .toList());
+        }
+        return response;
     }
 
     /**

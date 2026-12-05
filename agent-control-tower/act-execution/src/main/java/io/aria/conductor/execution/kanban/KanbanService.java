@@ -112,6 +112,7 @@ public class KanbanService {
                     .linkedRunId(request.getLinkedRunId())
                     .linkedAgentId(request.getLinkedAgentId())
                     .agentTemplateId(request.getAgentTemplateId())
+                    .approvalMode(request.getApprovalMode())
                     .build();
 
             KanbanItem saved = repository.save(item);
@@ -136,6 +137,7 @@ public class KanbanService {
         if (request.getPriority() != null) item.setPriority(request.getPriority());
         if (request.getAssignee() != null) item.setAssignee(request.getAssignee());
         if (request.getLabels() != null) item.setLabels(request.getLabels());
+        if (request.getApprovalMode() != null) item.setApprovalMode(request.getApprovalMode());
 
         return repository.save(item);
     }

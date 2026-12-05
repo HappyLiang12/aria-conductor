@@ -1,5 +1,6 @@
 package io.aria.conductor.aria.dto;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -48,6 +49,12 @@ public class AriaChatRequest {
 
     /** Optional images for this turn; bytes are run context only. */
     private List<Attachment> attachments;
+
+    /**
+     * Approval authority for the run this turn creates. Null means
+     * {@link ApprovalMode#ASK}.
+     */
+    private ApprovalMode approvalMode;
 
     @Data
     @Builder

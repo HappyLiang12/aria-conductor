@@ -1,5 +1,6 @@
 package io.aria.conductor.agent.dto;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.RunStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -62,6 +63,8 @@ public class RunResponse {
      * direct-instantiation path; the detail endpoint always fills it (possibly empty).
      */
     private java.util.List<RunToolCallSummary> toolCalls;
+    /** The mode the run executes with; a legacy row stores null, which means ASK. */
+    private ApprovalMode approvalMode;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant completedAt;

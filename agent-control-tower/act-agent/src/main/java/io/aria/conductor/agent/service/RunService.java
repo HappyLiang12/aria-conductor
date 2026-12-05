@@ -9,6 +9,7 @@ import io.aria.conductor.common.exception.ErrorSurface;
 import io.aria.conductor.common.exception.InvalidStateTransitionException;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunExecutionBinding;
@@ -179,12 +180,15 @@ public class RunService {
         log.info("Creating run for agent: agentId={}, prompt={}", request.getAgentId(),
                 request.getPromptSeed().substring(0, Math.min(50, request.getPromptSeed().length())));
 
+        ApprovalMode approvalMode = resolveApprovalMode(request);
+
         Run run = Run.builder()
                 .agentId(request.getAgentId())
                 .promptSeed(request.getPromptSeed())
                 .maxIterations(request.getMaxIterations() > 0 ? request.getMaxIterations() : 0)
                 .status(RunStatus.PENDING)
                 .dispatchedByRunId(request.getDispatchedByRunId())
+                .approvalMode(approvalMode)
                 .build();
 
         Run saved = runRepository.save(run);
@@ -194,6 +198,35 @@ public class RunService {
                 request.isSuppressAutoCard()));
 
         return toResponse(saved);
+    }
+
+    /**
+     * The mode a new run actually executes with. An undeclared mode is
+     * {@link ApprovalMode#ASK}. A dispatched child never chooses its own authority:
+     * it inherits the parent's mode, and a declaration that disagrees with the
+     * inherited one is a bad request (a child that could escalate would make the
+     * parent's recorded posture meaningless). A missing parent row inherits the
+     * default, because a child of a pruned run still executes as something.
+     */
+    private ApprovalMode resolveApprovalMode(CreateRunRequest request) {
+        if (request.getDispatchedByRunId() != null) {
+            Run parent = runRepository.findById(request.getDispatchedByRunId()).orElse(null);
+            ApprovalMode inherited = parent == null
+                    ? ApprovalMode.ASK
+                    : effectiveApprovalMode(parent.getApprovalMode());
+            if (request.getApprovalMode() != null && request.getApprovalMode() != inherited) {
+                throw new IllegalArgumentException(
+                        "A dispatched child inherits its parent approval mode ("
+                        + inherited + "); it cannot declare " + request.getApprovalMode());
+            }
+            return inherited;
+        }
+        return effectiveApprovalMode(request.getApprovalMode());
+    }
+
+    /** The recorded mode, or ASK for null (legacy rows and clients that declared nothing). */
+    static ApprovalMode effectiveApprovalMode(ApprovalMode recorded) {
+        return recorded == null ? ApprovalMode.ASK : recorded;
     }
 
     @Transactional(readOnly = true)
@@ -587,6 +620,7 @@ public class RunService {
                 .coreId(binding == null ? null : binding.getCoreId())
                 .executionMode(binding == null || binding.getExecutionMode() == null
                         ? null : binding.getExecutionMode().name())
+                .approvalMode(effectiveApprovalMode(run.getApprovalMode()))
                 .createdAt(run.getCreatedAt())
                 .updatedAt(run.getUpdatedAt())
                 .completedAt(run.getCompletedAt())

@@ -1,5 +1,6 @@
 package io.aria.conductor.agent.dto;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -37,4 +38,11 @@ public class CreateRunRequest {
      * dispatched children must not enter the conversation timeline/context.
      */
     private UUID dispatchedByRunId;
+
+    /**
+     * The approval authority this run executes with. Null means
+     * {@link ApprovalMode#ASK}. A run dispatched by another run inherits its
+     * parent's mode; declaring a different one here is a bad request.
+     */
+    private ApprovalMode approvalMode;
 }

@@ -210,6 +210,7 @@ public class KanbanTransitionService {
                 .agentId(UUID.fromString(item.getLinkedAgentId()))
                 .promptSeed(buildPromptSeed(item, request.getFeedback()))
                 .suppressAutoCard(true)
+                .approvalMode(item.getApprovalMode())
                 .build());
         // Link BEFORE the IN_PROGRESS move so every later card face shows the run.
         item.setLinkedRunId(run.getId().toString());

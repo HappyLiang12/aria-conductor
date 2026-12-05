@@ -7,6 +7,7 @@ import io.aria.conductor.common.event.ApprovalExpiredEvent;
 import io.aria.conductor.common.event.ApprovalRequestedEvent;
 import io.aria.conductor.common.model.AcpPermissionRequest;
 import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.RiskTier;
@@ -140,6 +141,11 @@ public class PermissionCoordinator {
     private final PlatformMcpAutoApproval platformMcpAutoApproval;
     /** The operator's HOST file-access policy, consulted only for a HOST placement's native ask. */
     private final HostFileAccessProperties hostFiles;
+    /**
+     * The run's recorded dashboard approval mode. The HOST {@code READ_ONLY} auto-deny is bypassed
+     * for a run whose mode is {@code FULL}, so the run-mode decider can settle the ask instead.
+     */
+    private final RunApprovalModeReader modes;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
     /** The run coordinator that owns the sessions a decided native reply must reach. */
@@ -159,7 +165,8 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher,
                                  ObjectProvider<PermissionReplySink> replySinks,
                                  ToolRiskResolver toolRiskResolver,
-                                 HostFileAccessProperties hostFiles) {
+                                 HostFileAccessProperties hostFiles,
+                                 RunApprovalModeReader modes) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
                 eventPublisher, hostFiles, replySinks::getIfAvailable,
                 name -> {
@@ -169,7 +176,7 @@ public class PermissionCoordinator {
                     RiskTier tier = toolRiskResolver.resolve(name);
                     return toolRiskResolver.knows(name) ? tier : null;
                 },
-                Clock.systemUTC());
+                modes, Clock.systemUTC());
     }
 
     /** Test/override seam: every expiry check uses this clock. No sink is bound. */
@@ -179,7 +186,8 @@ public class PermissionCoordinator {
                                  PlatformMcpAutoApproval platformMcpAutoApproval,
                                  ApplicationEventPublisher eventPublisher, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, new HostFileAccessProperties(), () -> null, name -> null, clock);
+                eventPublisher, new HostFileAccessProperties(), () -> null,
+                (Function<String, RiskTier>) name -> null, clock);
     }
 
     /** Test/override seam: the clock and the reply sink are both explicit. */
@@ -190,7 +198,8 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher,
                                  Supplier<PermissionReplySink> replySinks, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, new HostFileAccessProperties(), replySinks, name -> null, clock);
+                eventPublisher, new HostFileAccessProperties(), replySinks,
+                (Function<String, RiskTier>) name -> null, clock);
     }
 
     /** Test/override seam: the clock, the reply sink and the risk resolver are explicit. */
@@ -213,7 +222,7 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher, HostFileAccessProperties hostFiles,
                                  Supplier<PermissionReplySink> replySinks, Clock clock) {
         this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
-                eventPublisher, hostFiles, replySinks, name -> null, clock);
+                eventPublisher, hostFiles, replySinks, (Function<String, RiskTier>) name -> null, clock);
     }
 
     /** Test/override seam: the HOST file-access policy, the clock and the reply sink are explicit. */
@@ -224,6 +233,35 @@ public class PermissionCoordinator {
                                  ApplicationEventPublisher eventPublisher, HostFileAccessProperties hostFiles,
                                  Supplier<PermissionReplySink> replySinks,
                                  Function<String, RiskTier> riskTierResolver, Clock clock) {
+        // A seam that does not know a run reads ASK: no run-mode bypass applies.
+        this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
+                eventPublisher, hostFiles, replySinks, riskTierResolver, runId -> ApprovalMode.ASK, clock);
+    }
+
+    /**
+     * Test/override seam: the HOST file-access policy, the reply sink and the run-mode reader are
+     * explicit; no tool is classified (an unknown tool stays gated).
+     */
+    public PermissionCoordinator(ApprovalGate approvalGate, ApprovalRepository approvals,
+                                 ApprovalDecisionLockRepository decisionLocks,
+                                 AcpPermissionRequestRepository permissions, WriteGrantService writeGrants,
+                                 PlatformMcpAutoApproval platformMcpAutoApproval,
+                                 ApplicationEventPublisher eventPublisher, HostFileAccessProperties hostFiles,
+                                 Supplier<PermissionReplySink> replySinks,
+                                 RunApprovalModeReader modes, Clock clock) {
+        this(approvalGate, approvals, decisionLocks, permissions, writeGrants, platformMcpAutoApproval,
+                eventPublisher, hostFiles, replySinks, name -> null, modes, clock);
+    }
+
+    /** Terminal constructor: the run-mode reader the HOST FULL bypass consults is explicit. */
+    public PermissionCoordinator(ApprovalGate approvalGate, ApprovalRepository approvals,
+                                 ApprovalDecisionLockRepository decisionLocks,
+                                 AcpPermissionRequestRepository permissions, WriteGrantService writeGrants,
+                                 PlatformMcpAutoApproval platformMcpAutoApproval,
+                                 ApplicationEventPublisher eventPublisher, HostFileAccessProperties hostFiles,
+                                 Supplier<PermissionReplySink> replySinks,
+                                 Function<String, RiskTier> riskTierResolver,
+                                 RunApprovalModeReader modes, Clock clock) {
         this.approvalGate = Objects.requireNonNull(approvalGate, "approvalGate");
         this.approvals = Objects.requireNonNull(approvals, "approvals");
         this.decisionLocks = Objects.requireNonNull(decisionLocks, "decisionLocks");
@@ -234,6 +272,7 @@ public class PermissionCoordinator {
         this.hostFiles = Objects.requireNonNull(hostFiles, "hostFiles");
         this.replySinks = Objects.requireNonNull(replySinks, "replySinks");
         this.riskTierResolver = Objects.requireNonNull(riskTierResolver, "riskTierResolver");
+        this.modes = Objects.requireNonNull(modes, "modes");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
@@ -321,7 +360,12 @@ public class PermissionCoordinator {
         boolean fullAllow = windowOpen && hostNative && hostFiles.fullAccess()
                 && singleAllowOnceOptionId(request.options()).isPresent();
         boolean autoApproved = readOnlyAuto || (windowOpen && readListed);
-        boolean autoDenied = windowOpen && hostNative && hostFiles.deniesNativeAsks() && !readListed
+        // A run recorded FULL owns this ask beyond the global host-file policy: the READ_ONLY
+        // auto-deny is bypassed, the ask surfaces, and the run-mode decider settles it under
+        // FULL (design §5.4). ASK/AUTO keep the unattended deny.
+        boolean fullRun = hostNative && modes.modeOf(request.runId()) == ApprovalMode.FULL;
+        boolean autoDenied = windowOpen && hostNative && !fullRun
+                && hostFiles.deniesNativeAsks() && !readListed
                 && !readOnlyAuto
                 && singleOptionId(request.options(), PermissionChoice.DENY).isPresent();
         String settleReason = autoApproved

@@ -32,7 +32,7 @@
 - Modify imports: `LiveSession.java`, `LiveWebSocketHandler.java`, `LivePermissionAutoDecider.java`, `LiveToolCallHandler.java`, `LiveApprovalService.java`, `ApprovalModeTest.java`, `LivePermissionAutoDeciderTest.java`, `LiveWebSocketHandlerTest.java`
 - Modify: `agent-control-tower/act-common/src/main/java/io/aria/conductor/common/model/Run.java`
 - Modify: `agent-control-tower/act-execution/src/main/java/io/aria/conductor/execution/kanban/KanbanItem.java`
-- Create: `agent-control-tower/act-app/src/main/resources/db/migration/V87__dashboard_approval_modes.sql`
+- Create: `agent-control-tower/act-app/src/main/resources/db/migration/V88__dashboard_approval_modes.sql`
 - Test: `agent-control-tower/act-common/src/test/java/io/aria/conductor/common/model/ApprovalModeTest.java` (move/rename from live test)
 - Test: `agent-control-tower/act-app/src/test/java/io/aria/conductor/app/DashboardApprovalModesMigrationIntegrationTest.java`
 
@@ -81,7 +81,7 @@ Expected: compile fails until the moved enum and imports are corrected.
 
 - [ ] **Step 3: Add the migration and entity fields**
 
-Create `V87__dashboard_approval_modes.sql`:
+Create `V88__dashboard_approval_modes.sql`:
 ```sql
 ALTER TABLE runs ADD COLUMN approval_mode VARCHAR(16) NULL;
 ALTER TABLE kanban_items ADD COLUMN approval_mode VARCHAR(16) NULL;

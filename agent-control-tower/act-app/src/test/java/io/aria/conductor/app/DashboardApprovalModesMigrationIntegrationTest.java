@@ -19,10 +19,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Verifies the V87 dashboard approval-mode schema end to end:
+ * Verifies the V88 dashboard approval-mode schema end to end:
  * <ul>
  *   <li>both {@code approval_mode} columns exist as nullable {@code VARCHAR(16)};</li>
- *   <li>a row written the way pre-V87 code wrote it reads back {@code NULL}, which the
+ *   <li>a row written the way pre-V88 code wrote it reads back {@code NULL}, which the
  *       application interprets as {@code ASK};</li>
  *   <li>the mode round-trips through the {@link Run} and {@link KanbanItem} entities, so
  *       the JPA mapping and the migration cannot drift apart.</li>
@@ -94,7 +94,7 @@ class DashboardApprovalModesMigrationIntegrationTest extends BaseH2IntegrationTe
                 runId, agentId);
         assertThat(jdbc.queryForList(
                 "SELECT approval_mode FROM runs WHERE id = ?", String.class, runId))
-                .as("a pre-V87 run reads back with no recorded mode")
+                .as("a pre-V88 run reads back with no recorded mode")
                 .containsOnlyNulls();
 
         String itemId = UUID.randomUUID().toString();
@@ -103,7 +103,7 @@ class DashboardApprovalModesMigrationIntegrationTest extends BaseH2IntegrationTe
                 itemId);
         assertThat(jdbc.queryForList(
                 "SELECT approval_mode FROM kanban_items WHERE id = ?", String.class, itemId))
-                .as("a pre-V87 card reads back with no recorded mode")
+                .as("a pre-V88 card reads back with no recorded mode")
                 .containsOnlyNulls();
     }
 

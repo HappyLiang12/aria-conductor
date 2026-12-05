@@ -505,8 +505,12 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             case "hello" -> reject(live);
             case "text" -> {
                 Map<String, Object> text = new LinkedHashMap<>();
+                String typed = frame.path("text").asText("");
                 text.put("type", "text");
-                text.put("text", frame.path("text").asText(""));
+                text.put("text", typed);
+                // Issue #166: a typed turn has no input_transcript to hold; the frame is
+                // the user line the conversation timeline records.
+                transcripts().holdUser(live, live.conversationId(), typed);
                 forward(live, text);
             }
             case "mic" -> {

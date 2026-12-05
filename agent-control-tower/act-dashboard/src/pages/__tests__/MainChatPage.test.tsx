@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ReactNode } from 'react';
+import type { ThreadMessageLike } from '@assistant-ui/react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import MainChatPage from '../MainChatPage';
+import MainChatPage, { toSeedMessages } from '../MainChatPage';
 import type { StreamCallbacks } from '../../api/aria';
 import type { WsEvent } from '../../types';
 
@@ -446,4 +447,107 @@ describe('MainChatPage mid-run reload (H1)', () => {
     expect(screen.getByRole('button', { name: /Stop the turn/i })).toBeTruthy();
   });
 
+});
+
+// ---------------------------------------------------------------------------
+// Persisted tool rows: a reloaded conversation must draw the same tool cards
+// the live turn drew, not stringified `tool_call:` text / raw output.
+// ---------------------------------------------------------------------------
+describe('toSeedMessages tool rows', () => {
+  const partsOf = (message: ThreadMessageLike | undefined) => (
+    Array.isArray(message?.content) ? message.content : []
+  ) as Array<Record<string, unknown>>;
+
+  it('seeds a persisted call and its result as one tool part, not raw text', () => {
+    const messages = toSeedMessages([
+      { role: 'user', content: 'Read the README', timestamp: '2026-11-20T09:59:00Z', runId: 'run-1' },
+      {
+        role: 'tool',
+        content: 'tool_call: read_file {"path":"README.md"}',
+        timestamp: '2026-11-20T09:59:01Z',
+        runId: 'run-1',
+        toolCallId: 'call-1',
+        toolStatus: 'EXECUTING',
+      },
+      {
+        role: 'tool',
+        content: '# Aria Conductor',
+        timestamp: '2026-11-20T09:59:02Z',
+        runId: 'run-1',
+        toolCallId: 'call-1',
+        toolStatus: 'COMPLETED',
+      },
+      { role: 'assistant', content: 'It is the README.', timestamp: '2026-11-20T09:59:03Z', runId: 'run-1' },
+    ]);
+
+    // Nothing is stringified back into assistant text, so the thread can only
+    // draw the tool through ToolFallback.
+    const seededText = messages
+      .map((message) => (typeof message.content === 'string' ? message.content : ''))
+      .join('\n');
+    expect(seededText).not.toContain('tool_call:');
+
+    const toolMessage = messages[1];
+    expect(partsOf(toolMessage)).toEqual([{
+      type: 'tool-call',
+      toolCallId: 'call-1',
+      toolName: 'read_file',
+      argsText: '{"path":"README.md"}',
+      args: { path: 'README.md' },
+      result: '# Aria Conductor',
+    }]);
+    expect(toolMessage.status).toEqual({ type: 'complete', reason: 'stop' });
+  });
+
+  it('leaves a PENDING call unresolved and keeps its id deterministic', () => {
+    const entries = [{
+      role: 'tool',
+      content: 'tool_call: read_file {"path":"a.md"}',
+      timestamp: '2026-11-20T10:00:00Z',
+      runId: 'run-2',
+      toolCallId: 'call-2',
+      toolStatus: 'PENDING',
+    }];
+
+    const [message] = toSeedMessages(entries);
+
+    expect(message.status).toEqual({ type: 'running' });
+    expect(partsOf(message)[0]).toMatchObject({ type: 'tool-call', toolName: 'read_file' });
+    expect(partsOf(message)[0].result).toBeUndefined();
+    expect(toSeedMessages(entries)[0].id).toBe(message.id);
+  });
+
+  it('marks a DENIED result as an error and falls back to text when a call cannot be attributed', () => {
+    const messages = toSeedMessages([
+      {
+        role: 'tool',
+        content: 'tool_call: write_file {"path":"a.md"}',
+        timestamp: '2026-11-20T10:01:00Z',
+        runId: 'run-3',
+      },
+      {
+        // No toolCallId: attribution falls back to the run's open call.
+        role: 'tool',
+        content: 'permission denied',
+        timestamp: '2026-11-20T10:01:01Z',
+        runId: 'run-3',
+        toolStatus: 'DENIED',
+      },
+      {
+        // The call row never landed, so this row keeps the previous rendering.
+        role: 'tool',
+        content: 'orphan output',
+        timestamp: '2026-11-20T10:02:00Z',
+        runId: 'run-4',
+        toolStatus: 'COMPLETED',
+      },
+    ]);
+
+    expect(partsOf(messages[0])[0]).toMatchObject({
+      toolName: 'write_file',
+      result: 'permission denied',
+      isError: true,
+    });
+    expect(messages[1].content).toBe('orphan output');
+  });
 });

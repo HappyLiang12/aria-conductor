@@ -79,26 +79,197 @@ function historyRows(messages: readonly MessageState[]): ChatHistoryRow[] {
   return last && last.role === 'user' ? rows.slice(0, -1) : rows;
 }
 
+/** The persisted row's tool-call marker; the sidebar parser reads the same prefix. */
+const TOOL_CALL_PREFIX = 'tool_call:';
+const FAILED_TOOL_STATUS = new Set(['FAILED', 'DENIED']);
+const RUNNING_TOOL_STATUS = new Set(['PENDING', 'EXECUTING']);
+
+/** One tool card in a seeded transcript: the same part shape the live adapter emits. */
+interface SeedToolPart {
+  type: 'tool-call';
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  argsText: string;
+  result?: unknown;
+  isError?: boolean;
+}
+
+type SeedPart = { type: 'text'; text: string } | SeedToolPart;
+
+interface SeedDraft {
+  id: string;
+  role: 'user' | 'assistant';
+  createdAt: Date;
+  isError: boolean;
+  runId: string;
+  parts: SeedPart[];
+}
+
+interface SeededCall {
+  runId: string;
+  part: SeedToolPart;
+  resolved: boolean;
+}
+
+/**
+ * `tool_call: <name> <rawArgs>` as the timeline writes it. The sidebar's
+ * `parseToolCall` (ariaPanelState.ts) reads the same text; a row that does not
+ * carry the prefix is a tool result.
+ */
+function parsePersistedToolCall(content: string): { name: string; argsText: string } | null {
+  const text = (content ?? '').trim();
+  if (!text.startsWith(TOOL_CALL_PREFIX)) return null;
+  const rest = text.slice(TOOL_CALL_PREFIX.length).trim();
+  if (!rest) return null;
+  const separator = rest.search(/\s/);
+  if (separator < 0) return { name: rest, argsText: '' };
+  return { name: rest.slice(0, separator), argsText: rest.slice(separator + 1).trim() };
+}
+
+/** The args object the card carries; unparseable text still shows through `argsText`. */
+function parseToolArgs(argsText: string): Record<string, unknown> {
+  if (!argsText) return {};
+  try {
+    const parsed: unknown = JSON.parse(argsText);
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Not JSON: the raw args stay on `argsText`, which is what the card shows.
+  }
+  return {};
+}
+
+/** A tool message is still running until every part has a caller or an error. */
+function toolMessageStatus(parts: SeedPart[]): ThreadMessageLike['status'] {
+  const open = parts.some(
+    (part) => part.type === 'tool-call' && part.result === undefined && !part.isError,
+  );
+  return open ? { type: 'running' } : { type: 'complete', reason: 'stop' };
+}
+
 /**
  * The persisted conversation as assistant-ui seed messages. A recorded error
  * stays an errored message, so the thread renders it through its own error
  * surface instead of pretending the turn succeeded.
+ *
+ * Tool rows restore as `tool-call` parts rather than stringified text, so a
+ * reloaded conversation shows the same ToolFallback cards (and raw details) the
+ * live turn showed. A call row opens a part; a result row attaches its output
+ * to that part by `toolCallId`, falling back to the last still-unresolved tool
+ * of the same run for rows written before the id was exposed. A row this parser
+ * cannot place keeps the previous text rendering instead of being dropped.
  */
-function toSeedMessages(entries: TimelineEntry[]): ThreadMessageLike[] {
-  return entries.map((entry, index) => ({
+export function toSeedMessages(entries: TimelineEntry[]): ThreadMessageLike[] {
+  const drafts: SeedDraft[] = [];
+  const calls: SeededCall[] = [];
+  // Consecutive tool rows of one run share a message, so their parts group into
+  // one strip the way a live turn's cumulative snapshot does.
+  let openTool: SeedDraft | null = null;
+
+  const textDraft = (entry: TimelineEntry, index: number): SeedDraft => ({
     id: `${entry.runId || 'timeline'}-${index}`,
     role: entry.role === 'user' ? 'user' : 'assistant',
-    content: entry.content ?? '',
     createdAt: new Date(entry.timestamp),
-    // assistant-ui only carries a status on the assistant side.
-    ...(entry.role === 'user'
-      ? {}
-      : {
-        status: entry.error
-          ? { type: 'incomplete', reason: 'error' } as const
-          : { type: 'complete', reason: 'stop' } as const,
-      }),
-  }));
+    isError: entry.error === true,
+    runId: entry.runId,
+    parts: [{ type: 'text', text: entry.content ?? '' }],
+  });
+
+  entries.forEach((entry, index) => {
+    if (entry.role === 'user' || entry.role === 'assistant' || entry.error) {
+      drafts.push(textDraft(entry, index));
+      openTool = null;
+      return;
+    }
+
+    const call = parsePersistedToolCall(entry.content);
+    if (call) {
+      const failed = entry.toolStatus ? FAILED_TOOL_STATUS.has(entry.toolStatus) : false;
+      const part: SeedToolPart = {
+        type: 'tool-call',
+        toolCallId: entry.toolCallId?.trim() ? entry.toolCallId : `${entry.runId || 'timeline'}-call-${index}`,
+        toolName: call.name,
+        argsText: call.argsText,
+        args: parseToolArgs(call.argsText),
+        // No result row resolved it and the timeline says it failed: report the
+        // failure rather than leaving a running spinner.
+        ...(failed ? { isError: true } : {}),
+      };
+      if (!openTool || openTool.runId !== entry.runId) {
+        openTool = {
+          id: `${entry.runId || 'timeline'}-${index}`,
+          role: 'assistant',
+          createdAt: new Date(entry.timestamp),
+          isError: false,
+          runId: entry.runId,
+          parts: [],
+        };
+        drafts.push(openTool);
+      }
+      openTool.parts.push(part);
+      calls.push({ runId: entry.runId, part, resolved: failed });
+      return;
+    }
+
+    // Any other tool row is the output of a tool of this run.
+    const identity = entry.toolCallId?.trim() ? entry.toolCallId : null;
+    let target = identity !== null
+      ? calls.find((row) => row.part.toolCallId === identity)
+      : undefined;
+    if (!target) {
+      for (let i = calls.length - 1; i >= 0; i -= 1) {
+        if (calls[i].runId === entry.runId && !calls[i].resolved) {
+          target = calls[i];
+          break;
+        }
+      }
+    }
+    // A row the timeline still calls PENDING/EXECUTING is not evidence the tool
+    // finished, and a part cannot carry a result without claiming completion.
+    // Such a row (and one whose call never landed) keeps the text rendering.
+    const stillRunning = entry.toolStatus ? RUNNING_TOOL_STATUS.has(entry.toolStatus) : false;
+    if (!target || stillRunning) {
+      drafts.push(textDraft(entry, index));
+      openTool = null;
+      return;
+    }
+    target.part.result = entry.content;
+    if (entry.toolStatus ? FAILED_TOOL_STATUS.has(entry.toolStatus) : false) {
+      target.part.isError = true;
+    }
+    target.resolved = true;
+  });
+
+  return drafts.map((draft): ThreadMessageLike => {
+    const onlyText = draft.parts.every((part) => part.type === 'text');
+    if (draft.role === 'user' || onlyText) {
+      return {
+        id: draft.id,
+        role: draft.role,
+        content: draft.parts.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+        createdAt: draft.createdAt,
+        // assistant-ui only carries a status on the assistant side.
+        ...(draft.role === 'user'
+          ? {}
+          : {
+            status: draft.isError
+              ? { type: 'incomplete', reason: 'error' } as const
+              : { type: 'complete', reason: 'stop' } as const,
+          }),
+      };
+    }
+    return {
+      id: draft.id,
+      role: 'assistant',
+      // The part shape mirrors the adapter's snapshot; the library declares its
+      // content union over literal discriminants, so the projection is asserted once.
+      content: draft.parts as unknown as ThreadMessageLike['content'],
+      createdAt: draft.createdAt,
+      status: toolMessageStatus(draft.parts),
+    };
+  });
 }
 
 /**

@@ -31,7 +31,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * <p>Additive only: no existing row is rewritten and a legacy row is never coerced to a
  * default value in the database.
  */
-class DashboardApprovalModesMigrationTest extends BaseH2IntegrationTest {
+class DashboardApprovalModesMigrationIntegrationTest extends BaseH2IntegrationTest {
 
     @Autowired
     JdbcTemplate jdbc;
@@ -61,12 +61,24 @@ class DashboardApprovalModesMigrationTest extends BaseH2IntegrationTest {
                 Integer.class, table);
     }
 
+    private String dataType(JdbcTemplate jdbc, String table) {
+        return jdbc.queryForObject(
+                "select data_type from information_schema.columns "
+                        + "where upper(table_name) = upper(?) "
+                        + "and upper(column_name) = 'APPROVAL_MODE'",
+                String.class, table);
+    }
+
     @Test
     void approvalModeColumnsAreNullableAndLegacyRowsReadNull() {
         assertThat(nullable(jdbc, "runs")).isEqualTo("YES");
         assertThat(nullable(jdbc, "kanban_items")).isEqualTo("YES");
         assertThat(length(jdbc, "runs")).isEqualTo(16);
         assertThat(length(jdbc, "kanban_items")).isEqualTo(16);
+        // H2 reports the standard SQL name CHARACTER VARYING for a VARCHAR column; MariaDB
+        // reports VARCHAR. Both are the character type the migration and the entities declare.
+        assertThat(dataType(jdbc, "runs")).isIn("VARCHAR", "CHARACTER VARYING");
+        assertThat(dataType(jdbc, "kanban_items")).isIn("VARCHAR", "CHARACTER VARYING");
     }
 
     @Test

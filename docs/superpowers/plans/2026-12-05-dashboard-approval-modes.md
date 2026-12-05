@@ -34,7 +34,7 @@
 - Modify: `agent-control-tower/act-execution/src/main/java/io/aria/conductor/execution/kanban/KanbanItem.java`
 - Create: `agent-control-tower/act-app/src/main/resources/db/migration/V87__dashboard_approval_modes.sql`
 - Test: `agent-control-tower/act-common/src/test/java/io/aria/conductor/common/model/ApprovalModeTest.java` (move/rename from live test)
-- Test: `agent-control-tower/act-app/src/test/java/io/aria/conductor/app/DashboardApprovalModesMigrationTest.java`
+- Test: `agent-control-tower/act-app/src/test/java/io/aria/conductor/app/DashboardApprovalModesMigrationIntegrationTest.java`
 
 **Interfaces:**
 - Produces: `io.aria.conductor.common.model.ApprovalMode` with `ASK`, `AUTO`, `FULL`, `parse(String)`, `wireName()`, `settlesPolicy()`.
@@ -97,7 +97,7 @@ Add the same field to `KanbanItem`.
 
 - [ ] **Step 4: Add the migration test**
 
-Create `DashboardApprovalModesMigrationTest` using the existing act-app migration test base/JdbcTemplate pattern. Assert both columns exist, are nullable, and a legacy insert reads null:
+Create `DashboardApprovalModesMigrationIntegrationTest` using the existing act-app migration test base/JdbcTemplate pattern. Assert both columns exist, are nullable, and a legacy insert reads null:
 ```java
 private String nullable(JdbcTemplate jdbc, String table) {
     return jdbc.queryForObject(
@@ -121,8 +121,9 @@ Run:
 ```bash
 cd agent-control-tower
 mvn -q -pl act-common,act-aria -Dtest=ApprovalModeTest,LivePermissionAutoDeciderTest,LiveWebSocketHandlerTest test
-mvn -o -B -pl act-app verify -Dskip.unit.tests=true \
-  -Dit.test=DashboardApprovalModesMigrationTest -Dspring.profiles.active=h2
+mvn -o -B -pl act-common,act-execution,act-app verify -Dskip.unit.tests=true \
+  -Dfailsafe.failIfNoSpecifiedTests=false \
+  -Dit.test=DashboardApprovalModesMigrationIntegrationTest -Dspring.profiles.active=h2
 ```
 Expected: PASS. The migration guard is an `*IntegrationTest`; do not substitute `mvn test`.
 

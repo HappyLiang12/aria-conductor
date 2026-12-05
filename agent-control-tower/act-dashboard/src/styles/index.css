@@ -898,6 +898,12 @@ body.light .ai-decision-error{color:#c2273a}
 .ai-compose{display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.6rem;padding:0.7rem 0.85rem 0.5rem;border-top:1px solid var(--ai-edge);background:rgba(0,0,0,0.18);position:relative;z-index:1}
 .ai-compose-input{flex:1;min-height:54px;max-height:140px;padding:0.6rem 0.75rem;background:rgba(255,255,255,0.04);border:1px solid var(--ai-edge);border-radius:10px;color:var(--text);font-family:inherit;font-size:0.88rem;line-height:1.45;resize:none;transition:border-color 0.15s,box-shadow 0.15s}
 .ai-compose-input:focus{outline:none;border-color:rgba(129,140,248,0.55);box-shadow:0 0 0 3px rgba(129,140,248,0.15)}
+/* M5: focus must be visible, not only a faint 15%-alpha shadow. The ring uses
+   the bright brand token in dark mode and the theme ring in light mode; it
+   applies to both the Aria page composer and the panel composer, which share
+   this class. */
+.ai-compose-input:focus-visible{outline:2px solid var(--brand-2);outline-offset:2px;border-color:var(--brand-2);box-shadow:0 0 0 3px rgba(77,166,217,0.18)}
+body.light .ai-compose-input:focus-visible{outline-color:hsl(var(--ring));border-color:hsl(var(--ring));box-shadow:0 0 0 3px hsl(var(--ring) / 0.18)}
 .ai-compose-input:disabled{opacity:0.6}
 .ai-action-btn{display:inline-flex;align-items:center;gap:0.4rem;padding:0.55rem 0.9rem;border-radius:10px;border:1px solid transparent;background:linear-gradient(135deg,#5eead4,#818cf8 60%,#f472b6);color:#0b1224;font-family:'JetBrains Mono','Fira Code',monospace;font-size:0.72rem;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;cursor:pointer;box-shadow:0 6px 18px rgba(129,140,248,0.35);transition:transform 0.15s,box-shadow 0.15s,opacity 0.15s}
 .ai-action-btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 10px 24px rgba(129,140,248,0.45)}

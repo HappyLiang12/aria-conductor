@@ -86,6 +86,10 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const tokensToday = telemetry?.totalTokensToday ?? 0;
   const activityLevel = computeActivityLevel(runCount);
   const idleDay = runCount === 0 && tokensToday === 0;
+  // L3 (live QA): the telemetry aggregate sums the runs' totals and coalesces
+  // the absent ones to 0, so a zero beside recorded runs means nothing was
+  // measured — it is not a measured zero. Render the absence, not a zero.
+  const tokensUnrecorded = runCount > 0 && tokensToday === 0;
   const runtime = agent.adkProvider ? effectiveRuntimeOf(agent) : null;
   const runtimeCore = runtime?.split('/')[0];
   const runtimeMode = runtime?.split('/')[1];
@@ -200,7 +204,18 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           </div>
           <div className="rounded-lg bg-muted/30 px-2.5 py-2">
             <span className="l block text-[9.5px] tracking-[.9px] text-muted-foreground uppercase">Tokens today</span>
-            <span className="v tok mt-0.5 block text-sm font-bold tabular-nums text-primary">{fmtTokens(tokensToday)}</span>
+            <span
+              className={`v tok mt-0.5 block text-sm font-bold tabular-nums ${
+                tokensUnrecorded ? 'text-muted-foreground' : 'text-primary'
+              }`}
+              title={
+                tokensUnrecorded
+                  ? `No token total was recorded for today's ${runCount} run${runCount === 1 ? '' : 's'}`
+                  : undefined
+              }
+            >
+              {tokensUnrecorded ? 'Not reported' : fmtTokens(tokensToday)}
+            </span>
           </div>
         </div>
       )}

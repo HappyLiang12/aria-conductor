@@ -9,6 +9,7 @@ import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
 import io.aria.conductor.common.security.ActorPrincipal;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.security.OperatorAuthorityResolver;
@@ -70,7 +71,7 @@ class ConversationClearWriterWindowTest extends DataJpaTestBase {
     @BeforeEach
     void setUp() {
         controller = new AriaConversationController(runs, conversationRuns, trajectories, auditEvents,
-                toolCalls, ariaService, runService, operatorAuthority);
+                toolCalls, ariaService, runService, mock(ApprovalRepository.class), operatorAuthority);
         when(operatorAuthority.resolveOperator(any(), anyBoolean()))
                 .thenReturn(ActorPrincipal.operator(null));
     }

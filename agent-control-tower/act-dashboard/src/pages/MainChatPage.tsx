@@ -4,9 +4,11 @@ import { useAui, useAuiState, type AssistantClient, type MessageState, type Thre
 import { streamMessage } from '../api/aria';
 import {
   deleteConversation,
+  getConversationActiveRun,
   getConversationTimeline,
   getLatestConversation,
   listConversations,
+  type ConversationActiveRun,
   type ConversationListItem,
   type TimelineEntry,
 } from '../api/ariaConversations';
@@ -15,12 +17,13 @@ import { useSlashCommands } from '../hooks/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
+import { useWebSocketContext } from '../components/Layout';
 import { ConversationSidebar } from '../components/main-chat/ConversationSidebar';
 import { ProgressTimeline } from '../components/main-chat/ProgressTimeline';
 import { useLiveProgress } from '../components/main-chat/useLiveProgress';
 import { createAriaAdapter, type AriaAdapter } from '../chat/ariaAdapter';
 import { AriaRuntimeProvider } from '../chat/AriaRuntimeProvider';
-import { AriaThread } from '../chat/AriaThread';
+import { AriaThread, activeApprovalSeeds } from '../chat/AriaThread';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
@@ -144,7 +147,11 @@ export default function MainChatPage() {
   // runtime re-seeds from it (initialMessages is a mount-time value).
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [input, setInput] = useState('');
-  const [busy, setBusy] = useState(false);
+  // A local turn is "running" while the assistant-ui thread says so. A run the
+  // page re-adopted after a reload has no local stream of its own, so it is a
+  // second source of the same working state (H1).
+  const [threadRunning, setThreadRunning] = useState(false);
+  const [activeRun, setActiveRun] = useState<ConversationActiveRun | null>(null);
   const [messageCount, setMessageCount] = useState(0);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [finalReceived, setFinalReceived] = useState(false);
@@ -155,6 +162,14 @@ export default function MainChatPage() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   const { progress, replay } = useLiveProgress(activeRunId);
+  const { subscribe } = useWebSocketContext();
+
+  /**
+   * Working state for both an open turn and a re-adopted run. Keeping it derived
+   * (rather than set from each source) means the thread's mount-time
+   * `isRunning=false` can never clobber the rehydrated state.
+   */
+  const busy = threadRunning || activeRun !== null;
 
   const auiRef = useRef<AssistantClient | null>(null);
   const adapterRef = useRef<AriaAdapter | null>(null);
@@ -201,6 +216,34 @@ export default function MainChatPage() {
     adoptRef.current = adoptConversation;
   }, [adoptConversation]);
 
+  /**
+   * Re-read the open conversation's settled transcript. A re-adopted run has no
+   * client stream of its own, so completion (or Stop) is what makes its answer
+   * land: the server wrote the rows, this is the read that shows them.
+   */
+  const reloadConversation = useCallback(async () => {
+    const id = conversationIdRef.current;
+    if (!id) return;
+    try {
+      const timeline = await getConversationTimeline(id);
+      setEntries(timeline);
+      setHistoryError(null);
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHistoryEpoch((value) => value + 1);
+    }
+  }, []);
+
+  /** The re-adopted run ended (completed/failed/stopped): hand the transcript back. */
+  const finishActiveRun = useCallback(() => {
+    activeRunIdRef.current = null;
+    setActiveRunId(null);
+    setActiveRun(null);
+    void refreshConversations();
+    void reloadConversation();
+  }, [refreshConversations, reloadConversation]);
+
   const openConversation = useCallback(async (id: string) => {
     const token = ++loadTokenRef.current;
     conversationIdRef.current = id;
@@ -211,10 +254,27 @@ export default function MainChatPage() {
     setHistoryError(null);
     setNotice(null);
     setEntries([]);
+    // Adopting a conversation replaces whatever run the previous one rehydrated.
+    activeRunIdRef.current = null;
+    setActiveRunId(null);
+    setActiveRun(null);
     try {
-      const timeline = await getConversationTimeline(id);
+      // The timeline holds settled turns only; the in-flight run and its
+      // decisions come from their own read, so a reload mid-run restores the
+      // working state, Stop and the pending cards instead of an idle chat (H1).
+      const [timeline, run] = await Promise.all([
+        getConversationTimeline(id),
+        getConversationActiveRun(id).catch(() => null),
+      ]);
       if (token !== loadTokenRef.current) return;
       setEntries(timeline);
+      if (run) {
+        activeRunIdRef.current = run.runId;
+        setActiveRunId(run.runId);
+        setActiveRun(run);
+        // Backfill the steps the run already produced before this page opened.
+        void replay(run.runId);
+      }
       setHistoryEpoch((value) => value + 1);
     } catch (err) {
       if (token !== loadTokenRef.current) return;
@@ -224,7 +284,7 @@ export default function MainChatPage() {
     } finally {
       if (token === loadTokenRef.current) setHistoryLoading(false);
     }
-  }, [setSearchParams]);
+  }, [replay, setSearchParams]);
 
   const startNewChat = useCallback(() => {
     if (busy) return;
@@ -240,6 +300,7 @@ export default function MainChatPage() {
     setNotice(null);
     setInput('');
     setActiveRunId(null);
+    setActiveRun(null);
     setMessageCount(0);
     setFinalReceived(false);
     historyRef.current = [];
@@ -353,7 +414,7 @@ export default function MainChatPage() {
   }, []);
 
   const handleThread = useCallback((running: boolean, count: number) => {
-    setBusy(running);
+    setThreadRunning(running);
     setMessageCount(count);
     if (running) {
       // Every message change re-reports the same run; the client timeout is one
@@ -372,6 +433,10 @@ export default function MainChatPage() {
       }, CLIENT_TIMEOUT_MS);
       return;
     }
+    // A thread that reports "not running" while it never ran is the provider's
+    // mount report, not a settlement: clearing here would drop a run the page
+    // re-adopted after a reload (H1).
+    if (!wasRunningRef.current) return;
     wasRunningRef.current = false;
     if (timeoutRef.current) {
       clearTimeout(timeoutRef.current);
@@ -383,6 +448,22 @@ export default function MainChatPage() {
     if (runId) void replay(runId);
     void refreshConversations();
   }, [refreshConversations, replay]);
+
+  /**
+   * The re-adopted run's own end signal. Its SSE stream belonged to the page
+   * that opened it, so this socket frame (and the Stop control) are what settle
+   * the page's working state; the transcript is then re-read from the server.
+   */
+  useEffect(() => {
+    if (!activeRun) return;
+    const subscription = subscribe((event) => {
+      if (event.type !== 'run.completed') return;
+      const runId = (event.payload as { runId?: string } | undefined)?.runId;
+      if (runId !== activeRun.runId) return;
+      finishActiveRun();
+    });
+    return () => subscription.unsubscribe();
+  }, [activeRun, finishActiveRun, subscribe]);
 
   const send = useCallback((rawText: string, skillIdOverride?: string) => {
     const text = rawText.trim();
@@ -411,7 +492,15 @@ export default function MainChatPage() {
     cancelledRef.current = true;
     // The adapter owns the one SSE request this turn opened.
     adapterRef.current?.cancel();
-    const runId = activeRunIdRef.current;
+    // A run the page re-adopted has no local stream to settle it: Stop is its
+    // settle, and the transcript is re-read once the server confirms the cancel.
+    const rehydrated = activeRun !== null;
+    const runId = activeRunIdRef.current ?? activeRun?.runId;
+    if (rehydrated) {
+      activeRunIdRef.current = null;
+      setActiveRunId(null);
+      setActiveRun(null);
+    }
     if (runId) {
       void cancelRun(runId)
         .catch((err) => {
@@ -424,11 +513,12 @@ export default function MainChatPage() {
           // The stopped turn already has a server-side conversation; refresh the
           // switcher instead of waiting for a page reload.
           void refreshConversations();
+          if (rehydrated) void reloadConversation();
         });
     } else {
       void refreshConversations();
     }
-  }, [refreshConversations]);
+  }, [activeRun, refreshConversations, reloadConversation]);
 
   const handleDelete = useCallback((id: string) => {
     if (busy) return;
@@ -476,7 +566,10 @@ export default function MainChatPage() {
     return active?.title ?? (conversationId ? 'Conversation' : 'New conversation');
   }, [conversationId, conversations]);
 
-  const initialMessages = useMemo(() => toSeedMessages(entries), [entries]);
+  const initialMessages = useMemo(
+    () => [...toSeedMessages(entries), ...activeApprovalSeeds(activeRun)],
+    [activeRun, entries],
+  );
   const threadKey = `${adapterId}#${historyEpoch}`;
 
   const isLive = Boolean(busy && activeRunId && progress && progress.runId === activeRunId);

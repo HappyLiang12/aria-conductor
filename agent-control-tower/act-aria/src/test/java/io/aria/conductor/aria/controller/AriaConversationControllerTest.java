@@ -9,12 +9,16 @@ import io.aria.conductor.aria.dto.TimelineEntry;
 import io.aria.conductor.aria.repository.ConversationRunRepository;
 import io.aria.conductor.aria.service.AriaService;
 import io.aria.conductor.common.exception.GlobalExceptionHandler;
+import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalSource;
+import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
 import io.aria.conductor.common.model.ToolCall;
 import io.aria.conductor.common.model.ToolCallStatus;
 import io.aria.conductor.common.security.ActorPrincipal;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.security.OperatorAuthorityResolver;
@@ -61,13 +65,14 @@ class AriaConversationControllerTest {
     private final AriaService ariaService = mock(AriaService.class);
     private final io.aria.conductor.agent.service.RunService runService =
             mock(io.aria.conductor.agent.service.RunService.class);
+    private final ApprovalRepository approvalRepository = mock(ApprovalRepository.class);
     private final OperatorAuthorityResolver operatorAuthority = mock(OperatorAuthorityResolver.class);
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new AriaConversationController(
                 runRepository, conversationRunRepository, trajectoryRepository, auditEventRepository,
-                toolCallRepository, ariaService, runService, operatorAuthority))
+                toolCallRepository, ariaService, runService, approvalRepository, operatorAuthority))
                 .setControllerAdvice(new GlobalExceptionHandler(new MockEnvironment()))
                 .build();
         // The operator path is the default: every existing case below is the local operator.
@@ -430,6 +435,93 @@ class AriaConversationControllerTest {
                 .andExpect(jsonPath("$[0].toolStatus").doesNotExist())
                 .andExpect(jsonPath("$[0].toolCallId").value("call-d"))
                 .andExpect(jsonPath("$[1].toolStatus").doesNotExist());
+    }
+
+    // ==================== active run (H1: reload continuity) ====================
+
+    private Approval approval(Run run, ApprovalStatus status, Approval.AskType askType) {
+        return Approval.builder()
+                .id(UUID.randomUUID())
+                .runId(run.getId())
+                .status(status)
+                .askType(askType)
+                .source(ApprovalSource.ACP_PERMISSION)
+                .toolName("mcp__aria-conductor__recall_memory")
+                .riskTier("READ")
+                .optionsJson("[{\"optionId\":\"proceed_once\",\"choice\":\"ALLOW_ONCE\"}]")
+                .expiresAt(Instant.parse("2026-01-10T11:00:00Z"))
+                .requestedAt(Instant.parse("2026-01-10T10:00:00Z"))
+                .build();
+    }
+
+    @Test
+    void activeRun_returns204WhenTheConversationHasNothingInFlight() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-1"))
+                .thenReturn(List.of(run("conv-1", RunStatus.COMPLETED, base)));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-1/active-run"))
+                .andExpect(status().isNoContent());
+    }
+
+    /**
+     * H1: a reload mid-run used to draw an idle chat while the run was still
+     * RUNNING on a pending decision. The read names the newest in-flight run and
+     * only the decisions still waiting on it.
+     */
+    @Test
+    void activeRun_returnsTheNewestInFlightRunAndItsPendingDecisions() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        Run settled = run("conv-1", RunStatus.COMPLETED, base.minusSeconds(600));
+        Run parked = run("conv-1", RunStatus.RUNNING, base);
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-1"))
+                .thenReturn(List.of(settled, parked));
+        Approval waiting = approval(parked, ApprovalStatus.PENDING, Approval.AskType.APPROVAL);
+        Approval alreadyDecided = approval(parked, ApprovalStatus.APPROVED, Approval.AskType.APPROVAL);
+        Approval chainSignOff = approval(parked, ApprovalStatus.PENDING, Approval.AskType.FINAL_REVIEW);
+        when(approvalRepository.findByRunId(parked.getId()))
+                .thenReturn(List.of(waiting, alreadyDecided, chainSignOff));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-1/active-run"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.runId").value(parked.getId().toString()))
+                .andExpect(jsonPath("$.status").value("RUNNING"))
+                .andExpect(jsonPath("$.approvals.length()").value(1))
+                .andExpect(jsonPath("$.approvals[0].approvalId").value(waiting.getId().toString()))
+                .andExpect(jsonPath("$.approvals[0].toolName").value("mcp__aria-conductor__recall_memory"))
+                .andExpect(jsonPath("$.approvals[0].riskTier").value("READ"))
+                .andExpect(jsonPath("$.approvals[0].askType").value("APPROVAL"))
+                .andExpect(jsonPath("$.approvals[0].source").value("ACP_PERMISSION"))
+                .andExpect(jsonPath("$.approvals[0].expiresAt").exists());
+    }
+
+    /** A question parked in WAITING_INPUT is the chat's clarification card, not an approval. */
+    @Test
+    void activeRun_returnsTheParkedRunsQuestionSoTheChatCanRenderIt() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        Run parked = run("conv-1", RunStatus.WAITING_INPUT, base);
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-1"))
+                .thenReturn(List.of(parked));
+        Approval question = approval(parked, ApprovalStatus.PENDING, Approval.AskType.QUESTION);
+        question.setContent("Which environment should I deploy to?");
+        when(approvalRepository.findByRunId(parked.getId())).thenReturn(List.of(question));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-1/active-run"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("WAITING_INPUT"))
+                .andExpect(jsonPath("$.approvals[0].askType").value("QUESTION"))
+                .andExpect(jsonPath("$.approvals[0].content").value("Which environment should I deploy to?"));
+    }
+
+    @Test
+    void activeRun_returns204WhenOnlyTerminalRunsRemain() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-1"))
+                .thenReturn(List.of(run("conv-1", RunStatus.COMPLETED, base),
+                        run("conv-1", RunStatus.FAILED, base.plusSeconds(60))));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-1/active-run"))
+                .andExpect(status().isNoContent());
     }
 
     @Test

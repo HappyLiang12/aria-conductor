@@ -65,6 +65,54 @@ export async function getConversationTimeline(conversationId: string): Promise<T
   return res.json();
 }
 
+/**
+ * One decision the conversation's in-flight run is waiting on (H1). The chat
+ * card reads the ask by id for its arguments, so this carries only the identity
+ * and the fields the card's header and offered options render.
+ */
+export interface ConversationActiveApproval {
+  approvalId: string;
+  toolName: string | null;
+  riskTier: string | null;
+  expiresAt: string | null;
+  /** The core's offered decision set, verbatim; the card maps it to buttons. */
+  optionsJson: string | null;
+  /** `ACP_PERMISSION`, `LEGACY_GATE` or `CLARIFICATION`. */
+  source: string | null;
+  /** `APPROVAL` is the approval card; `QUESTION` is the clarification card. */
+  askType: string | null;
+  content: string | null;
+  contextMd: string | null;
+}
+
+/** The run a conversation still has in flight and the decisions parked on it. */
+export interface ConversationActiveRun {
+  runId: string;
+  status: string;
+  approvals: ConversationActiveApproval[];
+}
+
+/**
+ * `GET /api/v1/aria/conversations/{id}/active-run`: the run this conversation
+ * still has in flight, with its PENDING decisions.
+ *
+ * The timeline holds settled turns only, so a reload mid-run used to draw an
+ * idle chat (no working state, no Stop, no approval card) while the run was
+ * still RUNNING on a decision. The page restores that state from this read
+ * instead of inventing it. A 204 (or a 404 for an emptied conversation) means
+ * "nothing in flight", the same empty answer the sibling reads use.
+ */
+export async function getConversationActiveRun(
+  conversationId: string,
+): Promise<ConversationActiveRun | null> {
+  const res = await fetch(
+    `/api/v1/aria/conversations/${encodeURIComponent(conversationId)}/active-run`,
+  );
+  if (res.status === 204 || res.status === 404) return null;
+  if (!res.ok) throw new Error(`Failed to fetch the active run: ${res.statusText}`);
+  return res.json();
+}
+
 /** The HTTP status an axios error answered with, or undefined when it did not answer. */
 function responseStatus(error: unknown): number | undefined {
   return (error as { response?: { status?: number } } | undefined)?.response?.status;

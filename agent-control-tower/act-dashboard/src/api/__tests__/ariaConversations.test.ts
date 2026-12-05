@@ -5,6 +5,7 @@ import {
   CLEAR_CONVERSATION_TIMEOUT_MS,
   composeSynthesis,
   deleteConversation,
+  getConversationActiveRun,
   getLatestConversation,
 } from '../ariaConversations';
 import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../operatorSession';
@@ -214,6 +215,72 @@ describe('getLatestConversation reads "no conversation yet" as null', () => {
 
     await expect(getLatestConversation()).rejects.toThrow(
       'Failed to fetch latest conversation: HTTP 500',
+    );
+  });
+});
+
+/**
+ * H1: the in-flight run and the decisions parked on it are their own read. The
+ * timeline holds settled turns only, so this is what a reload uses to restore
+ * the chat's working state, Stop and the pending card.
+ */
+describe('getConversationActiveRun reads the conversation\'s in-flight run', () => {
+  const fetchMock = vi.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function response(status: number, body?: unknown) {
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      statusText: `HTTP ${status}`,
+      json: async () => body,
+    };
+  }
+
+  it('resolves to null on a 204, the idle conversation', async () => {
+    fetchMock.mockResolvedValue(response(204));
+
+    await expect(getConversationActiveRun('conv 1')).resolves.toBeNull();
+
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/aria/conversations/conv%201/active-run');
+  });
+
+  it('resolves to the run and its pending approvals on a 200', async () => {
+    const activeRun = {
+      runId: 'run-1',
+      status: 'RUNNING',
+      approvals: [{
+        approvalId: 'ap-1',
+        toolName: 'mcp__aria-conductor__recall_memory',
+        riskTier: 'READ',
+        expiresAt: '2026-11-11T01:00:00Z',
+        optionsJson: '[]',
+        source: 'ACP_PERMISSION',
+        askType: 'APPROVAL',
+        content: null,
+        contextMd: null,
+      }],
+    };
+    fetchMock.mockResolvedValue(response(200, activeRun));
+
+    await expect(getConversationActiveRun('conv-1')).resolves.toEqual(activeRun);
+  });
+
+  // Only an empty answer is null; a real server fault must reach the caller so
+  // the page can report it instead of silently drawing an idle chat.
+  it('rejects on a 500', async () => {
+    fetchMock.mockResolvedValue(response(500));
+
+    await expect(getConversationActiveRun('conv-1')).rejects.toThrow(
+      'Failed to fetch the active run: HTTP 500',
     );
   });
 });

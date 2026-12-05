@@ -59,6 +59,7 @@ export function useWebSocket(url = defaultWsUrl()): UseWebSocketReturn {
   const reconnectAttempt = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handlersRef = useRef(new Set<(e: WsEvent) => void>());
+  const disposedRef = useRef(false);
 
   const subscribe = useCallback((handler: (e: WsEvent) => void): WsSubscription => {
     handlersRef.current.add(handler);
@@ -113,11 +114,16 @@ export function useWebSocket(url = defaultWsUrl()): UseWebSocketReturn {
       ws.onclose = () => {
         setIsConnected(false);
         wsRef.current = null;
+        if (disposedRef.current) return;
         scheduleReconnect();
       };
 
       ws.onerror = () => {
-        ws.close();
+        // Closing a socket that is still CONNECTING is what browsers report as
+        // "WebSocket is closed before the connection is established". A
+        // connection error is followed by the browser's own close event (which
+        // schedules the retry), so only an established socket is closed here.
+        if (ws.readyState === WebSocket.OPEN) ws.close();
       };
     } catch {
       scheduleReconnect();
@@ -139,12 +145,22 @@ export function useWebSocket(url = defaultWsUrl()): UseWebSocketReturn {
   }, []);
 
   useEffect(() => {
+    disposedRef.current = false;
     connect();
     return () => {
+      disposedRef.current = true;
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-      if (wsRef.current) {
-        wsRef.current.onclose = null;
-        wsRef.current.close();
+      const ws = wsRef.current;
+      wsRef.current = null;
+      if (!ws) return;
+      ws.onclose = null;
+      ws.onerror = null;
+      if (ws.readyState === WebSocket.CONNECTING) {
+        // Closing now would be the aborted-handshake warning: let the socket
+        // finish opening, then close it without treating that as a failure.
+        ws.onopen = () => ws.close();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        ws.close();
       }
     };
   }, [connect]);

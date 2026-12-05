@@ -214,6 +214,69 @@ describe('useWebSocket', () => {
     expect(FakeWebSocket.instances).toHaveLength(3);
   });
 
+  // N1: calling close() on a CONNECTING socket is what makes the browser log
+  // "WebSocket is closed before the connection is established". An unmount or
+  // a connection error must let the socket finish opening (and then close) or
+  // let the browser's own close event handle the failure.
+  describe('initial-connection teardown (N1)', () => {
+    it('does not close a still-connecting socket on unmount', () => {
+      const { unmount } = renderHook(() => useWebSocket('ws://t/ws'));
+      const ws = lastSocket();
+      expect(ws.readyState).toBe(FakeWebSocket.CONNECTING);
+
+      unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.CONNECTING);
+
+      // The deferred close keeps the socket from being torn down mid-handshake.
+      act(() => {
+        ws.readyState = FakeWebSocket.OPEN;
+        ws.onopen?.();
+      });
+      expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+
+      act(() => {
+        vi.advanceTimersByTime(60000);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    it('leaves a failed CONNECTING socket for the browser close, which still retries', () => {
+      renderHook(() => useWebSocket('ws://t/ws'));
+      const ws = lastSocket();
+
+      act(() => {
+        ws.onerror?.();
+      });
+      expect(ws.readyState).toBe(FakeWebSocket.CONNECTING);
+
+      // The browser follows the error with its own close event.
+      act(() => {
+        ws.readyState = FakeWebSocket.CLOSED;
+        ws.onclose?.();
+      });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(2);
+    });
+
+    it('still closes an established socket on error so the retry can run', () => {
+      renderHook(() => useWebSocket('ws://t/ws'));
+      const ws = lastSocket();
+      handshake(ws);
+
+      act(() => {
+        ws.onerror?.();
+      });
+      expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(2);
+    });
+  });
+
   it('closes the socket without reconnecting on unmount', () => {
     const { unmount } = renderHook(() => useWebSocket('ws://t/ws'));
     const ws = lastSocket();

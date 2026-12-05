@@ -65,9 +65,22 @@ test.describe('Crew Telemetry Display', () => {
     const costSection = page.locator('.crew-cost');
     await expect(costSection).toBeVisible();
 
-    // Tokens · today
+    // Tokens · today — the tile is populated truthfully in either of two
+    // states: a measured total (token number + "aggregate across crew"), or a
+    // silent run set (exactly "not reported" + "<n> run(s) reported no usage").
+    // The seeded E2E data hits the silent branch, so both are accepted here
+    // while the value must never be blank.
     await expect(costSection.getByText('Tokens · today', { exact: true })).toBeVisible();
-    await expect(costSection.getByText('aggregate across crew')).toBeVisible();
+    const tokensTile = costSection
+      .locator('[data-slot="stat-tile"]')
+      .filter({ hasText: 'Tokens · today' });
+    await expect(tokensTile).toHaveCount(1);
+    await expect(tokensTile.locator('[data-slot="stat-value"]')).toHaveText(
+      /^(?:not reported|\d+(?:\.\d+)?[kM]?)$/,
+    );
+    await expect(tokensTile.locator('[data-slot="stat-detail"]')).toHaveText(
+      /^(?:aggregate across crew|\d+ runs? reported no usage)$/,
+    );
 
     // Runs · today — the hardcoded dollar estimate is gone; the same tile
     // reports the run count and carries no warning-toned accent.

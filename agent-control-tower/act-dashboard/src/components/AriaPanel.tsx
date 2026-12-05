@@ -192,7 +192,12 @@ async function readAskOutcome(approvalId: string): Promise<AskOutcome | null> {
     return { state: 'expired', reason: 'this ask no longer exists on the server' };
   }
   if (approval === null || typeof approval?.status !== 'string') return null;
-  if (approval.status === 'APPROVED') return { state: 'approved' };
+  // An APPROVED ask may have been settled by the dashboard run-mode policy
+  // rather than by an operator: its reason is the only record of which, so it
+  // travels with the outcome instead of being collapsed into "approved".
+  if (approval.status === 'APPROVED') {
+    return { state: 'approved', ...(approval.reason ? { reason: approval.reason } : {}) };
+  }
   if (approval.status === 'DENIED') return { state: 'denied' };
   if (approval.status === 'PENDING') return null; // the two reads disagree: never decide for the operator
   return { state: 'expired', reason: approval.reason || 'this ask can no longer be decided' };
@@ -485,11 +490,16 @@ export function AriaPanel() {
           state: outcome.state,
           ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
         });
+        // The approval outcome's reason is policy/decision provenance for the
+        // tool card; an answered clarification keeps exactly its previous copy.
+        const clarificationState = outcome.state === 'approved' ? 'answered' : 'expired';
         dispatch({
           type: 'clarificationSettled',
           approvalId: card.approvalId,
-          state: outcome.state === 'approved' ? 'answered' : 'expired',
-          ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+          state: clarificationState,
+          ...(clarificationState === 'expired' && outcome.reason !== undefined
+            ? { reason: outcome.reason }
+            : {}),
         });
       }
     },
@@ -754,11 +764,13 @@ export function AriaPanel() {
     }
     if (approval.status === 'APPROVED' || approval.status === 'DENIED') {
       // The read proved the ask already left PENDING: the card must not offer a
-      // decision that can only 409.
+      // decision that can only 409. An approval carries its reason so a policy
+      // settle is not drawn as the operator's own allow.
       dispatch({
         type: 'approvalSettled',
         approvalId,
         state: approval.status === 'APPROVED' ? 'approved' : 'denied',
+        ...(approval.status === 'APPROVED' && approval.reason ? { reason: approval.reason } : {}),
       });
       return;
     }

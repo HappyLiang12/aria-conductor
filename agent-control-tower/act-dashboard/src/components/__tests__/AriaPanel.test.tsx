@@ -1513,6 +1513,34 @@ describe('AriaPanel settle-on-reconcile for asks the snapshot no longer lists', 
     expect(textarea()).toBeEnabled();
   });
 
+  it('renders a policy-settled ask as auto-approved by its mode, not an operator allow', async () => {
+    mountWithPendingAsk();
+    renderPanel();
+    await openPanelForTest();
+    expect(await screen.findByText(TOOL)).toBeInTheDocument();
+
+    // The dashboard run-mode policy settled the ask before the operator could:
+    // the APPROVED row carries the policy marker in its reason.
+    mockListApprovals.mockResolvedValue([]);
+    mockGetApproval.mockResolvedValue({
+      ...pendingToolAsk('a1', 'r1'),
+      status: 'APPROVED',
+      reason: 'auto-approved by approvalMode=AUTO (policy=dashboard.approval-mode) tool=' + TOOL,
+    });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await act(async () => {});
+
+    expect(await screen.findByText(/auto-approved · auto/i)).toBeInTheDocument();
+    // A policy settle is not the operator allowing the ask.
+    expect(screen.queryByText(/allowed once/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you allowed this ask once/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you denied this ask/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /allow once/i })).not.toBeInTheDocument();
+    expect(textarea()).toBeEnabled();
+  });
+
   it('reports an ask the server no longer has as expired instead of inviting a retry', async () => {
     mountWithPendingAsk();
     renderPanel();

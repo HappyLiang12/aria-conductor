@@ -1,3 +1,5 @@
+import type { ApprovalMode } from '../types';
+
 /**
  * One image travelling with a chat turn. The base64 payload is turn input only:
  * it is never logged, never put on the stream, and never persisted — the
@@ -136,6 +138,13 @@ export async function streamMessage(
     isCancelled?: () => boolean;
     skillId?: string;
     attachments?: AriaAttachmentPayload[];
+    /**
+     * The approval authority this turn's run inherits. Uppercase REST enum
+     * (`ASK` | `AUTO` | `FULL`); the live glasses socket's lowercase names are
+     * a separate protocol and never travel here. Omitted leaves the backend
+     * default in place.
+     */
+    approvalMode?: ApprovalMode;
   },
 ): Promise<void> {
   let response: Response;
@@ -151,6 +160,7 @@ export async function streamMessage(
         message,
         history,
         ...(options?.skillId ? { skillId: options.skillId } : {}),
+        ...(options?.approvalMode ? { approvalMode: options.approvalMode } : {}),
         ...attachmentBody(options?.attachments),
       }),
       signal,

@@ -4,6 +4,7 @@ import type {
   KanbanItem,
   KanbanStatus,
   TransitionKanbanRequest,
+  UpdateKanbanItemRequest,
 } from '../types';
 
 const BASE = '/api/v1/kanban/items';
@@ -38,6 +39,15 @@ export async function getKanbanItem(id: string): Promise<KanbanItem> {
 
 export async function createKanbanItem(request: CreateKanbanItemRequest): Promise<KanbanItem> {
   const { data } = await client.post<KanbanItem>(BASE, request);
+  return data;
+}
+
+/** Partial card update (the editable fields and the card-level `approvalMode`). */
+export async function updateKanbanItem(
+  id: string,
+  request: UpdateKanbanItemRequest
+): Promise<KanbanItem> {
+  const { data } = await client.put<KanbanItem>(`${BASE}/${encodeURIComponent(id)}`, request);
   return data;
 }
 

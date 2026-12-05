@@ -1,5 +1,6 @@
 import type { Agent, AgentTelemetry } from '../types';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
+import { formatTimestamp } from '../utils/formatTime';
 import { dispatchOpenAgentDrawer } from './DrawerContext';
 import { HealthBadge } from './HealthBadge';
 import { RuntimeBadge } from './RuntimeBadge';
@@ -95,6 +96,14 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const runtimeMode = runtime?.split('/')[1];
   const modelLabel = agent.model?.trim();
   const providerLabel = agent.provider?.trim();
+  // L6 (live QA): the card had no model and no last-seen. The agent API serves
+  // exactly two honest signals for that — the recorded model (or none) and the
+  // last recorded health probe — so those are what the card shows. There is no
+  // version or heartbeat field to show, and none is invented.
+  const lastProbedLabel = agent.lastProbedAt ? formatTimestamp(agent.lastProbedAt) : 'never probed';
+  const lifecycleTitle =
+    `Lifecycle state — set at creation or retire (recorded ${formatTimestamp(agent.createdAt)}), `
+    + 'not a live heartbeat.';
 
   const handleOpen = () => {
     dispatchOpenAgentDrawer(agent.id);
@@ -155,7 +164,9 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
       {/* Pills row: wraps inside the card instead of running off its edge. */}
       <div className="pill-row flex flex-wrap content-start items-center gap-1.5" data-slot="agent-card-badges">
         <RuntimeBadge core={runtimeCore} mode={runtimeMode} />
-        <HealthBadge status={agent.healthStatus} />
+        <span title={lifecycleTitle}>
+          <HealthBadge status={agent.healthStatus} />
+        </span>
         {agent.pickupEligible === false && agent.role !== null && (
           <Badge
             variant="outline"
@@ -220,16 +231,33 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
         </div>
       )}
 
-      {(modelLabel || providerLabel) && (
-        <div className="meta-foot flex min-w-0 flex-wrap items-center gap-2 text-[10.5px] tracking-wide text-muted-foreground">
-          {modelLabel && (
-            <span className="chip max-w-full truncate rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary">
-              {modelLabel}
-            </span>
-          )}
-          {providerLabel && <span className="min-w-0 truncate">{providerLabel}</span>}
-        </div>
-      )}
+      <div
+        className="meta-foot flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] tracking-wide text-muted-foreground"
+        data-slot="agent-card-meta"
+      >
+        {modelLabel ? (
+          <span
+            className="chip max-w-full truncate rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary"
+            title={`Model recorded on the agent: ${modelLabel}`}
+          >
+            {modelLabel}
+          </span>
+        ) : (
+          <span
+            className="min-w-0 truncate"
+            title="The agent records no model — its core's own default applies."
+          >
+            model not set
+          </span>
+        )}
+        {providerLabel && <span className="min-w-0 truncate">{providerLabel}</span>}
+        <span
+          className="ml-auto min-w-0 shrink-0 truncate"
+          title="Last recorded health probe of this agent's core — not a live heartbeat."
+        >
+          last probed {lastProbedLabel}
+        </span>
+      </div>
     </article>
   );
 }

@@ -9,6 +9,7 @@ import {
 } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
 import { argumentView } from '../utils/approvalArguments';
+import { announceApprovalSettled } from '../utils/approvalSignals';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
 
@@ -78,6 +79,7 @@ export function AriaApprovalCard({
     applyOperatorHeaders();
     try {
       await decideApproval(item.approvalId, { approved });
+      announceApprovalSettled();
       onSettled(approved ? 'approved' : 'denied');
     } catch (err) {
       if (isUnsettleableAsk(err)) {

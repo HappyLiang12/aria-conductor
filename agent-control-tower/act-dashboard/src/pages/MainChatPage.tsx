@@ -24,6 +24,7 @@ import { useLiveProgress } from '../components/main-chat/useLiveProgress';
 import { createAriaAdapter, type AriaAdapter } from '../chat/ariaAdapter';
 import { AriaRuntimeProvider } from '../chat/AriaRuntimeProvider';
 import { AriaThread, activeApprovalSeeds } from '../chat/AriaThread';
+import { PendingApprovalWatcher } from '../components/chat/PendingApprovalWatcher';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
@@ -851,6 +852,8 @@ export default function MainChatPage() {
             <AriaThread indicator={indicator} />
           )}
         </AriaRuntimeProvider>
+
+        <PendingApprovalWatcher conversationId={conversationId ?? draftId} />
 
         {/* Outside the keyed provider on purpose: the provider remounts when the
             latest conversation opens and again when its timeline lands, and a

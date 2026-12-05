@@ -257,6 +257,28 @@ public class KanbanService {
         }
     }
 
+    /**
+     * Ask-only reopen of a card its run cancelled when an ask was denied. The
+     * public matrix keeps CANCELLED terminal (an operator's cancel must not be
+     * undoable through the normal transition route); the review-card mirror uses
+     * this seam when the still-active run asks again, so the deny and the retry
+     * stay on one card instead of stacking a DONE twin beside the cancelled one.
+     */
+    @Transactional
+    KanbanItem reopenCancelledForAsk(String id) {
+        KanbanItem item = findOrThrow(id);
+        if (item.getStatus() != KanbanStatus.CANCELLED) {
+            throw new IllegalArgumentException(
+                    "Ask reopen requires a CANCELLED card, was " + item.getStatus());
+        }
+        item.setStatus(KanbanStatus.REVIEW);
+        KanbanItem saved = repository.save(item);
+        eventPublisher.publishEvent(new KanbanItemTransitionedEvent(
+                this, saved.getId(), KanbanStatus.CANCELLED.name(), KanbanStatus.REVIEW.name()));
+        log.info("Kanban item reopened for a new ask: id={}", id);
+        return saved;
+    }
+
     @Transactional
     public void delete(String id) {
         KanbanItem item = findOrThrow(id);

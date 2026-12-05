@@ -58,6 +58,7 @@ function summary(overrides: Partial<DashboardSummary> = {}): DashboardSummary {
     pendingReviews: 0,
     totalTokensBurned: 4200,
     runsWithoutUsage: 0,
+    runsWithoutUsageToday: 0,
     ...overrides,
   };
 }

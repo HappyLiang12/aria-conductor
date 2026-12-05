@@ -17,6 +17,7 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
@@ -35,13 +36,13 @@ import java.util.concurrent.Executor;
  * card settled to DONE, which is D7's ruling — turns up with no open card when
  * the next tool call asks, and creating a fresh card for it stacked the board
  * with one identical "Review: tool call" card per ask (17 in the live QA run).
- * As long as the run is still active and it has exactly one DONE card, that card
- * is reused: its face is refreshed for the new ask and it is walked back
- * DONE -> TODO -> IN_PROGRESS -> REVIEW through the same transition matrix. A run
- * with several DONE cards offers no unambiguous card to reuse — the new ask gets
- * its own card, so none of that history is rewritten. A card closed after the run
- * finished is history and is never reopened — that ask gets its own card.
- * Historical duplicates are left alone; operator housekeeping owns cleanup.
+ * As long as the run is still active, its newest terminal card (DONE or
+ * CANCELLED) is reused: its face is refreshed for the new ask and it is walked
+ * back into REVIEW. Reusing a CANCELLED card is what keeps a deny-then-retry
+ * sequence on one card instead of stacking a DONE twin beside it. A card closed
+ * after the run finished is history and is never reopened — that ask gets its
+ * own card. Historical duplicates are left alone; operator housekeeping owns
+ * cleanup.
  *
  * <p>Runs after the requesting transaction commits, in its own transaction: the
  * approval is recorded before the board is touched, and a failure here must
@@ -181,10 +182,10 @@ public class KanbanReviewCardListener {
         }
         Optional<KanbanItem> settledCard = reuseCandidate(cards);
         if (settledCard.isPresent()) {
-            String cardId = settledCard.get().getId();
-            refreshFaceForAsk(cardId, approval, event);
-            reopen(cardId);
-            return link(approval, cardId);
+            KanbanItem card = settledCard.get();
+            refreshFaceForAsk(card.getId(), approval, event);
+            reopen(card);
+            return link(approval, card.getId());
         }
         return createCard(approval, event);
     }
@@ -198,29 +199,30 @@ public class KanbanReviewCardListener {
     }
 
     /**
-     * The run's DONE card, but only while it is unambiguous: exactly one DONE
-     * card exists and the run can still raise asks — that is the card an earlier
-     * ask settled, and the one this ask reuses instead of stacking another.
+     * The run's newest settled card, while the run can still raise asks. A
+     * settled card is the one an earlier ask produced; the next ask reuses it
+     * instead of stacking another. CANCELLED is included: a deny followed by a
+     * retry must land back on the same card, not leave the cancelled card beside
+     * a new DONE twin (the live M4 reproduction).
      *
-     * <p>Several DONE cards means the run already carries history the board
-     * dedupe did not create (17 in the live QA run). Picking the newest of them
-     * would rewrite one historical card's face and walk it back to Review, so
-     * the mirror refuses to guess: no reuse, and the new ask gets its own card.
-     * Historical cards stay untouched either way, as an operator owns cleanup.
-     * A CANCELLED card is terminal and a finished run's card is history; neither
-     * is touched.
+     * <p>When legacy history already carries several settled cards (the live DB
+     * had many), the newest is the only one the current run can still be using;
+     * older rows stay untouched for housekeeping. A card whose run has finished
+     * is history and is never reopened.
      */
     private Optional<KanbanItem> reuseCandidate(List<KanbanItem> cards) {
-        List<KanbanItem> doneCards = cards.stream()
-                .filter(card -> card.getStatus() == KanbanStatus.DONE)
-                .toList();
-        if (doneCards.size() != 1) {
+        Optional<KanbanItem> newestSettled = cards.stream()
+                .filter(card -> card.getStatus() == KanbanStatus.DONE
+                        || card.getStatus() == KanbanStatus.CANCELLED)
+                .max(Comparator.comparing(KanbanItem::getCreatedAt,
+                        Comparator.nullsFirst(Comparator.naturalOrder())));
+        if (newestSettled.isEmpty()) {
             return Optional.empty();
         }
-        KanbanItem doneCard = doneCards.getFirst();
-        return runRepository.findById(UUID.fromString(doneCard.getLinkedRunId()))
+        KanbanItem settledCard = newestSettled.get();
+        return runRepository.findById(UUID.fromString(settledCard.getLinkedRunId()))
                 .filter(run -> ACTIVE_RUN_STATUSES.contains(run.getStatus()))
-                .map(run -> doneCard);
+                .map(run -> settledCard);
     }
 
     /**
@@ -239,14 +241,19 @@ public class KanbanReviewCardListener {
 
     /**
      * DONE cannot step straight to REVIEW, so the card walks the matrix the way a
-     * redo does. Legal for every DONE card; the DONE guard exempts a settled
-     * native ask card, which is exactly what a reused card is.
+     * redo does. CANCELLED has no public outgoing transition (operator cancel is
+     * terminal), so the listener uses the service's ask-only reopen seam.
      */
-    private void reopen(String cardId) {
-        for (KanbanStatus step : REOPEN_WALK) {
-            kanbanService.transition(cardId, step);
+    private void reopen(KanbanItem card) {
+        if (card.getStatus() == KanbanStatus.CANCELLED) {
+            kanbanService.reopenCancelledForAsk(card.getId());
+            log.info("Reopened cancelled review card {} for a new ask on the same run", card.getId());
+            return;
         }
-        log.info("Reopened review card {} for a new ask on the same run", cardId);
+        for (KanbanStatus step : REOPEN_WALK) {
+            kanbanService.transition(card.getId(), step);
+        }
+        log.info("Reopened review card {} for a new ask on the same run", card.getId());
     }
 
     /**

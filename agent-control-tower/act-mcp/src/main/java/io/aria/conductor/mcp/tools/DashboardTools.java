@@ -13,6 +13,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
 /**
  * Dashboard summary tool. DashboardController computes the REST summary from
  * repositories directly (there is no dashboard service), so this wrapper injects
@@ -48,9 +51,12 @@ public class DashboardTools implements McpTool {
                     ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
             long totalTokensBurned = runRepository.sumReportedUsage();
             long runsWithoutUsage = runRepository.countWithoutReportedUsage();
+            long runsWithoutUsageToday = runRepository.countWithoutReportedUsageSince(
+                    Instant.now().truncatedTo(ChronoUnit.DAYS));
 
             return ToolResponses.ok(new DashboardSummary(activeAgents, healthyAgents, degradedAgents,
-                    runningRuns, pendingDecisions, pendingReviews, totalTokensBurned, runsWithoutUsage));
+                    runningRuns, pendingDecisions, pendingReviews, totalTokensBurned,
+                    runsWithoutUsage, runsWithoutUsageToday));
         } catch (Exception e) {
             return ToolResponses.error("DASHBOARD_SUMMARY_FAILED", e.getMessage(), e, mcpProperties.isDebug());
         }

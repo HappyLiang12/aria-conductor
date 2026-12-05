@@ -23,6 +23,7 @@ vi.mock('../../api/dashboard', () => ({
     pendingReviews: 0,
     totalTokensBurned: 0,
     runsWithoutUsage: 0,
+    runsWithoutUsageToday: 0,
   }),
 }));
 vi.mock('../../api/adk', () => ({
@@ -501,7 +502,9 @@ describe('CrewPage crew activity token truth (L3)', () => {
     pendingDecisions: 0,
     pendingReviews: 0,
     totalTokensBurned: 0,
-    runsWithoutUsage: 6,
+    // The header's all-time count is larger; the today tile must use today's.
+    runsWithoutUsage: 12,
+    runsWithoutUsageToday: 6,
   };
 
   it('shows not reported instead of a zero when runs recorded no usage', async () => {
@@ -522,6 +525,7 @@ describe('CrewPage crew activity token truth (L3)', () => {
     (getSummary as ReturnType<typeof vi.fn>).mockResolvedValue({
       ...silentCrewSummary,
       runsWithoutUsage: 0,
+      runsWithoutUsageToday: 0,
     });
 
     ui();

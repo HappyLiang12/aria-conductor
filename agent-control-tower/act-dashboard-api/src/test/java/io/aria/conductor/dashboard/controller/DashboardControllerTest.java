@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -67,6 +68,7 @@ class DashboardControllerTest {
         // (whose only production writer is self-improvement, so it is blind to agent runs).
         when(runRepository.sumReportedUsage()).thenReturn(165L);
         when(runRepository.countWithoutReportedUsage()).thenReturn(2L);
+        when(runRepository.countWithoutReportedUsageSince(any())).thenReturn(1L);
 
         mockMvc.perform(get("/api/v1/dashboard/summary"))
                 .andExpect(status().isOk())
@@ -79,7 +81,8 @@ class DashboardControllerTest {
                 .andExpect(jsonPath("$.pendingDecisions").value(12))
                 .andExpect(jsonPath("$.pendingReviews").value(3))
                 .andExpect(jsonPath("$.totalTokensBurned").value(165))
-                .andExpect(jsonPath("$.runsWithoutUsage").value(2));
+                .andExpect(jsonPath("$.runsWithoutUsage").value(2))
+                .andExpect(jsonPath("$.runsWithoutUsageToday").value(1));
     }
 
     @Test

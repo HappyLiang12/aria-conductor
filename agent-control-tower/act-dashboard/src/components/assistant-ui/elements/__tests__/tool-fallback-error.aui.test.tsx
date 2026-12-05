@@ -96,6 +96,26 @@ describe('ToolFallback failure surface (M6)', () => {
     expect(copy.hint).toMatch(/open the run/i);
   });
 
+  it('names the inner tool and gives recovery for a wrapped mcp_call failure', () => {
+    const { container } = renderTool({
+      toolName: 'mcp_call',
+      args: { input: { toolName: 'get_run', id: '00000000-0000-0000-0000-000000000000' } },
+      argsText: '{"input":{"toolName":"get_run","id":"00000000-0000-0000-0000-000000000000"}}',
+      result: { ok: false, errorType: 'NOT_FOUND', error: 'Run not found' },
+      isError: false,
+    });
+
+    const trigger = screen.getByRole('button', { name: /Failed tool/ });
+    expect(trigger).toHaveTextContent(/get_run/);
+    expect(trigger).not.toHaveTextContent(/mcp_call/);
+
+    fireEvent.click(trigger);
+
+    expect(failureToolLine(container)).toHaveTextContent('get_run');
+    expect(screen.getByText(/retry/i)).toBeInTheDocument();
+    expect(screen.getByText(/open the run/i)).toBeInTheDocument();
+  });
+
   it('surfaces an incomplete status error with the same recovery copy', () => {
     const { container } = renderTool({
       status: { type: 'incomplete', reason: 'error', error: ACP_DENIAL },

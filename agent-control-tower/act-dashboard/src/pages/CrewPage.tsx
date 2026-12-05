@@ -376,9 +376,9 @@ export default function CrewPage() {
     [activeAgents],
   );
 
-  // A zero total beside runs that recorded nothing is a silence, not a
-  // measurement: the tile says so, and discloses how many runs were silent.
-  const silentRuns = dashboardSummary?.runsWithoutUsage ?? 0;
+  // The tile is scoped to today, so its silence count is too: an older silent
+  // run must not turn today's zero into "not reported".
+  const silentRuns = dashboardSummary?.runsWithoutUsageToday ?? 0;
   const tokensUnrecorded = costSummary.totalTokens === 0 && silentRuns > 0;
 
   const selectLeftovers = () => {

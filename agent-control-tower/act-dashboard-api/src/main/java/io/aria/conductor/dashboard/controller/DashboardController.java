@@ -65,9 +65,14 @@ public class DashboardController {
         // so summing it here reported a structural zero for every agent run.
         long totalTokensBurned = runRepository.sumReportedUsage();
         long runsWithoutUsage = runRepository.countWithoutReportedUsage();
+        Instant startOfToday = ZonedDateTime.now(ZoneOffset.UTC)
+                .truncatedTo(ChronoUnit.DAYS)
+                .toInstant();
+        long runsWithoutUsageToday = runRepository.countWithoutReportedUsageSince(startOfToday);
 
         return new DashboardSummary(activeAgents, healthyAgents, degradedAgents,
-                runningRuns, pendingDecisions, pendingReviews, totalTokensBurned, runsWithoutUsage);
+                runningRuns, pendingDecisions, pendingReviews, totalTokensBurned,
+                runsWithoutUsage, runsWithoutUsageToday);
     }
 
     @GetMapping("/activity")

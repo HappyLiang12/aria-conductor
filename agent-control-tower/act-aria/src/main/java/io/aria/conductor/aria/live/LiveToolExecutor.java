@@ -35,8 +35,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -584,9 +586,11 @@ public class LiveToolExecutor {
         long pendingDecisions = approvalRepository.countPendingDecisions();
         long pendingReviews = approvalRepository.countByStatusAndAskType(
                 ApprovalStatus.PENDING, Approval.AskType.REVIEW_REQUEST);
+        Instant startOfToday = Instant.now().truncatedTo(ChronoUnit.DAYS);
         return new DashboardSummary(healthyAgents, healthyAgents, degradedAgents,
                 runningRuns, pendingDecisions, pendingReviews, runRepository.sumReportedUsage(),
-                runRepository.countWithoutReportedUsage());
+                runRepository.countWithoutReportedUsage(),
+                runRepository.countWithoutReportedUsageSince(startOfToday));
     }
 
     private Map<String, Object> workflowView(UUID chainId) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatApprovalArguments, redactApprovalValue } from '../approvalArguments';
+import { argumentView, formatApprovalArguments, redactApprovalValue } from '../approvalArguments';
 
 /**
  * F7 (SDD hardening): ACP permission approvals arrive argument-blind today and
@@ -118,5 +118,23 @@ describe('approval arguments formatting', () => {
     expect(redactApprovalValue('plain')).toBe('plain');
     expect(redactApprovalValue(42)).toBe(42);
     expect(redactApprovalValue(null)).toBeNull();
+  });
+
+  it('reduces a native ask envelope to its deciding scope, without the request id or options', () => {
+    // Live QA: a native ask's stored arguments were painted as
+    // `requestId: per_… / options: [...] / patterns: [...]`. The card header
+    // already names the governed tool; the operator decides on the scope, and
+    // the request id belongs behind Copy reference, not in visible copy.
+    const summary = argumentView(JSON.stringify({
+      requestId: 'per_244a66b0e001uikP3ZCaHRA0vv',
+      toolName: 'external_directory',
+      options: [{ optionId: 'once', kind: 'allow_once' }],
+      patterns: ['/tmp/*'],
+    })).summary;
+
+    expect(summary).toBe('patterns: /tmp/*');
+    expect(summary).not.toContain('per_244a66b0e001uikP3ZCaHRA0vv');
+    expect(summary).not.toContain('requestId');
+    expect(summary).not.toContain('options');
   });
 });

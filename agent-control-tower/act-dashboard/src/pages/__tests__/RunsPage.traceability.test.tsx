@@ -164,6 +164,31 @@ describe('RunsPage run traceability (H2)', () => {
     expect(panel.textContent).not.toContain('[id]');
   });
 
+  it('keeps an id inside a section label out of visible copy', async () => {
+    // Live QA: section ids such as `knowledge:<uuid>` were turned into a
+    // human label with the UUID still attached ("Knowledge fd8fbbf5-…").
+    const sectionUuid = '0b7c4a2e-3333-4d5f-8a9b-0123456789cd';
+    manifestMock.mockResolvedValue([manifest({
+      sections: [
+        {
+          id: `knowledge:${sectionUuid}`,
+          sources: ['qmd://knowledge-verified/notes.md'],
+          chars: 300,
+          tokens: 80,
+          truncated: false,
+        },
+      ],
+    })]);
+    ui(['/runs?run=r-2']);
+
+    const panel = (await screen.findByText('Context Manifest')).closest('.detail-manifest') as HTMLElement;
+    await waitFor(() => expect(within(panel).getByText(/turn #1/i)).toBeInTheDocument());
+
+    expect(within(panel).getByText('Knowledge')).toBeInTheDocument();
+    expect(panel.textContent).not.toContain(sectionUuid);
+    expect(panel.textContent).not.toContain('0b7c4a2e');
+  });
+
   it('states that no manifest was recorded instead of faking one', async () => {
     ui(['/runs?run=r-2']);
 

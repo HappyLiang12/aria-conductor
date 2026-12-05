@@ -293,6 +293,26 @@ describe('ApprovalToolUI', () => {
     expect(screen.getByText(/cwd: \/tmp/)).toBeInTheDocument();
   });
 
+  it('keeps the request id and raw options out of a native ask summary', async () => {
+    const { getApproval } = await import('../../../api/approvals');
+    vi.mocked(getApproval).mockResolvedValueOnce({
+      id: 'a1',
+      toolName: 'external_directory',
+      arguments: JSON.stringify({
+        requestId: 'per_244a66b0e001uikP3ZCaHRA0vv',
+        toolName: 'external_directory',
+        options: [{ optionId: 'once', kind: 'allow_once' }],
+        patterns: ['/tmp/*'],
+      }),
+    } as never);
+    render(<ApprovalToolUI {...props} />);
+
+    expect(await screen.findByText('patterns: /tmp/*')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('per_244a66b0e001uikP3ZCaHRA0vv');
+    expect(document.body.textContent).not.toContain('requestId');
+    expect(document.body.textContent).not.toContain('options');
+  });
+
   // F-B1 parity with AriaApprovalCard: a NATIVE_TOOL ask stores the whole ACP
   // `permission.request` envelope as `arguments` (transport plumbing plus the
   // tool's `input`). The legacy card reduces it to `input`; the chat card must

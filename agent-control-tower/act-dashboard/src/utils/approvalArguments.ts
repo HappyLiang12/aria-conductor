@@ -114,8 +114,34 @@ export interface ArgumentView {
 /** One `key: value` line per entry; JSON punctuation only is dropped. */
 function summarizeEntries(entries: Record<string, unknown>): string {
   return Object.entries(entries)
-    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value) ?? 'null'}`)
+    .map(([key, value]) => `${key}: ${summarizeValue(value)}`)
     .join('\n');
+}
+
+/** A primitive list reads as its scope, not as JSON punctuation. */
+function summarizeValue(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every((entry) => typeof entry === 'string' || typeof entry === 'number')) {
+    return value.join(', ');
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/**
+ * Correlation fields a native ask stores beside the scope it is asking about.
+ * The card header already names the tool; the request/session ids belong behind
+ * Copy reference and the raw option rows are what the buttons already offer.
+ */
+const NATIVE_ASK_METADATA = new Set([
+  'requestId', 'sessionId', 'toolCallId', 'toolName', 'options',
+  'approvalId', 'runId', 'expiresAt', 'riskTier', 'toolPolicy',
+]);
+
+/** A flattened native permission ask, not the tool's own input object. */
+function isNativeAskEnvelope(record: Record<string, unknown>): boolean {
+  return 'requestId' in record
+    && Array.isArray(record.options)
+    && ('patterns' in record || 'toolName' in record);
 }
 
 /** The tool's own input, as the summary lines the operator decides on. */
@@ -161,6 +187,14 @@ export function argumentView(args: string): ArgumentView {
     if (summary === '') return { summary: ENVELOPE_WITHOUT_INPUT, detail: '' };
     const detail = typeof input === 'string' ? input : JSON.stringify(input) ?? summary;
     return { summary, detail };
+  }
+  if (isNativeAskEnvelope(record)) {
+    // Flattened native ask: only the scope it asks about is a decision input.
+    const scope = Object.fromEntries(
+      Object.entries(record).filter(([key]) => !NATIVE_ASK_METADATA.has(key)),
+    );
+    const summary = summarizeEntries(scope);
+    return summary === '' ? { summary: '', detail: '' } : { summary, detail: summary };
   }
   const summary = summarizeEntries(record);
   return summary === '' ? { summary: text, detail: text } : { summary, detail: text };

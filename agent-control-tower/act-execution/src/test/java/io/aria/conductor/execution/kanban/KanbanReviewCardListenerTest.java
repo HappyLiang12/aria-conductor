@@ -203,7 +203,10 @@ class KanbanReviewCardListenerTest {
         ArgumentCaptor<UpdateKanbanItemRequest> face =
                 ArgumentCaptor.forClass(UpdateKanbanItemRequest.class);
         verify(kanbanService).update(eq("card-1"), face.capture());
-        assertThat(face.getValue().getTitle()).isEqualTo("Review: tool call - mcp_call (run 11111111)");
+        assertThat(face.getValue().getTitle()).isEqualTo("Review: tool call - mcp_call");
+        // The run id is correlation, not card-face copy; Copy reference owns it.
+        assertThat(face.getValue().getTitle()).doesNotContain("11111111");
+        assertThat(face.getValue().getTitle()).doesNotContain("run ");
         assertThat(face.getValue().getDescription()).startsWith("{\"toolName\"");
         InOrder ordered = inOrder(kanbanService);
         ordered.verify(kanbanService).transition("card-1", KanbanStatus.TODO);
@@ -458,7 +461,7 @@ class KanbanReviewCardListenerTest {
                 ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
         verify(kanbanService).create(captor.capture());
         CreateKanbanItemRequest request = captor.getValue();
-        assertThat(request.getTitle()).isEqualTo("Review: tool call (run 11111111)");
+        assertThat(request.getTitle()).isEqualTo("Review: tool call");
         assertThat(request.getDescription()).isEqualTo("Agent wants to delete the branch");
         assertThat(request.getStatus()).isEqualTo(KanbanStatus.REVIEW);
         assertThat(request.getLinkedRunId()).isEqualTo(RUN_ID.toString());
@@ -493,7 +496,7 @@ class KanbanReviewCardListenerTest {
         ArgumentCaptor<CreateKanbanItemRequest> captor =
                 ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
         verify(kanbanService).create(captor.capture());
-        assertThat(captor.getValue().getTitle()).isEqualTo("Review: tool call - run_agent (run 11111111)");
+        assertThat(captor.getValue().getTitle()).isEqualTo("Review: tool call - run_agent");
         assertThat(captor.getValue().getDescription()).startsWith("{\"agentId\"");
         verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new");
     }
@@ -539,7 +542,7 @@ class KanbanReviewCardListenerTest {
         ArgumentCaptor<CreateKanbanItemRequest> captor =
                 ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
         verify(kanbanService).create(captor.capture());
-        assertThat(captor.getValue().getTitle()).isEqualTo("Review: spec review (run 11111111)");
+        assertThat(captor.getValue().getTitle()).isEqualTo("Review: spec review");
         verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new");
     }
 
@@ -562,7 +565,7 @@ class KanbanReviewCardListenerTest {
         ArgumentCaptor<CreateKanbanItemRequest> captor =
                 ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
         verify(kanbanService).create(captor.capture());
-        assertThat(captor.getValue().getTitle()).isEqualTo("Review: approval (run 11111111)");
+        assertThat(captor.getValue().getTitle()).isEqualTo("Review: approval");
         verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new");
     }
 

@@ -11,11 +11,13 @@ import { StatusBadge } from '../components/StatusBadge';
 import { RuntimeBadge } from '../components/RuntimeBadge';
 import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
 import { SectionCard } from '../components/layout/SectionCard';
+import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
 import { runRef, sanitizeTechnicalText } from '../utils/reference';
 import { CopyReferenceButton } from '../components/TechnicalReference';
-import type { CreateRunRequest, Run, RunStatus, SessionTrajectory, ToolCall } from '../types';
+import type { ApprovalMode, CreateRunRequest, Run, RunStatus, SessionTrajectory, ToolCall } from '../types';
 
 const TH_CLASS =
   'border-b border-border bg-muted/50 px-3 py-2 text-left text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase';
@@ -95,8 +97,17 @@ export function RunsPage() {
   const [expandedRun, setExpandedRun] = useState<string | null>(linkedRunId);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<PresentedError | null>(null);
+  // FULL is confirmation-gated: the control only requests it, and the dialog's
+  // Confirm is the one path that puts it into the form that is sent.
+  const [pendingFullMode, setPendingFullMode] = useState(false);
 
-  const [form, setForm] = useState<CreateRunRequest>({ agentId: '', promptSeed: '' });
+  // Every dashboard start surface defaults to AUTO; a new run keeps the mode it
+  // was dispatched with, so this is form state, not a sticky preference.
+  const [form, setForm] = useState<CreateRunRequest>({
+    agentId: '',
+    promptSeed: '',
+    approvalMode: 'AUTO',
+  });
 
   const { data: runs, isLoading, error } = useQuery({
     queryKey: ['runs'],
@@ -113,7 +124,7 @@ export function RunsPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
       setShowForm(false);
-      setForm({ agentId: '', promptSeed: '' });
+      setForm({ agentId: '', promptSeed: '', approvalMode: 'AUTO' });
       setFormErrors({});
       setActionError(null);
     },
@@ -298,6 +309,16 @@ export function RunsPage() {
               />
               {formErrors.promptSeed && <span className="error-text text-xs text-destructive">{formErrors.promptSeed}</span>}
             </div>
+            <div className="form-field full-width flex flex-col gap-1.5 sm:col-span-2">
+              <span className="text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
+                Approval
+              </span>
+              <ApprovalModeControl
+                value={form.approvalMode}
+                onChange={(mode: ApprovalMode) => setForm({ ...form, approvalMode: mode })}
+                onFullRequest={() => setPendingFullMode(true)}
+              />
+            </div>
           </div>
           <div className="form-actions mt-4 flex gap-2.5">
             <button
@@ -317,6 +338,20 @@ export function RunsPage() {
           </div>
         </form>
       )}
+
+      {/* FULL is the only mode that needs a confirmation: it removes the
+          approval wait for every tool action this run takes. */}
+      <ConfirmDialog
+        open={pendingFullMode}
+        danger
+        title="Use Full approval mode for this run?"
+        message="Every tool action this run takes will run without asking, including destructive and host-file operations. Only clarification, question and review checkpoints will still stop for you. This applies to this run only."
+        onConfirm={() => {
+          setPendingFullMode(false);
+          setForm((current) => ({ ...current, approvalMode: 'FULL' }));
+        }}
+        onCancel={() => setPendingFullMode(false)}
+      />
 
       {isLoading && (
         <div className="loading-spinner flex items-center gap-2 py-6 text-sm text-muted-foreground">

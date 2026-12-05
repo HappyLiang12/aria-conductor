@@ -4,6 +4,7 @@ import { reviewNeedsHuman } from '../../utils/reviewState';
 import { sanitizeTechnicalText } from '../../utils/reference';
 import { RunOutcomeChip } from '../ReviewPanels';
 import { Badge } from '../ui/badge';
+import { ApprovalModeBadge } from '../approval/ApprovalModeBadge';
 import { Button } from '../ui/button';
 import { Card } from '../ui/card';
 import { Input } from '../ui/input';
@@ -142,6 +143,16 @@ export function KanbanCard({
           <Badge variant={priority.variant} className={priority.className}>
             {item.priority}
           </Badge>
+          {/* The authority a dispatch inherits. Once the card has a linked run
+              the card value is frozen behind that run's mode; `data-locked`
+              flags the read-only state the drawer explains. */}
+          <span
+            data-testid="card-approval-mode"
+            data-locked={item.linkedRunId ? 'true' : undefined}
+            className="inline-flex"
+          >
+            <ApprovalModeBadge mode={item.approvalMode} />
+          </span>
           {agentName && <span className="owner text-xs text-muted-foreground">↪ {agentName}</span>}
           {item.assignee && (
             <span className="owner text-xs text-muted-foreground">@{item.assignee}</span>

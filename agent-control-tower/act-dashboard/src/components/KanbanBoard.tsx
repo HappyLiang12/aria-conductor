@@ -9,6 +9,7 @@ import { presentError, type PresentedError } from '../api/errorPresentation';
 import { ErrorNotice } from './ErrorNotice';
 import { listAgentTemplates, listAgents } from '../api/agents';
 import type {
+  ApprovalMode,
   CreateKanbanItemRequest,
   KanbanItem,
   KanbanPriority,
@@ -22,6 +23,7 @@ import { sanitizeTechnicalText } from '../utils/reference';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { StateNotice } from './StateNotice';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ApprovalModeControl } from './approval/ApprovalModeControl';
 import { BoardColumn } from './kanban/BoardColumn';
 import { KanbanCard } from './kanban/KanbanCard';
 import { Button } from './ui/button';
@@ -112,9 +114,17 @@ interface NewItemDraft {
   description: string;
   priority: KanbanPriority;
   agentTemplateId: string;
+  /** Card authority a dispatch inherits; every dashboard start surface defaults AUTO. */
+  approvalMode: ApprovalMode;
 }
 
-const EMPTY_DRAFT: NewItemDraft = { title: '', description: '', priority: 'MEDIUM', agentTemplateId: '' };
+const EMPTY_DRAFT: NewItemDraft = {
+  title: '',
+  description: '',
+  priority: 'MEDIUM',
+  agentTemplateId: '',
+  approvalMode: 'AUTO',
+};
 
 export default function KanbanBoard() {
   const queryClient = useQueryClient();
@@ -143,6 +153,8 @@ export default function KanbanBoard() {
     null
   );
   const [batchRunning, setBatchRunning] = useState(false);
+  // FULL is confirmation-gated on this surface too.
+  const [pendingFullMode, setPendingFullMode] = useState(false);
   const { lastMessage } = useWebSocketContext();
   const { openReviewMode } = useDrawerContext();
 
@@ -222,6 +234,7 @@ export default function KanbanBoard() {
         setShowCreate(false);
         setError(null);
         setCreateError(null);
+        setPendingFullMode(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -236,6 +249,7 @@ export default function KanbanBoard() {
       setDraft(EMPTY_DRAFT);
       setError(null);
       setCreateError(null);
+      setPendingFullMode(false);
     },
     onError: (err: unknown) => {
       const rejection = (err as { response?: { data?: KanbanRejection } })?.response?.data;
@@ -335,6 +349,7 @@ export default function KanbanBoard() {
       priority: draft.priority,
       agentTemplateId: draft.agentTemplateId || undefined,
       status: target,
+      approvalMode: draft.approvalMode,
     });
   };
 
@@ -654,6 +669,14 @@ export default function KanbanBoard() {
                   )}
                 </select>
               </label>
+              <div className="kanban-form-row">
+                <span>Approval</span>
+                <ApprovalModeControl
+                  value={draft.approvalMode}
+                  onChange={(mode) => setDraft({ ...draft, approvalMode: mode })}
+                  onFullRequest={() => setPendingFullMode(true)}
+                />
+              </div>
               {createError && (
                 <div className="kanban-create-error">
                   {/* kanban-form-error is the form-error contract the board's
@@ -766,6 +789,19 @@ export default function KanbanBoard() {
           transitionMutation.mutate({ id, status: 'CANCELLED' });
         }}
         onCancel={() => setConfirmCancelId(null)}
+      />
+
+      {/* FULL is confirmation-gated: the dispatched run inherits it from this card. */}
+      <ConfirmDialog
+        open={pendingFullMode}
+        danger
+        title="Use Full approval mode for this card?"
+        message="The run dispatched from this card will take every tool action without asking, including destructive and host-file operations. Only clarification, question and review checkpoints will still stop for you."
+        onConfirm={() => {
+          setPendingFullMode(false);
+          setDraft((current) => ({ ...current, approvalMode: 'FULL' }));
+        }}
+        onCancel={() => setPendingFullMode(false)}
       />
 
       {/* Task 8: one dialog for the three batch presets; the count is frozen

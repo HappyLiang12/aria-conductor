@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   getKanbanItem,
   transitionKanbanItem,
+  updateKanbanItem,
 } from '../api/kanban';
 import { listAsksByKanbanItem } from '../api/approvals';
 import { listAgents } from '../api/agents';
@@ -21,7 +22,9 @@ import { tokenUsageText } from '../utils/tokenUsage';
 import { reviewNeedsHuman } from '../utils/reviewState';
 import { agentRef, runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
-import type { KanbanItem, KanbanPriority, KanbanStatus } from '../types';
+import { ApprovalModeControl } from './approval/ApprovalModeControl';
+import { ApprovalModeBadge } from './approval/ApprovalModeBadge';
+import type { ApprovalMode, KanbanItem, KanbanPriority, KanbanStatus } from '../types';
 
 /* -------------------------------------------------------------------------- */
 /*  Helpers                                                                   */
@@ -104,6 +107,8 @@ export function TaskDrawer() {
   const onOverview = useLocation().pathname === '/';
 
   const [confirmingReject, setConfirmingReject] = useState(false);
+  // FULL is confirmation-gated on every start surface, including this edit.
+  const [pendingFullMode, setPendingFullMode] = useState(false);
 
   // Task 7 focus contract: opening moves focus to the card heading (the first
   // thing worth reading), closing returns it to the opener; if the opener is
@@ -156,7 +161,10 @@ export function TaskDrawer() {
   // the drawer's transform). Closing the drawer must therefore drop the gate
   // explicitly, or it would re-open over the next card.
   useEffect(() => {
-    if (!open) setConfirmingReject(false);
+    if (!open) {
+      setConfirmingReject(false);
+      setPendingFullMode(false);
+    }
   }, [open]);
 
   // Focus starts inside the drawer now, and DrawerContext deliberately ignores
@@ -241,6 +249,25 @@ export function TaskDrawer() {
     },
   });
 
+  // Card-level authority the next dispatch inherits. Once the card carries a
+  // linked run the mode is frozen (dispatch copied it), so this mutation is
+  // only reachable while `linkedRunId` is absent.
+  const approvalMutation = useMutation({
+    mutationFn: (mode: ApprovalMode) =>
+      updateKanbanItem(item?.id as string, { approvalMode: mode }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['kanban', 'item', data.id], data);
+      queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
+      queryClient.invalidateQueries({ queryKey: ['kanban'] });
+    },
+  });
+
+  const dispatched = Boolean(item?.linkedRunId);
+  // The linked run's recorded authority wins once it is fetched: the card must
+  // never claim a mode the dispatched run does not actually have.
+  const effectiveApprovalMode: ApprovalMode =
+    linkedRun?.approvalMode ?? item?.approvalMode ?? 'ASK';
+
   const parsed = useMemo(() => parseLabels(item), [item]);
 
   // Acceptance criteria come from the card's own labels; a card without any
@@ -250,6 +277,11 @@ export function TaskDrawer() {
   const handleTransition = (status: KanbanStatus) => {
     if (!item) return;
     transitionMutation.mutate({ id: item.id, status });
+  };
+
+  const handleApprovalModeChange = (mode: ApprovalMode) => {
+    if (!item || item.linkedRunId) return;
+    approvalMutation.mutate(mode);
   };
 
   const handleApprove = () => handleTransition('DONE');
@@ -406,6 +438,45 @@ export function TaskDrawer() {
                   Updated {formatTimestamp(item.updatedAt)}
                 </span>
               </div>
+
+              {/* Approval authority a dispatch from this card inherits. The
+                  edit is only offered before a run exists: a dispatched run's
+                  mode is frozen, and changing the card afterwards would let
+                  the card silently claim an authority the run never had. */}
+              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+                Approval
+              </div>
+              <div
+                className="approval-mode-row flex flex-wrap items-center gap-2"
+                data-testid="task-approval-mode"
+              >
+                {dispatched ? (
+                  <>
+                    <ApprovalModeBadge mode={effectiveApprovalMode} />
+                    <span className="text-[11.5px] text-muted-foreground">
+                      Locked to the run dispatched from this card.
+                    </span>
+                  </>
+                ) : (
+                  <ApprovalModeControl
+                    value={item.approvalMode}
+                    onChange={handleApprovalModeChange}
+                    onFullRequest={() => setPendingFullMode(true)}
+                    disabled={approvalMutation.isPending}
+                  />
+                )}
+                {approvalMutation.isPending && (
+                  <span className="text-[11px] text-muted-foreground">Saving…</span>
+                )}
+              </div>
+              {approvalMutation.error && (
+                <ErrorNotice
+                  presented={presentError(
+                    approvalMutation.error,
+                    'The approval mode could not be saved.',
+                  )}
+                />
+              )}
 
               {/* Description */}
               <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
@@ -611,6 +682,18 @@ export function TaskDrawer() {
           </Button>
         </footer>
       </aside>
+
+      <ConfirmDialog
+        open={open && pendingFullMode}
+        danger
+        title="Use Full approval mode for this card?"
+        message="The run dispatched from this card will take every tool action without asking, including destructive and host-file operations. Only clarification, question and review checkpoints will still stop for you."
+        onConfirm={() => {
+          setPendingFullMode(false);
+          handleApprovalModeChange('FULL');
+        }}
+        onCancel={() => setPendingFullMode(false)}
+      />
 
       {/* Shared destructive-action confirmation (Task 10). Rendered outside the
           transformed drawer so the fixed overlay covers the viewport. */}

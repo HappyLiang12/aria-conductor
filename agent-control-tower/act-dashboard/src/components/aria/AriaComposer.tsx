@@ -1,8 +1,21 @@
+import { useCallback, useLayoutEffect } from 'react';
 import type { ClipboardEvent, DragEvent, KeyboardEvent, RefObject } from 'react';
 import type { SlashCommandState } from '../../hooks/useSlashCommands';
 import type { SlashCommandItem } from '../../utils/slashCommands';
 import type { PendingImage } from '../ariaAttachments';
 import SlashCommandMenu from '../SlashCommandMenu';
+
+/** Hard cap on one draft, mirrored by the visible count under the composer. */
+export const ARIA_COMPOSER_MAX_CHARS = 8000;
+/** Two rows of 12.5px/1.5 copy, the height the empty composer already had. */
+export const MIN_COMPOSER_HEIGHT = 54;
+/** Eight rows: long drafts grow to here, then scroll inside the box. */
+export const MAX_COMPOSER_HEIGHT = 160;
+
+/** Auto-grow is bounded: never collapses below the empty box, never takes the thread's room. */
+export function clampComposerHeight(measured: number): number {
+  return Math.min(Math.max(measured, MIN_COMPOSER_HEIGHT), MAX_COMPOSER_HEIGHT);
+}
 
 /**
  * The panel composer: waiting-image chips, picker/paste/drop intake, the slash
@@ -53,6 +66,23 @@ export function AriaComposer({
   onSend: () => void;
   onCancel: () => void;
 }) {
+  // The draft owns the box height: grow with the content up to the cap, then
+  // let the textarea scroll instead of hiding lines in a fixed two-row box.
+  const resizeComposer = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    const measured = textarea.scrollHeight;
+    textarea.style.height = `${clampComposerHeight(measured)}px`;
+    textarea.style.overflowY = measured > MAX_COMPOSER_HEIGHT ? 'auto' : 'hidden';
+  }, [textareaRef]);
+
+  useLayoutEffect(() => {
+    resizeComposer();
+  }, [input, resizeComposer]);
+
+  const countVisible = input.length > 0;
+
   return (
     <div
       className="ai-compose relative flex flex-col gap-2 border-t border-border p-3"
@@ -128,10 +158,12 @@ export function AriaComposer({
         placeholder="Message Aria…"
         title="Type / for skills"
         rows={2}
+        maxLength={ARIA_COMPOSER_MAX_CHARS}
+        style={{ maxHeight: MAX_COMPOSER_HEIGHT }}
         disabled={busy || gated || clearing || loading}
         aria-controls={slash.open ? 'slash-command-listbox' : undefined}
         aria-activedescendant={slash.open && slash.items[slash.activeIndex] ? `slash-opt-${slash.items[slash.activeIndex].id}` : undefined}
-        aria-describedby="ai-scope-note"
+        aria-describedby={countVisible ? 'ai-scope-note ai-compose-count' : 'ai-scope-note'}
       />
       <div className="flex w-full items-center gap-2">
         <button
@@ -145,6 +177,15 @@ export function AriaComposer({
           <span aria-hidden="true">📎</span>
         </button>
         <div className="ml-auto flex items-center gap-2">
+          {countVisible && (
+            <span
+              id="ai-compose-count"
+              data-testid="aria-compose-count"
+              className="ai-compose-count text-[11px] tabular-nums text-muted-foreground"
+            >
+              {input.length} / {ARIA_COMPOSER_MAX_CHARS}
+            </span>
+          )}
           {busy ? (
             <button
               type="button"

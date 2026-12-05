@@ -900,7 +900,7 @@ body.light .ai-decision-error{color:#c2273a}
 
 /* Compose */
 .ai-compose{display:flex;flex-wrap:wrap;align-items:flex-end;gap:0.6rem;padding:0.7rem 0.85rem 0.5rem;border-top:1px solid var(--ai-edge);background:rgba(0,0,0,0.18);position:relative;z-index:1}
-.ai-compose-input{flex:1;min-height:54px;max-height:140px;padding:0.6rem 0.75rem;background:rgba(255,255,255,0.04);border:1px solid var(--ai-edge);border-radius:10px;color:var(--text);font-family:inherit;font-size:0.88rem;line-height:1.45;resize:none;transition:border-color 0.15s,box-shadow 0.15s}
+.ai-compose-input{flex:1;min-height:54px;max-height:140px;padding:0.6rem 0.75rem;background:rgba(255,255,255,0.04);border:1px solid var(--ai-edge);border-radius:10px;color:var(--text);font-family:inherit;font-size:0.88rem;line-height:1.45;resize:none;transition:border-color 0.15s,box-shadow 0.15s;field-sizing:content}
 .ai-compose-input:focus{outline:none;border-color:rgba(129,140,248,0.55);box-shadow:0 0 0 3px rgba(129,140,248,0.15)}
 /* M5: focus must be visible, not only a faint 15%-alpha shadow. The ring uses
    the bright brand token in dark mode and the theme ring in light mode; it
@@ -1753,7 +1753,8 @@ body.light .ai-compose .row { background: #ffffff; }
   flex: 1; resize: none; background: transparent; color: var(--text);
   border: 0; outline: none;
   font-size: 12.5px; font-family: inherit; line-height: 1.5;
-  min-height: 28px; max-height: 100px;
+  min-height: 54px; max-height: 160px;
+  overflow-y: auto;
 }
 .ai-compose textarea::placeholder { color: var(--text-placeholder); }
 body.light .ai-compose textarea::placeholder { color: hsl(var(--muted-foreground)); }

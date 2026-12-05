@@ -4,6 +4,7 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.execution.kanban.CreateKanbanItemRequest;
@@ -98,6 +99,39 @@ class RunKanbanAutoCreatorTest {
         assertThat(request.getPriority()).isEqualTo(KanbanPriority.MEDIUM);
         assertThat(request.getLinkedRunId()).isEqualTo(runId.toString());
         assertThat(request.getLinkedAgentId()).isEqualTo(agentId.toString());
+    }
+
+    @Test
+    void onRunStarted_copiesTheRunsRecordedApprovalModeOntoTheCard() {
+        // I3: the mirror card shows the authority the run was dispatched with, so
+        // the card face does not claim a board default the run never had.
+        Run run = TestDataBuilder.aRun()
+                .withId(runId).withAgentId(agentId)
+                .withPromptSeed("Fix the flaky nightly build")
+                .withApprovalMode(ApprovalMode.FULL)
+                .build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        creator.onRunStarted(new RunStartedEvent(this, runId, agentId));
+
+        ArgumentCaptor<CreateKanbanItemRequest> captor =
+                ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
+        verify(kanbanService).create(captor.capture());
+        assertThat(captor.getValue().getApprovalMode()).isEqualTo(ApprovalMode.FULL);
+    }
+
+    @Test
+    void onRunStarted_legacyRunWithoutAModeCopiesNullWhichReadsAsAsk() {
+        Run run = TestDataBuilder.aRun()
+                .withId(runId).withAgentId(agentId).withApprovalMode(null).build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        creator.onRunStarted(new RunStartedEvent(this, runId, agentId));
+
+        ArgumentCaptor<CreateKanbanItemRequest> captor =
+                ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
+        verify(kanbanService).create(captor.capture());
+        assertThat(captor.getValue().getApprovalMode()).isNull();
     }
 
     @Test

@@ -4,6 +4,7 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
+import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.execution.kanban.CreateKanbanItemRequest;
 import io.aria.conductor.execution.kanban.KanbanItem;
@@ -115,16 +116,14 @@ public class RunKanbanAutoCreator {
             return;
         }
 
-        // Use the run's promptSeed as a meaningful title (truncated)
-        String title = runRepository.findById(event.getRunId())
-                .map(run -> {
-                    String seed = run.getPromptSeed();
-                    if (seed != null && !seed.isBlank()) {
-                        return seed.length() > 60 ? seed.substring(0, 57) + "..." : seed;
-                    }
-                    return "Run: " + event.getRunId().toString().substring(0, 8);
-                })
-                .orElse("Run: " + event.getRunId().toString().substring(0, 8));
+        // Use the run's promptSeed as a meaningful title (truncated), and record the
+        // approval mode the run was dispatched with: the card face shows the mode the
+        // work actually runs under, not a board default.
+        Run run = runRepository.findById(event.getRunId()).orElse(null);
+        String title = run == null ? null : titleOf(run);
+        if (title == null) {
+            title = "Run: " + event.getRunId().toString().substring(0, 8);
+        }
 
         CreateKanbanItemRequest request = CreateKanbanItemRequest.builder()
                 .title(title)
@@ -138,9 +137,20 @@ public class RunKanbanAutoCreator {
                 .priority(KanbanPriority.MEDIUM)
                 .linkedRunId(event.getRunId().toString())
                 .linkedAgentId(event.getAgentId().toString())
+                // Copied verbatim: null mirrors a legacy run just as the run row means ASK.
+                .approvalMode(run != null ? run.getApprovalMode() : null)
                 .build();
         kanbanService.create(request);
         log.info("Auto-created Kanban item for run: runId={}", event.getRunId());
+    }
+
+    /** The run's prompt seed, truncated to the card title budget; null when there is none. */
+    private static String titleOf(Run run) {
+        String seed = run.getPromptSeed();
+        if (seed == null || seed.isBlank()) {
+            return null;
+        }
+        return seed.length() > 60 ? seed.substring(0, 57) + "..." : seed;
     }
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)

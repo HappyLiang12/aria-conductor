@@ -136,6 +136,7 @@ public final class TestDataBuilder {
         private long totalTokensUsed = 0L;
         private int iterationCount = 0;
         private String errorMessage;
+        private io.aria.conductor.common.model.ApprovalMode approvalMode;
         private Instant createdAt = Instant.now();
         private Instant updatedAt;
         private Instant completedAt;
@@ -148,6 +149,10 @@ public final class TestDataBuilder {
         public RunBuilder withTotalTokensUsed(long totalTokensUsed) { this.totalTokensUsed = totalTokensUsed; return this; }
         public RunBuilder withIterationCount(int iterationCount) { this.iterationCount = iterationCount; return this; }
         public RunBuilder withErrorMessage(String errorMessage) { this.errorMessage = errorMessage; return this; }
+        public RunBuilder withApprovalMode(io.aria.conductor.common.model.ApprovalMode approvalMode) {
+            this.approvalMode = approvalMode;
+            return this;
+        }
         public RunBuilder withCreatedAt(Instant createdAt) { this.createdAt = createdAt; return this; }
         public RunBuilder withUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; return this; }
         public RunBuilder withCompletedAt(Instant completedAt) { this.completedAt = completedAt; return this; }
@@ -162,6 +167,7 @@ public final class TestDataBuilder {
                     .totalTokensUsed(totalTokensUsed)
                     .iterationCount(iterationCount)
                     .errorMessage(errorMessage)
+                    .approvalMode(approvalMode)
                     .createdAt(createdAt)
                     .updatedAt(updatedAt)
                     .completedAt(completedAt)

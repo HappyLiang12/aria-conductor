@@ -139,10 +139,14 @@ public class KanbanService {
         // "locked" badge is this invariant's UI mirror). The guard runs before
         // any field is written, so a rejected request stages nothing. Echoing
         // the recorded mode is a no-op, not a change — a full-form PUT must not
-        // bounce — and blank links are legitimately "no run".
+        // bounce — and blank links are legitimately "no run". A legacy card
+        // with no recorded mode means ASK, so an echoed explicit ASK is a no-op
+        // too rather than a 409.
+        ApprovalMode existingMode = item.getApprovalMode() == null
+                ? ApprovalMode.ASK : item.getApprovalMode();
         if (request.getApprovalMode() != null
                 && hasLinkedRun(item)
-                && request.getApprovalMode() != item.getApprovalMode()) {
+                && request.getApprovalMode() != existingMode) {
             String linkedRunId = item.getLinkedRunId();
             throw new PickupRejectedException("APPROVAL_MODE_LOCKED",
                     "Cannot change the approval mode after dispatch: card " + id
@@ -150,8 +154,7 @@ public class KanbanService {
                             + ". Send the card back to Todo and dispatch again to use "
                             + request.getApprovalMode() + ".",
                     Map.of("linkedRunId", linkedRunId,
-                            "approvalMode", item.getApprovalMode() == null
-                                    ? ApprovalMode.ASK.name() : item.getApprovalMode().name()));
+                            "approvalMode", existingMode.name()));
         }
 
         if (request.getTitle() != null) item.setTitle(request.getTitle());

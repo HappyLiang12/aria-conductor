@@ -369,6 +369,107 @@ describe('MainChatPage', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Empty-chat polish: readable scope copy, starter prompts, the disabled-Send
+// explanation and a real level-one heading.
+// ---------------------------------------------------------------------------
+describe('MainChatPage empty-chat polish', () => {
+  function renderEmptyPage() {
+    mockList.mockResolvedValue([]);
+    mockLatest.mockResolvedValue(null);
+    mockTimeline.mockResolvedValue([]);
+    return renderPage();
+  }
+
+  it('states the scope in readable body copy above the composer', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const note = document.getElementById('mc-scope-note');
+    expect(note).not.toBeNull();
+    expect(note!.tagName).toBe('P');
+    expect(note).toHaveTextContent(
+      'Aria can act on the live system. Approvals are required before destructive actions.',
+    );
+    // The old all-caps, 0.6rem `.ai-hint` fine print must be gone.
+    expect(note!.className).not.toContain('ai-hint');
+    expect(note!.className).toContain('text-sm');
+    expect(screen.queryByText(/streams live/i)).toBeNull();
+    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveAttribute('aria-describedby', 'mc-scope-note');
+  });
+
+  it('fills the composer from a starter prompt without sending a turn', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Summarize overnight runs' }));
+
+    expect(screen.getByPlaceholderText(/Message Aria/)).toHaveValue('Summarize overnight runs');
+    expect(mockStream).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
+  it('explains the disabled Send while the composer is empty', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toBeDisabled();
+    expect(send).toHaveAttribute('title', 'Type a message to send');
+    // No second helper string beside the placeholder.
+    expect(screen.queryByText('Type a message to send')).toBeNull();
+
+    fireEvent.change(screen.getByPlaceholderText(/Message Aria/), { target: { value: 'Hi' } });
+
+    expect(send).toBeEnabled();
+    expect(send).toHaveAttribute('title', 'Send message (Enter)');
+  });
+
+  it('exposes the page title as a level-one heading named Aria Assistant', async () => {
+    renderEmptyPage();
+    await screen.findByText('Ask Aria anything.');
+
+    const heading = screen.getByRole('heading', { level: 1, name: 'Aria Assistant' });
+    expect(heading.tagName).toBe('H1');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Wave 2 D6. The residual rail and live progress are token Cards; the `.mc-*`
+// hooks the aria-main-chat E2E drives stay in the markup.
+// ---------------------------------------------------------------------------
+describe('MainChatPage token surfaces', () => {
+  it('draws the conversation rail and the live progress on token Cards and keeps the mc hooks', async () => {
+    holdStream();
+    const { container } = renderPage();
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+
+    // The rail is a token Card inside the preserved `.mc-sidebar` hook.
+    expect(container.querySelector('.mc-sidebar')).not.toBeNull();
+    expect(container.querySelector('.mc-sidebar [data-slot="card"]')).not.toBeNull();
+    expect(container.querySelector('.mc-conversation-list')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Deploy the crew' })).toBeTruthy();
+
+    await sendText('Long job');
+    const callbacks = mockStream.mock.calls[0][3] as StreamCallbacks;
+    act(() => callbacks.onThinking?.('run-1'));
+    await screen.findByRole('button', { name: /Stop the turn/i });
+    await waitFor(() => expect(wsHandlers.length).toBeGreaterThan(0));
+
+    act(() => {
+      wsHandlers.forEach((handler) => handler({
+        type: 'run.progress',
+        payload: { runId: 'run-1', kind: 'TOOL_CALL', content: '', toolName: 'read_file', seq: 1, partId: 'p1' },
+        timestamp: '2026-11-20T10:00:01Z',
+      } as WsEvent));
+    });
+
+    const progress = await screen.findByTestId('mc-progress');
+    expect(progress).toHaveAttribute('data-slot', 'card');
+    expect(within(progress).getByText('read_file')).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // H1 — run continuity across a reload: an open conversation whose run is still
 // RUNNING on a pending decision must restore working state, Stop and the card.
 // ---------------------------------------------------------------------------

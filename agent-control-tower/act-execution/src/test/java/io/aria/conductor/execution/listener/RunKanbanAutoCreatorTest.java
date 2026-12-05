@@ -171,6 +171,19 @@ class RunKanbanAutoCreatorTest {
         verifyNoInteractions(runRepository, kanbanService);
     }
 
+    @Test
+    void onRunStarted_runAlreadyHasACard_createsNoSecondOne() {
+        // A redelivered RunStartedEvent — or a card the review mirror already
+        // created for the run — must not stack a second mirror card (M4).
+        KanbanItem existing = kanbanItem("item-existing", KanbanStatus.IN_PROGRESS);
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of(existing));
+
+        creator.onRunStarted(new RunStartedEvent(this, runId, agentId));
+
+        verify(kanbanService, never()).create(any());
+        verifyNoInteractions(runRepository);
+    }
+
     // ---- onRunIteration ----
 
     @Test

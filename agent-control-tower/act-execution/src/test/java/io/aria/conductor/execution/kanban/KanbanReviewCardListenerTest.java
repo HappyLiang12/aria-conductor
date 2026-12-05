@@ -1,18 +1,23 @@
 package io.aria.conductor.execution.kanban;
 
+import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.event.ApprovalRequestedEvent;
 import io.aria.conductor.common.model.AcpPermissionRequest;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.Run;
+import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -20,8 +25,11 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -39,12 +47,15 @@ import static org.mockito.Mockito.when;
 class KanbanReviewCardListenerTest {
 
     private static final UUID RUN_ID = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private static final UUID OTHER_RUN_ID = UUID.fromString("22222222-2222-2222-2222-222222222222");
     private static final UUID APPROVAL_ID = UUID.fromString("33333333-3333-3333-3333-333333333333");
+    private static final UUID SECOND_APPROVAL_ID = UUID.fromString("44444444-4444-4444-4444-444444444444");
 
     private ApprovalRepository approvalRepository;
     private AcpPermissionRequestRepository permissions;
     private KanbanRepository kanbanRepository;
     private KanbanService kanbanService;
+    private RunRepository runRepository;
     private KanbanReviewCardListener listener;
 
     @BeforeEach
@@ -53,10 +64,11 @@ class KanbanReviewCardListenerTest {
         permissions = mock(AcpPermissionRequestRepository.class);
         kanbanRepository = mock(KanbanRepository.class);
         kanbanService = mock(KanbanService.class);
+        runRepository = mock(RunRepository.class);
         PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
         when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
-        listener = new KanbanReviewCardListener(
-                approvalRepository, kanbanRepository, kanbanService, permissions, transactionManager, Runnable::run);
+        listener = new KanbanReviewCardListener(approvalRepository, kanbanRepository, kanbanService,
+                permissions, runRepository, transactionManager, Runnable::run);
     }
 
     private Approval approval() {
@@ -76,6 +88,18 @@ class KanbanReviewCardListenerTest {
         return KanbanItem.builder().id(id).title("Card " + id)
                 .status(status).priority(KanbanPriority.MEDIUM)
                 .linkedRunId(RUN_ID.toString()).build();
+    }
+
+    private KanbanItem card(String id, KanbanStatus status, Instant createdAt) {
+        KanbanItem card = card(id, status);
+        card.setCreatedAt(createdAt);
+        return card;
+    }
+
+    private void runIs(RunStatus status) {
+        when(runRepository.findById(RUN_ID)).thenReturn(Optional.of(
+                Run.builder().id(RUN_ID).agentId(UUID.randomUUID())
+                        .promptSeed("seed").status(status).build()));
     }
 
     // ---- behavior 1: already linked ----
@@ -136,6 +160,139 @@ class KanbanReviewCardListenerTest {
         verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "todo-card");
         verify(approvalRepository, never()).save(approval);
         verify(kanbanService, never()).create(any());
+    }
+
+    // ---- behavior 2d: one review card per run (M4) ----
+
+    /**
+     * The live QA regression: D7 settles an approved ask's card to DONE while the
+     * run keeps working, so the next tool call found no open card and stacked a
+     * twin — 17 identical "Review: tool call" cards on the Done column. The second
+     * ask must rejoin the run's card instead.
+     */
+    @Test
+    void multipleToolCallsInOneRun_keepOneReviewCard() {
+        // Ask 1: the run has no card yet, so the mirror creates one.
+        Approval first = approval();
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(first));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of());
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-1", KanbanStatus.REVIEW));
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-1")).thenReturn(1);
+        listener.onApprovalRequested(event());
+
+        // Ask 1 was approved (card -> DONE, D7) and ask 2 arrives on the same run.
+        Approval second = approval();
+        second.setId(SECOND_APPROVAL_ID);
+        when(approvalRepository.findById(SECOND_APPROVAL_ID)).thenReturn(Optional.of(second));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(
+                card("card-1", KanbanStatus.DONE, Instant.parse("2026-12-03T03:00:00Z"))));
+        runIs(RunStatus.RUNNING);
+        when(permissions.findByApprovalId(SECOND_APPROVAL_ID)).thenReturn(Optional.of(
+                AcpPermissionRequest.builder().toolName("mcp_call")
+                        .argumentsJson("{\"toolName\":\"mcp_aria-conductor_get_dashboard_summary\"}")
+                        .build()));
+        when(approvalRepository.linkKanbanItemIdIfAbsent(SECOND_APPROVAL_ID, "card-1")).thenReturn(1);
+
+        listener.onApprovalRequested(
+                new ApprovalRequestedEvent(this, SECOND_APPROVAL_ID, RUN_ID, null, "TOOL_CALL"));
+
+        // Still exactly one card for the run, refreshed and walked back into Review.
+        verify(kanbanService, times(1)).create(any(CreateKanbanItemRequest.class));
+        ArgumentCaptor<UpdateKanbanItemRequest> face =
+                ArgumentCaptor.forClass(UpdateKanbanItemRequest.class);
+        verify(kanbanService).update(eq("card-1"), face.capture());
+        assertThat(face.getValue().getTitle()).isEqualTo("Review: tool call - mcp_call (run 11111111)");
+        assertThat(face.getValue().getDescription()).startsWith("{\"toolName\"");
+        InOrder ordered = inOrder(kanbanService);
+        ordered.verify(kanbanService).transition("card-1", KanbanStatus.TODO);
+        ordered.verify(kanbanService).transition("card-1", KanbanStatus.IN_PROGRESS);
+        ordered.verify(kanbanService).transition("card-1", KanbanStatus.REVIEW);
+        // The per-ask linkage is preserved: this ask has its own backfilled link.
+        verify(approvalRepository).linkKanbanItemIdIfAbsent(SECOND_APPROVAL_ID, "card-1");
+    }
+
+    @Test
+    void differentRuns_getDifferentCards() {
+        Approval first = approval();
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(first));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of());
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-a", KanbanStatus.REVIEW));
+        listener.onApprovalRequested(event());
+
+        Approval other = approval();
+        other.setId(SECOND_APPROVAL_ID);
+        other.setRunId(OTHER_RUN_ID);
+        when(approvalRepository.findById(SECOND_APPROVAL_ID)).thenReturn(Optional.of(other));
+        when(kanbanRepository.findByLinkedRunId(OTHER_RUN_ID.toString())).thenReturn(List.of());
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-b", KanbanStatus.REVIEW));
+
+        listener.onApprovalRequested(
+                new ApprovalRequestedEvent(this, SECOND_APPROVAL_ID, OTHER_RUN_ID, null, "TOOL_CALL"));
+
+        ArgumentCaptor<CreateKanbanItemRequest> captor =
+                ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
+        verify(kanbanService, times(2)).create(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(CreateKanbanItemRequest::getLinkedRunId)
+                .containsExactly(RUN_ID.toString(), OTHER_RUN_ID.toString());
+        verify(kanbanService, never()).update(any(), any());
+    }
+
+    @Test
+    void repeatedDeliveryOfTheSameAskIsIdempotent() {
+        Approval pending = approval();
+        Approval linked = approval();
+        linked.setKanbanItemId("card-1");
+        when(approvalRepository.findById(APPROVAL_ID))
+                .thenReturn(Optional.of(pending), Optional.of(linked));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of());
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-1", KanbanStatus.REVIEW));
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-1")).thenReturn(1);
+
+        listener.onApprovalRequested(event());
+        listener.onApprovalRequested(event());
+
+        // The redelivery finds the ask already on its card: nothing is written again.
+        verify(kanbanService, times(1)).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService, never()).update(any(), any());
+        verify(kanbanService, never()).transition(any(), any());
+        verify(approvalRepository, times(1)).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-1");
+    }
+
+    @Test
+    void aCardClosedAfterTheRunFinishedIsNotReopened() {
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(
+                card("card-1", KanbanStatus.DONE, Instant.parse("2026-12-03T03:00:00Z"))));
+        runIs(RunStatus.COMPLETED);
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-new", KanbanStatus.REVIEW));
+
+        listener.onApprovalRequested(event());
+
+        // A finished run's card is history: the late ask gets its own card instead.
+        verify(kanbanService).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService, never()).update(any(), any());
+        verify(kanbanService, never()).transition(any(), any());
+    }
+
+    @Test
+    void aCancelledCardIsNeverReopened() {
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(
+                card("card-1", KanbanStatus.CANCELLED)));
+        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
+                .thenReturn(card("card-new", KanbanStatus.REVIEW));
+
+        listener.onApprovalRequested(event());
+
+        // CANCELLED is terminal: the terminal card cannot come back.
+        verify(kanbanService).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService, never()).transition(any(), any());
     }
 
     // ---- behavior 2b: a settled ask never gains a card ----

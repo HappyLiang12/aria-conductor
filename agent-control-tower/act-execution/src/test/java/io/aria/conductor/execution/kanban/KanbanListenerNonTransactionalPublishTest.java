@@ -65,9 +65,10 @@ class KanbanListenerNonTransactionalPublishTest {
                                                          AcpPermissionRequestRepository permissions,
                                                          KanbanRepository kanbanRepository,
                                                          KanbanService kanbanService,
+                                                         RunRepository runRepository,
                                                          PlatformTransactionManager transactionManager) {
-            return new KanbanReviewCardListener(
-                    approvalRepository, kanbanRepository, kanbanService, permissions, transactionManager, Runnable::run);
+            return new KanbanReviewCardListener(approvalRepository, kanbanRepository, kanbanService,
+                    permissions, runRepository, transactionManager, Runnable::run);
         }
 
         /**

@@ -12,6 +12,7 @@ import { argumentView } from '../utils/approvalArguments';
 import { announceApprovalSettled } from '../utils/approvalSignals';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
+import { ApprovalPolicyLabel, policyApprovalMode } from './approval/ApprovalPolicyLabel';
 
 type AriaApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 /** The states a decision can produce; `pending` is the absence of one. */
@@ -65,6 +66,10 @@ export function AriaApprovalCard({
   const [submitting, setSubmitting] = useState<'allow' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const settled = item.state !== 'pending';
+  // An APPROVED ask may have been settled by the dashboard run-mode policy: its
+  // recorded reason carries the marker. Such a card must say "auto-approved by
+  // its mode", never claim the operator allowed it.
+  const policyMode = item.state === 'approved' ? policyApprovalMode(item.reason) : null;
   const argument = item.args !== undefined ? argumentView(item.args) : { summary: '', detail: '' };
   const summary = argument.summary;
   // The backend serves `toolPolicy: null` for a tool the catalog does not
@@ -123,7 +128,7 @@ export function AriaApprovalCard({
         </span>
       </div>
       <div className="ask-meta ai-decision-meta">
-        Run · {metaCopy(item.state)}
+        Run · {policyMode !== null ? 'settled by the run’s approval mode' : metaCopy(item.state)}
         <CopyReferenceButton
           className="ml-2"
           reference={runRef(item.runId, 'run')}
@@ -146,10 +151,17 @@ export function AriaApprovalCard({
         <div className="ask-meta ai-decision-meta ai-decision-args-reading">Reading the arguments…</div>
       ) : null}
       {settled ? (
-        <div className="ai-decision-settled">
-          {item.state === 'approved' ? 'Allowed once' : item.state === 'denied' ? 'Denied' : 'Expired before a decision'}
-          {item.reason !== undefined && item.reason !== '' ? ` — ${item.reason}` : ''}
-        </div>
+        policyMode !== null ? (
+          <div className="ai-decision-settled ai-decision-policy-settled flex flex-wrap items-center gap-1.5">
+            <ApprovalPolicyLabel reason={item.reason} />
+            <span>settled by the run’s mode, not by you.</span>
+          </div>
+        ) : (
+          <div className="ai-decision-settled">
+            {item.state === 'approved' ? 'Allowed once' : item.state === 'denied' ? 'Denied' : 'Expired before a decision'}
+            {item.reason !== undefined && item.reason !== '' ? ` — ${item.reason}` : ''}
+          </div>
+        )
       ) : (
         <div className="ask-actions ai-decision-actions">
           <button

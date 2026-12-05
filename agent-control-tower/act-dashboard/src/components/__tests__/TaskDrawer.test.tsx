@@ -575,6 +575,57 @@ describe('TaskDrawer review decision zone', () => {
   });
 });
 
+// Task 7 (review fix): the read-only policy-settled list must show only the asks
+// the dashboard run-mode policy settled, labelled with the mode that settled
+// them. An operator decision records a different reason and must never be
+// mislabelled as auto-approved.
+describe('TaskDrawer policy-settled asks', () => {
+  it('lists only the policy-settled ask as auto-approved by its mode', async () => {
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ linkedRunId: 'run-7', status: 'IN_PROGRESS' }));
+    mockedListAsks.mockResolvedValue([
+      mkAsk({
+        id: 'policy-1',
+        status: 'APPROVED',
+        toolName: 'bash',
+        reason: 'auto-approved by approvalMode=AUTO (policy=dashboard.approval-mode) tool=bash',
+      }),
+      mkAsk({
+        id: 'operator-1',
+        status: 'APPROVED',
+        toolName: 'write_file',
+        reason: 'looks safe',
+      }),
+    ]);
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const settled = await screen.findByTestId('task-policy-settled');
+    expect(within(settled).getAllByText(/auto-approved · auto/i)).toHaveLength(1);
+    expect(within(settled).getByText('bash')).toBeInTheDocument();
+    // The operator decision is not listed at all — no mode, no auto-approved claim.
+    expect(within(settled).queryByText('write_file')).not.toBeInTheDocument();
+    expect(within(settled).getAllByText(/auto-approved/i)).toHaveLength(1);
+  });
+
+  it('labels a FULL-mode settle with its own mode', async () => {
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ linkedRunId: 'run-7', status: 'IN_PROGRESS' }));
+    mockedListAsks.mockResolvedValue([
+      mkAsk({
+        id: 'policy-1',
+        status: 'APPROVED',
+        toolName: 'bash',
+        reason: 'auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash',
+      }),
+    ]);
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const settled = await screen.findByTestId('task-policy-settled');
+    expect(within(settled).getByText(/auto-approved · full/i)).toBeInTheDocument();
+    expect(within(settled).queryByText(/auto-approved · auto/i)).not.toBeInTheDocument();
+  });
+});
+
 // Task 10: Reject is destructive, so it must be confirmed before it fires. Only
 // the confirmation's Confirm handler may reach the transition (Approve is a
 // separate, untouched path).

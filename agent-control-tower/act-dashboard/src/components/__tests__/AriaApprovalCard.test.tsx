@@ -255,6 +255,26 @@ describe('AriaApprovalCard', () => {
     expect(screen.queryByRole('button', { name: /^deny$/i })).not.toBeInTheDocument();
   });
 
+  it('renders a policy-settled approval as auto-approved by its mode, not an operator allow', () => {
+    render(
+      <AriaApprovalCard
+        item={{
+          ...pendingAsk,
+          state: 'approved',
+          reason: 'auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=mcp__aria-conductor__remember_fact',
+        }}
+        onSettled={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/auto-approved · full/i)).toBeInTheDocument();
+    expect(screen.getByText(/settled by the run’s mode, not by you/i)).toBeInTheDocument();
+    // The policy settled it: the card must not claim the operator allowed it.
+    expect(screen.queryByText(/allowed once/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you allowed this ask once/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /allow once/i })).not.toBeInTheDocument();
+  });
+
   // F-LC1 (T54): a settled card already HAS its decision, so it must not ask for
   // one. The live bar showed "ALLOWED ONCE" above "this tool needs your decision
   // before it runs" — the card asking for what it had just recorded.

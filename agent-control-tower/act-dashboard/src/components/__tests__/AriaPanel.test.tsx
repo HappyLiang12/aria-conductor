@@ -1093,6 +1093,58 @@ describe('AriaPanel in-flow decisions', () => {
     expect(screen.getByText(/allowed once/i)).toBeInTheDocument();
   });
 
+  it('does not read the ask back when the settled card is not in this panel', async () => {
+    mockStream.mockImplementation(async (...args: StreamArgs) => {
+      args[3]?.onThinking?.('r1');
+      args[3]?.onApprovalRequired?.({ runId: 'r1', approvalId: 'a1', toolName: TOOL });
+      args[3]?.onDone?.({ runId: 'r1', conversationId: 'conv-x', intent: '' });
+    });
+    renderPanel();
+    await openPanelForTest();
+    fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
+    expect(await screen.findByText(TOOL)).toBeInTheDocument();
+    const readsBefore = mockGetApproval.mock.calls.length;
+
+    act(() => {
+      wsBridge.emit({ type: 'approval.decided', payload: { approvalId: 'other-ask', decision: 'APPROVED' } });
+    });
+
+    // A decided frame for an ask this panel never drew has nothing to update.
+    expect(mockGetApproval.mock.calls.length).toBe(readsBefore);
+  });
+
+  it('reads a policy reason back after a decided frame, so the card is not read as an operator allow', async () => {
+    mockStream.mockImplementation(async (...args: StreamArgs) => {
+      args[3]?.onThinking?.('r1');
+      args[3]?.onApprovalRequired?.({ runId: 'r1', approvalId: 'a1', toolName: TOOL });
+      args[3]?.onDone?.({ runId: 'r1', conversationId: 'conv-x', intent: '' });
+    });
+    renderPanel();
+    await openPanelForTest();
+    fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
+    expect(await screen.findByText(TOOL)).toBeInTheDocument();
+
+    // The frame carries only the id and the decision (EventBroadcastListener
+    // :110-114); the policy marker lives on the ask, so the panel's by-id read
+    // is the only source that can attribute this settle. The frame is the
+    // first/only signal here — no reconcile runs.
+    mockGetApproval.mockResolvedValue({
+      ...pendingToolAsk('a1', 'r1'),
+      status: 'APPROVED',
+      reason: 'auto-approved by approvalMode=AUTO (policy=dashboard.approval-mode) tool=' + TOOL,
+    });
+    act(() => {
+      wsBridge.emit({ type: 'approval.decided', payload: { approvalId: 'a1', decision: 'APPROVED' } });
+    });
+
+    expect(await screen.findByText(/auto-approved · auto/i)).toBeInTheDocument();
+    expect(mockGetApproval).toHaveBeenCalledWith('a1');
+    // A policy settle is not the operator allowing the ask.
+    expect(screen.queryByText(/allowed once/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/you allowed this ask once/i)).not.toBeInTheDocument();
+    expect(textarea()).toBeEnabled();
+  });
+
   it('leaves an ask untouched when a decision names a different id', async () => {
     mockStream.mockImplementation(async (...args: StreamArgs) => {
       args[3]?.onThinking?.('r1');

@@ -796,6 +796,35 @@ export function AriaPanel() {
   }, []);
 
   /**
+   * The `approval.decided` frame names the ask and the decision only
+   * (EventBroadcastListener.java:110-114), so a policy-settled ask reaches the
+   * card as a reason-less APPROVED and would read as the operator's own allow.
+   * The marker lives on the ask (RunApprovalAutoDecider.java:118-119), so the
+   * by-id read is the source: a read that proves an APPROVED ask with a reason
+   * re-dispatches it, and the reducer attaches the reason to the settled card
+   * without reopening the decision. Only an ask this panel actually drew is
+   * read — a foreign ask has no card to update — and a clarification ask is
+   * answered on its own card, never read here.
+   */
+  const attachDecidedReason = useCallback(async (approvalId: string) => {
+    const drawn = itemsRef.current.some(
+      (item) => item.kind === 'approval' && item.approvalId === approvalId,
+    );
+    if (!drawn) return;
+    const targetConversationId = conversationIdRef.current;
+    let approval: Approval | null;
+    try {
+      approval = await getApproval(approvalId);
+    } catch (err) {
+      console.warn('[Aria] decided ask could not be read back:', err);
+      return;
+    }
+    if (conversationIdRef.current !== targetConversationId) return;
+    if (!approval || approval.status !== 'APPROVED' || !approval.reason) return;
+    dispatch({ type: 'approvalSettled', approvalId, state: 'approved', reason: approval.reason });
+  }, []);
+
+  /**
    * A WS-announced ask, read by id (spec A2). The `approval.requested` frame
    * carries no tool name, tier, policy or question, so the panel reads the ask
    * itself; the frame is the only signal for an ask raised after this panel's
@@ -857,12 +886,17 @@ export function AriaPanel() {
           const approvalId = String(event.payload?.approvalId ?? '');
           if (!approvalId) return;
           const decision = String(event.payload?.decision ?? '').toUpperCase();
+          const approved = decision === 'APPROVED';
           dispatch({
             type: 'approvalSettled',
             approvalId,
-            state: decision === 'APPROVED' ? 'approved' : decision === 'DENIED' ? 'denied' : 'expired',
+            state: approved ? 'approved' : decision === 'DENIED' ? 'denied' : 'expired',
           });
-          dispatch({ type: 'clarificationSettled', approvalId, state: decision === 'APPROVED' ? 'answered' : 'expired' });
+          dispatch({ type: 'clarificationSettled', approvalId, state: approved ? 'answered' : 'expired' });
+          // The frame carries no reason: read the ask back so a run-mode-policy
+          // settle keeps its marker instead of reading as the operator's allow.
+          // Denied/expired asks keep exactly their previous copy.
+          if (approved) void attachDecidedReason(approvalId);
           return;
         }
         case 'approval.expired': {
@@ -906,7 +940,7 @@ export function AriaPanel() {
       }
     });
     return () => subscription.unsubscribe();
-  }, [subscribe, reconcile, adoptAskById, isThisConversationsRun, invalidatePendingApprovals]);
+  }, [subscribe, reconcile, adoptAskById, attachDecidedReason, isThisConversationsRun, invalidatePendingApprovals]);
 
   // Reconcile when the socket comes back: frames missed while it was down are
   // recovered from the durable snapshot rather than from a replay.

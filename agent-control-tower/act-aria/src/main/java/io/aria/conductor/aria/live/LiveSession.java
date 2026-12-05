@@ -1,5 +1,7 @@
 package io.aria.conductor.aria.live;
 
+import io.aria.conductor.common.model.ApprovalMode;
+
 import java.time.Instant;
 import org.springframework.web.socket.WebSocketSession;
 

@@ -1,6 +1,7 @@
 package io.aria.conductor.aria.live;
 
 import io.aria.conductor.common.event.ApprovalRequestedEvent;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.execution.approval.PermissionChoice;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import lombok.extern.slf4j.Slf4j;

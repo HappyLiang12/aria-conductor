@@ -1,11 +1,14 @@
-package io.aria.conductor.aria.live;
+package io.aria.conductor.common.model;
 
 import java.util.Locale;
 
 /**
- * The phone's live approval posture (Phase 5.1). {@code ASK} is the only default; an
- * unknown or malformed declaration is ask. Per socket only: the mode never persists and
- * never outlives the socket it was declared on.
+ * How much approval authority a caller grants for a run or a live socket.
+ * {@code ASK} is the default; an unknown or malformed declaration is ask.
+ *
+ * <p>The live glasses socket keeps its own per-socket semantics: the mode there is
+ * timeboxed and never outlives the socket. A dashboard run records the mode on the
+ * run row instead, where {@code NULL} means ask and the mode is fixed for the run.
  */
 public enum ApprovalMode {
     ASK,

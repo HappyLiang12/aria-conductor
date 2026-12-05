@@ -2,7 +2,9 @@ package io.aria.conductor.execution.kanban;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.exception.GlobalExceptionHandler;
+import io.aria.conductor.common.exception.PickupRejectedException;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
+import io.aria.conductor.common.model.ApprovalMode;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.core.env.Environment;
 import org.junit.jupiter.api.Test;
@@ -11,10 +13,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
+import java.util.Map;
 
 import org.mockito.ArgumentCaptor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -23,6 +27,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -150,8 +155,47 @@ class KanbanControllerTest {
     }
 
     @Test
-    void get_missing_returns404() throws Exception {
-        when(kanbanService.get("missing"))
+    void update_returns200_andPassesTheApprovalModeThrough() throws Exception {
+        KanbanItem updated = sampleItem("abc", KanbanStatus.TODO);
+        updated.setApprovalMode(ApprovalMode.ASK);
+        when(kanbanService.update(eq("abc"), any(UpdateKanbanItemRequest.class)))
+                .thenReturn(updated);
+
+        mockMvc.perform(put("/api/v1/kanban/items/abc")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalMode\":\"ASK\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvalMode").value("ASK"));
+
+        ArgumentCaptor<UpdateKanbanItemRequest> captor =
+                ArgumentCaptor.forClass(UpdateKanbanItemRequest.class);
+        verify(kanbanService).update(eq("abc"), captor.capture());
+        assertThat(captor.getValue().getApprovalMode()).isEqualTo(ApprovalMode.ASK);
+    }
+
+    /**
+     * A mode change on a dispatched card is refused by the service with the
+     * repo's structured 409 (code + details), not silently dropped and not a
+     * 500 — the drawer renders that code to explain why the edit bounced.
+     */
+    @Test
+    void update_lockedApprovalModeOnDispatchedCard_returns409WithCode() throws Exception {
+        when(kanbanService.update(eq("abc"), any(UpdateKanbanItemRequest.class)))
+                .thenThrow(new PickupRejectedException("APPROVAL_MODE_LOCKED",
+                        "Cannot change the approval mode after dispatch: card abc is linked to run run-1.",
+                        Map.of("linkedRunId", "run-1")));
+
+        mockMvc.perform(put("/api/v1/kanban/items/abc")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalMode\":\"FULL\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("APPROVAL_MODE_LOCKED"))
+                .andExpect(jsonPath("$.details.linkedRunId").value("run-1"))
+                .andExpect(jsonPath("$.message").value(containsString("approval mode")));
+    }
+
+    @Test
+    void get_missing_returns404() throws Exception {        when(kanbanService.get("missing"))
                 .thenThrow(new ResourceNotFoundException("KanbanItem", "missing"));
 
         mockMvc.perform(get("/api/v1/kanban/items/missing"))

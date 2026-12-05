@@ -6,6 +6,7 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.exception.PickupRejectedException;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Run;
@@ -488,6 +489,116 @@ class KanbanServiceTest {
 
         assertThat(result.getPendingAskCount()).isEqualTo(2);
         assertThat(result.getRunOutcome()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void create_persistsEveryApprovalMode() {
+        // The card is the dispatch's authority carrier: all three REST enum
+        // values must survive the create path unchanged (NULL still means ASK
+        // for legacy/API cards, pinned by create_persistsItemWithDefaults).
+        for (ApprovalMode mode : ApprovalMode.values()) {
+            when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+            KanbanItem result = service.create(CreateKanbanItemRequest.builder()
+                    .title("Mode " + mode)
+                    .approvalMode(mode)
+                    .build());
+
+            assertThat(result.getApprovalMode()).as("create must store %s", mode).isEqualTo(mode);
+        }
+    }
+
+    @Test
+    void update_persistsTheApprovalModeOnAnUndispatchedCard() {
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem result = service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder().approvalMode(ApprovalMode.ASK).build());
+
+        assertThat(result.getApprovalMode()).isEqualTo(ApprovalMode.ASK);
+        verify(repository).save(any(KanbanItem.class));
+    }
+
+    @Test
+    void update_acceptsTheSameApprovalModeOnADispatchedCard() {
+        // A full-form PUT echoes the current mode; that is a no-op, not a mode
+        // change, so it must not be refused.
+        stored.setLinkedRunId(LINKED_RUN_ID.toString());
+        stored.setApprovalMode(ApprovalMode.AUTO);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem result = service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder().approvalMode(ApprovalMode.AUTO).build());
+
+        assertThat(result.getApprovalMode()).isEqualTo(ApprovalMode.AUTO);
+        verify(repository).save(any(KanbanItem.class));
+    }
+
+    @Test
+    void update_stillEditsOtherFieldsOnADispatchedCard() {
+        // The lock is on the mode only: title/description/priority edits keep
+        // working after dispatch.
+        stored.setLinkedRunId(LINKED_RUN_ID.toString());
+        stored.setApprovalMode(ApprovalMode.AUTO);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem result = service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder()
+                        .title("Renamed after dispatch")
+                        .description("new notes")
+                        .priority(KanbanPriority.HIGH)
+                        .build());
+
+        assertThat(result.getTitle()).isEqualTo("Renamed after dispatch");
+        assertThat(result.getDescription()).isEqualTo("new notes");
+        assertThat(result.getPriority()).isEqualTo(KanbanPriority.HIGH);
+        assertThat(result.getApprovalMode()).isEqualTo(ApprovalMode.AUTO);
+    }
+
+    @Test
+    void update_changesTheApprovalModeWhenTheRunLinkIsBlank() {
+        // Blank is legitimately "no run" (see guardReviewLinkParseable), so the
+        // card is not dispatched and the mode stays editable.
+        stored.setLinkedRunId("   ");
+        stored.setApprovalMode(ApprovalMode.AUTO);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem result = service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder().approvalMode(ApprovalMode.FULL).build());
+
+        assertThat(result.getApprovalMode()).isEqualTo(ApprovalMode.FULL);
+    }
+
+    @Test
+    void update_rejectsADifferentApprovalModeOnADispatchedCard() {
+        // The dispatched run recorded its mode; letting the card drift would
+        // make it claim an authority that run never had (and the drawer's
+        // "locked" badge a lie). The rejection is actionable, not a silent drop.
+        stored.setLinkedRunId(LINKED_RUN_ID.toString());
+        stored.setApprovalMode(ApprovalMode.AUTO);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.update(stored.getId(),
+                UpdateKanbanItemRequest.builder()
+                        .title("Should not apply")
+                        .approvalMode(ApprovalMode.FULL)
+                        .build()))
+                .isInstanceOf(PickupRejectedException.class)
+                .hasMessageContaining("approval mode")
+                .satisfies(e -> assertThat(((PickupRejectedException) e).code())
+                        .isEqualTo("APPROVAL_MODE_LOCKED"))
+                .satisfies(e -> assertThat(((PickupRejectedException) e).details())
+                        .containsEntry("linkedRunId", LINKED_RUN_ID.toString()));
+
+        // The guard runs before any field is written: a rejected request leaves
+        // the card untouched, including the title it also carried.
+        assertThat(stored.getApprovalMode()).isEqualTo(ApprovalMode.AUTO);
+        assertThat(stored.getTitle()).isEqualTo("Existing");
+        verify(repository, never()).save(any());
     }
 
     @Test

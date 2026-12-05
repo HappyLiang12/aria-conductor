@@ -9,7 +9,7 @@ const MODES: { value: ApprovalMode; label: string; hint: string }[] = [
   {
     value: 'FULL',
     label: 'Full',
-    hint: 'All tool actions run without approval. Human checkpoints (plan and finalize) remain.',
+    hint: 'All tool actions run without approval. Human checkpoints (clarification, question and review asks) remain.',
   },
 ];
 

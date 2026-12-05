@@ -256,7 +256,17 @@ export function TaskDrawer() {
     mutationFn: (mode: ApprovalMode) =>
       updateKanbanItem(item?.id as string, { approvalMode: mode }),
     onSuccess: (data) => {
-      queryClient.setQueryData(['kanban', 'item', data.id], data);
+      // The PUT answers with the bare entity: it carries no listing enrichment
+      // (`pendingAskCount`, `runOutcome`). Replacing the cached GET payload with
+      // it would erase the open-ask count and re-enable Approve on a card whose
+      // run is still waiting on a decision, so merge — keeping the enriched
+      // fields unless the response actually supplies them.
+      queryClient.setQueryData<KanbanItem>(['kanban', 'item', data.id], (current) => ({
+        ...current,
+        ...data,
+        pendingAskCount: data.pendingAskCount ?? current?.pendingAskCount,
+        runOutcome: data.runOutcome ?? current?.runOutcome,
+      }));
       queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
       queryClient.invalidateQueries({ queryKey: ['kanban'] });
     },

@@ -9,6 +9,7 @@ import io.aria.conductor.common.exception.PickupRejectedException;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.Approval;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Run;
@@ -132,6 +133,27 @@ public class KanbanService {
     public KanbanItem update(String id, UpdateKanbanItemRequest request) {
         KanbanItem item = findOrThrow(id);
 
+        // A dispatched card's approval mode is frozen: dispatch copied the
+        // recorded value onto the linked run, and a later card edit would make
+        // the card claim an authority that run never had (the dashboard's
+        // "locked" badge is this invariant's UI mirror). The guard runs before
+        // any field is written, so a rejected request stages nothing. Echoing
+        // the recorded mode is a no-op, not a change — a full-form PUT must not
+        // bounce — and blank links are legitimately "no run".
+        if (request.getApprovalMode() != null
+                && hasLinkedRun(item)
+                && request.getApprovalMode() != item.getApprovalMode()) {
+            String linkedRunId = item.getLinkedRunId();
+            throw new PickupRejectedException("APPROVAL_MODE_LOCKED",
+                    "Cannot change the approval mode after dispatch: card " + id
+                            + " is linked to run " + linkedRunId
+                            + ". Send the card back to Todo and dispatch again to use "
+                            + request.getApprovalMode() + ".",
+                    Map.of("linkedRunId", linkedRunId,
+                            "approvalMode", item.getApprovalMode() == null
+                                    ? ApprovalMode.ASK.name() : item.getApprovalMode().name()));
+        }
+
         if (request.getTitle() != null) item.setTitle(request.getTitle());
         if (request.getDescription() != null) item.setDescription(request.getDescription());
         if (request.getPriority() != null) item.setPriority(request.getPriority());
@@ -140,6 +162,11 @@ public class KanbanService {
         if (request.getApprovalMode() != null) item.setApprovalMode(request.getApprovalMode());
 
         return repository.save(item);
+    }
+
+    /** A blank link is legitimately "no run" throughout the card layer. */
+    private static boolean hasLinkedRun(KanbanItem item) {
+        return item.getLinkedRunId() != null && !item.getLinkedRunId().isBlank();
     }
 
     /**

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createKanbanItem, listKanbanItems, transitionKanbanItem } from '../api/kanban';
@@ -226,20 +226,30 @@ export default function KanbanBoard() {
     return () => clearTimeout(h);
   }, [flash]);
 
+  // Closing the composer drops a confirmed FULL draft back to AUTO: the
+  // operator confirmed it for that draft only, so reopening must ask again
+  // instead of pre-checking FULL. Other fields survive an accidental dismiss.
+  const closeCreateModal = useCallback(() => {
+    setShowCreate(false);
+    setError(null);
+    setCreateError(null);
+    setPendingFullMode(false);
+    setDraft((current) =>
+      current.approvalMode === 'FULL' ? { ...current, approvalMode: 'AUTO' } : current,
+    );
+  }, []);
+
   // Escape closes the new-task modal (mirrors ConfigureModal's window handler).
   useEffect(() => {
     if (!showCreate) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setShowCreate(false);
-        setError(null);
-        setCreateError(null);
-        setPendingFullMode(false);
+        closeCreateModal();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showCreate]);
+  }, [showCreate, closeCreateModal]);
 
   const createMutation = useMutation({
     mutationFn: (request: CreateKanbanItemRequest) => createKanbanItem(request),
@@ -589,11 +599,7 @@ export default function KanbanBoard() {
       {showCreate && (
         <div
           className="modal-overlay"
-          onClick={() => {
-            setShowCreate(false);
-            setError(null);
-            setCreateError(null);
-          }}
+          onClick={closeCreateModal}
         >
           <div
             className="modal-dialog"
@@ -719,11 +725,7 @@ export default function KanbanBoard() {
                 </button>
                 <button
                   className="btn"
-                  onClick={() => {
-                    setShowCreate(false);
-                    setError(null);
-                    setCreateError(null);
-                  }}
+                  onClick={closeCreateModal}
                 >
                   Close
                 </button>

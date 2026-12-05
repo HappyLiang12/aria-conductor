@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
@@ -116,10 +117,45 @@ public class ApprovalGate {
      */
     @Transactional
     public void decideApproval(UUID approvalId, boolean approved, String reason) {
+        decideApprovalInternal(approvalId, approved, reason, true);
+    }
+
+    /**
+     * Policy settlement of a legacy gated tool ask (dashboard run-mode decider, design §5.3).
+     *
+     * <p>Runs in its own transaction ({@code REQUIRES_NEW}) because the caller is an
+     * {@code AFTER_COMMIT} listener: the ask's own transaction has committed but its
+     * synchronization (and bound EntityManager) is still on the thread, so a {@code REQUIRED}
+     * write would join that completed transaction and never commit. Suspending it binds a fresh
+     * EntityManager for the decision.
+     *
+     * @return {@code true} when this call transitioned the row from PENDING to
+     *         APPROVED/DENIED, {@code false} when the row was absent or already settled (an
+     *         operator decision that won the race) — the caller must not report a settle it did
+     *         not perform (M3)
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean decideApprovalAsPolicy(UUID approvalId, boolean approved, String reason) {
+        return decideApprovalInternal(approvalId, approved, reason, false);
+    }
+
+    /**
+     * The single decision body shared by the operator path ({@link #decideApproval}, REQUIRED)
+     * and the policy path ({@link #decideApprovalAsPolicy}, REQUIRES_NEW).
+     *
+     * @return whether this call actually settled a PENDING row
+     */
+    private boolean decideApprovalInternal(UUID approvalId, boolean approved, String reason,
+                                           boolean throwIfMissing) {
         log.info("Processing approval decision: approvalId={}, approved={}", approvalId, approved);
 
-        Approval approval = approvalRepository.findById(approvalId)
-                .orElseThrow(() -> new IllegalArgumentException("Approval not found: " + approvalId));
+        Approval approval = approvalRepository.findById(approvalId).orElse(null);
+        if (approval == null) {
+            if (throwIfMissing) {
+                throw new IllegalArgumentException("Approval not found: " + approvalId);
+            }
+            return false;
+        }
 
         // Plan B task 2: CLARIFICATION asks are answered via /approvals/{id}/answer or the run
         // finalize path — the legacy decide flow must never record an approve/deny for them
@@ -131,7 +167,7 @@ public class ApprovalGate {
 
         if (approval.getStatus() != ApprovalStatus.PENDING) {
             log.warn("Approval {} is already in status {}, ignoring decision", approvalId, approval.getStatus());
-            return;
+            return false;
         }
 
         approval.setStatus(approved ? ApprovalStatus.APPROVED : ApprovalStatus.DENIED);
@@ -148,6 +184,7 @@ public class ApprovalGate {
 
         eventPublisher.publishEvent(new io.aria.conductor.common.event.ApprovalDecidedEvent(
                 this, approvalId, approval.getStatus()));
+        return true;
     }
 
     /**

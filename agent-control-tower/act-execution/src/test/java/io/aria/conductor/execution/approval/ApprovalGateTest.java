@@ -170,6 +170,29 @@ class ApprovalGateTest {
                 .isEqualTo(ToolCallStatus.EXECUTING);
     }
 
+    /**
+     * M3: the policy entry point reports whether it actually settled the row, so the caller
+     * never logs a settle it did not perform. A row that an operator already decided (the race
+     * the decider can lose) returns {@code false} and publishes no second decision.
+     */
+    @Test
+    void decideApprovalAsPolicy_reportsWhetherItSettled() {
+        Approval approval = storePendingApproval(UUID.randomUUID(), "Agent requests approval to execute deploy {}");
+
+        assertThat(gate.decideApprovalAsPolicy(approval.getId(), true, "policy: allow")).isTrue();
+        assertThat(approvalStore.get(approval.getId()).getStatus()).isEqualTo(ApprovalStatus.APPROVED);
+
+        // A second policy settle on the already-decided row is a no-op that reports false.
+        assertThat(gate.decideApprovalAsPolicy(approval.getId(), true, "policy: allow again")).isFalse();
+        verify(eventPublisher, times(1)).publishEvent(any());
+    }
+
+    @Test
+    void decideApprovalAsPolicy_returnsFalseWhenTheRowIsGone() {
+        assertThat(gate.decideApprovalAsPolicy(UUID.randomUUID(), true, "policy")).isFalse();
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
     // --- openRunDecision (single decision model: at most one open decision per run) ---
 
     @Test

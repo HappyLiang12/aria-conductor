@@ -102,7 +102,8 @@ class RunApprovalAutoDeciderTest {
         approvalGate = new FakeApprovalGate(approvals, org.mockito.Mockito.mock(ToolCallRepository.class),
                 publisher);
         modes = new RunApprovalModeReaderImpl(runs);
-        decider = new RunApprovalAutoDecider(approvals, modes, risks, permissions, approvalGate);
+        decider = new RunApprovalAutoDecider(approvals, modes, risks, permissions, approvalGate,
+                Runnable::run);
     }
 
     // ------------------------------------------------------------------
@@ -200,6 +201,49 @@ class RunApprovalAutoDeciderTest {
         verify(permissions, never()).decideAsPolicy(any(), any(), any());
         assertThat(approvalGate.settledReasons).isEmpty();
         assertThat(clarification.getStatus()).isEqualTo(ApprovalStatus.PENDING);
+    }
+
+    /**
+     * I1: the policy owns tool-call permissions only. A {@code SPEC_REVIEW} approval has
+     * {@code askType=APPROVAL} and {@code source=LEGACY_GATE} by default, so without an explicit
+     * {@code approvalType == TOOL_CALL} guard a FULL run would silently approve a human spec
+     * review. The other human checkpoints ({@code QUESTION}, {@code REVIEW_REQUEST},
+     * {@code FINAL_REVIEW}) must never be auto-answered either.
+     */
+    @Test
+    void humanCheckpointKindsAreNeverAutoAnswered() {
+        // If the guard were missing, FULL would settle every fixture below.
+        lenient().when(runs.findById(RUN_ID)).thenReturn(Optional.of(run(ApprovalMode.FULL)));
+        lenient().when(risks.knows(TOOL)).thenReturn(true);
+        lenient().when(risks.resolve(TOOL)).thenReturn(RiskTier.DESTRUCTIVE);
+
+        assertNeverAutoAnswered(Approval.builder()
+                .id(APPROVAL_ID).runId(RUN_ID).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.SPEC_REVIEW)
+                .source(ApprovalSource.LEGACY_GATE)
+                .askType(Approval.AskType.APPROVAL)
+                .toolName(TOOL).build());
+        assertNeverAutoAnswered(Approval.builder()
+                .id(APPROVAL_ID).runId(RUN_ID).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL)
+                .source(ApprovalSource.LEGACY_GATE)
+                .askType(Approval.AskType.QUESTION)
+                .toolName(TOOL).build());
+        assertNeverAutoAnswered(Approval.builder()
+                .id(APPROVAL_ID).runId(RUN_ID).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL)
+                .source(ApprovalSource.LEGACY_GATE)
+                .askType(Approval.AskType.REVIEW_REQUEST)
+                .toolName(TOOL).build());
+        assertNeverAutoAnswered(Approval.builder()
+                .id(APPROVAL_ID).runId(RUN_ID).status(ApprovalStatus.PENDING)
+                .approvalType(Approval.ApprovalType.TOOL_CALL)
+                .source(ApprovalSource.LEGACY_GATE)
+                .askType(Approval.AskType.FINAL_REVIEW)
+                .toolName(TOOL).build());
+
+        verify(permissions, never()).decideAsPolicy(any(), any(), any());
+        assertThat(approvalGate.settledReasons).isEmpty();
     }
 
     @Test
@@ -317,6 +361,12 @@ class RunApprovalAutoDeciderTest {
     // fixtures
     // ------------------------------------------------------------------
 
+    private void assertNeverAutoAnswered(Approval approval) {
+        approvalStore.put(APPROVAL_ID, approval);
+        decider.onRequested(event());
+        assertThat(approval.getStatus()).isEqualTo(ApprovalStatus.PENDING);
+    }
+
     private Approval pending(ApprovalSource source) {
         Approval approval = Approval.builder()
                 .id(APPROVAL_ID)
@@ -354,12 +404,15 @@ class RunApprovalAutoDeciderTest {
         }
 
         @Override
-        public void decideApproval(UUID approvalId, boolean approved, String reason) {
+        public boolean decideApprovalAsPolicy(UUID approvalId, boolean approved, String reason) {
             if (fail) {
                 throw new IllegalStateException("legacy gate settle failed");
             }
-            settledReasons.add(reason);
-            super.decideApproval(approvalId, approved, reason);
+            boolean settled = super.decideApprovalAsPolicy(approvalId, approved, reason);
+            if (settled) {
+                settledReasons.add(reason);
+            }
+            return settled;
         }
     }
 }

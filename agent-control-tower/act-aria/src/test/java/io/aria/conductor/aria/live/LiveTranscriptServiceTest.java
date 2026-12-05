@@ -49,19 +49,48 @@ class LiveTranscriptServiceTest {
     }
 
     @Test
-    void leavesADispatchedTurnToItsRun() {
+    void recordsTheSpokenAnswerEvenWhenTheTurnDispatched() {
+        // The dispatched child run carries no conversationId, so the live narrative (what
+        // the user actually heard) is the replayable record; the run keeps the full answer.
         service.beginTurn(socket);
         service.holdUser(socket, "conv-2", "幫我查機票");
-        service.noteToolCall(socket);
         service.holdAssistant(socket, "conv-2", "已經叫 agent 查緊。");
 
-        verifyNoInteractions(repository);
+        ArgumentCaptor<AriaLiveTranscriptEntity> saved =
+                ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
+        verify(repository, org.mockito.Mockito.times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(AriaLiveTranscriptEntity::getContent)
+                .containsExactly("幫我查機票", "已經叫 agent 查緊。");
     }
 
     @Test
-    void aNewTurnDropsThePreviousTurnsHeldText() {
+    void anInterruptedTurnStillRecordsTheUserLineAtTheNextBoundary() {
+        // Barged-in before the answer finalized: the utterance still happened and must replay.
         service.beginTurn(socket);
-        service.holdUser(socket, "conv-3", "半句");
+        service.holdUser(socket, "conv-4", "Check flights to tokyo");
+        service.beginTurn(socket);
+
+        ArgumentCaptor<AriaLiveTranscriptEntity> saved =
+                ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().getRole()).isEqualTo("user");
+        assertThat(saved.getValue().getContent()).isEqualTo("Check flights to tokyo");
+    }
+
+    @Test
+    void closingTheSocketRecordsAnInterruptedTurnsUserLine() {
+        service.beginTurn(socket);
+        service.holdUser(socket, "conv-5", "半句就被掛斷");
+        service.forget(socket);
+
+        ArgumentCaptor<AriaLiveTranscriptEntity> saved =
+                ArgumentCaptor.forClass(AriaLiveTranscriptEntity.class);
+        verify(repository).save(saved.capture());
+        assertThat(saved.getValue().getContent()).isEqualTo("半句就被掛斷");
+    }
+
+    @Test
+    void anAnswerWithNoUserSpeechIsNotRecorded() {
         service.beginTurn(socket);
         service.holdAssistant(socket, "conv-3", "冇對應問題嘅答案");
 

@@ -355,7 +355,7 @@ class RunServiceTest {
         // reader can tell a grounded answer from an ungrounded one. The progress stream is
         // the record that covers both core-native and platform tools; name and status only.
         UUID id = UUID.randomUUID();
-        Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.COMPLETED).build();
+        Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.RUNNING).build();
         when(runRepository.findById(id)).thenReturn(Optional.of(run));
         when(progressEvents.findByRunIdOrderBySeqAsc(id)).thenReturn(List.of(
                 progressEvent(id, 1, "TOOL_CALL", "webfetch"),
@@ -368,6 +368,25 @@ class RunServiceTest {
                 .extracting(io.aria.conductor.agent.dto.RunToolCallSummary::getToolName,
                         io.aria.conductor.agent.dto.RunToolCallSummary::getStatus)
                 .containsExactly(tuple("webfetch", "COMPLETED"), tuple("bash", "PENDING"));
+    }
+
+    @Test
+    void getRun_marksACallWithoutResultAbandonedWhenTheRunEnded() {
+        // A completed run's unanswered call is not still running; an audit reader must not
+        // treat it as pending forever.
+        UUID id = UUID.randomUUID();
+        Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.COMPLETED).build();
+        when(runRepository.findById(id)).thenReturn(Optional.of(run));
+        when(progressEvents.findByRunIdOrderBySeqAsc(id)).thenReturn(List.of(
+                progressEvent(id, 1, "TOOL_CALL", "webfetch"),
+                progressEvent(id, 2, "TOOL_CALL", "webfetch"),
+                progressEvent(id, 3, "TOOL_RESULT", "webfetch")));
+
+        RunResponse response = service.getRun(id);
+
+        assertThat(response.getToolCalls())
+                .extracting(io.aria.conductor.agent.dto.RunToolCallSummary::getStatus)
+                .containsExactly("COMPLETED", "ABANDONED");
     }
 
     private static io.aria.conductor.common.model.RunProgressEventEntity progressEvent(

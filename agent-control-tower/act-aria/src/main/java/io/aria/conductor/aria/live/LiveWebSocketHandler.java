@@ -754,7 +754,6 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
 
         @Override
         public void onToolCall(String json) {
-            transcripts().noteToolCall(live);
             try {
                 toolCalls.onToolCall(live, json);
             } catch (RuntimeException e) {

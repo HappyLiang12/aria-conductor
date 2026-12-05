@@ -22,8 +22,9 @@ public class RunToolCallSummary {
     private UUID id;
     private String toolName;
     /**
-     * {@code COMPLETED} when a result observation followed in the same run, {@code PENDING}
-     * when the call started with no result on record. Nothing else is inferred.
+     * {@code COMPLETED} when a result observation followed in the same run; {@code PENDING}
+     * when the call started with no result while the run is still active; {@code ABANDONED}
+     * for such a call on a run that already ended. Nothing else is inferred.
      */
     private String status;
     private Instant createdAt;

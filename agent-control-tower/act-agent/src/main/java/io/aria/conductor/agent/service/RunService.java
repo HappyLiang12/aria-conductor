@@ -221,7 +221,7 @@ public class RunService {
         Run run = findRunOrThrow(id);
         RunResponse response = toResponse(run);
         if (progressEvents != null) {
-            response.setToolCalls(toolCallSummaries(id));
+            response.setToolCalls(toolCallSummaries(run));
         }
         return response;
     }
@@ -231,7 +231,8 @@ public class RunService {
      * A result closes the oldest open call of the same tool; a call with no result stays
      * PENDING (an honest "it started"), and a stray result is itself evidence a tool ran.
      */
-    private java.util.List<io.aria.conductor.agent.dto.RunToolCallSummary> toolCallSummaries(UUID runId) {
+    private java.util.List<io.aria.conductor.agent.dto.RunToolCallSummary> toolCallSummaries(Run run) {
+        UUID runId = run.getId();
         java.util.List<io.aria.conductor.agent.dto.RunToolCallSummary> summaries = new java.util.ArrayList<>();
         java.util.Map<String, java.util.ArrayDeque<io.aria.conductor.agent.dto.RunToolCallSummary>> open =
                 new java.util.LinkedHashMap<>();
@@ -265,6 +266,15 @@ public class RunService {
                     summary.setStatus("COMPLETED");
                 }
             }
+        }
+        // A terminal run cannot still be waiting: an unanswered call was abandoned, not
+        // pending, and must not read as in-flight forever (glasses audit nit, #166).
+        boolean terminal = run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED
+                || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.ABORTED;
+        if (terminal) {
+            summaries.stream()
+                    .filter(summary -> "PENDING".equals(summary.getStatus()))
+                    .forEach(summary -> summary.setStatus("ABANDONED"));
         }
         return summaries;
     }

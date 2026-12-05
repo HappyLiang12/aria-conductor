@@ -56,3 +56,6 @@ debug.log
 # jqwik local property-test state
 .jqwik-database
 
+
+# A worktree may symlink the runtime data dir (file, not the ignored directory form)
+agent-control-tower/act-app/data

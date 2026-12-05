@@ -168,11 +168,9 @@ export function summarizeToolResult(
 export function toolCallSummary({
   result,
   status,
-  isError,
 }: {
   result?: unknown;
   status?: ToolCallMessagePartStatus;
-  isError?: boolean;
 }): string | null {
   if (status?.type === "running" || status?.type === "requires-action") {
     return null;
@@ -184,9 +182,6 @@ export function toolCallSummary({
         ? ""
         : formatUnknownValue(status.error);
     return summarizeToolResult(errorText) ?? summarizeToolResult(result);
-  }
-  if (isError) {
-    return summarizeToolResult(result);
   }
   return summarizeToolResult(result);
 }
@@ -324,7 +319,7 @@ function ToolFallbackTrigger({
             : "Used tool";
   // The collapsed card answers "what ran and what came back" without opening
   // the call: a tool payload never floods the transcript by default.
-  const summary = toolCallSummary({ result, status, isError });
+  const summary = toolCallSummary({ result, status });
 
   return (
     <CollapsibleTrigger

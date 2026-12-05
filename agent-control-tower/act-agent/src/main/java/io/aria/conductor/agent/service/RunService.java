@@ -126,10 +126,11 @@ public class RunService {
      */
     private final RunBindingReaderPort bindingReader;
     /**
-     * The run-detail audit read of tool calls (issue #166); null in the direct-instantiation
-     * (test) constructor, where the detail simply carries no tool-call list.
+     * The run-detail audit read of tool calls (issue #166): the persisted progress stream is
+     * the record that covers both core-native and platform tools. Null in the
+     * direct-instantiation (test) constructor, where the detail carries no tool-call list.
      */
-    private final io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository;
+    private final io.aria.conductor.common.repository.RunProgressEventRepository progressEvents;
 
     /** Direct-instantiation (test) constructor: no runtime-control port, no binding reader. */
     public RunService(RunRepository runRepository,
@@ -146,14 +147,14 @@ public class RunService {
                       ObjectProvider<RunRuntimeControlPort> runtimeControlProvider,
                       @org.springframework.lang.Nullable RunBindingReaderPort bindingReader,
                       RunCancellationWriter cancellationWriter,
-                      @org.springframework.lang.Nullable io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository) {
+                      @org.springframework.lang.Nullable io.aria.conductor.common.repository.RunProgressEventRepository progressEvents) {
         this.runRepository = runRepository;
         this.agentService = agentService;
         this.eventPublisher = eventPublisher;
         this.runtimeControlProvider = runtimeControlProvider;
         this.bindingReader = bindingReader;
         this.cancellationWriter = cancellationWriter;
-        this.toolCallRepository = toolCallRepository;
+        this.progressEvents = progressEvents;
     }
 
     @Transactional
@@ -219,18 +220,53 @@ public class RunService {
     public RunResponse getRun(UUID id) {
         Run run = findRunOrThrow(id);
         RunResponse response = toResponse(run);
-        if (toolCallRepository != null) {
-            response.setToolCalls(toolCallRepository.findByRunIdOrderByCreatedAtAsc(id).stream()
-                    .map(call -> io.aria.conductor.agent.dto.RunToolCallSummary.builder()
-                            .id(call.getId())
-                            .toolName(call.getToolName())
-                            .status(call.getStatus() != null ? call.getStatus().name() : null)
-                            .latencyMs(call.getLatencyMs())
-                            .createdAt(call.getCreatedAt())
-                            .build())
-                    .toList());
+        if (progressEvents != null) {
+            response.setToolCalls(toolCallSummaries(id));
         }
         return response;
+    }
+
+    /**
+     * Issue #166: pairs the run's TOOL_CALL/TOOL_RESULT observations into an audit summary.
+     * A result closes the oldest open call of the same tool; a call with no result stays
+     * PENDING (an honest "it started"), and a stray result is itself evidence a tool ran.
+     */
+    private java.util.List<io.aria.conductor.agent.dto.RunToolCallSummary> toolCallSummaries(UUID runId) {
+        java.util.List<io.aria.conductor.agent.dto.RunToolCallSummary> summaries = new java.util.ArrayList<>();
+        java.util.Map<String, java.util.ArrayDeque<io.aria.conductor.agent.dto.RunToolCallSummary>> open =
+                new java.util.LinkedHashMap<>();
+        for (io.aria.conductor.common.model.RunProgressEventEntity event
+                : progressEvents.findByRunIdOrderBySeqAsc(runId)) {
+            String toolName = event.getToolName() == null || event.getToolName().isBlank()
+                    ? "tool" : event.getToolName();
+            if ("TOOL_CALL".equals(event.getKind())) {
+                io.aria.conductor.agent.dto.RunToolCallSummary summary =
+                        io.aria.conductor.agent.dto.RunToolCallSummary.builder()
+                                .id(event.getId())
+                                .toolName(toolName)
+                                .status("PENDING")
+                                .createdAt(event.getCreatedAt())
+                                .build();
+                summaries.add(summary);
+                open.computeIfAbsent(toolName, key -> new java.util.ArrayDeque<>()).add(summary);
+            } else if ("TOOL_RESULT".equals(event.getKind())) {
+                java.util.ArrayDeque<io.aria.conductor.agent.dto.RunToolCallSummary> waiting =
+                        open.get(toolName);
+                io.aria.conductor.agent.dto.RunToolCallSummary summary =
+                        waiting == null ? null : waiting.pollFirst();
+                if (summary == null) {
+                    summaries.add(io.aria.conductor.agent.dto.RunToolCallSummary.builder()
+                            .id(event.getId())
+                            .toolName(toolName)
+                            .status("COMPLETED")
+                            .createdAt(event.getCreatedAt())
+                            .build());
+                } else {
+                    summary.setStatus("COMPLETED");
+                }
+            }
+        }
+        return summaries;
     }
 
     /**

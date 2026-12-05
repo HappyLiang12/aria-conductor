@@ -181,7 +181,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
             {activeTab === 'skills'
               ? `${skills.length} skills in the read-only catalog`
               : activeTab === 'llm'
-              ? 'Configure LLM providers and the one-time Qoder runtime credential'
+              ? 'Configure model providers for platform LLM calls, and the one-time Qoder runtime credential'
               : activeTab === 'runtime'
               ? 'One runtime for the whole fleet - applying updates every agent'
               : 'Runtime settings stored in the database — changes take effect immediately'}

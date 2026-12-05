@@ -83,7 +83,7 @@ describe('ShellTopBar health signals', () => {
   it('does not claim System Healthy when every provider is unhealthy', async () => {
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: false });
     renderShellTopBar();
-    await waitFor(() => expect(document.body.textContent).toContain('Providers Unavailable'));
+    await waitFor(() => expect(document.body.textContent).toContain('Agent cores unavailable'));
     expect(document.body.textContent).not.toContain('System Healthy');
   });
 
@@ -97,38 +97,58 @@ describe('ShellTopBar health signals', () => {
   it('reports the healthy count when a provider probe resolves healthy', async () => {
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
     renderShellTopBar();
-    await waitFor(() => expect(document.body.textContent).toContain('1 of 1 Providers Healthy'));
-    expect(document.body.textContent).not.toContain('Providers Unavailable');
+    await waitFor(() => expect(document.body.textContent).toContain('1 of 1 Agent cores healthy'));
+    expect(document.body.textContent).not.toContain('Agent cores unavailable');
   });
 
   it('claims neither health nor failure while a probe is still in flight', async () => {
     mockedGetAdkProviderHealth.mockReturnValue(pendingProbe());
     renderShellTopBar();
-    await waitFor(() => expect(document.body.textContent).toContain('Checking providers'));
-    expect(document.body.textContent).not.toContain('Providers Unavailable');
-    expect(document.body.textContent).not.toContain('Providers Healthy');
+    await waitFor(() => expect(document.body.textContent).toContain('Checking agent cores'));
+    expect(document.body.textContent).not.toContain('Agent cores unavailable');
+    expect(document.body.textContent).not.toContain('Agent cores healthy');
   });
 
   it('claims neither health nor failure while the provider list is still pending', async () => {
     mockedListAdkProviders.mockReturnValue(new Promise<AdkProviderInfo[]>(() => {}));
     mockedGetAdkProviderHealth.mockReturnValue(pendingProbe());
     renderShellTopBar();
-    await waitFor(() => expect(document.body.textContent).toContain('Checking providers'));
-    expect(document.body.textContent).not.toContain('Providers Unavailable');
-    expect(document.body.textContent).not.toContain('Providers Healthy');
+    await waitFor(() => expect(document.body.textContent).toContain('Checking agent cores'));
+    expect(document.body.textContent).not.toContain('Agent cores unavailable');
+    expect(document.body.textContent).not.toContain('Agent cores healthy');
   });
 
   it('opens the provider probes menu without a group-context error', async () => {
     const user = userEvent.setup();
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
     renderShellTopBar();
-    await waitFor(() => expect(document.body.textContent).toContain('1 of 1 Providers Healthy'));
+    await waitFor(() => expect(document.body.textContent).toContain('1 of 1 Agent cores healthy'));
 
-    await user.click(screen.getByRole('button', { name: /1 of 1 Providers Healthy/ }));
+    await user.click(screen.getByRole('button', { name: /1 of 1 Agent cores healthy/ }));
 
-    expect(await screen.findByText('Provider probes')).toBeVisible();
+    expect(await screen.findByText('Agent core probes')).toBeVisible();
     expect(screen.getByText('OpenCode')).toBeVisible();
     expect(screen.getByText('Healthy')).toBeVisible();
+  });
+
+  // M1 (live QA): Configure → LLM Providers says "No LLM providers configured"
+  // while this badge said "2 of 2 Providers Healthy". Those are two different
+  // inventories — model providers (platform calls) and agent cores (Qoder,
+  // OpenCode) — so the badge must name the one it counts, and say where the
+  // other lives instead of letting the two strings read as a contradiction.
+  it('names the agent cores it counts, not the model providers Configure lists', async () => {
+    mockedListAdkProviders.mockResolvedValue([
+      OPENCODE,
+      { ...OPENCODE, id: 'qoder', displayName: 'Qoder', isDefault: false },
+    ]);
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    renderShellTopBar();
+
+    const badge = await screen.findByRole('button', { name: /2 of 2 Agent cores healthy/ });
+    expect(badge.textContent).not.toContain('Providers Healthy');
+    // The title says what the count covers and what it does not.
+    expect(badge.getAttribute('title') ?? '').toMatch(/agent cores/i);
+    expect(badge.getAttribute('title') ?? '').toMatch(/model provider/i);
   });
 });
 

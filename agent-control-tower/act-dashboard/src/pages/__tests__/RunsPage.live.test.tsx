@@ -228,6 +228,27 @@ describe('RunsPage token usage (F9)', () => {
     expect(screen.queryByText('r-zero')).not.toBeInTheDocument();
   });
 
+  it('treats a NOT_REPORTED usage state as not reported, not a zero', async () => {
+    runsData = [{ ...runningRun('r-silent', 'COMPLETED'), totalTokensUsed: 0, usageState: 'NOT_REPORTED' }];
+    (getRunTrajectory as ReturnType<typeof vi.fn>).mockResolvedValueOnce([{
+      id: 't-1', runId: 'r-silent', turnNumber: 1, role: 'assistant', content: 'done',
+      toolCalls: null, inputTokens: 0, outputTokens: 0, latencyMs: 12,
+      createdAt: '2026-12-03T06:00:00Z',
+    }]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+
+    const row = (await screen.findByTestId('run-row-r-silent')) as HTMLElement;
+    expect(within(row).getByText('not reported')).toBeInTheDocument();
+
+    fireEvent.click(within(row).getByText('Details'));
+    const tokens = (await screen.findByText('Tokens Used')).closest('.detail-info-item') as HTMLElement;
+    expect(within(tokens).getByText('usage not reported')).toBeInTheDocument();
+    // An unmeasured turn is not a measured zero either.
+    expect(await screen.findByText('tokens not reported')).toBeInTheDocument();
+    expect(screen.queryByText('0 tokens')).not.toBeInTheDocument();
+  });
+
   it('reports absence in the detail view instead of a zero', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     ui(qc);

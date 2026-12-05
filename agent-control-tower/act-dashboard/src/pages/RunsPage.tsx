@@ -56,6 +56,17 @@ const DEGRADED_LABELS: Record<string, string> = {
   'weknora-unconfigured': 'WeKnora is not configured',
 };
 
+/**
+ * L3: a total of 0 is a measurement only when the core said it measured. The
+ * number alone cannot tell a measured zero from a silent core, so `usageState`
+ * decides; a NOT_REPORTED/NEVER_OBSERVED run reads as not reported everywhere
+ * on this surface, including its per-turn counts.
+ */
+function reportedTokenCount(run: { totalTokensUsed: number | null; usageState?: string }): number | null {
+  if (run.usageState === 'NOT_REPORTED' || run.usageState === 'NEVER_OBSERVED') return null;
+  return run.totalTokensUsed;
+}
+
 /** Human label for a section id or degraded/dropped code; never an empty string. */
 function humanContextLabel(id: string): string {
   const known = SECTION_LABELS[id] ?? DEGRADED_LABELS[id];
@@ -343,7 +354,7 @@ export function RunsPage() {
                       <td className={TD_CLASS}><RuntimeBadge core={run.coreId} mode={run.executionMode} /></td>
                       <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums`}>{run.iterationCount}</td>
-                      <td className={`${TD_CLASS} tabular-nums`}>{tokenUsageCell(run.totalTokensUsed)}</td>
+                      <td className={`${TD_CLASS} tabular-nums`}>{tokenUsageCell(reportedTokenCount(run))}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
@@ -449,7 +460,7 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Tokens Used</span>
-              <strong className="font-semibold text-foreground">{tokenUsageText(run.totalTokensUsed)}</strong>
+              <strong className="font-semibold text-foreground">{tokenUsageText(reportedTokenCount(run))}</strong>
             </div>
             {run.errorMessage && (
               <div className="detail-info-item error-detail block space-y-1">
@@ -495,7 +506,11 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                   <div className="turn-header flex items-center gap-2 text-[10.5px] text-muted-foreground">
                     <span className="turn-role font-semibold tracking-wide uppercase">{turn.role}</span>
                     <span className="turn-number tabular-nums">#{turn.turnNumber}</span>
-                    <span className="turn-tokens ml-auto tabular-nums">{turn.inputTokens + turn.outputTokens} tokens</span>
+                    <span className="turn-tokens ml-auto tabular-nums">
+                      {reportedTokenCount(run) === null
+                        ? 'tokens not reported'
+                        : `${turn.inputTokens + turn.outputTokens} tokens`}
+                    </span>
                   </div>
                   <div className="turn-content mt-1 text-foreground">{turn.content.slice(0, 200)}{turn.content.length > 200 ? '...' : ''}</div>
                   {turn.toolCalls && <div className="turn-tools cell-mono mt-1 font-mono text-[11px] text-muted-foreground">{turn.toolCalls.slice(0, 150)}...</div>}

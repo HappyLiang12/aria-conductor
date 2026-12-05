@@ -13,7 +13,7 @@ import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
 import { SectionCard } from '../components/layout/SectionCard';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
-import { runRef } from '../utils/reference';
+import { runRef, sanitizeTechnicalText } from '../utils/reference';
 import { CopyReferenceButton } from '../components/TechnicalReference';
 import type { CreateRunRequest, Run, RunStatus, SessionTrajectory, ToolCall } from '../types';
 
@@ -592,6 +592,28 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
   );
 }
 
+/**
+ * A section's sources are agent/entity ids as often as they are qmd:// labels
+ * (policy ships the agent UUID), so ids never reach visible copy.
+ */
+function manifestSourceLabel(source: string): string | null {
+  const cleaned = sanitizeTechnicalText(source)
+    .replace(/\s*\[id\]\s*/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned === '' ? null : cleaned;
+}
+
+function manifestSourceSummary(sources: string[]): string {
+  const labels = sources
+    .map(manifestSourceLabel)
+    .filter((label): label is string => label !== null);
+  if (labels.length > 0) {
+    return labels.join(' · ');
+  }
+  return sources.length === 1 ? '1 source' : `${sources.length} sources`;
+}
+
 /** One turn's assembly metadata: human labels first, codes as the reason trail. */
 function ManifestTurn({ turn }: { turn: MemoryManifestView }) {
   return (
@@ -608,7 +630,7 @@ function ManifestTurn({ turn }: { turn: MemoryManifestView }) {
           <li key={section.id} className="flex flex-wrap items-baseline gap-1.5 text-foreground">
             <span className="font-medium">{humanContextLabel(section.id)}</span>
             {section.sources.length > 0 && (
-              <span className="text-muted-foreground">{section.sources.join(' · ')}</span>
+              <span className="text-muted-foreground">{manifestSourceSummary(section.sources)}</span>
             )}
             <span className="ml-auto tabular-nums text-muted-foreground">
               {section.chars.toLocaleString()} chars · {section.tokens.toLocaleString()} tokens

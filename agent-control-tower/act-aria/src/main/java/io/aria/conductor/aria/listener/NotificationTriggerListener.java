@@ -2,17 +2,31 @@ package io.aria.conductor.aria.listener;
 
 import io.aria.conductor.aria.service.NotificationService;
 import io.aria.conductor.common.event.*;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.RunStatus;
+import io.aria.conductor.execution.approval.RunApprovalPolicy;
+import io.aria.conductor.execution.repository.ApprovalRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
+import java.util.Optional;
+import java.util.UUID;
+
+@Slf4j
 @Component
 public class NotificationTriggerListener {
 
     private final NotificationService notificationService;
+    private final ApprovalRepository approvals;
+    private final RunApprovalPolicy approvalPolicy;
 
-    public NotificationTriggerListener(NotificationService notificationService) {
+    public NotificationTriggerListener(NotificationService notificationService,
+                                       ApprovalRepository approvals,
+                                       RunApprovalPolicy approvalPolicy) {
         this.notificationService = notificationService;
+        this.approvals = approvals;
+        this.approvalPolicy = approvalPolicy;
     }
 
     @EventListener
@@ -35,12 +49,34 @@ public class NotificationTriggerListener {
                 "RUN", event.getRunId().toString());
     }
 
+    /**
+     * An ask the run's recorded mode settles policy-side is not a decision waiting for the
+     * operator, so it opens no unread "approval requested" entry: the same
+     * {@link RunApprovalPolicy} verdict the settle decider acts on gates this notification.
+     * {@code ASK}, an {@code AUTO} destructive/unknown-tier ask and a human checkpoint still
+     * notify. A row this listener cannot read (a legacy publisher, a transient read failure)
+     * notifies: silence would be worse than an extra bell entry.
+     */
     @EventListener
     public void onApprovalRequested(ApprovalRequestedEvent event) {
+        if (settledByRunMode(event.getApprovalId())) {
+            return;
+        }
         notificationService.create("approval.requested",
                 "Approval requested",
                 "Approval " + event.getApprovalId() + " is waiting for your decision.",
                 "APPROVAL", event.getApprovalId().toString());
+    }
+
+    /** True when the recorded run mode answers this ask; a failed read keeps the notification. */
+    private boolean settledByRunMode(UUID approvalId) {
+        try {
+            Optional<Approval> row = approvals.findById(approvalId);
+            return row.isPresent() && approvalPolicy.settlesPolicySide(row.get());
+        } catch (RuntimeException e) {
+            log.warn("Approval notification policy check failed for {}: {}", approvalId, e.toString());
+            return false;
+        }
     }
 
     /**

@@ -102,8 +102,8 @@ class RunApprovalAutoDeciderTest {
         approvalGate = new FakeApprovalGate(approvals, org.mockito.Mockito.mock(ToolCallRepository.class),
                 publisher);
         modes = new RunApprovalModeReaderImpl(runs);
-        decider = new RunApprovalAutoDecider(approvals, modes, risks, permissions, approvalGate,
-                Runnable::run);
+        decider = new RunApprovalAutoDecider(approvals, new RunApprovalPolicy(modes, risks),
+                permissions, approvalGate, Runnable::run);
     }
 
     // ------------------------------------------------------------------

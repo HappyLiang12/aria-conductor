@@ -23,7 +23,9 @@ class NotificationTriggerListenerApprovalSettleTest {
     @BeforeEach
     void setUp() {
         notifications = Mockito.mock(NotificationService.class);
-        listener = new NotificationTriggerListener(notifications);
+        listener = new NotificationTriggerListener(notifications,
+                Mockito.mock(io.aria.conductor.execution.repository.ApprovalRepository.class),
+                Mockito.mock(io.aria.conductor.execution.approval.RunApprovalPolicy.class));
     }
 
     @Test

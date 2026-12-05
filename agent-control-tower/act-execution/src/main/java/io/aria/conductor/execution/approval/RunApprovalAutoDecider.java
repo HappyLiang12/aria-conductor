@@ -2,11 +2,7 @@ package io.aria.conductor.execution.approval;
 
 import io.aria.conductor.common.event.ApprovalRequestedEvent;
 import io.aria.conductor.common.model.Approval;
-import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.ApprovalSource;
-import io.aria.conductor.common.model.ApprovalStatus;
-import io.aria.conductor.common.model.RiskTier;
-import io.aria.conductor.execution.pipeline.ToolRiskResolver;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,30 +11,16 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
 
 /**
- * The central dashboard run-mode policy (design §5.3): settles a tool permission ask policy-side
- * when the run it belongs to was recorded {@code AUTO} or {@code FULL}.
- *
- * <p>The matrix, applied to {@code Approval.ApprovalType.TOOL_CALL} + {@code AskType.APPROVAL}
- * rows only:
- * <ul>
- *   <li>{@code ASK} or no recorded mode — leave the ask for the operator.</li>
- *   <li>{@code AUTO} — settle only a <em>known</em>, non-destructive tier; a destructive or
- *       unknown tier stays pending (fail-closed).</li>
- *   <li>{@code FULL} — settle every tool permission ask, including destructive,
- *       {@code OPERATOR_ONLY}/identity ({@code PUSH}) and host-file asks the READ_ONLY host
- *       policy would otherwise deny.</li>
- * </ul>
- *
- * <p>Human checkpoints are never answered. The policy owns only tool-call permission rows, so it
- * skips anything whose {@code approvalType} is not {@code TOOL_CALL} (a {@code SPEC_REVIEW} ask
- * is a governance review, not a tool permission, and has {@code askType=APPROVAL} +
- * {@code source=LEGACY_GATE} by default), any ask whose {@code askType} is not {@code APPROVAL}
- * ({@code QUESTION}, {@code REVIEW_REQUEST}, {@code FINAL_REVIEW}), and every
- * {@code CLARIFICATION} row. That guard runs before the mode is even read.
+ * Acts on the dashboard run-mode policy (design §5.3): settles a tool permission ask policy-side
+ * when the run it belongs to was recorded {@code AUTO} or {@code FULL}. The matrix itself —
+ * which modes, risk tiers and human checkpoints count — lives in {@link RunApprovalPolicy}, the
+ * same reading the SSE and notification listeners consult to keep a policy-settled ask from ever
+ * surfacing as an actionable card.
  *
  * <p>Settlement uses the owning authority so every existing status/delivery/event path stays
  * identical to an operator decision: an ACP native permission ask goes through
@@ -51,30 +33,29 @@ import java.util.concurrent.Executor;
  * {@code AFTER_COMMIT} listener still runs before Spring releases the publisher's connection, so
  * a {@code REQUIRES_NEW} settle there would ask the pool for a second connection on a thread
  * that already holds one — a burst of concurrent publishers as large as the pool then starves
- * every connection. Handing the work to the bounded {@code kanbanMirrorExecutor} releases the
- * publisher's connection first (the same hand-off the kanban mirroring listeners use). The body
- * is exception-proof: a rejected submission or a failed settle is logged and the ask stays
- * pending, and there is deliberately no retry loop, which could otherwise double-execute a write.
+ * every connection. Handing the work to the single-threaded {@code kanbanMirrorExecutor}
+ * releases the publisher's connection first (the same hand-off the kanban mirroring listeners
+ * use; its queue is unbounded, so submission never blocks a publisher). The body is
+ * exception-proof: a rejected submission or a failed settle is logged and the ask stays pending,
+ * and there is deliberately no retry loop, which could otherwise double-execute a write.
  */
 @Slf4j
 @Component
 public class RunApprovalAutoDecider {
 
     private final ApprovalRepository approvals;
-    private final RunApprovalModeReader modes;
-    private final ToolRiskResolver risks;
+    private final RunApprovalPolicy policy;
     private final PermissionCoordinator permissions;
     private final ApprovalGate approvalGate;
     private final Executor settleExecutor;
 
     @Autowired
-    public RunApprovalAutoDecider(ApprovalRepository approvals, RunApprovalModeReader modes,
-                                  ToolRiskResolver risks, PermissionCoordinator permissions,
+    public RunApprovalAutoDecider(ApprovalRepository approvals, RunApprovalPolicy policy,
+                                  PermissionCoordinator permissions,
                                   ApprovalGate approvalGate,
                                   @Qualifier("kanbanMirrorExecutor") Executor settleExecutor) {
         this.approvals = approvals;
-        this.modes = modes;
-        this.risks = risks;
+        this.policy = policy;
         this.permissions = permissions;
         this.approvalGate = approvalGate;
         this.settleExecutor = settleExecutor;
@@ -100,23 +81,11 @@ public class RunApprovalAutoDecider {
     private void settle(UUID approvalId) {
         try {
             Approval approval = approvals.findById(approvalId).orElse(null);
-            if (approval == null || approval.getStatus() != ApprovalStatus.PENDING) {
+            Optional<RunApprovalPolicy.Verdict> verdict = policy.evaluate(approval);
+            if (verdict.isEmpty()) {
                 return;
             }
-            if (!isToolPermission(approval)) {
-                return;
-            }
-            ApprovalMode mode = modes.modeOf(approval.getRunId());
-            if (mode == ApprovalMode.ASK) {
-                return;
-            }
-            String tool = approval.getToolName() == null ? "tool" : approval.getToolName();
-            RiskTier risk = risks.knows(tool) ? risks.resolve(tool) : null;
-            if (mode == ApprovalMode.AUTO && (risk == null || risk == RiskTier.DESTRUCTIVE)) {
-                return;
-            }
-            String reason = "auto-approved by approvalMode=" + mode.name()
-                    + " (policy=dashboard.approval-mode) tool=" + tool;
+            String reason = verdict.get().reason();
             boolean settled;
             if (approval.getSource() == ApprovalSource.ACP_PERMISSION) {
                 permissions.decideAsPolicy(approval.getId(), PermissionChoice.ALLOW_ONCE, reason);
@@ -130,25 +99,12 @@ public class RunApprovalAutoDecider {
             }
             if (settled) {
                 log.info("dashboard run-mode policy settled approval={} run={} mode={} tool={}",
-                        approval.getId(), approval.getRunId(), mode.name(), tool);
+                        approval.getId(), approval.getRunId(), verdict.get().mode().name(),
+                        verdict.get().tool());
             }
         } catch (RuntimeException e) {
             log.warn("dashboard approval policy settle failed: approval={} reason={}",
                     approvalId, e.toString());
         }
-    }
-
-    /**
-     * True only for a human tool-permission ask: a tool-call governance row of the APPROVAL kind
-     * that is neither a clarification nor another review surface. A SPEC_REVIEW (default
-     * {@code askType=APPROVAL} + {@code source=LEGACY_GATE}) is excluded by the approval-type
-     * guard even though its ask kind looks like a permission.
-     */
-    private static boolean isToolPermission(Approval approval) {
-        if (approval.getApprovalType() != Approval.ApprovalType.TOOL_CALL) {
-            return false;
-        }
-        return approval.getAskType() == Approval.AskType.APPROVAL
-                && approval.getSource() != ApprovalSource.CLARIFICATION;
     }
 }

@@ -152,6 +152,13 @@ test.describe('UI refresh acceptance', () => {
         });
       }
       if (pathname === '/api/v1/aria/notifications/count') return route.fulfill({ json: { unreadCount: 0 } });
+      // The empty answers these two reads really send are 204 with no body, not
+      // `[]`: `[]` is truthy, so the chat stored it as "there is a conversation"
+      // and as "there is an active run", then crashed reading `run.approvals`.
+      if (pathname === '/api/v1/aria/conversations/latest') return route.fulfill({ status: 204 });
+      if (/^\/api\/v1\/aria\/conversations\/[^/]+\/active-run$/.test(pathname)) {
+        return route.fulfill({ status: 204 });
+      }
       return route.fulfill({ json: [] });
     });
 

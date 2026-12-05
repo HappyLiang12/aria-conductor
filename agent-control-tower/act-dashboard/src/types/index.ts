@@ -26,6 +26,17 @@ export type ExecutionMode = 'HOST' | 'SANDBOX';
 /** How a Host run obtains its working directory (worktree default, Direct explicit). */
 export type WorkspaceMode = 'WORKTREE' | 'DIRECT';
 
+// === Approval mode (dashboard approval modes) ===
+/**
+ * How much approval authority a dashboard run or kanban card grants.
+ *
+ * The REST enum is uppercase-only (`ASK` | `AUTO` | `FULL`); the live glasses
+ * socket speaks its own lowercase names on a separate protocol and is never
+ * represented by this type. A stored `NULL` run/card mode means `ASK`, so read
+ * sites treat an absent value as ask.
+ */
+export type ApprovalMode = 'ASK' | 'AUTO' | 'FULL';
+
 // === Entities ===
 export interface Agent {
   id: string;
@@ -91,6 +102,11 @@ export interface Run {
   coreId?: string | null;
   /** The frozen execution mode alongside the frozen core; nullability matches coreId. */
   executionMode?: string | null;
+  /**
+   * The approval authority the run was dispatched with. Absent/null on older
+   * backends and legacy rows, which the backend reads as `ASK`.
+   */
+  approvalMode?: ApprovalMode | null;
 }
 
 export interface Approval {
@@ -223,6 +239,8 @@ export interface CreateRunRequest {
   agentId: string;
   promptSeed: string;
   maxIterations?: number;
+  /** Omitted asks the backend for its default (`ASK` for legacy callers). */
+  approvalMode?: ApprovalMode;
 }
 
 export interface DashboardSummary {
@@ -343,6 +361,11 @@ export interface KanbanItem {
   agentTemplateId?: string | null;
   lastError?: string | null;
   pendingAskCount?: number | null;
+  /**
+   * Card-level approval mode a dispatch inherits. Absent/null on older
+   * backends and legacy cards, which the backend reads as `ASK`.
+   */
+  approvalMode?: ApprovalMode | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -358,6 +381,8 @@ export interface CreateKanbanItemRequest {
   // New Task modal target column; backend defaults to TODO.
   status?: 'TODO' | 'BACKLOG';
   agentTemplateId?: string;
+  /** Card-level mode a dispatch from this card inherits; omitted means `ASK`. */
+  approvalMode?: ApprovalMode;
 }
 
 export interface UpdateKanbanItemRequest {
@@ -366,6 +391,7 @@ export interface UpdateKanbanItemRequest {
   priority?: KanbanPriority;
   assignee?: string;
   labels?: string;
+  approvalMode?: ApprovalMode;
 }
 
 export interface TransitionKanbanRequest {

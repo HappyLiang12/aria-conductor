@@ -104,10 +104,23 @@ function routeGets(options: {
   proposals?: (status: string | undefined) => unknown;
   detail?: unknown;
   agents?: unknown;
+  vault?: unknown;
 }) {
   get.mockImplementation((url: string, config?: { params?: Record<string, string> }) => {
     if (url === '/api/v1/agents') {
       return ok(options.agents ?? []);
+    }
+    if (url === '/api/v1/memory/vault-status') {
+      if (options.vault instanceof Error) return Promise.reject(options.vault);
+      return ok(options.vault ?? {
+        sources: [
+          {
+            id: 'memory-vault', label: 'Verified memory vault', enabled: false,
+            endpoint: 'http://127.0.0.1:8181', collections: ['memory-verified'],
+            state: 'DISABLED', reason: 'qmd-disabled', checkedAt: null,
+          },
+        ],
+      });
     }
     if (url === '/api/v1/memory/entities') {
       return ok(options.entities ? options.entities(config?.params?.status) : []);
@@ -813,5 +826,55 @@ describe('MemoryPage — the create refusal is inside the dialog (Task 33)', () 
     expect(await screen.findByText(/entity created/i)).toBeInTheDocument();
     expect(createDialog()).not.toBeInTheDocument();
     expect(screen.queryByTestId('operator-session-notice')).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// QA M2: vault degradation was only visible in raw tool JSON. The page states
+// the real read-path state — off, degraded with its code, or unavailable —
+// and never claims healthy without a successful probe.
+// ---------------------------------------------------------------------------
+describe('MemoryPage vault health (M2)', () => {
+  const source = (over: Record<string, unknown> = {}) => ({
+    id: 'memory-vault',
+    label: 'Verified memory vault',
+    enabled: true,
+    endpoint: 'http://127.0.0.1:8181',
+    collections: ['memory-verified'],
+    state: 'AVAILABLE',
+    reason: null,
+    checkedAt: '2026-12-03T09:00:00Z',
+    ...over,
+  });
+
+  it('shows a disabled vault with the reason the retrieval path reports', async () => {
+    routeGets({ vault: { sources: [source({ enabled: false, state: 'DISABLED', reason: 'qmd-disabled' })] } });
+    ui();
+
+    const chip = await screen.findByTestId('vault-source-memory-vault');
+    expect(chip).toHaveAttribute('data-vault-state', 'DISABLED');
+    expect(chip).toHaveTextContent(/verified memory vault/i);
+    expect(chip).toHaveTextContent(/off/i);
+    expect(chip).toHaveTextContent(/qmd-disabled/);
+  });
+
+  it('shows a degraded vault with its real reason code', async () => {
+    routeGets({ vault: { sources: [source({ state: 'DEGRADED', reason: 'qmd-error' })] } });
+    ui();
+
+    const chip = await screen.findByTestId('vault-source-memory-vault');
+    expect(chip).toHaveAttribute('data-vault-state', 'DEGRADED');
+    expect(chip).toHaveTextContent(/degraded/i);
+    expect(chip).toHaveTextContent(/qmd-error/);
+  });
+
+  it('never paints an unavailable status read as healthy', async () => {
+    routeGets({ vault: new Error('vault status unreachable') });
+    ui();
+
+    expect(await screen.findByTestId('vault-health-unavailable')).toHaveTextContent(
+      /vault health unavailable/i,
+    );
+    expect(screen.queryByText(/vault available/i)).not.toBeInTheDocument();
   });
 });

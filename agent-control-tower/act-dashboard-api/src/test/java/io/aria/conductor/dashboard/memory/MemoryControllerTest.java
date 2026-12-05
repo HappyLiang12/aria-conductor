@@ -3,6 +3,8 @@ package io.aria.conductor.dashboard.memory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.Sensitivity;
 import io.aria.conductor.common.security.ActorPrincipal;
+import io.aria.conductor.dashboard.memory.dto.VaultSourceStatusView;
+import io.aria.conductor.dashboard.memory.dto.VaultStatusView;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
 import io.aria.conductor.execution.security.OperatorAuthorityResolver;
@@ -114,6 +116,9 @@ class MemoryControllerTest {
 
     @MockitoBean
     private OperatorAuthorityResolver operatorAuthority;
+
+    @MockitoBean
+    private VaultStatusService vaultStatus;
 
     private static final Instant NOW = Instant.parse("2026-11-09T12:00:00Z");
 
@@ -655,6 +660,28 @@ class MemoryControllerTest {
                 .andExpect(jsonPath("$[0].dropped[0]").value("skills"))
                 .andExpect(jsonPath("$[0].degraded[0]").value("memory: recall timeout"))
                 .andExpect(content().string(not(containsString("SECRET PROMPT TEXT"))));
+    }
+
+    // ---------------------------------------------------------------- vault status
+
+    @Test
+    void reportsVaultStatusWithItsRealReason() throws Exception {
+        when(vaultStatus.status()).thenReturn(new VaultStatusView(List.of(
+                new VaultSourceStatusView("memory-vault", "Verified memory vault", false,
+                        "http://127.0.0.1:8181", List.of("memory-verified"),
+                        "DISABLED", "qmd-disabled", NOW),
+                new VaultSourceStatusView("knowledge-vault", "Knowledge vault", true,
+                        "http://127.0.0.1:8181", List.of("knowledge-verified"),
+                        "DEGRADED", "qmd-timeout", NOW))));
+
+        mvc.perform(get("/api/v1/memory/vault-status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.sources[0].id").value("memory-vault"))
+                .andExpect(jsonPath("$.sources[0].state").value("DISABLED"))
+                .andExpect(jsonPath("$.sources[0].reason").value("qmd-disabled"))
+                .andExpect(jsonPath("$.sources[0].collections[0]").value("memory-verified"))
+                .andExpect(jsonPath("$.sources[1].state").value("DEGRADED"))
+                .andExpect(jsonPath("$.sources[1].reason").value("qmd-timeout"));
     }
 
     // ---------------------------------------------------------------- error mappings

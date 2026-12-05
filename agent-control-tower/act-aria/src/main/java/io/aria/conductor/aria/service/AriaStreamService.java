@@ -98,6 +98,7 @@ public class AriaStreamService {
                     .maxIterations(maxIterations)
                     .status(RunStatus.PENDING)
                     .conversationId(conversationId)
+                    .approvalMode(request.getApprovalMode())
                     .build();
             run = runRepository.save(run);
 

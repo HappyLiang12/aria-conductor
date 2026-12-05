@@ -1,5 +1,6 @@
 package io.aria.conductor.execution.kanban;
 
+import io.aria.conductor.common.model.ApprovalMode;
 import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -32,4 +33,10 @@ public class CreateKanbanItemRequest {
 
     /** Agent template the new-task modal assigns; null lets Aria auto-assign. */
     private String agentTemplateId;
+
+    /**
+     * Approval authority the card grants to the run it dispatches. Null means
+     * {@link ApprovalMode#ASK}.
+     */
+    private ApprovalMode approvalMode;
 }

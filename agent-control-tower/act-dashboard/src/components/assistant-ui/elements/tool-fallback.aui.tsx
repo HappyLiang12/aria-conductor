@@ -191,6 +191,83 @@ export function toolCallSummary({
   return summarizeToolResult(result);
 }
 
+export type ToolFailureKind = "permission" | "timeout" | "cancelled" | "failed";
+
+export type ToolFailureCopy = {
+  kind: ToolFailureKind;
+  title: string;
+  hint: string;
+  raw: string;
+};
+
+/** A result that is an error even when the part did not flag `isError`. */
+export function isToolFailureResult(
+  result: unknown,
+  isError?: boolean,
+): boolean {
+  if (isError === true) return true;
+  return (
+    typeof result === "string" &&
+    /^\s*(error|failed|failure|exception)\b/i.test(result)
+  );
+}
+
+/**
+ * A failed call owes the operator three things the raw text does not carry: the
+ * tool's name, what the refusal means, and a way out. The raw error stays
+ * available underneath, unchanged, for anyone who needs the original wording.
+ */
+export function describeToolFailure(
+  toolName: string,
+  failure: unknown,
+): ToolFailureCopy {
+  const raw = (
+    failure === undefined || failure === null ? "" : formatUnknownValue(failure)
+  ).trim();
+  const text = singleLine(raw);
+  const lower = text.toLowerCase();
+  const named = `"${toolName}"`;
+
+  if (/acp client/.test(lower) && /denied|permission|refus/.test(lower)) {
+    return {
+      kind: "permission",
+      title: "Permission denied by the ACP client",
+      hint: `${named} did not run because the client refused permission. Approve the tool when the approval appears — or allow it for this session — then retry. If it was already approved, open the run to inspect the refusal.`,
+      raw: text,
+    };
+  }
+  if (/permission|denied|not allowed|forbidden|unauthori[sz]ed/.test(lower)) {
+    return {
+      kind: "permission",
+      title: "Permission denied",
+      hint: `${named} was refused and did not run. Approve it, then retry — or open the run to inspect the refusal.`,
+      raw: text,
+    };
+  }
+  if (/timed? ?out|timeout/.test(lower)) {
+    return {
+      kind: "timeout",
+      title: "Tool timed out",
+      hint: `${named} ran past its deadline and was stopped. Retry; if it keeps timing out, split the request into smaller steps.`,
+      raw: text,
+    };
+  }
+  if (/\bcancel/.test(lower)) {
+    return {
+      kind: "cancelled",
+      title: "Tool cancelled",
+      hint: `${named} was cancelled before it finished. Retry when you are ready.`,
+      raw: text,
+    };
+  }
+  return {
+    kind: "failed",
+    title: "Tool failed",
+    hint: `${named} failed. Retry the request, or open the run to inspect the full error.`,
+    raw: text,
+  };
+}
+
 function ToolFallbackDuration({
   className,
   ...props
@@ -417,14 +494,106 @@ const formatUnknownValue = (value: unknown, space?: number): string => {
   }
 };
 
+function ToolFailureSurface({
+  toolName,
+  failure,
+  className,
+  ...props
+}: React.ComponentProps<"div"> & {
+  toolName: string;
+  failure: unknown;
+}) {
+  const copy = describeToolFailure(toolName, failure);
+
+  return (
+    <div
+      data-slot="tool-fallback-error"
+      data-failure-kind={copy.kind}
+      className={cn(
+        "aui-tool-fallback-error flex flex-col gap-1",
+        className,
+      )}
+      {...props}
+    >
+      <p
+        data-slot="tool-fallback-error-header"
+        className="aui-tool-fallback-error-header text-foreground font-semibold"
+      >
+        {copy.title}
+      </p>
+      <p
+        data-slot="tool-fallback-error-tool"
+        className="aui-tool-fallback-error-tool text-muted-foreground font-mono text-xs break-all"
+      >
+        {toolName}
+      </p>
+      <p
+        data-slot="tool-fallback-error-reason"
+        className="aui-tool-fallback-error-reason text-muted-foreground break-words whitespace-pre-line"
+      >
+        {copy.hint}
+      </p>
+      {copy.raw ? (
+        <ToolFallbackRaw title="Raw error">
+          <pre className="aui-tool-fallback-error-raw bg-muted/50 text-foreground/90 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+            {copy.raw}
+          </pre>
+        </ToolFallbackRaw>
+      ) : null}
+    </div>
+  );
+}
+
+function ToolFallbackError({
+  status,
+  toolName,
+  className,
+  ...props
+}: React.ComponentProps<"div"> & {
+  status?: ToolCallMessagePartStatus;
+  toolName?: string;
+}) {
+  if (status?.type !== "incomplete") return null;
+
+  const error = status.error;
+  const errorText =
+    error === undefined || error === null ? null : formatUnknownValue(error);
+
+  if (!errorText) return null;
+
+  return (
+    <ToolFailureSurface
+      toolName={toolName ?? "this tool"}
+      failure={errorText}
+      className={className}
+      {...props}
+    />
+  );
+}
+
 function ToolFallbackResult({
   result,
+  isError,
+  toolName,
   className,
   ...props
 }: React.ComponentProps<"div"> & {
   result?: unknown;
+  isError?: boolean;
+  toolName?: string;
 }) {
   if (result === undefined) return null;
+
+  if (isToolFailureResult(result, isError)) {
+    return (
+      <ToolFailureSurface
+        toolName={toolName ?? "this tool"}
+        failure={result}
+        className={className}
+        {...props}
+      />
+    );
+  }
 
   return (
     <div
@@ -438,40 +607,6 @@ function ToolFallbackResult({
       <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
         {formatUnknownValue(result, 2)}
       </pre>
-    </div>
-  );
-}
-
-function ToolFallbackError({
-  status,
-  className,
-  ...props
-}: React.ComponentProps<"div"> & {
-  status?: ToolCallMessagePartStatus;
-}) {
-  if (status?.type !== "incomplete") return null;
-
-  const error = status.error;
-  const errorText =
-    error === undefined || error === null ? null : formatUnknownValue(error);
-
-  if (!errorText) return null;
-
-  const isCancelled = status.reason === "cancelled";
-  const headerText = isCancelled ? "Cancelled reason:" : "Error:";
-
-  return (
-    <div
-      data-slot="tool-fallback-error"
-      className={cn("aui-tool-fallback-error", className)}
-      {...props}
-    >
-      <p className="aui-tool-fallback-error-header text-muted-foreground font-semibold">
-        {headerText}
-      </p>
-      <p className="aui-tool-fallback-error-reason text-muted-foreground break-words whitespace-pre-line">
-        {errorText}
-      </p>
     </div>
   );
 }
@@ -1397,7 +1532,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         responseDeliveryStatus={responseDeliveryStatus}
       />
       <ToolFallbackContent>
-        <ToolFallbackError status={status} />
+        <ToolFallbackError status={status} toolName={toolName} />
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1429,9 +1564,24 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
           />
         )}
         {result !== undefined ? (
-          <ToolFallbackRaw title="Result" className="aui-tool-fallback-result-raw">
-            <ToolFallbackResult result={result} />
-          </ToolFallbackRaw>
+          isToolFailureResult(result, isError) && status?.type !== "incomplete" ? (
+            <ToolFallbackResult
+              result={result}
+              isError={isError}
+              toolName={toolName}
+            />
+          ) : (
+            <ToolFallbackRaw
+              title="Result"
+              className="aui-tool-fallback-result-raw"
+            >
+              <ToolFallbackResult
+                result={result}
+                isError={isError}
+                toolName={toolName}
+              />
+            </ToolFallbackRaw>
+          )
         ) : null}
         {argsText ? (
           <ToolFallbackRaw title="Arguments">

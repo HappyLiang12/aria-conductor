@@ -115,6 +115,82 @@ const formatToolDuration = (ms: number) => {
   return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 };
 
+/** One line of result copy, short enough to sit in the collapsed trigger. */
+const RESULT_SUMMARY_MAX = 80;
+
+const singleLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
+const truncate = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
+
+const itemCount = (count: number) =>
+  `${count} ${count === 1 ? "item" : "items"}`;
+
+/**
+ * The one-line result the collapsed card shows in place of the payload. A tool
+ * result can be anything (a JSON envelope, an array, a refusal string), so the
+ * summary states shape and size rather than replaying the value.
+ */
+export function summarizeToolResult(
+  result: unknown,
+  max = RESULT_SUMMARY_MAX,
+): string | null {
+  if (result === undefined || result === null) return null;
+  if (typeof result === "string") {
+    const text = singleLine(result);
+    return text === "" ? null : truncate(text, max);
+  }
+  if (typeof result === "number" || typeof result === "boolean") {
+    return String(result);
+  }
+  if (typeof result !== "object") return null;
+  if (Array.isArray(result)) return itemCount(result.length);
+
+  const record = result as Record<string, unknown>;
+  const failed = owns(record, "ok") && record.ok === false;
+  if (failed) {
+    const reason =
+      typeof record.error === "string"
+        ? singleLine(record.error)
+        : "request failed";
+    return truncate(`failed: ${reason}`, max);
+  }
+  const data = owns(record, "data") ? record.data : undefined;
+  if (Array.isArray(data)) return itemCount(data.length);
+  const value = data ?? record;
+  return truncate(singleLine(formatUnknownValue(value)), max);
+}
+
+/**
+ * A tool card is a single scannable line: what ran, and the shape of what came
+ * back (or why it did not). Long payloads stay behind the card's own Details.
+ */
+export function toolCallSummary({
+  result,
+  status,
+  isError,
+}: {
+  result?: unknown;
+  status?: ToolCallMessagePartStatus;
+  isError?: boolean;
+}): string | null {
+  if (status?.type === "running" || status?.type === "requires-action") {
+    return null;
+  }
+  if (status?.type === "incomplete") {
+    if (status.reason === "cancelled") return "cancelled";
+    const errorText =
+      status.error === undefined || status.error === null
+        ? ""
+        : formatUnknownValue(status.error);
+    return summarizeToolResult(errorText) ?? summarizeToolResult(result);
+  }
+  if (isError) {
+    return summarizeToolResult(result);
+  }
+  return summarizeToolResult(result);
+}
+
 function ToolFallbackDuration({
   className,
   ...props
@@ -140,6 +216,7 @@ function ToolFallbackTrigger({
   toolName,
   status,
   isError,
+  result,
   responseDeliveryStatus,
   className,
   ...props
@@ -147,6 +224,7 @@ function ToolFallbackTrigger({
   toolName: string;
   status?: ToolCallMessagePartStatus;
   isError?: ToolCallMessagePart["isError"];
+  result?: unknown;
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
   const reportedType = status?.type ?? "complete";
@@ -167,6 +245,9 @@ function ToolFallbackTrigger({
           : statusType === "incomplete"
             ? `${isCancelled ? "Cancelled" : "Failed"} tool`
             : "Used tool";
+  // The collapsed card answers "what ran and what came back" without opening
+  // the call: a tool payload never floods the transcript by default.
+  const summary = toolCallSummary({ result, status, isError });
 
   return (
     <CollapsibleTrigger
@@ -195,6 +276,14 @@ function ToolFallbackTrigger({
       >
         {label}: <b>{toolName}</b>
       </span>
+      {summary ? (
+        <span
+          data-slot="tool-fallback-trigger-summary"
+          className="aui-tool-fallback-trigger-summary inline-block min-w-0 truncate text-xs text-muted-foreground"
+        >
+          · {summary}
+        </span>
+      ) : null}
       <ToolFallbackDuration />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
@@ -259,9 +348,54 @@ function ToolFallbackArgs({
       className={cn("aui-tool-fallback-args", className)}
       {...props}
     >
-      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
         {argsText}
       </pre>
+    </div>
+  );
+}
+
+/**
+ * An explicit, second-level expansion: the card itself opens to the decision or
+ * the outcome, and the raw JSON payload (`argsText`, a result object, an error
+ * blob) is one deliberate click further. Without this, an opened card — or an
+ * ask that opens itself — spills an entire inputSchema into the transcript.
+ */
+function ToolFallbackRaw({
+  title,
+  children,
+  className,
+}: {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div
+      data-slot="tool-fallback-raw"
+      className={cn("aui-tool-fallback-raw flex flex-col gap-1", className)}
+    >
+      <button
+        type="button"
+        data-slot="tool-fallback-raw-trigger"
+        aria-expanded={open}
+        className="aui-tool-fallback-raw-trigger text-muted-foreground hover:text-foreground inline-flex w-fit items-center gap-1 rounded-sm text-xs transition-colors"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <ChevronDownIcon
+          aria-hidden
+          className={cn(
+            "size-3 shrink-0 transition-transform",
+            !open && "-rotate-90",
+          )}
+        />
+        {title}
+      </button>
+      {open ? (
+        <div data-slot="tool-fallback-raw-body">{children}</div>
+      ) : null}
     </div>
   );
 }
@@ -301,7 +435,7 @@ function ToolFallbackResult({
       <p className="aui-tool-fallback-result-header text-muted-foreground text-xs font-medium">
         Result:
       </p>
-      <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+      <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
         {formatUnknownValue(result, 2)}
       </pre>
     </div>
@@ -1259,14 +1393,11 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         toolName={toolName}
         status={status}
         isError={isError}
+        result={result}
         responseDeliveryStatus={responseDeliveryStatus}
       />
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
-        <ToolFallbackArgs
-          argsText={argsText}
-          className={cn(isCancelled && "opacity-60")}
-        />
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1297,11 +1428,35 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             }}
           />
         )}
-        <ToolFallbackResult result={result} />
+        {result !== undefined ? (
+          <ToolFallbackRaw title="Result" className="aui-tool-fallback-result-raw">
+            <ToolFallbackResult result={result} />
+          </ToolFallbackRaw>
+        ) : null}
+        {argsText ? (
+          <ToolFallbackRaw title="Arguments">
+            <ToolFallbackArgs
+              argsText={argsText}
+              className={cn(isCancelled && "opacity-60")}
+            />
+          </ToolFallbackRaw>
+        ) : null}
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );
 };
+
+export type ToolFallbackProps = ToolCallMessagePart &
+  Partial<
+    Pick<
+      ToolCallMessagePartProps,
+      "addResult" | "resume" | "respondToApproval" | "responseDeliveryStatus"
+    >
+  > & {
+    status: ToolCallMessagePartStatus;
+    interrupt?: ToolCallMessagePart["interrupt"];
+    approval?: ToolCallMessagePart["approval"];
+  };
 
 const ToolFallback = memo(
   ToolFallbackImpl,
@@ -1335,4 +1490,5 @@ export {
   ToolFallbackResult,
   ToolFallbackError,
   ToolFallbackApproval,
+  ToolFallbackRaw,
 };

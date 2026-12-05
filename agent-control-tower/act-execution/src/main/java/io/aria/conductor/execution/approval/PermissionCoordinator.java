@@ -1,5 +1,6 @@
 package io.aria.conductor.execution.approval;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.event.ApprovalExpiredEvent;
@@ -69,6 +70,13 @@ import java.util.function.Supplier;
  * never matches. It is a platform-side policy for the Aria assistant's own
  * coordinated runs; the offered options are never changed and no session-wide
  * grant (allow-always) is ever produced.
+ *
+ * <p>Every governance decision uses the ask's governed tool identity, not
+ * necessarily the name the core reported: a core may reach the platform MCP
+ * server through one generic dispatcher ({@code mcp_call}) and name the MCP tool
+ * only in that call's own input. The wrapper is resolved to the MCP tool for the
+ * tier, the policy, the allowlist and the persisted row (H3); a wrapper that
+ * names no tool stays unclassified and gated.
  *
  * <p>The sink is resolved lazily because the run coordinator depends on this
  * coordinator to register asks: the lazy lookup is the seam that breaks that
@@ -293,7 +301,12 @@ public class PermissionCoordinator {
 
         Instant now = clock.instant();
         boolean windowOpen = request.expiresAt().isAfter(now);
-        boolean readListed = autoApprovalCovers(request);
+        // The identity every governance decision (risk tier, policy, allowlist,
+        // the persisted row and the card) uses. A core may report a generic MCP
+        // dispatcher instead of the MCP tool it calls; governing the wrapper
+        // would leave every platform read gated as unknown (H3).
+        String toolName = governedToolName(request);
+        boolean readListed = autoApprovalCovers(request, toolName);
         boolean hostNative = placement == ExecutionMode.HOST
                 && request.target() == PermissionTarget.NATIVE_TOOL;
         // Single decision model: a read-only tool never becomes a decision. The
@@ -301,7 +314,7 @@ public class PermissionCoordinator {
         // the ask answerable: a native reply needs the single allow-once option
         // a manual decision would name, otherwise the approval could not be
         // delivered and the run would wait forever.
-        RiskTier risk = riskTierResolver.apply(request.toolName());
+        RiskTier risk = riskTierResolver.apply(toolName);
         boolean readDeliverable = request.target() == PermissionTarget.PLATFORM_MCP
                 || singleAllowOnceOptionId(request.options()).isPresent();
         boolean readOnlyAuto = windowOpen && risk == RiskTier.READ && readDeliverable;
@@ -324,7 +337,7 @@ public class PermissionCoordinator {
                 .status(settled
                         ? (approved ? ApprovalStatus.APPROVED : ApprovalStatus.DENIED)
                         : ApprovalStatus.PENDING)
-                .reason(settled ? settleReason : registrationReason(request))
+                .reason(settled ? settleReason : registrationReason(request, toolName))
                 .decidedAt(settled ? now : null)
                 // The offered options belong on the operator-facing row too: the
                 // ledger carries them for correlation, and the granted reply must
@@ -334,9 +347,9 @@ public class PermissionCoordinator {
                 // F7: the ask's tool identity, argument document and risk tier belong
                 // on the operator-facing row; a native ask has no ToolCall to enrich
                 // from. Credential-shaped argument values are masked before persistence.
-                .toolName(request.toolName())
+                .toolName(toolName)
                 .arguments(boundedRedactedArguments(request.argumentsJson()))
-                .riskTier(riskTierOf(request.toolName()))
+                .riskTier(riskTierOf(toolName))
                 .expiresAt(request.expiresAt())
                 .build();
         if (settled) {
@@ -358,7 +371,7 @@ public class PermissionCoordinator {
                 .runId(request.runId())
                 .sessionId(request.sessionId())
                 .requestId(request.requestId())
-                .toolName(request.toolName())
+                .toolName(toolName)
                 .target(request.target().name())
                 // The digest stays over the exact payload (a write grant must match
                 // the operation verbatim); the persisted document is redacted and
@@ -385,7 +398,7 @@ public class PermissionCoordinator {
             row.setDecidedAt(now);
             deliverAndHand(row, PermissionChoice.ALLOW_ONCE, now);
             log.info("Run {}: native ask for tool {} auto-approved by {}",
-                    request.runId(), request.toolName(), settleReason);
+                    request.runId(), toolName, settleReason);
             return approval.getId();
         }
 
@@ -398,7 +411,7 @@ public class PermissionCoordinator {
             row.setDecidedAt(now);
             deliverAndHand(row, PermissionChoice.DENY, now);
             log.info("Run {}: native ask for tool {} auto-denied by {}",
-                    request.runId(), request.toolName(), settleReason);
+                    request.runId(), toolName, settleReason);
             return approval.getId();
         }
 
@@ -552,8 +565,8 @@ public class PermissionCoordinator {
      * operator approval (spec §6.3), like a listed native ask that offers no
      * single allow-once option to answer with.
      */
-    private boolean autoApprovalCovers(NativePermission request) {
-        if (!platformMcpAutoApproval.allows(request.toolName())) {
+    private boolean autoApprovalCovers(NativePermission request, String toolName) {
+        if (!platformMcpAutoApproval.allows(toolName)) {
             return false;
         }
         if (request.target() == PermissionTarget.PLATFORM_MCP) {
@@ -857,7 +870,9 @@ public class PermissionCoordinator {
     }
 
     private static boolean samePayload(AcpPermissionRequest row, NativePermission request) {
-        return row.getToolName().equals(request.toolName())
+        // The row records the governed name; a wrapper ask re-registers under the
+        // same identity it was recorded with, so a repeat is idempotent.
+        return row.getToolName().equals(governedToolName(request))
                 && row.getTarget().equals(request.target().name())
                 && row.getArgumentsDigest().equals(WriteGrantService.digestOf(request.argumentsJson()))
                 && row.getOptionsJson().equals(optionsJson(request.options()))
@@ -869,9 +884,54 @@ public class PermissionCoordinator {
         return tier != null ? tier.name() : null;
     }
 
-    private static String registrationReason(NativePermission request) {
+    /**
+     * The one generic MCP dispatcher a core may report instead of the MCP tool
+     * it actually calls. Both shapes are recorded: some builds name the MCP tool
+     * directly, others wrap it ({@code e2e/qoder/slice-a/03-mcp-auth.md}).
+     */
+    static final String GENERIC_MCP_DISPATCHER = "mcp_call";
+
+    /** Where the dispatcher's own input names the MCP tool it calls. */
+    private static final String MCP_TOOL_NAME_FIELD = "toolName";
+
+    /**
+     * The tool identity the platform governs an ask under.
+     *
+     * <p>A core that reaches the platform MCP server through one generic
+     * {@code mcp_call} tool reports that wrapper, and the wrapper's own input
+     * names the MCP tool that will run. The risk tier, the read-only policy,
+     * the allowlist and the card must use that name: governing the wrapper left
+     * every platform read gated as "unknown" while the display called it READ
+     * (H3), and a write would have been gated under an opaque name with no
+     * reviewed policy to show. An absent or unreadable inner name keeps the
+     * wrapper, which no layer classifies and therefore stays gated — the
+     * platform never guesses an authority for a call it cannot name.
+     */
+    private static String governedToolName(NativePermission request) {
+        if (!GENERIC_MCP_DISPATCHER.equals(request.toolName())) {
+            return request.toolName();
+        }
+        String inner = innerToolName(request.argumentsJson());
+        return inner != null ? inner : request.toolName();
+    }
+
+    /** The MCP tool a generic dispatcher ask names, or null when it names none. */
+    private static String innerToolName(String argumentsJson) {
+        if (argumentsJson == null || argumentsJson.isBlank()) {
+            return null;
+        }
+        try {
+            String name = OPTIONS_MAPPER.readTree(argumentsJson).path("input")
+                    .path(MCP_TOOL_NAME_FIELD).asText("");
+            return name.isBlank() ? null : name;
+        } catch (JsonProcessingException e) {
+            return null;
+        }
+    }
+
+    private static String registrationReason(NativePermission request, String toolName) {
         return "Native permission request " + request.requestId() + " from session " + request.sessionId()
-                + " for tool " + request.toolName() + " (" + request.target() + ")";
+                + " for tool " + toolName + " (" + request.target() + ")";
     }
 
     private static String decisionReason(AcpPermissionRequest row, PermissionChoice choice) {

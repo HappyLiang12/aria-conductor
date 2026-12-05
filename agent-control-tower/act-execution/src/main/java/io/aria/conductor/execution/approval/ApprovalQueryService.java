@@ -80,16 +80,16 @@ public class ApprovalQueryService {
         // would otherwise resolve it READ. A name the resolver does know - a configured row, a
         // catalog tool or a native bash/edit/write - keeps the resolver's tier, so a
         // reclassification after the ask reaches the display and the queue rank instead of a
-        // stale stored tier winning. A legacy row with neither keeps the resolver's default.
+        // stale stored tier winning. A row with neither stays unclassified (null) rather than
+        // inheriting the resolver's READ default, which would label a gated ask as a read the
+        // gate never agreed to (H3).
         String riskTier;
         if (toolName == null) {
             riskTier = a.getRiskTier();
         } else if (toolRiskResolver.knows(toolName)) {
             riskTier = toolRiskResolver.resolve(toolName).name();
         } else {
-            riskTier = a.getRiskTier() != null
-                    ? a.getRiskTier()
-                    : toolRiskResolver.resolve(toolName).name();
+            riskTier = a.getRiskTier();
         }
         String toolPolicy = policy != null ? policy.name() : null;
         return new ApprovalController.ApprovalDetail(

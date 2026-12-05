@@ -213,17 +213,16 @@ public class ApprovalController {
         // Same precedence as ApprovalQueryService: only a name the resolver does not know at
         // all (a live-only write tool) falls back to the row's own reviewed tier; a known name
         // (configured row, catalog or native bash/edit/write) keeps the resolver's tier so a
-        // reclassification after the ask is not masked by a stale stored tier. A legacy row
-        // without either keeps the resolver's default.
+        // reclassification after the ask is not masked by a stale stored tier. A row with
+        // neither stays unclassified (null): `resolve` defaults an unknown name to READ, and
+        // showing that would label a gated ask as a read the gate never agreed to (H3).
         String riskTier;
         if (toolName == null) {
             riskTier = a.getRiskTier();
         } else if (toolRiskResolver.knows(toolName)) {
             riskTier = toolRiskResolver.resolve(toolName).name();
         } else {
-            riskTier = a.getRiskTier() != null
-                    ? a.getRiskTier()
-                    : toolRiskResolver.resolve(toolName).name();
+            riskTier = a.getRiskTier();
         }
         String toolPolicy = policy != null ? policy.name() : null;
         return new ApprovalDetail(

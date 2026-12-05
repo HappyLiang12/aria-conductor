@@ -10,6 +10,7 @@ vi.mock('@assistant-ui/react', async (importOriginal) => {
 
 import {
   describeToolFailure,
+  isToolFailureResult,
   ToolFallback,
   type ToolFallbackProps,
 } from '../tool-fallback.aui';
@@ -94,6 +95,30 @@ describe('ToolFallback failure surface (M6)', () => {
     expect(copy.title).toBe('Tool failed');
     expect(copy.hint).toMatch(/retry/i);
     expect(copy.hint).toMatch(/open the run/i);
+  });
+
+  it('classifies a rehydrated JSON-string result as a failure', () => {
+    const raw = '{"ok":false,"errorType":"NOT_FOUND","error":"Run not found"}';
+    expect(isToolFailureResult(raw, false)).toBe(true);
+    expect(isToolFailureResult('{"ok":true,"data":[]}', false)).toBe(false);
+
+    const { container } = renderTool({
+      toolName: 'mcp_call',
+      args: { input: { toolName: 'get_run' } },
+      argsText: '{"input":{"toolName":"get_run"}}',
+      result: raw,
+      isError: false,
+    });
+
+    const trigger = screen.getByRole('button', { name: /Failed tool/ });
+    expect(trigger).toHaveTextContent(/get_run/);
+    expect(trigger).toHaveTextContent(/failed: Run not found/);
+
+    fireEvent.click(trigger);
+
+    expect(failureToolLine(container)).toHaveTextContent('get_run');
+    expect(screen.getByText(/retry/i)).toBeInTheDocument();
+    expect(screen.getByText(/open the run/i)).toBeInTheDocument();
   });
 
   it('names the inner tool and gives recovery for a wrapped mcp_call failure', () => {

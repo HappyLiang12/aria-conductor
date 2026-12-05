@@ -411,6 +411,37 @@ class AriaConversationControllerTest {
     }
 
     @Test
+    void timeline_rehydratesTheJsonFailureBodyWithoutAnErrorFlag() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        Run run = run("conv-rehydrate-failure", RunStatus.COMPLETED, base);
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-rehydrate-failure"))
+                .thenReturn(List.of(run));
+        when(trajectoryRepository.findByRunIdInOrderByTurnNumberAsc(List.of(run.getId())))
+                .thenReturn(List.of(
+                        trajectory(run.getId(), 1, "user", "call get_run"),
+                        trajectory(run.getId(), 2, "assistant", "It failed")));
+        String failureBody = "{\"ok\":false,\"errorType\":\"NOT_FOUND\",\"error\":\"Run not found\"}";
+        when(toolCallRepository.findByRunId(run.getId())).thenReturn(List.of(
+                ToolCall.builder()
+                        .id(RunTelemetryService.toolCallRowId(run.getId(), "call-json"))
+                        .runId(run.getId())
+                        .toolName("mcp_call")
+                        .arguments("{\"input\":{\"toolName\":\"get_run\"}}")
+                        .result(failureBody)
+                        .status(ToolCallStatus.COMPLETED)
+                        .createdAt(base.plusSeconds(30))
+                        .build()));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-rehydrate-failure"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[2].toolStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$[3].content").value(failureBody))
+                // No explicit error flag: the UI must classify the JSON body.
+                .andExpect(jsonPath("$[3].error").value(false));
+    }
+
+    @Test
     void timeline_reportsAnInFlightStatusVerbatimInsteadOfCallingItASuccess() throws Exception {
         Instant base = Instant.parse("2026-01-10T10:00:00Z");
         Run run = run("conv-running", RunStatus.RUNNING, base);

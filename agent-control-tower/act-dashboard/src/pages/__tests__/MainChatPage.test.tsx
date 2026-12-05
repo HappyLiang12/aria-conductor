@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import MainChatPage, { toSeedMessages } from '../MainChatPage';
+import { isToolFailureResult } from '../../components/assistant-ui/elements/tool-fallback.aui';
 import type { StreamCallbacks } from '../../api/aria';
 import type { WsEvent } from '../../types';
 
@@ -598,6 +599,34 @@ describe('toSeedMessages tool rows', () => {
       result: '# Aria Conductor',
     }]);
     expect(toolMessage.status).toEqual({ type: 'complete', reason: 'stop' });
+  });
+
+  it('keeps a rehydrated JSON-string failure classifiable after seeding', () => {
+    const raw = '{"ok":false,"errorType":"NOT_FOUND","error":"Run not found"}';
+    const messages = toSeedMessages([
+      {
+        role: 'tool',
+        content: 'tool_call: mcp_call {"input":{"toolName":"get_run"}}',
+        timestamp: '2026-12-05T10:00:00Z',
+        runId: 'run-m6',
+        toolCallId: 'call-fail',
+        toolStatus: 'EXECUTING',
+      },
+      {
+        role: 'tool',
+        content: raw,
+        timestamp: '2026-12-05T10:00:01Z',
+        runId: 'run-m6',
+        toolCallId: 'call-fail',
+        toolStatus: 'COMPLETED',
+      },
+    ]);
+
+    const part = partsOf(messages[0])[0];
+    expect(part.result).toBe(raw);
+    // The rehydrated row carries no error flag; the shared classifier must see it.
+    expect(part.isError).toBeUndefined();
+    expect(isToolFailureResult(part.result, part.isError as boolean | undefined)).toBe(true);
   });
 
   it('leaves a PENDING call unresolved and keeps its id deterministic', () => {

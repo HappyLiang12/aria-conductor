@@ -131,12 +131,56 @@ const itemCount = (count: number) =>
  * result can be anything (a JSON envelope, an array, a refusal string), so the
  * summary states shape and size rather than replaying the value.
  */
+function parsedJsonObject(value: string): unknown {
+  const text = value.trim();
+  if (!text.startsWith("{") && !text.startsWith("[")) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A non-empty error field, including a nested failure payload. */
+function failureReasonOf(value: unknown, depth = 0): string | null {
+  if (depth > 4 || value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const parsed = parsedJsonObject(value);
+    return parsed === undefined ? null : failureReasonOf(parsed, depth + 1);
+  }
+  if (typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  if (record.ok === true) return null;
+  if (record.ok === false) {
+    for (const key of ["error", "errorMessage", "message"]) {
+      const candidate = record[key];
+      if (typeof candidate === "string" && candidate.trim() !== "") {
+        return singleLine(candidate);
+      }
+    }
+    return "request failed";
+  }
+  for (const key of ["error", "errorMessage"]) {
+    const candidate = record[key];
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      return singleLine(candidate);
+    }
+  }
+  for (const key of ["data", "result"]) {
+    const nested = failureReasonOf(record[key], depth + 1);
+    if (nested !== null) return nested;
+  }
+  return null;
+}
+
 export function summarizeToolResult(
   result: unknown,
   max = RESULT_SUMMARY_MAX,
 ): string | null {
   if (result === undefined || result === null) return null;
   if (typeof result === "string") {
+    const reason = failureReasonOf(result);
+    if (reason !== null) return truncate(`failed: ${reason}`, max);
     const text = singleLine(result);
     return text === "" ? null : truncate(text, max);
   }
@@ -147,14 +191,8 @@ export function summarizeToolResult(
   if (Array.isArray(result)) return itemCount(result.length);
 
   const record = result as Record<string, unknown>;
-  const failed = owns(record, "ok") && record.ok === false;
-  if (failed) {
-    const reason =
-      typeof record.error === "string"
-        ? singleLine(record.error)
-        : "request failed";
-    return truncate(`failed: ${reason}`, max);
-  }
+  const failure = failureReasonOf(record);
+  if (failure !== null) return truncate(`failed: ${failure}`, max);
   const data = owns(record, "data") ? record.data : undefined;
   if (Array.isArray(data)) return itemCount(data.length);
   const value = data ?? record;
@@ -201,15 +239,7 @@ export function isToolFailureResult(
   isError?: boolean,
 ): boolean {
   if (isError === true) return true;
-  if (
-    result !== null &&
-    typeof result === "object" &&
-    !Array.isArray(result) &&
-    Object.prototype.hasOwnProperty.call(result, "ok") &&
-    (result as Record<string, unknown>).ok === false
-  ) {
-    return true;
-  }
+  if (failureReasonOf(result) !== null) return true;
   return (
     typeof result === "string" &&
     /^\s*(error|failed|failure|exception)\b/i.test(result)

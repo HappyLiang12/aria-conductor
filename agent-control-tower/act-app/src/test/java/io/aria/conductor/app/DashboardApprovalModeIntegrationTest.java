@@ -10,19 +10,34 @@ import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
+import io.aria.conductor.common.model.RunStatus;
+import io.aria.conductor.execution.adk.opencode.OpenCodeProperties;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanPriority;
 import io.aria.conductor.execution.kanban.KanbanRepository;
 import io.aria.conductor.execution.kanban.KanbanStatus;
 import io.aria.conductor.execution.kanban.KanbanTransitionService;
 import io.aria.conductor.execution.kanban.TransitionRequest;
+import io.aria.conductor.execution.runtime.CoreResult;
+import io.aria.conductor.execution.runtime.CoreRunLauncher;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.TestPropertySource;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * End-to-end acceptance of the dashboard approval-mode contract over the real
@@ -35,19 +50,51 @@ import static org.assertj.core.api.Assertions.assertThat;
  *   <li>a Kanban card's mode is the mode of the run its dispatch creates.</li>
  * </ul>
  *
- * <p>No core is mocked: the test profile points the sandbox core at a closed
- * port, so each attempt fails fast like every other act-app integration test.
- * The assertions read the authority recorded at creation, which the attempt's
- * outcome cannot change. The policy settle path (needs a real tool call) and
- * the live stack are covered outside this tier and are not claimed here.
+ * <p>Hermetic execution, following {@code KanbanPickupIntegrationTest}: only the
+ * production {@link CoreRunLauncher} is mocked, so each run's asynchronous
+ * attempt is answered by the stub instead of a real core. Every test awaits its
+ * runs reaching a terminal state before returning; the terminal write can only
+ * follow the stub's return, so no engine thread outlives the method that created
+ * it (Mockito resets the mock between methods), and the stub is verified to have
+ * carried each run rather than leaving the dispatch unobserved.
+ *
+ * <p>The sandbox endpoint is also pinned to {@value #PINNED_SANDBOX_URL} via
+ * {@link TestPropertySource}. The shared test profile ships
+ * {@code http://localhost:18080}, which is a live backend on a developer host;
+ * the pin -- re-asserted in {@link BeforeEach} -- is what keeps this class off
+ * that stack even if some future path bypasses the mocked launcher. The
+ * assertions read the authority recorded at creation. The policy settle path
+ * (needs a real tool call) and the live stack are covered outside this tier and
+ * are not claimed here.
  */
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@TestPropertySource(properties = "opencode.sandbox-server-url=" + DashboardApprovalModeIntegrationTest.PINNED_SANDBOX_URL)
 class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
+
+    /** A port nothing listens on; never the live 18080 the shared test profile names. */
+    static final String PINNED_SANDBOX_URL = "http://127.0.0.1:1";
 
     @Autowired RunService runService;
     @Autowired KanbanTransitionService kanbanTransitionService;
     @Autowired AgentRepository agentRepository;
     @Autowired RunRepository runRepository;
     @Autowired KanbanRepository kanbanRepository;
+    @Autowired OpenCodeProperties openCodeProperties;
+
+    @MockBean CoreRunLauncher coreRunLauncher;
+
+    @BeforeEach
+    void isolateCoreExecution() {
+        // The pin is part of the hermeticity contract: the shared profile names a
+        // live 18080 on a developer host, so this assertion fails the class if the
+        // pin is dropped, before any test can inherit the live endpoint.
+        assertThat(openCodeProperties.getSandboxServerUrl())
+                .as("this class must never reach the live sandbox endpoint from the shared test profile")
+                .isEqualTo(PINNED_SANDBOX_URL);
+        when(coreRunLauncher.owns(any())).thenReturn(true);
+        when(coreRunLauncher.execute(any(), any(), any()))
+                .thenAnswer(invocation -> new CoreResult("sess-approval-mode", "done", null, false));
+    }
 
     @Test
     void childRunInheritsTheParentsFullMode() {
@@ -70,6 +117,8 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
         Run childRow = runRepository.findById(child.getId()).orElseThrow();
         assertThat(childRow.getDispatchedByRunId()).isEqualTo(parent.getId());
         assertThat(childRow.getApprovalMode()).isEqualTo(ApprovalMode.FULL);
+
+        awaitStubbedAttemptsFinished(parent.getId(), child.getId());
     }
 
     @Test
@@ -84,6 +133,8 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
         assertThat(run.getApprovalMode()).isEqualTo(ApprovalMode.ASK);
         assertThat(runRepository.findById(run.getId()).orElseThrow().getApprovalMode())
                 .isEqualTo(ApprovalMode.ASK);
+
+        awaitStubbedAttemptsFinished(run.getId());
     }
 
     @Test
@@ -107,6 +158,29 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
         assertThat(runRepository.findById(runId).orElseThrow().getApprovalMode())
                 .isEqualTo(ApprovalMode.AUTO);
         assertThat(runService.getRun(runId).getApprovalMode()).isEqualTo(ApprovalMode.AUTO);
+
+        awaitStubbedAttemptsFinished(runId);
+    }
+
+    /**
+     * Waits until every named run reached a terminal state, then pins that the
+     * mocked launcher -- not a real core -- carried each run. The terminal write
+     * happens after {@code execute} returns, so this also proves the async
+     * attempt finished inside the test method, before Mockito resets the mock.
+     */
+    private void awaitStubbedAttemptsFinished(UUID... runIds) {
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+            for (UUID runId : runIds) {
+                assertThat(runRepository.findById(runId).orElseThrow().getStatus())
+                        .as("run %s must finish inside this method", runId)
+                        .isIn(RunStatus.COMPLETED, RunStatus.FAILED,
+                                RunStatus.CANCELLED, RunStatus.ABORTED);
+            }
+        });
+        for (UUID runId : runIds) {
+            verify(coreRunLauncher, atLeastOnce())
+                    .execute(argThat(run -> runId.equals(run.getId())), any(), any());
+        }
     }
 
     private Agent saveHealthyAgent(String namePrefix) {

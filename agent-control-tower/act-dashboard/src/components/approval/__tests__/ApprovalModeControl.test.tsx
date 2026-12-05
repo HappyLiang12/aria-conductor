@@ -52,6 +52,17 @@ describe('ApprovalModeControl', () => {
     expect(screen.getByRole('radiogroup', { name: /approval mode/i })).toBeInTheDocument();
   });
 
+  it('describes FULL as keeping the human checkpoints, not plan/finalize phases', () => {
+    // The dashboard's checkpoints are clarification/question/review asks; the
+    // legacy "plan and finalize" wording promised gates this surface never had.
+    render(<ApprovalModeControl value="AUTO" onChange={vi.fn()} onFullRequest={vi.fn()} />);
+    const hint = radio(/full/i).getAttribute('title') ?? '';
+    expect(hint).toContain('clarification');
+    expect(hint).toContain('question');
+    expect(hint).toContain('review');
+    expect(hint).not.toContain('plan and finalize');
+  });
+
   it('moves roving focus with arrow keys without selecting or requesting FULL', async () => {
     const onChange = vi.fn();
     const onFull = vi.fn();

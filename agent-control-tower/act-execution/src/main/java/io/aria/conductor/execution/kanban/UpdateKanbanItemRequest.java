@@ -24,8 +24,10 @@ public class UpdateKanbanItemRequest {
 
     /**
      * Approval authority the card grants to the run it dispatches; null leaves the
-     * recorded value unchanged. A dispatched child run inherits its parent mode,
-     * so a card with a linked live run cannot change it for that run.
+     * recorded value unchanged. A dispatched child run inherits its parent mode, so
+     * a card with a linked run refuses a different value with HTTP 409
+     * {@code APPROVAL_MODE_LOCKED} — echoing the recorded value is a no-op, and
+     * every other field stays editable.
      */
     private ApprovalMode approvalMode;
 }

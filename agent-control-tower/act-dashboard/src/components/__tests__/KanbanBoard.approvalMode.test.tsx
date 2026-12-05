@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import KanbanBoard from '../KanbanBoard';
 import { TaskDrawer } from '../TaskDrawer';
 import { DrawerProvider } from '../DrawerContext';
-import { createKanbanItem, updateKanbanItem } from '../../api/kanban';
+import { createKanbanItem, getKanbanItem, updateKanbanItem } from '../../api/kanban';
 import type { KanbanItem, Run } from '../../types';
 
 let kanbanData: KanbanItem[] = [];
@@ -60,6 +60,7 @@ vi.mock('../Layout', () => ({
 
 const mockedCreateKanbanItem = vi.mocked(createKanbanItem);
 const mockedUpdateKanbanItem = vi.mocked(updateKanbanItem);
+const mockedGetKanbanItem = vi.mocked(getKanbanItem);
 
 const baseItem = (overrides: Partial<KanbanItem> = {}): KanbanItem => ({
   id: 'k-1',
@@ -98,7 +99,7 @@ const mkRun = (overrides: Partial<Run> = {}): Run => ({
 
 function ui() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const utils = render(
     <QueryClientProvider client={qc}>
       <DrawerProvider>
         <MemoryRouter initialEntries={['/']}>
@@ -108,6 +109,7 @@ function ui() {
       </DrawerProvider>
     </QueryClientProvider>,
   );
+  return { ...utils, qc };
 }
 
 async function createNewItem(title: string) {
@@ -129,6 +131,9 @@ beforeEach(() => {
   kanbanData = [];
   detailItem = baseItem();
   linkedRun = undefined;
+  // A previous test may have frozen this mock to pin a cache write; the
+  // module-level factory only runs once, so restore the reader here.
+  mockedGetKanbanItem.mockImplementation(() => Promise.resolve(detailItem as KanbanItem));
 });
 
 describe('KanbanBoard / TaskDrawer approval mode', () => {
@@ -180,6 +185,78 @@ describe('KanbanBoard / TaskDrawer approval mode', () => {
         expect.objectContaining({ approvalMode: 'FULL' }),
       ),
     );
+  });
+
+  it('keeps the enriched ask fields when saving a mode returns the bare card', async () => {
+    // The PUT answers with the bare entity (no pendingAskCount/runOutcome).
+    // Replacing the cached GET payload with it would erase the open-ask count
+    // and re-enable Approve on a card whose run is still waiting on a decision.
+    const reviewCard = baseItem({
+      id: 'k-1',
+      title: 'Ask card',
+      status: 'REVIEW',
+      approvalMode: 'AUTO',
+      pendingAskCount: 2,
+      runOutcome: 'ACTIVE',
+    });
+    kanbanData = [reviewCard];
+    detailItem = reviewCard;
+    const bare = baseItem({
+      id: 'k-1',
+      title: 'Ask card',
+      status: 'REVIEW',
+      approvalMode: 'ASK',
+    });
+    mockedUpdateKanbanItem.mockResolvedValueOnce(bare);
+    const { qc } = ui();
+
+    const drawer = await openDrawer('Ask card');
+    expect(within(drawer).getByRole('button', { name: 'Approve' })).toBeDisabled();
+    const askRadio = await within(drawer).findByRole('radio', { name: /ask/i });
+
+    // Freeze the post-save refetch: this test pins the cache write itself, and
+    // an enriched refetch would otherwise paper over a replace-with-bare bug.
+    mockedGetKanbanItem.mockImplementation(() => new Promise<KanbanItem>(() => {}));
+    fireEvent.click(askRadio);
+
+    await waitFor(() =>
+      expect(qc.getQueryData<KanbanItem>(['kanban', 'item', 'k-1'])?.approvalMode).toBe('ASK'),
+    );
+    const cached = qc.getQueryData<KanbanItem>(['kanban', 'item', 'k-1']);
+    expect(cached?.pendingAskCount).toBe(2);
+    expect(cached?.runOutcome).toBe('ACTIVE');
+    // The ask lock survives the save: Approve is still refused.
+    expect(within(drawer).getByRole('button', { name: 'Approve' })).toBeDisabled();
+  });
+
+  it('requires a fresh FULL confirmation after the New Item modal is cancelled', async () => {
+    // A confirmed FULL belongs to the composer session that confirmed it. If a
+    // cancelled composer kept it, reopening would show FULL already checked —
+    // bypassing the confirmation the next dispatch is supposed to require.
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: /\+ new item/i }));
+    fireEvent.click(
+      within(screen.getByRole('radiogroup', { name: 'Approval mode' })).getByRole('radio', {
+        name: /full/i,
+      }),
+    );
+    const dialog = await screen.findByRole('dialog', { name: /full approval mode/i });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    expect(
+      within(screen.getByRole('radiogroup', { name: 'Approval mode' })).getByRole('radio', {
+        name: /full/i,
+      }),
+    ).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: /\+ new item/i }));
+    const reopened = screen.getByRole('radiogroup', { name: 'Approval mode' });
+    expect(within(reopened).getByRole('radio', { name: /auto/i })).toBeChecked();
+
+    // FULL still needs a fresh confirmation on the reopened composer.
+    fireEvent.click(within(reopened).getByRole('radio', { name: /full/i }));
+    expect(await screen.findByRole('dialog', { name: /full approval mode/i })).toBeInTheDocument();
   });
 
   it('locks the card mode after dispatch and reads the linked run mode', async () => {

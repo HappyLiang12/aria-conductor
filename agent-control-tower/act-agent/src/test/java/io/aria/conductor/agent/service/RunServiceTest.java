@@ -61,7 +61,7 @@ class RunServiceTest {
     @Mock org.springframework.beans.factory.ObjectProvider<RunRuntimeControlPort> runtimeControlProvider;
     @Mock RunRuntimeControlPort runtimeControl;
     @Mock RunBindingReaderPort bindingReader;
-    @Mock io.aria.conductor.agent.repository.RunToolCallRepository toolCallRepository;
+    @Mock io.aria.conductor.common.repository.RunProgressEventRepository progressEvents;
 
     private RunService service;
 
@@ -72,7 +72,7 @@ class RunServiceTest {
         // is exercised end to end. The SQL condition itself is proven against real H2
         // by RunRepositoryCancellationIntegrationTest.
         service = new RunService(runRepository, agentService, eventPublisher, runtimeControlProvider,
-                bindingReader, new RunCancellationWriter(runRepository, eventPublisher), toolCallRepository);
+                bindingReader, new RunCancellationWriter(runRepository, eventPublisher), progressEvents);
     }
 
     private Agent healthyAgent(UUID id) {
@@ -352,23 +352,29 @@ class RunServiceTest {
     @Test
     void getRun_returnsTheRunsToolCallsForAudit() {
         // Issue #166: an answer's tool calls must be visible on the run detail, so a
-        // reader can tell a grounded answer from an ungrounded one. Name and status only:
-        // arguments/results stay off the DTO.
+        // reader can tell a grounded answer from an ungrounded one. The progress stream is
+        // the record that covers both core-native and platform tools; name and status only.
         UUID id = UUID.randomUUID();
         Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.COMPLETED).build();
         when(runRepository.findById(id)).thenReturn(Optional.of(run));
-        when(toolCallRepository.findByRunIdOrderByCreatedAtAsc(id)).thenReturn(List.of(
-                TestDataBuilder.aToolCall().withRunId(id).withToolName("webfetch")
-                        .withStatus(io.aria.conductor.common.model.ToolCallStatus.COMPLETED).build(),
-                TestDataBuilder.aToolCall().withRunId(id).withToolName("bash")
-                        .withStatus(io.aria.conductor.common.model.ToolCallStatus.DENIED).build()));
+        when(progressEvents.findByRunIdOrderBySeqAsc(id)).thenReturn(List.of(
+                progressEvent(id, 1, "TOOL_CALL", "webfetch"),
+                progressEvent(id, 2, "TOOL_RESULT", "webfetch"),
+                progressEvent(id, 3, "TOOL_CALL", "bash")));
 
         RunResponse response = service.getRun(id);
 
         assertThat(response.getToolCalls())
                 .extracting(io.aria.conductor.agent.dto.RunToolCallSummary::getToolName,
                         io.aria.conductor.agent.dto.RunToolCallSummary::getStatus)
-                .containsExactly(tuple("webfetch", "COMPLETED"), tuple("bash", "DENIED"));
+                .containsExactly(tuple("webfetch", "COMPLETED"), tuple("bash", "PENDING"));
+    }
+
+    private static io.aria.conductor.common.model.RunProgressEventEntity progressEvent(
+            UUID runId, long seq, String kind, String toolName) {
+        return io.aria.conductor.common.model.RunProgressEventEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).iteration(1).kind(kind).seq(seq)
+                .toolName(toolName).createdAt(Instant.now()).build();
     }
 
     @Test

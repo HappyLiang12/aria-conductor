@@ -21,8 +21,10 @@ public class RunToolCallSummary {
 
     private UUID id;
     private String toolName;
-    /** Tool-call status name ({@code PENDING/EXECUTING/COMPLETED/FAILED/DENIED}). */
+    /**
+     * {@code COMPLETED} when a result observation followed in the same run, {@code PENDING}
+     * when the call started with no result on record. Nothing else is inferred.
+     */
     private String status;
-    private int latencyMs;
     private Instant createdAt;
 }

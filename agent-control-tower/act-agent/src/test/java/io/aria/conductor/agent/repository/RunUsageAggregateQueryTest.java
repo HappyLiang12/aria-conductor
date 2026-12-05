@@ -8,6 +8,7 @@ import io.aria.conductor.test.TestDataBuilder;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -85,6 +86,24 @@ class RunUsageAggregateQueryTest extends DataJpaTestBase {
         assertThat(runs.countWithoutReportedUsage() + rows.size() - unreported)
                 .as("the two aggregates partition every row")
                 .isEqualTo(rows.size());
+    }
+
+    @Test
+    void theSilenceCountCanBeScopedToTheWindowTheLabelNames() {
+        Instant startOfToday = Instant.parse("2026-12-05T00:00:00Z");
+        Run yesterdaySilent = run(0L, null, null);
+        yesterdaySilent.setCreatedAt(Instant.parse("2026-12-03T12:00:00Z"));
+        Run todaySilent = run(0L, null, null);
+        todaySilent.setCreatedAt(Instant.parse("2026-12-05T06:00:00Z"));
+        Run todayMeasured = run(120L, 100L, 20L);
+        todayMeasured.setCreatedAt(Instant.parse("2026-12-05T07:00:00Z"));
+        runs.saveAll(List.of(yesterdaySilent, todaySilent, todayMeasured));
+        flushAndClear();
+
+        assertThat(runs.countWithoutReportedUsage()).isEqualTo(2L);
+        assertThat(runs.countWithoutReportedUsageSince(startOfToday))
+                .as("the today tile must not count yesterday's silent run")
+                .isEqualTo(1L);
     }
 
     private Run run(long totalTokensUsed, Long inputTokens, Long outputTokens) {

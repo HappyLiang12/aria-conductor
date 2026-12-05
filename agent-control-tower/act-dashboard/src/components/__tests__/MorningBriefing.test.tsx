@@ -81,6 +81,7 @@ describe('MorningBriefing briefing signals (single HITL signal, D7)', () => {
     // not just zero by coincidence.
     vi.mocked(getSummary).mockResolvedValue({
       totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
+      runsWithoutUsageToday: 0,
       pendingDecisions: 5, pendingReviews: 0, runningRuns: 3,
     });
     kanbanData = [
@@ -118,6 +119,7 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
     const { getSummary } = await import('../../api/dashboard');
     vi.mocked(getSummary).mockResolvedValue({
       totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
+      runsWithoutUsageToday: 0,
       pendingDecisions: 0, pendingReviews: 0, runningRuns: 0,
     });
     kanbanData = [

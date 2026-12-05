@@ -277,6 +277,14 @@ public interface RunRepository extends JpaRepository<Run, UUID> {
             + "AND (r.outputTokens IS NULL OR r.outputTokens = 0)")
     long countWithoutReportedUsage();
 
+    /** The same silence count, scoped to a window so a "today" tile states today. */
+    @Query("SELECT COUNT(r) FROM Run r "
+            + "WHERE r.createdAt >= :since "
+            + "AND (r.totalTokensUsed IS NULL OR r.totalTokensUsed = 0) "
+            + "AND (r.inputTokens IS NULL OR r.inputTokens = 0) "
+            + "AND (r.outputTokens IS NULL OR r.outputTokens = 0)")
+    long countWithoutReportedUsageSince(@Param("since") Instant since);
+
     /**
      * Housekeeping S1: single-statement bulk delete of terminal runs (children purged first). */
     @Modifying

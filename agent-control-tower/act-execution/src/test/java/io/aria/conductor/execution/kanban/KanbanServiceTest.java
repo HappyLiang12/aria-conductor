@@ -166,6 +166,29 @@ class KanbanServiceTest {
     }
 
     @Test
+    void reopenCancelledForAsk_movesTheCardBackToReview() {
+        stored.setStatus(KanbanStatus.CANCELLED);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+        when(repository.save(any(KanbanItem.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        KanbanItem reopened = service.reopenCancelledForAsk(stored.getId());
+
+        assertThat(reopened.getStatus()).isEqualTo(KanbanStatus.REVIEW);
+        verify(eventPublisher).publishEvent(any());
+    }
+
+    @Test
+    void reopenCancelledForAsk_refusesANonCancelledCard() {
+        stored.setStatus(KanbanStatus.DONE);
+        when(repository.findById(stored.getId())).thenReturn(Optional.of(stored));
+
+        assertThatThrownBy(() -> service.reopenCancelledForAsk(stored.getId()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("requires a CANCELLED card");
+        verify(repository, never()).save(any());
+    }
+
+    @Test
     void transition_blockedToTodo_isRejected() {
         // BLOCKED is retired: no outgoing transitions; V52 migrated rows to REVIEW.
         stored.setStatus(KanbanStatus.BLOCKED);

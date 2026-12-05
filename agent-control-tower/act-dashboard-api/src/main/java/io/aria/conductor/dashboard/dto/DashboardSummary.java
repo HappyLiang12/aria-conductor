@@ -27,6 +27,8 @@ package io.aria.conductor.dashboard.dto;
  *                          contributes nothing
  * @param runsWithoutUsage  how many runs reported no usable measurement, so a zero
  *                          {@code totalTokensBurned} is distinguishable from a zero cost
+ * @param runsWithoutUsageToday the same silence count scoped to the current UTC day,
+ *                          for surfaces whose label says "today"
  */
 public record DashboardSummary(
         long activeAgents,
@@ -36,5 +38,6 @@ public record DashboardSummary(
         long pendingDecisions,
         long pendingReviews,
         long totalTokensBurned,
-        long runsWithoutUsage
+        long runsWithoutUsage,
+        long runsWithoutUsageToday
 ) {}

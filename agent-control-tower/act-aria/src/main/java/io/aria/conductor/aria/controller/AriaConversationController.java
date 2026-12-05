@@ -33,8 +33,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -261,9 +263,12 @@ public class AriaConversationController {
             // One read per run: the tool status of a restored tool row lives on its
             // tool_calls row, keyed by the deterministic id derived from the raw id.
             Map<UUID, ToolCallStatus> statusByRowId = new HashMap<>();
-            for (ToolCall call : toolCallRepository.findByRunId(run.getId())) {
+            List<ToolCall> calls = toolCallRepository.findByRunId(run.getId());
+            for (ToolCall call : calls) {
                 statusByRowId.put(call.getId(), call.getStatus());
             }
+            Set<UUID> trajectoryCallRows = new HashSet<>();
+            Set<UUID> trajectoryResultRows = new HashSet<>();
             for (SessionTrajectory t : trajectoriesByRun.getOrDefault(run.getId(), List.of())) {
                 String rawToolCallId = t.getToolCallId() != null && !t.getToolCallId().isBlank()
                         ? t.getToolCallId()
@@ -274,6 +279,14 @@ public class AriaConversationController {
                 ToolCallStatus status = rawToolCallId != null
                         ? statusByRowId.get(RunTelemetryService.toolCallRowId(run.getId(), rawToolCallId))
                         : null;
+                if (rawToolCallId != null) {
+                    UUID rowId = RunTelemetryService.toolCallRowId(run.getId(), rawToolCallId);
+                    if (t.getContent() != null && t.getContent().startsWith("tool_call:")) {
+                        trajectoryCallRows.add(rowId);
+                    } else {
+                        trajectoryResultRows.add(rowId);
+                    }
+                }
                 timeline.add(TimelineEntry.builder()
                         .role(t.getRole())
                         .content(t.getContent())
@@ -282,6 +295,44 @@ public class AriaConversationController {
                         .toolCallId(rawToolCallId)
                         .toolStatus(status != null ? status.name() : null)
                         .build());
+            }
+            // A recorded tool call without a trajectory row must not vanish on reload.
+            // The live path records the tool_calls row even when it cannot write the
+            // trajectory pair, so replay the pair from that audit row.
+            for (ToolCall call : calls) {
+                String toolName = call.getToolName() != null && !call.getToolName().isBlank()
+                        ? call.getToolName()
+                        : "tool";
+                String arguments = call.getArguments();
+                String toolCallId = call.getId().toString();
+                String status = call.getStatus() != null ? call.getStatus().name() : null;
+                if (!trajectoryCallRows.contains(call.getId())) {
+                    timeline.add(TimelineEntry.builder()
+                            .role("tool")
+                            .content("tool_call: " + toolName
+                                    + (arguments == null || arguments.isBlank() ? "" : " " + arguments))
+                            .timestamp(call.getCreatedAt())
+                            .runId(run.getId().toString())
+                            .toolCallId(toolCallId)
+                            .toolStatus(status)
+                            .build());
+                }
+                boolean terminal = call.getStatus() != null
+                        && call.getStatus() != ToolCallStatus.EXECUTING
+                        && call.getStatus() != ToolCallStatus.PENDING;
+                String result = call.getResult();
+                if (terminal && result != null && !result.isBlank()
+                        && !trajectoryResultRows.contains(call.getId())) {
+                    timeline.add(TimelineEntry.builder()
+                            .role("tool")
+                            .content(result)
+                            .timestamp(call.getCreatedAt() != null
+                                    ? call.getCreatedAt().plusMillis(1) : null)
+                            .runId(run.getId().toString())
+                            .toolCallId(toolCallId)
+                            .toolStatus(status)
+                            .build());
+                }
             }
             // A failed run that died before producing any trajectory would otherwise be
             // invisible in the timeline; add one synthetic error entry per FAILED run.

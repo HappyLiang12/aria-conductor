@@ -377,6 +377,40 @@ class AriaConversationControllerTest {
     }
 
     @Test
+    void timeline_replaysARecordedToolCallThatHasNoTrajectoryRows() throws Exception {
+        Instant base = Instant.parse("2026-01-10T10:00:00Z");
+        Run run = run("conv-recorded-tool", RunStatus.COMPLETED, base);
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-recorded-tool"))
+                .thenReturn(List.of(run));
+        when(trajectoryRepository.findByRunIdInOrderByTurnNumberAsc(List.of(run.getId())))
+                .thenReturn(List.of(
+                        trajectory(run.getId(), 1, "user", "call get_run"),
+                        trajectory(run.getId(), 2, "assistant", "It failed")));
+        when(toolCallRepository.findByRunId(run.getId())).thenReturn(List.of(
+                ToolCall.builder()
+                        .id(RunTelemetryService.toolCallRowId(run.getId(), "call-fail"))
+                        .runId(run.getId())
+                        .toolName("mcp_call")
+                        .arguments("{\"input\":{\"toolName\":\"get_run\"}}")
+                        .result("{\"ok\":false,\"error\":\"Run not found\"}")
+                        .status(ToolCallStatus.FAILED)
+                        .createdAt(base.plusSeconds(30))
+                        .build()));
+
+        mockMvc.perform(get("/api/v1/aria/conversations/conv-recorded-tool"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$[2].role").value("tool"))
+                .andExpect(jsonPath("$[2].content").value(
+                        "tool_call: mcp_call {\"input\":{\"toolName\":\"get_run\"}}"))
+                .andExpect(jsonPath("$[2].toolStatus").value("FAILED"))
+                .andExpect(jsonPath("$[3].content").value(
+                        "{\"ok\":false,\"error\":\"Run not found\"}"))
+                .andExpect(jsonPath("$[3].toolCallId").value(
+                        RunTelemetryService.toolCallRowId(run.getId(), "call-fail").toString()));
+    }
+
+    @Test
     void timeline_reportsAnInFlightStatusVerbatimInsteadOfCallingItASuccess() throws Exception {
         Instant base = Instant.parse("2026-01-10T10:00:00Z");
         Run run = run("conv-running", RunStatus.RUNNING, base);

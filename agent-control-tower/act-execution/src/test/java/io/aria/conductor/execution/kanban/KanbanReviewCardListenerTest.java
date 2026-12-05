@@ -285,66 +285,67 @@ class KanbanReviewCardListenerTest {
     }
 
     @Test
-    void aCancelledCardIsNeverReopened() {
+    void aCancelledCardIsReusedWhenTheRunAsksAgain() {
         when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
         when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(
-                card("card-1", KanbanStatus.CANCELLED)));
-        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
-                .thenReturn(card("card-new", KanbanStatus.REVIEW));
+                card("card-1", KanbanStatus.CANCELLED, Instant.parse("2026-12-03T03:00:00Z"))));
+        runIs(RunStatus.RUNNING);
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-1")).thenReturn(1);
 
         listener.onApprovalRequested(event());
 
-        // CANCELLED is terminal: the terminal card cannot come back.
-        verify(kanbanService).create(any(CreateKanbanItemRequest.class));
+        // The deny and the retry share one card; no DONE twin is stacked.
+        verify(kanbanService, never()).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService).update(eq("card-1"), any(UpdateKanbanItemRequest.class));
+        verify(kanbanService).reopenCancelledForAsk("card-1");
         verify(kanbanService, never()).transition(any(), any());
+        verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-1");
+    }
+
+    @Test
+    void aDeniedAndApprovedPairReusesTheNewestSettledCard() {
+        when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
+        KanbanItem cancelled = card("card-cancelled", KanbanStatus.CANCELLED,
+                Instant.parse("2026-12-05T06:33:55Z"));
+        KanbanItem done = card("card-done", KanbanStatus.DONE,
+                Instant.parse("2026-12-05T06:35:46Z"));
+        when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(cancelled, done));
+        runIs(RunStatus.RUNNING);
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-done")).thenReturn(1);
+
+        listener.onApprovalRequested(event());
+
+        // The live M4 pair stays as history, but the next ask updates one card
+        // instead of creating a third.
+        verify(kanbanService, never()).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService).update(eq("card-done"), any(UpdateKanbanItemRequest.class));
+        verify(kanbanService).transition("card-done", KanbanStatus.TODO);
+        verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-done");
+        assertThat(cancelled.getStatus()).isEqualTo(KanbanStatus.CANCELLED);
     }
 
     /**
-     * The live DB carried several DONE cards for one run — the duplicates this
-     * fix stopped creating. Reusing the newest of them would rewrite history: the
-     * new ask would take a settled card's face and walk it back to Review. With
-     * more than one candidate the mirror cannot tell which is the run's card, so
-     * it creates a card for the new ask and leaves the old ones as they are.
+     * Legacy history can already carry several settled cards for one run. The
+     * next ask must not add another: the newest is the card the live run can
+     * still be using, so it is reused while the older rows stay untouched.
      */
     @Test
-    void severalDoneCardsForAnActiveRun_areLeftAlone_andTheAskGetsItsOwnCard() {
+    void severalSettledCardsForAnActiveRun_reuseTheNewestOnly() {
         when(approvalRepository.findById(APPROVAL_ID)).thenReturn(Optional.of(approval()));
         KanbanItem older = card("card-old-1", KanbanStatus.DONE, Instant.parse("2026-12-01T03:00:00Z"));
         KanbanItem newer = card("card-old-2", KanbanStatus.DONE, Instant.parse("2026-12-02T03:00:00Z"));
         when(kanbanRepository.findByLinkedRunId(RUN_ID.toString())).thenReturn(List.of(older, newer));
         runIs(RunStatus.RUNNING);
-        when(kanbanService.create(any(CreateKanbanItemRequest.class)))
-                .thenReturn(card("card-new", KanbanStatus.REVIEW));
-        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new")).thenReturn(1);
-        // Apply any transition the listener attempts to the card it names, so a
-        // historical card walked back to Review would actually read as moved.
-        doAnswer(invocation -> {
-            String cardId = invocation.getArgument(0);
-            KanbanStatus step = invocation.getArgument(1);
-            for (KanbanItem historical : List.of(older, newer)) {
-                if (historical.getId().equals(cardId)) {
-                    historical.setStatus(step);
-                }
-            }
-            return null;
-        }).when(kanbanService).transition(any(), any());
+        when(approvalRepository.linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-old-2")).thenReturn(1);
 
         listener.onApprovalRequested(event());
 
-        // The ask is surfaced on a card of its own, not on either historical one.
-        ArgumentCaptor<CreateKanbanItemRequest> created =
-                ArgumentCaptor.forClass(CreateKanbanItemRequest.class);
-        verify(kanbanService, times(1)).create(created.capture());
-        assertThat(created.getValue().getLinkedRunId()).isEqualTo(RUN_ID.toString());
-        verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-new");
-        // Neither historical card is rewritten or moved: the ambiguity must not
-        // cost a settled card its face or its DONE status.
-        verify(kanbanService, never()).update(any(), any());
-        verify(kanbanService, never()).transition(any(), any());
+        verify(kanbanService, never()).create(any(CreateKanbanItemRequest.class));
+        verify(kanbanService).update(eq("card-old-2"), any(UpdateKanbanItemRequest.class));
+        verify(kanbanService).transition("card-old-2", KanbanStatus.TODO);
+        verify(approvalRepository).linkKanbanItemIdIfAbsent(APPROVAL_ID, "card-old-2");
         assertThat(older.getStatus()).isEqualTo(KanbanStatus.DONE);
         assertThat(older.getTitle()).isEqualTo("Card card-old-1");
-        assertThat(newer.getStatus()).isEqualTo(KanbanStatus.DONE);
-        assertThat(newer.getTitle()).isEqualTo("Card card-old-2");
     }
 
     // ---- behavior 2b: a settled ask never gains a card ----

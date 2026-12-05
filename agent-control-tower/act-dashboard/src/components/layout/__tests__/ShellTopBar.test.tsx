@@ -50,6 +50,7 @@ function mockSummary(overrides: Partial<DashboardSummary>) {
   mockedGetSummary.mockResolvedValue({
     activeAgents: 4, healthyAgents: 3, degradedAgents: 1,
     runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
+    runsWithoutUsageToday: 0,
     ...overrides,
   } as never);
 }

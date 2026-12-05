@@ -27,6 +27,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
   pendingReviews: 0,
   totalTokensBurned: 0,
   runsWithoutUsage: 0,
+  runsWithoutUsageToday: 0,
   ...over,
 });
 

@@ -8,6 +8,7 @@ vi.mock('@/api/dashboard', () => ({
   getSummary: vi.fn().mockResolvedValue({
     activeAgents: 0, healthyAgents: 0, degradedAgents: 0,
     runningRuns: 0, pendingDecisions: 0, pendingReviews: 0, totalTokensBurned: 0, runsWithoutUsage: 0,
+    runsWithoutUsageToday: 0,
   }),
 }));
 vi.mock('@/api/adk', () => ({

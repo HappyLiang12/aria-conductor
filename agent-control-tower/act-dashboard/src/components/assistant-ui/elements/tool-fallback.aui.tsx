@@ -201,10 +201,58 @@ export function isToolFailureResult(
   isError?: boolean,
 ): boolean {
   if (isError === true) return true;
+  if (
+    result !== null &&
+    typeof result === "object" &&
+    !Array.isArray(result) &&
+    Object.prototype.hasOwnProperty.call(result, "ok") &&
+    (result as Record<string, unknown>).ok === false
+  ) {
+    return true;
+  }
   return (
     typeof result === "string" &&
     /^\s*(error|failed|failure|exception)\b/i.test(result)
   );
+}
+
+const containsInnerTool = (value: unknown): string | null => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of ["toolName", "name", "tool"]) {
+    const candidate = record[key];
+    if (typeof candidate === "string" && candidate.trim() !== "") {
+      return candidate.trim();
+    }
+  }
+  return containsInnerTool(record.input);
+};
+
+/**
+ * A wrapper call (`mcp_call`) names the real tool in its own input. The card
+ * must name that inner tool, not the dispatcher, or a failure reads as
+ * `mcp_call` with no indication of what actually failed.
+ */
+export function toolDisplayName(
+  toolName: string,
+  args?: unknown,
+  argsText?: string,
+): string {
+  if (toolName !== "mcp_call") return toolName;
+  let parsed = args;
+  if (parsed === undefined && argsText) {
+    try {
+      parsed = JSON.parse(argsText);
+    } catch {
+      parsed = undefined;
+    }
+  }
+  const inner = containsInnerTool(parsed);
+  if (inner === null) return toolName;
+  const parts = inner.split("__");
+  return parts.length >= 3 ? parts.slice(2).join("__") : inner;
 }
 
 /**
@@ -1466,6 +1514,7 @@ function ToolFallbackApprovalImpl({
 
 const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   toolName,
+  args,
   argsText,
   result,
   isError,
@@ -1477,6 +1526,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   approval,
   respondToApproval,
 }) => {
+  const displayName = toolDisplayName(toolName, args, argsText);
+  const failedResult = isToolFailureResult(result, isError);
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
   const isRequiresAction = status?.type === "requires-action";
@@ -1520,14 +1571,14 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   return (
     <ToolFallbackRoot open={open} onOpenChange={setOpen}>
       <ToolFallbackTrigger
-        toolName={toolName}
+        toolName={displayName}
         status={status}
-        isError={isError}
+        isError={failedResult}
         result={result}
         responseDeliveryStatus={responseDeliveryStatus}
       />
       <ToolFallbackContent>
-        <ToolFallbackError status={status} toolName={toolName} />
+        <ToolFallbackError status={status} toolName={displayName} />
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1559,11 +1610,11 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
           />
         )}
         {result !== undefined ? (
-          isToolFailureResult(result, isError) && status?.type !== "incomplete" ? (
+          failedResult && status?.type !== "incomplete" ? (
             <ToolFallbackResult
               result={result}
-              isError={isError}
-              toolName={toolName}
+              isError={failedResult}
+              toolName={displayName}
             />
           ) : (
             <ToolFallbackRaw
@@ -1572,8 +1623,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             >
               <ToolFallbackResult
                 result={result}
-                isError={isError}
-                toolName={toolName}
+                isError={failedResult}
+                toolName={displayName}
               />
             </ToolFallbackRaw>
           )

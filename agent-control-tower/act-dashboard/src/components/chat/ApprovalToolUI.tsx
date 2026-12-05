@@ -6,6 +6,7 @@ import type { Approval } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { argumentView } from '@/utils/approvalArguments';
+import { announceApprovalSettled } from '@/utils/approvalSignals';
 import { decisionErrorMessage, isUnsettleableAsk } from './decisionToolkit';
 
 /**
@@ -211,6 +212,7 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
       // mutation without the session's CSRF header.
       applyOperatorHeaders();
       await decideApproval(args.approvalId, { approved });
+      announceApprovalSettled();
       setError(null);
       setState(approved ? 'allowed' : 'denied');
     } catch (failure) {

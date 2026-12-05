@@ -240,6 +240,8 @@ export interface DashboardSummary {
    * non-zero count is a silence, not a measured zero.
    */
   runsWithoutUsage: number;
+  /** The same silence count scoped to the current UTC day ("today" tiles). */
+  runsWithoutUsageToday: number;
 }
 
 export interface AgentTelemetry {

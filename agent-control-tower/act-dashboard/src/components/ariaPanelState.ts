@@ -419,7 +419,26 @@ function settleApproval(
   const existing = state.items[index] as ApprovalItem;
   // A decided card is the operator's decision; a late or racing settle (the expiry
   // sweeper) must not rewrite it. Mirrors the guard in upsertApproval.
-  if (existing.state !== 'pending') return state;
+  //
+  // The ONE exception is the by-id reason the panel reads after an
+  // `approval.decided` frame: that frame carries no reason
+  // (EventBroadcastListener.java:110-114), so a run-mode-policy settle would be
+  // drawn as the operator's own allow. Attaching the reason to an already
+  // approved, still reason-less card records who settled it without changing
+  // the decision; a denied or expired card never gains one, and a recorded
+  // reason is never overwritten.
+  if (existing.state !== 'pending') {
+    if (
+      existing.state === 'approved'
+      && nextState === 'approved'
+      && existing.reason === undefined
+      && reason !== undefined
+      && reason !== ''
+    ) {
+      return replaceItem(state, index, { ...existing, reason });
+    }
+    return state;
+  }
   return replaceItem(state, index, {
     ...existing,
     state: nextState,

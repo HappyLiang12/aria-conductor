@@ -944,6 +944,44 @@ describe('panelReducer clarifications, proposals and queue', () => {
     s = panelReducer(s, { type: 'approvalSettled', approvalId: 'a1', state: 'expired', reason: 'Auto-rejected: approval expired' });
     expect(s.items.find((i) => i.kind === 'approval')).toMatchObject({ state: 'denied', reason: 'not on main' });
   });
+
+  // The `approval.decided` WebSocket frame carries only the id and the decision
+  // (EventBroadcastListener.java:110-114), so a policy-settled ask arrives there
+  // as a reason-less APPROVED. The panel's by-id read carries the marker
+  // (RunApprovalAutoDecider.java:118-119); attaching it must not reopen or
+  // rewrite the decision.
+  it('attaches a by-id reason to an already-approved ask without reopening it', () => {
+    const marker = 'auto-approved by approvalMode=AUTO (policy=dashboard.approval-mode) tool=bash';
+    let s = panelReducer(base, { type: 'approvalRequired', approvalId: 'a1', runId: 'r1', toolName: 'bash' });
+    s = panelReducer(s, { type: 'approvalSettled', approvalId: 'a1', state: 'approved' });
+    expect(s.items.find((i) => i.kind === 'approval')).toMatchObject({ state: 'approved' });
+    expect(s.items.find((i) => i.kind === 'approval')).not.toHaveProperty('reason');
+
+    s = panelReducer(s, { type: 'approvalSettled', approvalId: 'a1', state: 'approved', reason: marker });
+    expect(s.items.find((i) => i.kind === 'approval')).toMatchObject({ state: 'approved', reason: marker });
+    expect(hasUnansweredCard(s)).toBe(false);
+
+    // A second read cannot rewrite the reason already recorded.
+    s = panelReducer(s, { type: 'approvalSettled', approvalId: 'a1', state: 'approved', reason: 'another reason' });
+    expect(s.items.find((i) => i.kind === 'approval')).toMatchObject({ state: 'approved', reason: marker });
+  });
+
+  it('never attaches a reason to a denied or expired card', () => {
+    const marker = 'auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash';
+    let denied = panelReducer(base, { type: 'approvalRequired', approvalId: 'a1', runId: 'r1', toolName: 'bash' });
+    denied = panelReducer(denied, { type: 'approvalSettled', approvalId: 'a1', state: 'denied' });
+    denied = panelReducer(denied, { type: 'approvalSettled', approvalId: 'a1', state: 'approved', reason: marker });
+    expect(denied.items.find((i) => i.kind === 'approval')).toMatchObject({ state: 'denied' });
+    expect(denied.items.find((i) => i.kind === 'approval')).not.toHaveProperty('reason');
+
+    let expired = panelReducer(base, { type: 'approvalRequired', approvalId: 'a2', runId: 'r1', toolName: 'bash' });
+    expired = panelReducer(expired, { type: 'approvalSettled', approvalId: 'a2', state: 'expired', reason: 'Auto-rejected: approval expired' });
+    expired = panelReducer(expired, { type: 'approvalSettled', approvalId: 'a2', state: 'approved', reason: marker });
+    expect(expired.items.find((i) => i.kind === 'approval')).toMatchObject({
+      state: 'expired',
+      reason: 'Auto-rejected: approval expired',
+    });
+  });
 });
 
 describe('panelReducer live clock', () => {

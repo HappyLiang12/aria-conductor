@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, act, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { RunsPage } from '../RunsPage';
 import { getRunTrajectory } from '../../api/runs';
 import type { WsEvent } from '../../types';
@@ -18,6 +19,9 @@ vi.mock('../../api/runs', () => ({
 vi.mock('../../api/agents', () => ({
   listAgents: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('../../api/memory', () => ({
+  runContextManifest: vi.fn().mockResolvedValue([]),
+}));
 
 let mockCtx: { lastMessage: WsEvent | null; isConnected: boolean } = {
   lastMessage: null,
@@ -27,12 +31,18 @@ vi.mock('../../components/Layout', () => ({
   useWebSocketContext: () => mockCtx,
 }));
 
-function ui(qc: QueryClient) {
-  return render(
+function page(qc: QueryClient) {
+  return (
     <QueryClientProvider client={qc}>
-      <RunsPage />
-    </QueryClientProvider>,
+      <MemoryRouter>
+        <RunsPage />
+      </MemoryRouter>
+    </QueryClientProvider>
   );
+}
+
+function ui(qc: QueryClient) {
+  return render(page(qc));
 }
 
 describe('RunsPage WS invalidation whitelist (S1)', () => {
@@ -47,11 +57,7 @@ describe('RunsPage WS invalidation whitelist (S1)', () => {
           lastMessage: { type: 'run.progress', payload: { runId: 'r-1', kind: 'thinking', seq: i }, timestamp: 't' },
           isConnected: true,
         };
-        rerender(
-          <QueryClientProvider client={qc}>
-            <RunsPage />
-          </QueryClientProvider>,
-        );
+        rerender(page(qc));
       }
     });
 
@@ -66,11 +72,7 @@ describe('RunsPage WS invalidation whitelist (S1)', () => {
 
     act(() => {
       mockCtx = { lastMessage: { type: 'run.completed', payload: { runId: 'r-1', status: 'FAILED' }, timestamp: 't' }, isConnected: true };
-      rerender(
-        <QueryClientProvider client={qc}>
-          <RunsPage />
-        </QueryClientProvider>,
-      );
+      rerender(page(qc));
     });
 
     const runCalls = spy.mock.calls.filter((c) => JSON.stringify(c[0]?.queryKey) === JSON.stringify(['runs']));
@@ -136,7 +138,7 @@ describe('RunsPage live trajectory (S3)', () => {
 
   it('refetches trajectory every 5s while the expanded run is RUNNING', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+    render(page(qc));
     await waitFor(() => expect(screen.getAllByText('Details').length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText('Details')[0]);
     await waitFor(() => expect((getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0));
@@ -151,7 +153,7 @@ describe('RunsPage live trajectory (S3)', () => {
 
   it('stops refetching once the run reaches a terminal status', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { rerender } = render(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+    const { rerender } = render(page(qc));
     await waitFor(() => expect(screen.getAllByText('Details').length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText('Details')[0]);
     await waitFor(() => expect((getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0));
@@ -160,7 +162,7 @@ describe('RunsPage live trajectory (S3)', () => {
     runsData = [runningRun('r-9', 'FAILED')];
     act(() => {
       mockCtx = { lastMessage: { type: 'run.completed', payload: { runId: 'r-9', status: 'FAILED' }, timestamp: 't' }, isConnected: true };
-      rerender(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+      rerender(page(qc));
     });
     await waitFor(() => expect(screen.getAllByText(/FAILED/).length).toBeGreaterThan(0));
     const after = (getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length;
@@ -171,7 +173,7 @@ describe('RunsPage live trajectory (S3)', () => {
 
   it('invalidates trajectory precisely for the expanded run only', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { rerender } = render(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+    const { rerender } = render(page(qc));
     await waitFor(() => expect(screen.getAllByText('Details').length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByText('Details')[0]);
     await waitFor(() => expect((getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0));
@@ -180,7 +182,7 @@ describe('RunsPage live trajectory (S3)', () => {
     // event for ANOTHER run: no refetch
     act(() => {
       mockCtx = { lastMessage: { type: 'run.iteration', payload: { runId: 'r-other', iteration: 1 }, timestamp: 't' }, isConnected: true };
-      rerender(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+      rerender(page(qc));
     });
     await act(async () => {});
     expect((getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length).toBe(before);
@@ -188,7 +190,7 @@ describe('RunsPage live trajectory (S3)', () => {
     // event for the expanded run: precise refetch
     act(() => {
       mockCtx = { lastMessage: { type: 'run.iteration', payload: { runId: 'r-9', iteration: 2 }, timestamp: 't2' }, isConnected: true };
-      rerender(<QueryClientProvider client={qc}><RunsPage /></QueryClientProvider>);
+      rerender(page(qc));
     });
     await act(async () => {});
     expect((getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(before);

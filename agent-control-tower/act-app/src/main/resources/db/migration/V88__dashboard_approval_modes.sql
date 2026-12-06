@@ -1,4 +1,4 @@
--- V87: per-run and per-card approval modes (dashboard approval modes).
+-- V88: per-run and per-card approval modes (dashboard approval modes).
 --
 -- A dashboard start surface records how much approval authority the operator grants
 -- for that run: ASK (surface every tool ask), AUTO (summon the operator only for

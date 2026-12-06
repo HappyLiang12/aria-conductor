@@ -314,15 +314,31 @@ export function toSeedMessages(entries: TimelineEntry[]): ThreadMessageLike[] {
   });
 }
 
+/** The approval/question asks the thread already paints as decision cards. */
+function approvalIdsInThread(messages: readonly MessageState[]): string[] {
+  const ids = new Set<string>();
+  for (const message of messages) {
+    for (const part of message.content) {
+      if (part.type !== 'tool-call') continue;
+      const { toolName, args } = part as { toolName?: unknown; args?: { approvalId?: unknown } };
+      if (toolName !== '__approval' && toolName !== '__question') continue;
+      const id = args?.approvalId;
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 /**
  * Bridges the runtime the provider owns to the page: the page's composer sends
  * through `auiRef`, and the thread's run state / history flow back out. It has
  * to live inside the provider, so it is rendered as a child, not a prop.
  */
-function RuntimeBridge({ auiRef, onThread, onHistory }: {
+function RuntimeBridge({ auiRef, onThread, onHistory, onApprovalIds }: {
   auiRef: { current: AssistantClient | null };
   onThread: (running: boolean, messageCount: number) => void;
   onHistory: (rows: ChatHistoryRow[]) => void;
+  onApprovalIds: (ids: string[]) => void;
 }) {
   const aui = useAui();
   const running = useAuiState((state) => state.thread.isRunning);
@@ -340,6 +356,10 @@ function RuntimeBridge({ auiRef, onThread, onHistory }: {
   useEffect(() => {
     onHistory(historyRows(messages));
   }, [messages, onHistory]);
+
+  useEffect(() => {
+    onApprovalIds(approvalIdsInThread(messages));
+  }, [messages, onApprovalIds]);
 
   return null;
 }
@@ -397,6 +417,8 @@ export default function MainChatPage() {
   const [threadRunning, setThreadRunning] = useState(false);
   const [activeRun, setActiveRun] = useState<ConversationActiveRun | null>(null);
   const [messageCount, setMessageCount] = useState(0);
+  // Asks the thread paints itself; the watcher must not paint them a second time.
+  const [threadApprovalIds, setThreadApprovalIds] = useState<string[]>([]);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [finalReceived, setFinalReceived] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -948,7 +970,12 @@ export default function MainChatPage() {
           adapter={adapter}
           initialMessages={initialMessages}
         >
-          <RuntimeBridge auiRef={auiRef} onThread={handleThread} onHistory={handleHistory} />
+          <RuntimeBridge
+            auiRef={auiRef}
+            onThread={handleThread}
+            onHistory={handleHistory}
+            onApprovalIds={setThreadApprovalIds}
+          />
 
           {historyError && <div className="mc-history-error px-4 py-2 text-xs text-destructive" role="alert">{historyError}</div>}
           {notice && <StateNotice kind="error" title={notice.title} message={notice.message} />}
@@ -989,7 +1016,10 @@ export default function MainChatPage() {
           )}
         </AriaRuntimeProvider>
 
-        <PendingApprovalWatcher conversationId={conversationId ?? draftId} />
+        <PendingApprovalWatcher
+          conversationId={conversationId ?? draftId}
+          excludeApprovalIds={threadApprovalIds}
+        />
 
         {/* Outside the keyed provider on purpose: the provider remounts when the
             latest conversation opens and again when its timeline lands, and a

@@ -187,6 +187,13 @@ export default function OpsPage() {
     return m;
   }, [agentsQ.data]);
 
+  /** A native permission ask carries a run id, not an agent id; resolve it first. */
+  const runMap = useMemo(() => {
+    const m = new Map<string, Run>();
+    (runsQ.data ?? []).forEach((run) => m.set(run.id, run));
+    return m;
+  }, [runsQ.data]);
+
   /* ---------- Mutations ---------- */
   const approveM = useMutation({
     mutationFn: (id: string) => {
@@ -400,8 +407,8 @@ export default function OpsPage() {
                 {pending.length > 0 && (
                   <div className="queue flex flex-col gap-2 p-3">
                     {pending.map((a, idx) => {
-                      const agent = agentMap.get(/* runId is the bridge */ a.runId);
-                      const requester = agent ?? null;
+                      const approvalRun = runMap.get(a.runId);
+                      const requester = approvalRun ? agentMap.get(approvalRun.agentId) ?? null : null;
                       const kind = approvalKindOf(a.reason);
                       const permission = nativePermissionOf(a);
                       const ageMs = Date.now() - new Date(a.requestedAt).getTime();

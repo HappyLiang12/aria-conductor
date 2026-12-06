@@ -22,7 +22,14 @@ function argsOf(approval: ConversationActiveApproval): Record<string, unknown> {
  * until a reload rehydrated the ask. Poll the run's own read briefly and paint
  * the next ask on the same page.
  */
-export function PendingApprovalWatcher({ conversationId }: { conversationId: string | null }) {
+export function PendingApprovalWatcher({
+  conversationId,
+  excludeApprovalIds = [],
+}: {
+  conversationId: string | null;
+  /** Asks the thread already paints; the watcher must not paint them again. */
+  excludeApprovalIds?: readonly string[];
+}) {
   const [approvals, setApprovals] = useState<ConversationActiveApproval[]>([]);
 
   useEffect(() => {
@@ -52,11 +59,17 @@ export function PendingApprovalWatcher({ conversationId }: { conversationId: str
     };
   }, [conversationId]);
 
-  if (approvals.length === 0) return null;
+  const excluded = new Set(excludeApprovalIds);
+  const visible = approvals
+    .filter((approval) => !excluded.has(approval.approvalId))
+    .filter((approval, index, all) =>
+      all.findIndex((candidate) => candidate.approvalId === approval.approvalId) === index,
+    );
+  if (visible.length === 0) return null;
 
   return (
     <div className="mx-auto mb-3 w-full max-w-[760px] space-y-2" data-testid="next-pending-approvals">
-      {approvals.map((approval) => (
+      {visible.map((approval) => (
         <ApprovalToolUI
           key={approval.approvalId}
           type="tool-call"

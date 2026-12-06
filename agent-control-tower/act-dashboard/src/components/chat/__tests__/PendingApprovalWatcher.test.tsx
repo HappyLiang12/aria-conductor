@@ -99,4 +99,30 @@ describe('PendingApprovalWatcher', () => {
     await waitFor(() => expect(getConversationActiveRun).toHaveBeenCalled());
     expect(screen.queryByTestId('next-pending-approvals')).not.toBeInTheDocument();
   });
+
+  it('does not repaint an ask the thread already shows', async () => {
+    vi.mocked(getConversationActiveRun).mockResolvedValue(pendingRun as never);
+
+    render(
+      <PendingApprovalWatcher conversationId="conv-1" excludeApprovalIds={['approval-next']} />,
+    );
+    announceApprovalSettled();
+
+    await waitFor(() => expect(getConversationActiveRun).toHaveBeenCalled());
+    expect(screen.queryByTestId('next-pending-approvals')).not.toBeInTheDocument();
+    expect(screen.queryByText(/approve bash/i)).not.toBeInTheDocument();
+  });
+
+  it('paints each pending ask once even when the run reports it twice', async () => {
+    vi.mocked(getConversationActiveRun).mockResolvedValue({
+      ...pendingRun,
+      approvals: [pendingRun.approvals[0], pendingRun.approvals[0]],
+    } as never);
+
+    render(<PendingApprovalWatcher conversationId="conv-1" />);
+    announceApprovalSettled();
+
+    expect(await screen.findByTestId('next-pending-approvals')).toBeInTheDocument();
+    expect(await screen.findAllByText(/approve bash/i)).toHaveLength(1);
+  });
 });

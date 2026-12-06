@@ -354,6 +354,42 @@ describe('OpsPage sparse approval payloads (T51)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// A native permission ask carries the run id, never the agent id, so the
+// requester has to be resolved through the run. Reading agentId off the ask
+// itself left every native ask labelled "Unknown agent".
+// ---------------------------------------------------------------------------
+describe('OpsPage native ask requester', () => {
+  beforeEach(() => {
+    requests.length = 0;
+    localStorage.clear();
+    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+    localStorage.clear();
+    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+  });
+
+  it('names the agent of the run the ask belongs to', async () => {
+    const { listRuns } = await import('../../api/runs');
+    const { listAgents } = await import('../../api/agents');
+    vi.mocked(listRuns).mockResolvedValueOnce([
+      { id: 'run-abc', agentId: 'agent-aria', status: 'WAITING_INPUT', createdAt: NATIVE_ASK_EXPIRES_AT } as never,
+    ]);
+    vi.mocked(listAgents).mockResolvedValueOnce([
+      { id: 'agent-aria', name: 'Aria', role: 'assistant', healthStatus: 'HEALTHY', createdAt: NATIVE_ASK_EXPIRES_AT } as never,
+    ]);
+    serve([nativeAsk()]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    expect(await within(panel).findByText('Aria')).toBeInTheDocument();
+    expect(within(panel).queryByText('Unknown agent')).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Wave 2 B4: every command-surface panel is a token Card while its anchor id
 // and the `.panel` hook (E2E scopes `section.panel`) stay in place.
 // ---------------------------------------------------------------------------

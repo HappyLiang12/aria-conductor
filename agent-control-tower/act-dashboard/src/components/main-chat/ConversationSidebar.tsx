@@ -1,5 +1,7 @@
 import type { ConversationListItem } from '../../api/ariaConversations';
 import { Card } from '../ui/card';
+import { Button } from '../ui/button';
+import { StateNotice } from '../StateNotice';
 
 interface Props {
   items: ConversationListItem[];
@@ -26,19 +28,23 @@ export function ConversationSidebar({
   return (
     <aside className="mc-sidebar flex min-h-0 flex-col border-r border-border max-[900px]:fixed max-[900px]:top-[var(--top-stack-h,67px)] max-[900px]:bottom-0 max-[900px]:left-[84px] max-[900px]:z-[60] max-[900px]:w-[260px] max-[900px]:bg-background max-[900px]:shadow-xl">
       <Card className="flex min-h-0 flex-1 flex-col gap-2 rounded-none border-0 bg-transparent p-2.5 shadow-none ring-0 [--card-spacing:0px]">
-        <button
+        <Button
           type="button"
-          className="mc-new-chat flex items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-muted hover:border-ring disabled:opacity-50"
+          variant="secondary"
+          size="sm"
+          className="mc-new-chat justify-start"
           onClick={onNew}
           disabled={disabled}
         >
           <span aria-hidden="true">＋</span> New chat
-        </button>
-        {error && <div className="mc-sidebar-error px-1 py-1.5 text-xs text-destructive" role="alert">{error}</div>}
+        </Button>
+        {error && (
+          <StateNotice kind="error" title="Could not load conversations" message={error} />
+        )}
         {loading ? (
-          <div className="mc-sidebar-empty px-1 py-1.5 text-xs text-muted-foreground">Loading…</div>
+          <div className="mc-sidebar-empty px-1 py-1.5 text-xs leading-[18px] text-muted-foreground">Loading…</div>
         ) : items.length === 0 ? (
-          <div className="mc-sidebar-empty px-1 py-1.5 text-xs text-muted-foreground">No conversations yet.</div>
+          <div className="mc-sidebar-empty px-1 py-1.5 text-xs leading-[18px] text-muted-foreground">No conversations yet.</div>
         ) : (
           <ul className="mc-conversation-list flex list-none flex-col gap-0.5 p-0">
             {items.map((item) => {
@@ -56,7 +62,7 @@ export function ConversationSidebar({
                     aria-current={active ? 'true' : undefined}
                     title={`${item.title} (${item.runCount} run${item.runCount === 1 ? '' : 's'})`}
                   >
-                    <span className="mc-conversation-title block overflow-hidden text-xs text-ellipsis whitespace-nowrap">
+                    <span className="mc-conversation-title block overflow-hidden text-xs leading-[18px] text-ellipsis whitespace-nowrap">
                       {item.title}
                     </span>
                   </button>

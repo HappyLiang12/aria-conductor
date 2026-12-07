@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { Badge } from './ui/badge';
 
 interface StatusBadgeProps {
@@ -5,49 +6,71 @@ interface StatusBadgeProps {
   size?: 'sm' | 'md';
 }
 
-const statusColors: Record<string, string> = {
+export type StatusTone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
+
+/**
+ * C07: the one status label/tone authority. The stored enum values do not
+ * change — APIs, comparisons and data reducers keep `RUNNING`, `WAITING_INPUT`
+ * and friends — only the presented sentence-case label and semantic tone are
+ * mapped here. Anything unreported is `Unknown`/neutral, never a raw fallback.
+ */
+export const STATUS_PRESENTATION: Readonly<
+  Record<string, { label: string; tone: StatusTone }>
+> = {
   // Agent health
-  HEALTHY: '#4caf50',
-  DEGRADED: '#ff9800',
-  UNHEALTHY: '#f44336',
-  RETIRED: '#9e9e9e',
+  HEALTHY: { label: 'Healthy', tone: 'success' },
+  DEGRADED: { label: 'Degraded', tone: 'warning' },
+  UNHEALTHY: { label: 'Unhealthy', tone: 'danger' },
+  RETIRED: { label: 'Retired', tone: 'neutral' },
   // Run status
-  PENDING: '#90caf9',
-  INITIALIZING: '#ce93d8',
-  RUNNING: '#4caf50',
-  EXECUTING: '#ff9800',
-  PAUSED: '#ff9800',
-  WAITING_INPUT: '#ffb74d',
-  COMPLETED: '#66bb6a',
-  FAILED: '#f44336',
-  CANCELLED: '#9e9e9e',
-  ABORTED: '#f44336',
+  PENDING: { label: 'Pending', tone: 'info' },
+  INITIALIZING: { label: 'Initializing', tone: 'info' },
+  RUNNING: { label: 'Running', tone: 'info' },
+  EXECUTING: { label: 'Executing', tone: 'info' },
+  PAUSED: { label: 'Paused', tone: 'warning' },
+  WAITING_INPUT: { label: 'Waiting for input', tone: 'warning' },
+  COMPLETED: { label: 'Completed', tone: 'success' },
+  FAILED: { label: 'Failed', tone: 'danger' },
+  CANCELLED: { label: 'Cancelled', tone: 'neutral' },
+  ABORTED: { label: 'Aborted', tone: 'danger' },
   // Approval
-  APPROVED: '#4caf50',
-  DENIED: '#f44336',
-  EXPIRED: '#9e9e9e',
+  APPROVED: { label: 'Approved', tone: 'success' },
+  DENIED: { label: 'Denied', tone: 'danger' },
+  EXPIRED: { label: 'Expired', tone: 'neutral' },
   // Knowledge
-  DRAFT: '#90caf9',
-  REJECTED: '#f44336',
+  DRAFT: { label: 'Draft', tone: 'neutral' },
+  REJECTED: { label: 'Rejected', tone: 'danger' },
+};
+
+const TONE_CLASS: Record<StatusTone, string> = {
+  // C3.2 status roles: each tone consumes the semantic surface + text tokens.
+  success: 'status-tone-success border-success bg-success-surface text-success',
+  warning: 'status-tone-warning border-warning bg-warning-surface text-warning',
+  danger: 'status-tone-danger border-destructive bg-destructive-surface text-destructive',
+  info: 'status-tone-info border-primary/40 bg-primary/10 text-primary',
+  neutral: 'status-tone-neutral border-border bg-muted text-muted-foreground',
 };
 
 /**
- * Run/agent/approval status pill.
+ * Run/agent/approval status badge: a readable label plus one semantic tone.
  *
- * Wave 2 B3: the shadcn `Badge` token surface. The inline status colour and the
+ * C3.3: metadata/badge type is 12/18; C3.4: badge radius 4px, not a pill. The
  * `status-badge status-badge-<size>` hooks stay because page/E2E contracts and
- * the badge suite assert them; the token badge supplies the shape after the
- * legacy CSS is removed.
+ * the size tests pin them (the legacy hook paint is retired in F3).
  */
 export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
-  const color = statusColors[status] || '#90a4ae';
+  const presented = STATUS_PRESENTATION[status] ?? { label: 'Unknown', tone: 'neutral' };
   return (
     <Badge
       variant="outline"
-      className={`status-badge status-badge-${size} rounded-full border px-2 py-0.5 text-[10.5px] font-semibold`}
-      style={{ backgroundColor: color + '22', color, borderColor: color }}
+      data-tone={presented.tone}
+      className={cn(
+        'status-badge rounded-sm border px-2 py-0.5 text-xs leading-[18px] font-medium',
+        `status-badge-${size}`,
+        TONE_CLASS[presented.tone],
+      )}
     >
-      {status}
+      {presented.label}
     </Badge>
   );
 }

@@ -2,6 +2,11 @@ import { useState, useEffect, useMemo } from 'react';
 import { getKnowledgeYaml, instantiateWorkflowTemplate } from '../api/knowledge';
 import { apiErrorMessage } from '../api/operatorSession';
 import { extractTemplateParams } from '../utils/workflowTemplateParams';
+import { Alert, AlertDescription } from './ui/alert';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
+import { Field } from './ui/field';
+import { Input } from './ui/input';
 import type { KnowledgeItem } from '../types';
 
 interface Props {
@@ -13,6 +18,11 @@ interface Props {
 // repoUrl has a server-side system default (backend substitutes it when absent),
 // so it is the only parameter the operator may leave empty.
 const OPTIONAL_PARAMS = new Set(['repoUrl']);
+
+const PARAM_PLACEHOLDERS: Record<string, string> = {
+  issueRef: '#42',
+  issueRepo: 'owner/repo',
+};
 
 export default function RunTemplateModal({ item, onClose, onSuccess }: Props) {
   const [yaml, setYaml] = useState('');
@@ -67,62 +77,77 @@ export default function RunTemplateModal({ item, onClose, onSuccess }: Props) {
   };
 
   return (
-    <>
-      <div className="modal-scrim open" onClick={onClose} />
-      <div className="modal open" role="dialog" aria-modal="true" aria-labelledby="run-tpl-title"
-        style={{ width: 'min(480px, 94vw)', height: 'auto' }}>
-        <header>
-          <h2 id="run-tpl-title"><b>Run</b> {item.name}</h2>
-          <span className="x" role="button" tabIndex={0} aria-label="Close" onClick={onClose}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClose(); }}>✕</span>
-        </header>
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {loading ? (
-            <div style={{ color: 'var(--muted, #94a3b8)' }}>Loading parameters...</div>
-          ) : paramNames.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--muted, #94a3b8)' }}>
-              This template has no parameters. Click Run to start it immediately.
-            </div>
-          ) : (
-            paramNames.map((name) => (
-              <label key={name} style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>
-                  {name}
-                  {name === 'repoUrl' && (
-                    <span style={{ fontSize: 11, color: 'var(--muted, #94a3b8)', marginLeft: 6 }}>
-                      (leave empty to use system default)
-                    </span>
-                  )}
-                </span>
-                <input
-                  value={params[name] ?? ''}
-                  onChange={(e) => setParams((prev) => ({ ...prev, [name]: e.target.value }))}
-                  placeholder={name === 'issueRef' ? '#42' : name === 'issueRepo' ? 'owner/repo' : ''}
-                  style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line, #334155)', background: 'var(--surface, #0f172a)', color: 'var(--text, #e2e8f0)' }}
-                />
-              </label>
-            ))
-          )}
-          {missingRequired.length > 0 && (
-            <div role="alert" style={{ fontSize: 12, color: 'var(--err, #ef4444)' }}>
-              Required parameters missing: {missingRequired.join(', ')}
-            </div>
-          )}
-          {error && (
-            <div style={{ fontSize: 12, color: 'var(--err, #ef4444)', whiteSpace: 'pre-wrap' }}>{error}</div>
-          )}
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-            <button className="btn" onClick={onClose}>Cancel</button>
-            <button
-              className="btn primary"
-              onClick={handleSubmit}
-              disabled={submitting || loading || missingRequired.length > 0}
-            >
-              {submitting ? 'Starting...' : 'Run'}
-            </button>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        className="z-50! gap-4 rounded-[10px]! border-border! bg-card! p-4 shadow-lg!"
+        aria-modal="true"
+        aria-labelledby="run-tpl-title"
+        style={{ width: 'min(480px, 94vw)', height: 'auto', maxWidth: 'calc(100vw - 2rem)' }}
+      >
+        <DialogTitle id="run-tpl-title" className="pr-10">
+          Run {item.name}
+        </DialogTitle>
+        <DialogDescription>
+          Required parameters are substituted into the template prompts before the
+          chain starts.
+        </DialogDescription>
+
+        {loading ? (
+          <p role="status" className="text-sm leading-[22px] text-muted-foreground">
+            Loading parameters...
+          </p>
+        ) : paramNames.length === 0 ? (
+          <p className="text-sm leading-[22px] text-muted-foreground">
+            This template has no parameters. Click Run to start it immediately.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {paramNames.map((name) => (
+              <Field
+                key={name}
+                id={`run-param-${name}`}
+                label={name}
+                description={name === 'repoUrl' ? 'Leave empty to use the system default.' : undefined}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={params[name] ?? ''}
+                    onChange={(e) => setParams((prev) => ({ ...prev, [name]: e.target.value }))}
+                    placeholder={PARAM_PLACEHOLDERS[name] ?? ''}
+                    aria-invalid={missingRequired.includes(name) || undefined}
+                  />
+                )}
+              </Field>
+            ))}
           </div>
+        )}
+
+        {missingRequired.length > 0 && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              Required parameters missing: {missingRequired.join(', ')}
+            </AlertDescription>
+          </Alert>
+        )}
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription className="whitespace-pre-wrap">{error}</AlertDescription>
+          </Alert>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button
+            onClick={handleSubmit}
+            disabled={loading || missingRequired.length > 0}
+            busy={submitting}
+            busyLabel="Starting..."
+          >
+            Run
+          </Button>
         </div>
-      </div>
-    </>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -1,17 +1,24 @@
-import type { Agent, AgentTelemetry } from '../types';
+import type { Agent, AgentHealthStatus, AgentTelemetry } from '../types';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { formatTimestamp } from '../utils/formatTime';
 import { dispatchOpenAgentDrawer } from './DrawerContext';
-import { HealthBadge } from './HealthBadge';
 import { RuntimeBadge } from './RuntimeBadge';
 import { Badge } from './ui/badge';
+import { ChoiceControl } from './ui/choice-control';
 
 /**
  * AgentCard — rich agent panel rendered inside the Crew view.
  *
- * Visualises the live state of a registered agent: avatar, status pulse,
- * recent activity bars (today's run count) and recorded token usage. Clicking
- * the card opens the agent drawer.
+ * Visualises the live state of a registered agent: avatar, health, runtime,
+ * today's run activity and the recorded token total. Clicking the card opens
+ * the agent drawer.
+ *
+ * C (Task 09): health, runtime, pickup capability and workload are separate
+ * signals — never one merged pill. Missing health states Unknown, a silent
+ * token total states "Not reported", and an agent with no telemetry row shows
+ * "—" rather than a measured zero. A long name or role wraps to two lines and
+ * keeps its full value in the detail/title. The `crew-card`, lifecycle and
+ * `.stats`/`.bars` hooks stay because the crew E2E contracts select them.
  *
  * Anatomy (UI polish): the header only carries identity — avatar + name + role —
  * so a long agent name keeps the card's full text width (2-line clamp, never a
@@ -55,16 +62,38 @@ function avatarClassFor(role: string | undefined): string {
  */
 function initialsOf(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '··';
+  if (parts.length === 0) return '?';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+/**
+ * Health is the stored lifecycle/health flag, presented honestly: an absent
+ * flag is Unknown (not the optimistic "Active"), and UNHEALTHY is its own
+ * state rather than being folded into Retired (UX-3).
+ */
+function healthPresentation(health: AgentHealthStatus | undefined): {
+  label: string;
+  className: string;
+} {
+  switch (health) {
+    case 'HEALTHY':
+      return { label: 'Active', className: 'border-success bg-success-surface text-success' };
+    case 'DEGRADED':
+      return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };
+    case 'UNHEALTHY':
+      return { label: 'Unhealthy', className: 'border-destructive bg-destructive-surface text-destructive' };
+    case 'RETIRED':
+      return { label: 'Retired', className: 'border-border bg-muted text-muted-foreground' };
+    default:
+      return { label: 'Unknown', className: 'border-border bg-muted text-muted-foreground' };
+  }
+}
 
 /** Quick number formatter — adds K / M suffixes for tokens. */
 function fmtTokens(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
-  if (n >= 1_000)     return (n / 1_000).toFixed(1) + 'K';
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + 'K';
   return String(n);
 }
 
@@ -80,17 +109,32 @@ function computeActivityLevel(runCount: number): number {
 }
 
 export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardProps) {
-  const role = agent.role || agent.agentType.toLowerCase();
+  const rawName = agent.name ?? '';
+  const displayName = rawName.trim() || 'Unknown agent';
+  const role = agent.role?.trim() || agent.agentType || 'agent';
   const avatarKind = avatarClassFor(role);
+  const health = healthPresentation(agent.healthStatus);
 
   const runCount = telemetry?.runCountToday ?? 0;
   const tokensToday = telemetry?.totalTokensToday ?? 0;
   const activityLevel = computeActivityLevel(runCount);
-  const idleDay = runCount === 0 && tokensToday === 0;
-  // L3 (live QA): the telemetry aggregate sums the runs' totals and coalesces
-  // the absent ones to 0, so a zero beside recorded runs means nothing was
-  // measured — it is not a measured zero. Render the absence, not a zero.
-  const tokensUnrecorded = runCount > 0 && tokensToday === 0;
+  // L3: an aggregate that coalesced absent usage to 0 beside recorded runs is
+  // not a measured zero. No telemetry row at all is unreported too.
+  const tokensMissing = telemetry === undefined;
+  const tokensUnrecorded = telemetry !== undefined && runCount > 0 && tokensToday === 0;
+  const tokensLabel = tokensMissing
+    ? '—'
+    : tokensUnrecorded
+      ? 'Not reported'
+      : fmtTokens(tokensToday);
+  const tokensTitle = tokensMissing
+    ? 'No telemetry row was recorded for this agent today.'
+    : tokensUnrecorded
+      ? `No token total was recorded for today's ${runCount} run${runCount === 1 ? '' : 's'}`
+      : undefined;
+  // A recorded all-zero day is quiet; no telemetry row at all is unreported and
+  // still needs its own honest "—" stat.
+  const idleDay = telemetry !== undefined && runCount === 0 && tokensToday === 0;
   const runtime = agent.adkProvider ? effectiveRuntimeOf(agent) : null;
   const runtimeCore = runtime?.split('/')[0];
   const runtimeMode = runtime?.split('/')[1];
@@ -132,45 +176,52 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
 
   return (
     <article
-      className={`crew-card group role-${avatarKind} relative flex cursor-pointer flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 text-card-foreground transition-colors hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
+      className={`crew-card group role-${avatarKind} relative flex cursor-pointer flex-col gap-3 overflow-visible rounded-lg border border-border bg-card p-4 text-card-foreground shadow-none transition-colors before:hidden hover:[transform:none] hover:border-primary/50 hover:shadow-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
       data-agent={agent.id}
       role="button"
       tabIndex={0}
       onClick={handleOpen}
       onKeyDown={handleKey}
-      aria-label={`Open details for ${agent.name}`}
+      aria-label={`Open details for ${displayName}`}
     >
-      {/* Identity row: avatar + name/role only, so the name owns the width. */}
-      <div className="head flex items-center gap-2.5">
-        <div className={`avatar flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted! text-xs font-bold text-muted-foreground! shadow-none!`}>
-          {initialsOf(agent.name)}
+      {/* The legacy `.crew-card .head` shim would ellipsize and uppercase the
+          identity line, so the C identity row is not a `.head` row. The `.nm`
+          hook remains (catalog/journey selectors read template names). */}
+      <div className="flex items-center gap-2.5">
+        <div className="avatar size-9 shrink-0 rounded-full border border-border bg-muted text-xs font-semibold text-muted-foreground shadow-none flex items-center justify-center">
+          {initialsOf(displayName)}
         </div>
-        <div className="who flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col">
           <span
-            className="nm line-clamp-2 text-sm font-bold tracking-wide break-words"
-            title={agent.name}
+            className="nm line-clamp-2 text-sm leading-[22px] font-semibold break-words text-foreground"
+            title={displayName}
           >
-            {agent.name}
+            {displayName}
           </span>
           <span
-            className="role-tag mt-0.5 truncate text-[10.5px] tracking-[.8px] text-muted-foreground uppercase"
-            title={role || 'agent'}
+            className="role-tag mt-0.5 line-clamp-2 text-xs leading-[18px] break-words text-muted-foreground"
+            title={role}
           >
-            {role || 'agent'}
+            {role}
           </span>
         </div>
       </div>
 
-      {/* Pills row: wraps inside the card instead of running off its edge. */}
+      {/* Pills row: health, runtime and pickup capability stay distinct signals
+          that wrap inside the card instead of running past its edge. */}
       <div className="pill-row flex flex-wrap content-start items-center gap-1.5" data-slot="agent-card-badges">
         <RuntimeBadge core={runtimeCore} mode={runtimeMode} />
-        <span title={lifecycleTitle}>
-          <HealthBadge status={agent.healthStatus} />
-        </span>
+        <Badge
+          variant="outline"
+          className={`rounded-sm border px-2 py-0.5 ${health.className}`}
+          title={lifecycleTitle}
+        >
+          {health.label}
+        </Badge>
         {agent.pickupEligible === false && agent.role !== null && (
           <Badge
             variant="outline"
-            className="status max-w-full border-border bg-muted text-muted-foreground"
+            className="max-w-full rounded-sm border border-warning bg-warning-surface text-warning"
             title={`Cannot receive kanban cards: ${(agent.pickupIneligibleReasons ?? []).join(', ') || 'no reason reported'}${
               agent.lastProbedAt ? ` · last probed ${agent.lastProbedAt}` : ''
             }`}
@@ -179,29 +230,32 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           </Badge>
         )}
         {onSelect && (
-          <input
-            type="checkbox"
-            aria-label={`select ${agent.name}`}
-            title={`Select ${agent.name} for bulk retire`}
-            checked={!!selected}
+          <label
+            className="ml-auto inline-flex min-h-11 cursor-pointer items-center justify-center px-1"
+            title={`Select ${displayName} for bulk retire`}
             onClick={(e) => e.stopPropagation()}
-            onChange={onSelect}
-            className={`ml-auto size-3.5 shrink-0 cursor-pointer accent-primary transition-opacity [color-scheme:dark] ${
-              selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
-            }`}
-          />
+          >
+            <ChoiceControl
+              type="checkbox"
+              aria-label={`select ${displayName}`}
+              checked={!!selected}
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => e.stopPropagation()}
+              onChange={onSelect}
+            />
+          </label>
         )}
       </div>
 
-      <div className="activity flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-dashed border-border pt-2">
-        <span className="activity-l shrink-0 text-[9.5px] tracking-[1px] text-muted-foreground uppercase">
+      <div className="activity flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-solid border-border/60 pt-2">
+        <span className="activity-l shrink-0 text-xs leading-[18px] tracking-normal normal-case text-muted-foreground">
           Activity · today
         </span>
         {activityLevel > 0
-          ? <div className="bars flex items-end gap-1">{bars}</div>
-          : <span className="text-[10.5px] text-muted-foreground">Quiet today</span>}
+          ? <div className="bars flex items-end gap-1" aria-hidden="true">{bars}</div>
+          : <span className="text-xs leading-[18px] text-muted-foreground">Quiet today</span>}
         {activityLevel > 0 && (
-          <span className="lvl ml-auto text-[10.5px] text-muted-foreground tabular-nums">
+          <span className="lvl ml-auto text-xs leading-[18px] text-muted-foreground tabular-nums">
             {runCount} run{runCount === 1 ? '' : 's'}
           </span>
         )}
@@ -209,35 +263,33 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
 
       {!idleDay && (
         <div className="stats grid grid-cols-2 gap-2">
-          <div className="rounded-lg bg-muted/30 px-2.5 py-2">
-            <span className="l block text-[9.5px] tracking-[.9px] text-muted-foreground uppercase">Runs today</span>
-            <span className="v run mt-0.5 block text-sm font-bold tabular-nums">{runCount}</span>
+          <div className="rounded-sm border border-border bg-muted/30 px-2.5 py-2">
+            <span className="l block text-xs leading-[18px] tracking-normal normal-case text-muted-foreground">Runs · today</span>
+            <span className="v run mt-0.5 block text-sm leading-[22px] font-semibold tabular-nums text-foreground">
+              {runCount}
+            </span>
           </div>
-          <div className="rounded-lg bg-muted/30 px-2.5 py-2">
-            <span className="l block text-[9.5px] tracking-[.9px] text-muted-foreground uppercase">Tokens today</span>
+          <div className="rounded-sm border border-border bg-muted/30 px-2.5 py-2">
+            <span className="l block text-xs leading-[18px] tracking-normal normal-case text-muted-foreground">Tokens · today</span>
             <span
-              className={`v tok mt-0.5 block text-sm font-bold tabular-nums ${
-                tokensUnrecorded ? 'text-muted-foreground' : 'text-primary'
+              className={`v tok mt-0.5 block text-sm leading-[22px] font-semibold tabular-nums ${
+                tokensMissing || tokensUnrecorded ? 'text-muted-foreground' : 'text-foreground'
               }`}
-              title={
-                tokensUnrecorded
-                  ? `No token total was recorded for today's ${runCount} run${runCount === 1 ? '' : 's'}`
-                  : undefined
-              }
+              title={tokensTitle}
             >
-              {tokensUnrecorded ? 'Not reported' : fmtTokens(tokensToday)}
+              {tokensLabel}
             </span>
           </div>
         </div>
       )}
 
       <div
-        className="meta-foot flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] tracking-wide text-muted-foreground"
+        className="meta-foot flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-[18px] text-muted-foreground"
         data-slot="agent-card-meta"
       >
         {modelLabel ? (
           <span
-            className="chip max-w-full truncate rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] text-primary"
+            className="chip max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary"
             title={`Model recorded on the agent: ${modelLabel}`}
           >
             {modelLabel}

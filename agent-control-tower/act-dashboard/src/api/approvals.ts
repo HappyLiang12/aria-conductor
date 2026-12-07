@@ -52,6 +52,18 @@ export async function listAsksByKanbanItem(kanbanItemId: string): Promise<Approv
   return data;
 }
 
+/**
+ * Every ask of a run. The card drawer uses this scope for a linked run because
+ * a policy settle can win before the review-card mirror writes kanbanItemId;
+ * a card-only lookup would then lose the attribution label forever.
+ */
+export async function listAsksByRun(runId: string): Promise<Approval[]> {
+  const { data } = await client.get<Approval[]>('/api/v1/approvals', {
+    params: { runId },
+  });
+  return data;
+}
+
 /** Answer an ask: free-text answer and/or an approve/deny decision. */
 export async function answerAsk(
   id: string,

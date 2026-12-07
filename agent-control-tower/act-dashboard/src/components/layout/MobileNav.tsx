@@ -13,14 +13,19 @@ import { NAV_GROUPS } from './AppSidebar';
  * It is mounted only below the `useIsMobile` breakpoint: the desktop DOM keeps
  * exactly one `.rail-btn` per destination, so selectors like
  * `.rail-btn[data-view="providers"]` stay unambiguous.
+ *
+ * The legacy `.rail-btn` paint was retired with the desktop rail, so C
+ * utilities own the geometry here: each destination is a 44px touch target
+ * (guideline 3.4) and selection uses the accent role.
  */
 const NAV_CONTAINER =
   'rail-nav flex w-full min-w-0 items-center gap-1 overflow-x-auto border-b border-border '
   + 'bg-background px-2 py-1 md:hidden';
-const NAV_LINK = 'rail-btn w-auto! shrink-0 flex-row! items-center! justify-start! gap-1.5! '
-  + 'whitespace-nowrap! border-transparent! px-2.5! py-1.5! text-xs! shadow-none! '
-  + 'hover:bg-accent! hover:text-accent-foreground!';
-const NAV_ACTIVE = 'active bg-primary/20! text-foreground! hover:bg-primary/25! hover:text-foreground!';
+const NAV_LINK = 'rail-btn flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 '
+  + 'whitespace-nowrap rounded-md px-2.5 text-xs text-muted-foreground '
+  + 'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 '
+  + 'focus-visible:ring-offset-background hover:bg-accent hover:text-accent-foreground';
+const NAV_ACTIVE = 'active bg-accent font-medium text-accent-foreground';
 
 const ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 

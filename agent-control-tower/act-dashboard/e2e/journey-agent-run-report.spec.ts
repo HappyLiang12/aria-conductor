@@ -48,7 +48,10 @@ test('2. run starts and reaches a real state (fails fast without a key)', async 
   await page.waitForLoadState('networkidle');
   const row = page.locator('.data-table tbody tr').filter({ hasText: agentName }).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
-  await expect(row.getByTestId('run-status')).toContainText(/RUNNING|FAILED|COMPLETED|CANCELLED/);
+  // C07 displayed-label mapping, addressed by the stable hook rather than a column index.
+  await expect(row.getByTestId('run-status')).toContainText(
+    /Running|Failed|Completed|Cancelled|Aborted/,
+  );
 });
 
 test('3. approvals surface stays consistent with the API', async ({ page, request }) => {

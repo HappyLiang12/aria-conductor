@@ -255,7 +255,7 @@ function ImagePreview({
           data-slot="image-preview-loading"
           className="bg-muted/50 absolute inset-0 flex items-center justify-center"
         >
-          <ImageIcon className="text-muted-foreground size-8 animate-pulse" />
+          <ImageIcon className="text-muted-foreground size-8 animate-pulse motion-reduce:animate-none" />
         </div>
       )}
       {error ? (
@@ -324,7 +324,7 @@ function ImageSource({
     <div
       data-slot="image-source"
       className={cn(
-        "text-muted-foreground flex items-center gap-2 border-t px-2 py-1.5 text-xs",
+        "text-muted-foreground flex items-center gap-2 border-t border-border px-2 py-1.5 text-xs leading-[18px]",
         className,
       )}
       {...props}
@@ -377,7 +377,7 @@ function ImageFilename({
     <span
       data-slot="image-filename"
       className={cn(
-        "text-muted-foreground block truncate px-2 py-1.5 text-xs",
+        "text-muted-foreground block truncate px-2 py-1.5 text-xs leading-[18px]",
         className,
       )}
       {...props}
@@ -473,7 +473,7 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
             data-slot="image-zoom-overlay"
             role="dialog"
             aria-modal="true"
-            className="aui-image-zoom-overlay fade-in animate-in fixed inset-0 z-50 flex items-center justify-center bg-black/80 duration-200"
+            className="aui-image-zoom-overlay fade-in animate-in fixed inset-0 z-50 flex items-center justify-center bg-background/95 duration-200 motion-reduce:animate-none"
             onClick={handleClose}
             aria-label="Zoomed image"
           >
@@ -481,7 +481,7 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
               data-slot="image-zoom-content"
               src={src}
               alt={alt}
-              className="aui-image-zoom-content fade-in zoom-in-95 animate-in max-h-[90%] max-w-[90%] cursor-zoom-out object-contain duration-200"
+              className="aui-image-zoom-content fade-in zoom-in-95 animate-in max-h-[90%] max-w-[90%] cursor-zoom-out object-contain duration-200 motion-reduce:animate-none"
               onClick={(e) => {
                 e.stopPropagation();
                 handleClose();
@@ -495,7 +495,7 @@ function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
                 e.stopPropagation();
                 handleClose();
               }}
-              className="text-muted-foreground hover:text-foreground bg-background/80 absolute end-4 top-4 rounded-md p-2"
+              className="text-muted-foreground hover:text-foreground bg-muted absolute end-4 top-4 rounded-sm p-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
             >
               <XIcon className="size-5" />
             </button>
@@ -515,7 +515,7 @@ function ImageGenerating({ className }: { className?: string }) {
         className,
       )}
     >
-      <Loader2Icon className="text-muted-foreground size-8 animate-spin" />
+      <Loader2Icon className="text-muted-foreground size-8 animate-spin motion-reduce:animate-none" />
       <span className="sr-only">Generating image…</span>
     </div>
   );
@@ -537,8 +537,8 @@ function ImageContentFilterError({
       )}
     >
       <ShieldAlertIcon className="text-muted-foreground size-8" />
-      <p className="text-sm font-medium">Image could not be generated</p>
-      {reason && <p className="text-muted-foreground text-xs">{reason}</p>}
+      <p className="text-sm leading-[22px] font-medium">Image could not be generated</p>
+      {reason && <p className="text-muted-foreground text-xs leading-[18px]">{reason}</p>}
     </div>
   );
 }
@@ -574,10 +574,10 @@ function RegenerateButton({
       disabled={isRegenerating}
       data-slot="image-regenerate"
       aria-label="Regenerate image"
-      className="hover:bg-muted inline-flex size-7 items-center justify-center rounded disabled:opacity-50"
+      className="hover:bg-muted inline-flex size-8 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50 motion-reduce:transition-none"
     >
       <RefreshCwIcon
-        className={cn("size-4", isRegenerating && "animate-spin")}
+        className={cn("size-4", isRegenerating && "animate-spin motion-reduce:animate-none")}
       />
     </button>
   );
@@ -594,7 +594,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         onClick={() => downloadImagePart(part)}
         data-slot="image-download"
         aria-label="Download image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
+        className="hover:bg-muted inline-flex size-8 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
       >
         <DownloadIcon className="size-4" />
       </button>
@@ -605,7 +605,7 @@ function ImageActions({ part, onRegenerate, className }: ImageActionsProps) {
         }}
         data-slot="image-copy"
         aria-label="Copy image"
-        className="hover:bg-muted inline-flex size-7 items-center justify-center rounded"
+        className="hover:bg-muted inline-flex size-8 items-center justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
       >
         <CopyIcon className="size-4" />
       </button>

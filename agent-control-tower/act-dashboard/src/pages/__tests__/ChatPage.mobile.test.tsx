@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import ChatPage from '../ChatPage';
+import { listAgents } from '../../api/agents';
 
 let runsData: unknown[] = [];
 
@@ -30,11 +31,21 @@ vi.mock('../../api/agents', () => ({
 vi.mock('../../components/Layout', () => ({
   useWebSocketContext: () => ({ lastMessage: null, isConnected: false }),
 }));
-// The run context widgets are covered elsewhere; this suite is about the
-// conversation shell's copy and mobile pane state.
-vi.mock('../../components/WorkflowStepper', () => ({ default: () => null }));
-vi.mock('../../components/DelegationTree', () => ({ default: () => null }));
-vi.mock('../../components/ReviewQueue', () => ({ default: () => null }));
+// The run context widgets are covered elsewhere; the stand-in exposes the run
+// the page selected so this suite can prove that context survives a pane change.
+vi.mock('../../components/WorkflowStepper', () => ({
+  default: ({ runId }: { runId: string }) => (
+    <div data-testid="stepper-context">{runId}</div>
+  ),
+}));
+vi.mock('../../components/DelegationTree', () => ({
+  default: ({ runId }: { runId: string }) => (
+    <div data-testid="tree-context">{runId}</div>
+  ),
+}));
+vi.mock('../../components/ReviewQueue', () => ({
+  default: () => <div data-testid="review-context" />,
+}));
 
 const run = (id: string, status = 'COMPLETED') => ({
   id,
@@ -85,7 +96,21 @@ describe('ChatPage run conversations (Task 9)', () => {
     expect(screen.queryByText(/Agent ↔ Agent/)).not.toBeInTheDocument();
   });
 
-  // Wave 2 D2: the conversation shell is built from token surfaces (Card for
+  // UX-03: an agent the roster cannot resolve reads as a human fallback, never
+  // as a raw id in the conversation title or participant line.
+  it('names an unavailable agent without printing its id', async () => {
+    vi.mocked(listAgents).mockResolvedValueOnce([]);
+    runsData = [{ ...run('3333cccc-0000'), agentId: 'deadbeef-1111-2222' }];
+    renderChat();
+
+    const row = (await screen.findAllByTestId('thread-3333cccc-0000'))
+      .find((el) => el.classList.contains('chat-ch')) as HTMLElement;
+    expect(row).toBeDefined();
+    expect(row.textContent).toContain('Agent unavailable');
+    expect(row.textContent).not.toContain('deadbeef');
+  });
+
+  // Wave 2 D2: the conversation shell is built on token surfaces (Card for
   // the panes, Input/Textarea for the fields) while keeping its hooks.
   it('renders the conversation shell on token surfaces', async () => {
     renderChat();
@@ -98,6 +123,23 @@ describe('ChatPage run conversations (Task 9)', () => {
       .toHaveAttribute('data-slot', 'input');
     expect(screen.getByRole('textbox', { name: /inject message/i }))
       .toHaveAttribute('data-slot', 'textarea');
+  });
+
+  // `.chat-shell` is unlayered CSS, so it outranks Tailwind's layered
+  // utilities whatever the viewport. The ≤900px single-pane overrides must stay
+  // `!` or the fixed 320px/1fr columns and 540px floor come back on a phone.
+  it('keeps the ≤900px single-pane geometry important over .chat-shell', () => {
+    renderChat();
+
+    const shell = screen.getByTestId('chat-shell');
+    expect(shell).toHaveClass(
+      'max-[900px]:grid-cols-1!',
+      'max-[900px]:h-auto!',
+      'max-[900px]:min-h-0!',
+      'max-[900px]:gap-0!',
+    );
+    // Desktop still inherits its two-pane geometry from `.chat-shell`.
+    expect(shell).toHaveClass('chat-shell', 'grid', 'gap-3.5');
   });
 
   it('opens thread mode and keeps the draft when going Back', async () => {
@@ -132,15 +174,116 @@ describe('ChatPage run conversations (Task 9)', () => {
     expect(rows).toHaveLength(2);
     const active = document.querySelector('.chat-ch.active');
     expect(active).not.toBeNull();
-    // The selected thread is identified by its data attribute, never by a
-    // visible run id.
+    // The selected thread is identified by its data attribute; the row title
+    // itself never prints the run id (the mounted context is checked below).
     expect(active?.getAttribute('data-thread-id')).toBe('2222bbbb-0000');
-    expect(document.body.textContent).not.toMatch(/2222bbbb/);
 
     // Reopening resumes the same thread rather than selecting the first one.
     await user.click(await screen.findByTestId('thread-2222bbbb-0000'));
     expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
     expect(document.querySelector('.chat-thread-panel .h-ttl')?.textContent).toContain('Aria');
+  });
+
+  // Task 16: a thread row is a real button with an explicit current selection,
+  // so the selected conversation is legible to assistive tech and survives the
+  // list/thread pane round trip.
+  it('marks a native selected row as current and keeps it across Back', async () => {
+    const user = userEvent.setup();
+    renderChat();
+    const shell = screen.getByTestId('chat-shell');
+
+    const row = await screen.findByTestId('thread-2222bbbb-0000');
+    await user.click(row);
+
+    expect(row.tagName).toBe('BUTTON');
+    expect(row).toHaveAttribute('aria-current', 'true');
+    expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
+
+    await user.click(screen.getByRole('button', { name: /back to conversations/i }));
+    expect(shell).toHaveAttribute('data-mobile-pane', 'list');
+
+    const active = document.querySelector('.chat-ch.active') as HTMLElement;
+    expect(active).toBe(row);
+    expect(active).toHaveAttribute('aria-current', 'true');
+    expect(document.querySelectorAll('.chat-ch[aria-current="true"]')).toHaveLength(1);
+  });
+
+  // Task 16: long titles wrap to two lines and the complete value stays
+  // available; the header repeats the same full label after a pane change.
+  it('keeps a long conversation label readable and fully disclosed', async () => {
+    const user = userEvent.setup();
+    const longSeed = `${'部署艦隊'.repeat(8)}${'x'.repeat(80)}`;
+    runsData = [{ ...run('3333cccc-0000'), promptSeed: longSeed }];
+    renderChat();
+
+    const expected = `Aria · ${longSeed.slice(0, 64)}…`;
+    const row = await screen.findByRole('button', { name: /部署艦隊/ });
+    const title = row.querySelector('.ttl') as HTMLElement;
+    expect(title).toHaveClass('line-clamp-2');
+    expect(title).toHaveClass('break-words');
+    expect(title).not.toHaveClass('truncate');
+    expect(title).toHaveAttribute('title', expected);
+    expect(title.textContent).toBe(expected);
+
+    await user.click(row);
+    const header = document.querySelector('.chat-thread-panel .h-ttl') as HTMLElement;
+    expect(header.textContent).toBe(expected);
+    expect(header).toHaveAttribute('title', expected);
+    expect(header).toHaveClass('break-words');
+  });
+
+  // Task 16: the transcript states the author and role of each turn, and a
+  // change of speaker is a readable handoff rather than a decorative arrow.
+  it('renders a readable handoff and message evidence', async () => {
+    const { getRunTrajectory } = await import('../../api/runs');
+    vi.mocked(getRunTrajectory).mockResolvedValueOnce([
+      {
+        id: 't1', runId: '1111aaaa-0000', turnNumber: 1, role: 'user',
+        content: 'Plan the deploy', toolCalls: null, inputTokens: 0,
+        outputTokens: 0, latencyMs: 0, createdAt: '2026-08-29T06:00:00Z',
+      },
+      {
+        id: 't2', runId: '1111aaaa-0000', turnNumber: 2, role: 'assistant',
+        content: 'Deploying now', toolCalls: null, inputTokens: 0,
+        outputTokens: 0, latencyMs: 0, createdAt: '2026-08-29T06:00:01Z',
+      },
+      {
+        id: 't3', runId: '1111aaaa-0000', turnNumber: 3, role: 'tool',
+        content: 'read_file completed', toolCalls: null, inputTokens: 0,
+        outputTokens: 0, latencyMs: 0, createdAt: '2026-08-29T06:00:02Z',
+      },
+    ]);
+    const user = userEvent.setup();
+    renderChat();
+
+    await user.click(await screen.findByTestId('thread-1111aaaa-0000'));
+
+    const humanBody = await screen.findByText('Plan the deploy');
+    expect(humanBody).toHaveClass('break-words', 'text-sm', 'leading-[22px]');
+    expect(humanBody.closest('[data-msg-kind]')).toHaveAttribute('data-msg-kind', 'human');
+    expect(screen.getByText('Deploying now').closest('[data-msg-kind]'))
+      .toHaveAttribute('data-msg-kind', 'agent');
+
+    const marker = screen.getByLabelText('Handoff from Aria to Tool Bridge');
+    expect(marker.textContent).toBe('Handoff · Aria → Tool Bridge');
+    expect(marker).not.toHaveTextContent('↪');
+  });
+
+  // Task 16 checkpoint: the selected run's step/tree context is not reset by
+  // moving between the list and thread panes.
+  it('keeps the selected run context mounted across the pane change', async () => {
+    const user = userEvent.setup();
+    renderChat();
+
+    await user.click(await screen.findByTestId('thread-2222bbbb-0000'));
+    expect(screen.getByTestId('stepper-context')).toHaveTextContent('2222bbbb-0000');
+    expect(screen.getByTestId('tree-context')).toHaveTextContent('2222bbbb-0000');
+    expect(screen.getByTestId('review-context')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /back to conversations/i }));
+    expect(screen.getByTestId('stepper-context')).toHaveTextContent('2222bbbb-0000');
+    expect(screen.getByTestId('tree-context')).toHaveTextContent('2222bbbb-0000');
+    expect(screen.getByTestId('review-context')).toBeInTheDocument();
   });
 
   it('reports a failed transcript instead of claiming the run has no messages', async () => {

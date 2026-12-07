@@ -5,9 +5,12 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import OpsPage from '../OpsPage';
 import client from '../../api/client';
+import { listRuns } from '../../api/runs';
+import { getSummary, getRecentActivity } from '../../api/dashboard';
+import { listAgents } from '../../api/agents';
 import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../../api/operatorSession';
 import { formatTimestamp } from '../../utils/formatTime';
-import type { Approval } from '../../types';
+import type { Agent, Approval, ActivityEvent, Run } from '../../types';
 
 // ---------------------------------------------------------------------------
 // Task 15 fix round 1 (I1): native permission asks reach the Ops pending
@@ -414,5 +417,266 @@ describe('OpsPage token surfaces (Wave 2 B4)', () => {
       expect(heading.closest('[data-slot="card"]')).not.toBeNull();
     }
     expect(window.document.querySelector('.ops-grid-2')).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 08 (C): the Ops surface is the C "Dense Operations" page. The title is
+// the route's level-one heading without a decorative prefix, the panels read at
+// the component scale, unknown/failed sources stay unknown, long content wraps
+// in place, and the run-status dot uses the semantic primary role instead of the
+// legacy bare `var(--accent)` colour.
+// ---------------------------------------------------------------------------
+
+function runFixture(overrides: Partial<Run> = {}): Run {
+  return {
+    id: 'r-ops',
+    agentId: 'ag-1',
+    status: 'RUNNING',
+    promptSeed: 'do the thing',
+    maxIterations: 1,
+    totalTokensUsed: 0,
+    iterationCount: 1,
+    errorMessage: null,
+    finalOutput: null,
+    createdAt: '2026-09-22T11:00:00Z',
+    completedAt: null,
+    ...overrides,
+  } as Run;
+}
+
+function agentFixture(overrides: Partial<Agent> = {}): Agent {
+  return {
+    id: 'ag-1',
+    name: 'Ops Agent',
+    description: '',
+    agentType: 'WORKER',
+    role: 'dev',
+    model: 'fixture-model',
+    provider: 'fixture-provider',
+    healthStatus: 'HEALTHY',
+    createdAt: '2026-09-01T00:00:00Z',
+    ...overrides,
+  } as Agent;
+}
+
+function activityFixture(overrides: Partial<ActivityEvent> = {}): ActivityEvent {
+  return {
+    eventType: 'RUN_STARTED',
+    resourceType: 'run',
+    resourceId: 'abcdef12-3456-7890',
+    action: 'dispatched',
+    timestamp: '2026-09-22T11:59:00Z',
+    ...overrides,
+  };
+}
+
+describe('OpsPage C dense operations (Task 08)', () => {
+  const listRunsMock = vi.mocked(listRuns);
+  const summaryMock = vi.mocked(getSummary);
+  const agentsMock = vi.mocked(listAgents);
+  const activityMock = vi.mocked(getRecentActivity);
+
+  beforeEach(() => {
+    requests.length = 0;
+    localStorage.clear();
+    serve([]);
+    listRunsMock.mockResolvedValue([]);
+    agentsMock.mockResolvedValue([]);
+    activityMock.mockResolvedValue([]);
+    summaryMock.mockResolvedValue({
+      activeAgents: 0,
+      runningRuns: 0,
+      pendingApprovals: 0,
+      totalTokensBurned: 0,
+    } as never);
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+    localStorage.clear();
+    listRunsMock.mockResolvedValue([]);
+    agentsMock.mockResolvedValue([]);
+    activityMock.mockResolvedValue([]);
+    summaryMock.mockResolvedValue({
+      activeAgents: 0,
+      runningRuns: 0,
+      pendingApprovals: 0,
+      totalTokensBurned: 0,
+    } as never);
+  });
+
+  it('leads with the Operations title through the shared PageHeader', () => {
+    const { container } = ui();
+
+    const title = screen.getByRole('heading', { level: 1, name: 'Operations' });
+    expect(title).toHaveClass('text-[26px]');
+    expect(title).toHaveClass('leading-8');
+    expect(title.textContent).toBe('Operations');
+    expect(container.querySelector('[data-slot="page-header"]')).not.toBeNull();
+  });
+
+  it('reads each command panel heading at the 14/22 component scale', () => {
+    const { container } = ui();
+
+    for (const id of ['ops-approvals-h', 'ops-runs-h', 'ops-activity-h', 'ops-brief-h']) {
+      const heading = container.querySelector(`#${id}`) as HTMLElement;
+      expect(heading).toHaveClass('text-[14px]');
+      expect(heading).toHaveClass('leading-[22px]');
+      expect(heading).toHaveClass('normal-case');
+    }
+  });
+
+  it('keeps the live refresh schedule and the shared manual refresh action', async () => {
+    ui();
+
+    expect(screen.getByTitle('Auto-refreshing every 8–15s')).toHaveTextContent('Live');
+
+    const refresh = screen.getByRole('button', { name: /refresh/i });
+    expect(refresh).toHaveAttribute('data-slot', 'button');
+    await userEvent.click(refresh);
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Refreshing ops surface');
+  });
+
+  it('keeps both successful empty states explicit', async () => {
+    ui();
+
+    expect(await screen.findByText('Inbox zero. All requests resolved.')).toBeInTheDocument();
+    expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
+    expect(screen.getByText('Quiet on the wire.')).toBeInTheDocument();
+  });
+
+  it('paints the INITIALIZING run dot with the semantic primary role', async () => {
+    listRunsMock.mockResolvedValue([runFixture({ status: 'INITIALIZING', promptSeed: 'boot' })]);
+    ui();
+
+    const statusText = await screen.findByText('Initializing');
+    const row = statusText.closest('[role="row"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    const dot = row.querySelector('[data-status-dot]') as HTMLElement;
+    expect(dot).not.toBeNull();
+    expect(dot).toHaveClass('bg-primary');
+    // The bare legacy colour never reaches this surface.
+    expect(row.innerHTML).not.toContain('var(--accent)');
+  });
+
+  it('names a failed runs source instead of claiming an empty history', async () => {
+    listRunsMock.mockRejectedValueOnce(new Error('runs down'));
+    ui();
+
+    const runsPanel = await screen.findByRole('region', { name: /recent runs/i });
+    expect(await within(runsPanel).findByText(/Failed to load runs/i)).toBeInTheDocument();
+    expect(within(runsPanel).queryByText('No runs yet.')).not.toBeInTheDocument();
+  });
+
+  it('keeps unknown briefing metrics unknown rather than zero', async () => {
+    summaryMock.mockRejectedValueOnce(new Error('summary down'));
+    ui();
+
+    const briefPanel = await screen.findByRole('region', { name: /briefing/i });
+    const label = await within(briefPanel).findByText('Active agents');
+    expect(label.parentElement).toHaveTextContent('—');
+    expect(label.parentElement).not.toHaveTextContent('0');
+  });
+
+  it('wraps a long approval request and keeps the complete value', async () => {
+    const longReason =
+      'Approval requested for workflow '
+      + 'instantiate_workflow_template_with_a_very_long_registered_name';
+
+    serve([{ ...gateAsk(), reason: longReason }]);
+    ui();
+
+    const title = await screen.findByText(longReason);
+    expect(title).toHaveClass('break-words');
+    expect(title).toHaveClass('wrap-anywhere');
+  });
+
+  it('clamps a long run prompt to two wrapping lines and keeps the full text', async () => {
+    const prompt = 'Analyse every dependency '.repeat(8).trim();
+    listRunsMock.mockResolvedValue([runFixture({ promptSeed: prompt, status: 'COMPLETED' })]);
+    ui();
+
+    const cell = await screen.findByText(prompt);
+    expect(cell).toHaveClass('line-clamp-2');
+    expect(cell).toHaveClass('break-words');
+    expect(cell).not.toHaveClass('truncate');
+  });
+
+  // -------------------------------------------------------------------------
+  // Task 08 review P2: an unread activity source is unknown, not silent. The
+  // panel may not claim the wire was quiet when the read failed, and a failed
+  // REFETCH must keep the events already on screen (marked stale) instead of
+  // degrading to an empty-looking panel.
+  // -------------------------------------------------------------------------
+  it('names a failed activity source instead of claiming a quiet wire', async () => {
+    activityMock.mockRejectedValueOnce(new Error('activity down'));
+    ui();
+
+    const activityPanel = await screen.findByRole('region', { name: /activity timeline/i });
+    expect(
+      await within(activityPanel).findByText(/Failed to load recent activity/i),
+    ).toBeInTheDocument();
+    expect(within(activityPanel).queryByText('Quiet on the wire.')).not.toBeInTheDocument();
+    expect(within(activityPanel).queryByText(/Listening for events/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps cached activity and marks it stale when the refresh fails', async () => {
+    activityMock.mockResolvedValueOnce([activityFixture()]);
+    activityMock.mockRejectedValueOnce(new Error('activity down'));
+    ui();
+
+    expect(await screen.findByText(/dispatched · run/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /refresh/i }));
+
+    const activityPanel = screen.getByRole('region', { name: /activity timeline/i });
+    const stale = await within(activityPanel).findByTestId('ops-activity-stale');
+    expect(stale).toHaveTextContent(/showing the last loaded events/i);
+    // The cached events stay; the panel does not look empty or quiet.
+    expect(within(activityPanel).getByText(/dispatched · run/)).toBeInTheDocument();
+    expect(within(activityPanel).queryByText('Quiet on the wire.')).not.toBeInTheDocument();
+  });
+
+  // UX-03: an activity line whose resource is an agent names it from the roster;
+  // a short uuid is never the primary identity of an agent.
+  it('names an agent activity resource instead of printing its id', async () => {
+    agentsMock.mockResolvedValueOnce([
+      agentFixture({ id: 'deadbeef-9999-8888', name: 'Night Watch' }),
+    ]);
+    activityMock.mockResolvedValueOnce([
+      activityFixture({
+        eventType: 'AGENT_UPDATED',
+        resourceType: 'Agent',
+        resourceId: 'deadbeef-9999-8888',
+        action: 'updated',
+      }),
+    ]);
+    ui();
+
+    const activityPanel = await screen.findByRole('region', { name: /activity timeline/i });
+    expect(await within(activityPanel).findByText(/updated · agent Night Watch/)).toBeInTheDocument();
+    expect(within(activityPanel).queryByText(/deadbeef/)).not.toBeInTheDocument();
+  });
+
+  it('wraps a long run status label instead of ellipsizing it in the fixed cell', async () => {
+    listRunsMock.mockResolvedValue([runFixture({ status: 'WAITING_INPUT', promptSeed: 'wait' })]);
+    ui();
+
+    const label = await screen.findByText('Waiting for your answer');
+    // The complete label stays in the DOM: no silent ellipsis, no tooltip-only.
+    expect(label.textContent).toBe('Waiting for your answer');
+    expect(label).toHaveClass('whitespace-normal');
+    expect(label).toHaveClass('break-words');
+    expect(label).toHaveClass('wrap-anywhere');
+    expect(label).not.toHaveClass('truncate');
+
+    const badge = label.closest('[data-slot="badge"]') as HTMLElement;
+    expect(badge).not.toBeNull();
+    // The badge may grow past the 20px chip height so the wrapped label fits.
+    expect(badge).toHaveClass('h-auto!');
+    expect(badge).toHaveClass('max-w-full');
+    // The status column itself keeps its fixed 150px track.
+    expect(badge.parentElement).toHaveClass('flex-[0_0_150px]');
   });
 });

@@ -2,11 +2,22 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
+  ArrowRight,
+  Circle,
+  CircleCheck,
+  FileText,
+  Maximize2,
+  Play,
+  Star,
+  X,
+} from 'lucide-react';
+import {
   getKanbanItem,
   transitionKanbanItem,
   updateKanbanItem,
 } from '../api/kanban';
-import { listAsksByKanbanItem } from '../api/approvals';
+import { listAsksByKanbanItem, listAsksByRun } from '../api/approvals';
 import { listAgents } from '../api/agents';
 import { getRun } from '../api/runs';
 import { presentError } from '../api/errorPresentation';
@@ -16,6 +27,7 @@ import { DecisionPanel, ReviewResultView, RunOutcomeChip, runOutcomeFromStatus }
 import { MarkdownViewer } from './MarkdownViewer';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Button } from './ui/button';
+import { Badge } from './ui/badge';
 import { Card, CardContent } from './ui/card';
 import { formatTimestamp } from '../utils/formatTime';
 import { tokenUsageText } from '../utils/tokenUsage';
@@ -41,11 +53,14 @@ const STATUS_LABEL: Record<KanbanStatus, string> = {
   CANCELLED: 'Cancelled',
 };
 
-const PRIORITY_TONE: Record<KanbanPriority, string> = {
-  LOW: 'pill ok',
-  MEDIUM: 'pill',
-  HIGH: 'pill warn',
-  CRITICAL: 'pill danger',
+const PRIORITY_BADGE: Record<
+  KanbanPriority,
+  { variant: 'secondary' | 'outline' | 'destructive'; className?: string }
+> = {
+  LOW: { variant: 'outline' },
+  MEDIUM: { variant: 'secondary' },
+  HIGH: { variant: 'outline', className: 'border-warning/50 text-warning' },
+  CRITICAL: { variant: 'destructive' },
 };
 
 // Mirror of the backend ALLOWED_TRANSITIONS — drives the drawer's transition
@@ -115,13 +130,23 @@ export function TaskDrawer() {
   // thing worth reading), closing returns it to the opener; if the opener is
   // gone, the close control is the fallback. The opener is captured before the
   // programmatic focus so a dialog-like open cannot capture its own heading.
+  // Task 07: the target can change while the drawer is open (a queue row or a
+  // notification names another task), so the opener is re-captured for the new
+  // task — closing then returns to THAT task's trigger, not the previous one.
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const closeRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
   useLayoutEffect(() => {
     if (!open) return;
+    wasOpenRef.current = true;
     const active = document.activeElement;
-    if (active instanceof HTMLElement && active !== document.body) {
+    const drawerEl = headingRef.current?.closest('.drawer.open');
+    if (
+      active instanceof HTMLElement
+      && active !== document.body
+      && !(drawerEl && drawerEl.contains(active))
+    ) {
       openerRef.current = active;
     }
     const raf = requestAnimationFrame(() => {
@@ -144,19 +169,33 @@ export function TaskDrawer() {
       }
       heading.focus();
     });
-    return () => {
-      cancelAnimationFrame(raf);
-      const opener = openerRef.current;
-      openerRef.current = null;
-      const target = opener?.isConnected ? opener : closeRef.current;
-      // React restores focus to the element that was focused when the commit
-      // began (the heading) after running mutation effects, which would undo a
-      // synchronous restore here. One microtask later the opener wins.
-      queueMicrotask(() => {
-        if (target?.isConnected) target.focus();
-      });
-    };
+    return () => cancelAnimationFrame(raf);
+  }, [open, itemId]);
+
+  // Closing restores the opener (or the close control when it left the DOM).
+  // Separated from the open effect so switching tasks neither restores focus
+  // mid-flight nor forgets the new task's trigger.
+  useLayoutEffect(() => {
+    if (open) return;
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+    const opener = openerRef.current;
+    openerRef.current = null;
+    const target = opener?.isConnected ? opener : closeRef.current;
+    // React restores focus to the element that was focused when the commit
+    // began (the heading) after running mutation effects, which would undo a
+    // synchronous restore here. One microtask later the opener wins.
+    queueMicrotask(() => {
+      if (target?.isConnected) target.focus();
+    });
   }, [open]);
+
+  // Unmounting mid-drawer still returns the operator to the trigger.
+  useEffect(() => () => {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener?.isConnected) opener.focus();
+  }, []);
 
   // The dialog is a sibling of the drawer (fixed positioning needs to escape
   // the drawer's transform). Closing the drawer must therefore drop the gate
@@ -207,12 +246,26 @@ export function TaskDrawer() {
     queryFn: () => listAsksByKanbanItem(itemId as string),
     enabled: open && Boolean(itemId),
   });
-  const pendingAsks = (asksQuery.data ?? []).filter((a) => a.status === 'PENDING');
+  // A policy-settled ask may settle before the review-card mirror writes its
+  // kanbanItemId, so the card-scoped read cannot see it. Once the card owns a
+  // run, read that run's asks as well; the union is deduped by approval id.
+  const runAsksQuery = useQuery({
+    queryKey: ['run', 'asks', item?.linkedRunId],
+    queryFn: () => listAsksByRun(item?.linkedRunId as string),
+    enabled: open && Boolean(item?.linkedRunId),
+  });
+  const asks = useMemo(() => {
+    const byId = new Map<string, NonNullable<typeof asksQuery.data>[number]>();
+    for (const ask of asksQuery.data ?? []) byId.set(ask.id, ask);
+    for (const ask of runAsksQuery.data ?? []) byId.set(ask.id, ask);
+    return [...byId.values()];
+  }, [asksQuery.data, runAsksQuery.data]);
+  const pendingAsks = asks.filter((a) => a.status === 'PENDING');
 
   // Asks the dashboard run-mode policy settled for this card's run. Only the
   // recorded marker qualifies, so an operator decision never picks up this
   // label — its wording stays exactly as it was.
-  const policySettledAsks = (asksQuery.data ?? []).filter(
+  const policySettledAsks = asks.filter(
     (ask) => policyApprovalMode(ask.reason) !== null,
   );
 
@@ -345,10 +398,14 @@ export function TaskDrawer() {
           data-slot="sheet-header"
         >
           <div className="min-w-0 flex-1">
-            <div className="id text-[11px] tracking-wider text-muted-foreground uppercase">
+            <div className="font-mono text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
               TASK
             </div>
-            <h3 ref={headingRef} tabIndex={-1} className="truncate text-[15px] font-semibold text-foreground">
+            <h3
+              ref={headingRef}
+              tabIndex={-1}
+              className="mt-0.5 line-clamp-2 break-words text-[18px] leading-[26px] font-semibold text-foreground"
+            >
               {item?.title ?? (taskQuery.isLoading ? 'Loading…' : 'Select a task')}
             </h3>
           </div>
@@ -358,37 +415,36 @@ export function TaskDrawer() {
             <Button
               variant="outline"
               size="sm"
-              className="btn"
               aria-label="Open live activity"
               onClick={() => dispatchOpenAgentDrawer(item.linkedAgentId as string)}
             >
-              ▶ Live activity
+              <Activity aria-hidden="true" />
+              Live activity
             </Button>
           )}
           {onOverview && item?.status === 'REVIEW' && (
             <Button
               variant="outline"
               size="sm"
-              className="btn"
               onClick={() => item && openReviewMode(item.id)}
               aria-label="Expand review"
             >
-              ⤢ Expand
+              <Maximize2 aria-hidden="true" />
+              Expand
             </Button>
           )}
-          <div
+          <button
             ref={closeRef}
-            className="close ml-auto cursor-pointer rounded-md px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            type="button"
+            className="close ml-auto inline-flex items-center justify-center rounded-sm p-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             onClick={closeTaskDrawer}
-            role="button"
-            tabIndex={-1}
             aria-label="Close"
           >
-            ✕
-          </div>
+            <X aria-hidden="true" className="size-4" />
+          </button>
         </header>
 
-        <div className="body min-h-0 flex-1 overflow-y-auto px-4 py-3.5">
+        <div className="body min-h-0 flex-1 overflow-y-auto px-4 py-4 text-sm leading-[22px]">
           {taskQuery.isLoading && (
             <div className="loading-spinner py-5">
               <div className="spinner" />
@@ -397,7 +453,7 @@ export function TaskDrawer() {
           )}
 
           {taskQuery.isError && !taskQuery.isLoading && (
-            <div className="evidence-error rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm leading-[22px] text-destructive">
               Failed to load task. It may have been deleted.
             </div>
           )}
@@ -417,7 +473,7 @@ export function TaskDrawer() {
                 // of the result view (which carries its own chip), so the
                 // linked run's outcome chip must render here — a failed run
                 // must not read as a normal review while asks are decided.
-                <div className="dz-title">
+                <div className="dz-title mb-3 flex flex-wrap items-center gap-2">
                   <RunOutcomeChip outcome={runOutcome} />
                 </div>
               )}
@@ -434,7 +490,7 @@ export function TaskDrawer() {
               )}
 
               {/* Status row */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Status
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -442,17 +498,26 @@ export function TaskDrawer() {
                     REVIEW is still REVIEW; no sign-off step is claimed. F24
                     still keeps the ask signal exclusive to reviewNeedsHuman. */}
                 <span
-                  className={reviewNeedsHuman(item) ? 'pill warn' : 'pill'}
+                  className={`${
+                    reviewNeedsHuman(item)
+                      ? 'pill warn border-warning/40 bg-warning/10 text-warning'
+                      : 'pill border-border bg-muted text-muted-foreground'
+                  } rounded-sm border px-2 py-0.5 text-[12px] leading-[18px]`}
                 >
                   {STATUS_LABEL[item.status]}
                 </span>
-                <span className={PRIORITY_TONE[item.priority]}>{item.priority}</span>
+                <Badge
+                  variant={PRIORITY_BADGE[item.priority].variant}
+                  className={`text-[12px] leading-[18px] ${PRIORITY_BADGE[item.priority].className ?? ''}`}
+                >
+                  {item.priority}
+                </Badge>
                 {item.assignee && (
-                  <span className="text-[11.5px] text-muted-foreground">
+                  <span className="text-[12px] leading-[18px] text-muted-foreground">
                     · @{item.assignee}
                   </span>
                 )}
-                <span className="ml-auto text-[11px] text-muted-foreground">
+                <span className="ml-auto text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                   Updated {formatTimestamp(item.updatedAt)}
                 </span>
               </div>
@@ -517,47 +582,56 @@ export function TaskDrawer() {
               )}
 
               {/* Description */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Description
               </div>
-              <div className="rounded-lg border border-border bg-muted/20 px-2.5 py-2 text-[12.5px] leading-relaxed text-muted-foreground whitespace-pre-wrap">
+              <div className="rounded-md border border-border bg-muted/20 p-3 text-sm leading-[22px] break-words whitespace-pre-wrap text-muted-foreground">
                 {item.description?.trim() ? item.description : 'No description provided.'}
               </div>
 
               {/* Acceptance Criteria */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Acceptance Criteria
               </div>
-              <div className="ac">
+              <div className="grid gap-2">
                 {acceptance.length === 0 && (
-                  <div className="px-0.5 py-1 text-[11.5px] text-muted-foreground">
+                  <div className="px-0.5 py-1 text-sm leading-[22px] text-muted-foreground">
                     No acceptance criteria on this card.
                   </div>
                 )}
                 {acceptance.map((row, idx) => (
                   <div
                     key={idx}
-                    className={`row flex items-start gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-xs ${row.done ? 'ok' : 'todo'}`}
+                    className="flex items-start gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm leading-[22px]"
                   >
-                    <span className="check">{row.done ? '✓' : '○'}</span>
-                    <div>{row.text}</div>
+                    {row.done ? (
+                      <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+                    ) : (
+                      <Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
+                    <div className="min-w-0 break-words">{row.text}</div>
                   </div>
                 ))}
               </div>
 
               {/* Artifacts */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Artifacts
               </div>
-              <div className="artifacts grid gap-1.5">
+              <div className="grid gap-2">
                 {parsed.artifacts.length === 0 && !item.linkedRunId && (
-                  <div className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs text-muted-foreground">
-                    <span className="ic">∅</span> No artifacts linked yet.
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm leading-[22px] text-muted-foreground">
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
+                      <FileText className="size-4" aria-hidden="true" />
+                    </span>
+                    No artifacts linked yet.
                   </div>
                 )}
                 {item.linkedRunId && (
-                  <div className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs">
-                    <span className="ic">▶</span>
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm leading-[22px]">
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                      <Play className="size-4" aria-hidden="true" />
+                    </span>
                     Run{linkedRun ? ` · ${linkedRun.status.toLowerCase()}` : ''}
                     <CopyReferenceButton
                       className="ml-auto"
@@ -566,8 +640,10 @@ export function TaskDrawer() {
                   </div>
                 )}
                 {item.linkedAgentId && (
-                  <div className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs">
-                    <span className="ic">★</span>
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm leading-[22px]">
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                      <Star className="size-4" aria-hidden="true" />
+                    </span>
                     Agent · {linkedAgent?.name ?? 'Unknown agent'}
                     <CopyReferenceButton
                       className="ml-auto"
@@ -578,10 +654,12 @@ export function TaskDrawer() {
                 {parsed.artifacts.map((a, idx) => (
                   <div
                     key={idx}
-                    className="artifact flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-2.5 py-1.5 text-xs"
+                    className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-3 py-2 text-sm leading-[22px]"
                   >
-                    <span className="ic">📄</span>
-                    {a}
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-primary">
+                      <FileText className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 break-words">{a}</span>
                   </div>
                 ))}
               </div>
@@ -590,38 +668,38 @@ export function TaskDrawer() {
                   run actually produced, not just its id in Artifacts. */}
               {item.linkedRunId && (
                 <Card size="sm" className="run-result">
-                  <CardContent className="grid gap-1.5">
-                    <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+                  <CardContent className="grid gap-2">
+                    <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                       Run Result
                     </div>
                     {runQuery.isLoading && (
-                      <div className="px-0.5 py-1 text-[11.5px] text-muted-foreground">
+                      <div className="px-0.5 py-1 text-xs leading-[18px] text-muted-foreground">
                         Loading run…
                       </div>
                     )}
                     {runQuery.isError && !runQuery.isLoading && (
-                      <div className="evidence-error rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                      <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm leading-[22px] text-destructive">
                         Failed to load the linked run.
                       </div>
                     )}
                     {linkedRun && (
                       <>
-                        <div className="run-meta flex flex-wrap items-center gap-2">
-                          <span className="pill">{linkedRun.status}</span>
-                          <span className="cell-mono text-[11.5px] text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline">{linkedRun.status}</Badge>
+                          <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             Iter {linkedRun.iterationCount}
                           </span>
-                          <span className="cell-mono text-[11.5px] text-muted-foreground">
+                          <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             {tokenUsageText(linkedRun.totalTokensUsed)}
                           </span>
-                          <span className="cell-mono text-[11.5px] text-muted-foreground">
+                          <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             {linkedRun.completedAt
                               ? formatTimestamp(linkedRun.completedAt)
                               : 'not finished'}
                           </span>
                         </div>
                         {linkedRun.errorMessage && (
-                          <div className="evidence-error mt-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-xs">
+                          <div className="mt-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm leading-[22px]">
                             <RunErrorNotice
                               message={linkedRun.errorMessage}
                               surface={linkedRun.errorSurface}
@@ -630,7 +708,7 @@ export function TaskDrawer() {
                           </div>
                         )}
                         {linkedRun.finalOutput && (
-                          <div className="artifact-result rounded-lg border border-success/20 bg-success/10 p-2.5 text-xs">
+                          <div className="rounded-md border border-success/20 bg-success/5 p-3">
                             <MarkdownViewer content={linkedRun.finalOutput} />
                           </div>
                         )}
@@ -642,7 +720,6 @@ export function TaskDrawer() {
 
               {transitionMutation.error && (
                 <ErrorNotice
-                  className="evidence-error"
                   presented={presentError(transitionMutation.error, 'The transition was refused.')}
                 />
               )}
@@ -654,10 +731,10 @@ export function TaskDrawer() {
                   transition row leaves no dead end. Decision cards keep it. */}
               {validTransitions.length > 1 && !resultCard && (
                 <>
-                  <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+                  <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                     Transition To
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {validTransitions
                       .filter((s) => s !== 'DONE' && s !== 'CANCELLED')
                       .map((s) => (
@@ -665,11 +742,11 @@ export function TaskDrawer() {
                           key={s}
                           variant="outline"
                           size="sm"
-                          className="btn"
                           disabled={transitionMutation.isPending}
                           onClick={() => handleTransition(s)}
                         >
-                          → {STATUS_LABEL[s]}
+                          <ArrowRight aria-hidden="true" />
+                          {STATUS_LABEL[s]}
                         </Button>
                       ))}
                   </div>
@@ -680,7 +757,7 @@ export function TaskDrawer() {
         </div>
 
         <footer
-          className="flex gap-2 border-t border-border bg-muted/20 px-4 py-3.5"
+          className="flex gap-2 border-t border-border bg-muted/20 px-4 py-3"
           data-slot="sheet-footer"
         >
           {/* A REVIEW result card (no open ask) renders no decision controls;
@@ -689,7 +766,7 @@ export function TaskDrawer() {
             <>
               <Button
                 variant="default"
-                className="btn primary flex-1"
+                className="flex-1"
                 title={item?.pendingAskCount
                   ? `Decide the ${item.pendingAskCount} pending ask${item.pendingAskCount === 1 ? '' : 's'} first`
                   : undefined}
@@ -707,7 +784,7 @@ export function TaskDrawer() {
               </Button>
               <Button
                 variant="destructive"
-                className="btn danger flex-1"
+                className="flex-1"
                 disabled={!item || transitionMutation.isPending || !validTransitions.includes('CANCELLED')}
                 onClick={() => setConfirmingReject(true)}
               >
@@ -715,7 +792,7 @@ export function TaskDrawer() {
               </Button>
             </>
           )}
-          <Button variant="outline" className="btn flex-1" onClick={closeTaskDrawer}>
+          <Button variant="outline" className="flex-1" onClick={closeTaskDrawer}>
             Close
           </Button>
         </footer>

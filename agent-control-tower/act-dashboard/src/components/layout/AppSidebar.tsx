@@ -65,24 +65,31 @@ function openConfigure() {
 }
 
 /**
- * `.rail` / `.rail-btn` are kept as E2E hooks, but their legacy rules live
- * unlayered in `styles/index.css`, so they outrank every Tailwind utility:
- * `.rail` pinned the container sticky-below-the-header and `.rail-btn` renders a
- * centred icon-over-label column at 10.5px, which clips the label inside the
- * shadcn row (`h-8` + `overflow-hidden`). The `!` utilities below win the
- * cascade back so the new shell keeps the shadcn geometry while the selectors
- * the specs click on stay in the DOM.
+ * `.rail` / `.rail-btn` are kept as E2E hooks only: their legacy paint rules
+ * were retired from `styles/index.css` once the shell above stopped consuming
+ * them, so the shadcn geometry and the C tokens below are now the single
+ * source. The selectors stay in the DOM because the specs click them and the
+ * active-route contract is asserted on them.
  */
-const RAIL_CONTAINER = 'rail fixed! top-0! h-svh! z-10! gap-0! p-0! bg-sidebar!';
-/**
- * The link's colours are token `!` utilities too: `.rail-btn:hover` and
- * `.rail-btn.active` paint an accent gradient, glow and hard-coded rgba text
- * unlayered, so without `!` the active destination keeps the legacy chrome
- * regardless of the theme tokens.
- */
-const RAIL_LINK = 'rail-btn flex-row! items-center! justify-start! gap-2! p-2! text-sm! '
-  + 'border-transparent! shadow-none! hover:bg-accent! hover:text-accent-foreground!';
-const RAIL_ACTIVE = 'active bg-primary/20! text-foreground! hover:bg-primary/25! hover:text-foreground!';
+const RAIL_CONTAINER = 'rail bg-sidebar';
+// C accent selection must deterministically beat the sidebar primitive's paint.
+// `SidebarMenuButton` emits `data-active:bg-sidebar-accent` (Tailwind wraps the
+// data variant in `:where()`, so it resolves at only (0,1,0)) and
+// `hover:bg-sidebar-accent` at (0,2,0); the plain `bg-accent` we also set is
+// (0,1,0) and would otherwise tie or lose on source order. These arbitrary
+// variants add a third simple selector (`.rail-btn` plus `:hover`, or
+// `[aria-current="page"]`) for an unambiguous (0,3,0) win — no `!important`, and
+// the required `rail-btn` / `active` / `aria-current` hooks stay. This keeps the
+// desktop rail aligned with the mobile strip once `--color-accent` becomes the
+// real accent (Task 23); today both resolve through the bridged muted token.
+const RAIL_LINK =
+  'rail-btn text-sm text-sidebar-foreground '
+  + 'hover:bg-accent hover:text-accent-foreground '
+  + '[&.rail-btn:hover]:bg-accent [&.rail-btn:hover]:text-accent-foreground';
+const RAIL_ACTIVE =
+  'active bg-accent font-medium text-accent-foreground '
+  + '[&.rail-btn[aria-current=page]]:bg-accent '
+  + '[&.rail-btn[aria-current=page]]:text-accent-foreground';
 
 export function AppSidebar() {
   const { pathname } = useLocation();

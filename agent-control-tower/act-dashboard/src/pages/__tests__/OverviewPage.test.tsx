@@ -110,6 +110,18 @@ describe('OverviewPage decision-first layout', () => {
     expect(container.querySelector('.overview-grid')).not.toBeNull();
   });
 
+  it('leads with the shared C PageHeader above the decision queue', async () => {
+    const { container } = ui();
+    const header = container.querySelector('[data-slot="page-header"]') as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(header).toHaveTextContent('Decisions first — what waits on you, then the board.');
+    const title = screen.getByRole('heading', { level: 1, name: 'Overview' });
+    expect(title).toHaveClass('text-[26px]', 'leading-8');
+    expect(header).toContainElement(title);
+    const queue = screen.getByTestId('decision-queue');
+    expect(header.compareDocumentPosition(queue) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('leads with the page heading and the decision queue, without a duplicate page KPI row', async () => {
     ui();
     expect(screen.getByRole('heading', { level: 1, name: 'Overview' })).toBeInTheDocument();
@@ -120,9 +132,39 @@ describe('OverviewPage decision-first layout', () => {
 
   it('does not pin the page grid inline', () => {
     const { container } = ui();
-    const layout = container.querySelector('.layout') as HTMLElement;
+    const layout = container.querySelector('[data-testid="overview-grid"]') as HTMLElement;
+    expect(layout).not.toBeNull();
     expect(layout.style.gridTemplateColumns).toBe('');
     expect(layout.classList.contains('overview-grid')).toBe(true);
+  });
+
+  it('never claims all clear while a queue source failed or is loading', () => {
+    setQueues({ phase: 'error', count: null }, { phase: 'success', count: 0 });
+    const { rerender } = ui();
+    expect(screen.getByTestId('decision-queue')).toHaveAttribute('data-collapsed', 'false');
+    expect(screen.getByTestId('attention-queue')).toHaveAttribute('data-collapsed', 'false');
+    expect(screen.queryByText(/Needs your decision · No decisions waiting/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Needs attention · Nothing needs attention/i)).not.toBeInTheDocument();
+
+    setQueues({ phase: 'loading', count: null }, { phase: 'loading', count: null });
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <OverviewPage />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('decision-queue')).toHaveAttribute('data-collapsed', 'false');
+    expect(screen.queryByText(/no decisions waiting/i)).not.toBeInTheDocument();
+  });
+
+  it('wraps a long decision title without widening the decision lane', () => {
+    const long = 'rotate-the-production-credential-across-every-hosted-run-'.repeat(5);
+    setQueues({ rows: [{ ...decisionRow('ap-long'), title: long }], count: 1 });
+    const { container } = ui();
+
+    expect(screen.getByText(long)).toHaveClass('break-words');
+    const main = container.querySelector('.overview-main') as HTMLElement;
+    expect(main).toHaveClass('min-w-0');
+    expect(container.querySelector('.overview-queues')).toHaveClass('min-w-0');
   });
 
   it('collapses both queues only for two authoritative zero sources', () => {
@@ -177,8 +219,8 @@ describe('OverviewPage decision-first layout', () => {
     expect(strip!.querySelectorAll('[data-testid]')).toHaveLength(3);
     expect(container.querySelector('[data-testid="kanban-board"]')).toBeNull();
     expect(container.querySelector('[data-testid="exec-summary"]')).toBeNull();
-    expect(container.querySelectorAll('.col')).toHaveLength(1);
-    const layout = container.querySelector('.layout') as HTMLElement;
+    expect(container.querySelectorAll('[data-overview-column]')).toHaveLength(1);
+    const layout = container.querySelector('[data-testid="overview-grid"]') as HTMLElement;
     expect(layout.classList.contains('overview-grid--review')).toBe(true);
     expect(layout.style.gridTemplateColumns).toBe('');
   });
@@ -238,6 +280,9 @@ describe('OverviewPage decision-first layout', () => {
     await waitFor(() =>
       expect(within(rowA).getByRole('button', { name: 'Approve' })).toBeDisabled(),
     );
+    // The in-flight decision is announced per row, not for the whole queue.
+    expect(rowA).toHaveAttribute('aria-busy', 'true');
+    expect(rowB).not.toHaveAttribute('aria-busy');
 
     fireEvent.click(within(rowB).getByRole('button', { name: 'Deny' }));
     await waitFor(() => expect(within(rowB).getByRole('button', { name: 'Deny' })).not.toBeDisabled());

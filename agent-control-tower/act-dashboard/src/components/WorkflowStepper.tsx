@@ -12,13 +12,23 @@ const STEPS: { key: string; label: string; tools: string[] }[] = [
   { key: 'pr', label: 'Open PR', tools: ['git_create_pr'] },
 ];
 
+// C07: a completed step reads with the success status tone, a pending step with
+// the neutral tone. These are workflow positions, not domain status enums, so
+// they reuse the status palette rather than inventing a second colour map.
+const STEP_TONE = {
+  completed: 'border-success bg-success-surface text-success',
+  pending: 'border-border bg-transparent text-muted-foreground',
+} as const;
+
 /**
  * Derives a governed dev-workflow progress bar (discover → delegate → clone → edit → commit →
  * push → PR) from a run's tool-call trajectory, giving operators an at-a-glance sense of where the
  * agent is in the flow.
  *
- * Wave 2 D2: each step is a `Badge` token surface; the `.step-chip`/`.done` hooks, the
- * `role="list"` contract, the numbering and the done marker are unchanged.
+ * Task 16 (C20): each step is a `Badge` on the shared status tones; the
+ * `.step-chip`/`.done` hooks, the `role="list"` contract, the numbering and the
+ * done marker are unchanged. No percentage or activity runtime is invented —
+ * the only state is the tool evidence the run actually reported.
  */
 export default function WorkflowStepper({ runId }: { runId: string }) {
   const { data: toolCalls } = useQuery({
@@ -36,12 +46,16 @@ export default function WorkflowStepper({ runId }: { runId: string }) {
     >
       {STEPS.map((s, i) => {
         const done = s.tools.some((t) => used.has(t));
+        const state = done ? 'completed' : 'pending';
         return (
           <Badge
             key={s.key}
             role="listitem"
-            variant={done ? 'default' : 'outline'}
-            className={`step-chip${done ? ' done' : ''}`}
+            variant="outline"
+            data-state={state}
+            data-tone={done ? 'success' : 'neutral'}
+            aria-label={`${s.label}: ${state}`}
+            className={`step-chip rounded-sm px-2 py-0.5 text-xs leading-[18px] font-medium${done ? ' done' : ''} ${STEP_TONE[state]}`}
           >
             {done ? '✓ ' : `${i + 1}. `}
             {s.label}

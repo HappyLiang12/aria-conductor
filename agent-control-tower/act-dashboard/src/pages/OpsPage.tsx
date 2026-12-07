@@ -1,5 +1,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import {
+  Activity,
+  Check,
+  ListChecks,
+  RefreshCw,
+  Scale,
+  Sun,
+  TriangleAlert,
+} from 'lucide-react';
 import { listRuns } from '../api/runs';
 import { getSummary, getRecentActivity } from '../api/dashboard';
 import { listApprovals, approveApproval, rejectApproval } from '../api/approvals';
@@ -16,6 +25,7 @@ import {
 import HousekeepingPanel from '../components/HousekeepingPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
+import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
 import { sanitizeTechnicalText } from '../utils/reference';
@@ -25,16 +35,64 @@ import type { Approval, Run, ActivityEvent, Agent, RunStatus } from '../types';
 /*  Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
-const STATUS_TONE: Record<RunStatus, { pill: string; dot: string; label: string }> = {
-  PENDING:      { pill: 'pill',      dot: 'var(--text-mute)', label: 'Pending' },
-  INITIALIZING: { pill: 'pill ba',   dot: 'var(--accent)',    label: 'Initializing' },
-  RUNNING:      { pill: 'pill warn', dot: 'var(--amber)',     label: 'Running' },
-  PAUSED:       { pill: 'pill warn', dot: 'var(--amber)',     label: 'Paused' },
-  WAITING_INPUT: { pill: 'pill warn', dot: 'var(--amber)',    label: 'Waiting for your answer' },
-  COMPLETED:    { pill: 'pill ok',   dot: 'var(--green)',     label: 'Completed' },
-  FAILED:       { pill: 'pill risk', dot: 'var(--red)',       label: 'Failed' },
-  CANCELLED:    { pill: 'pill',      dot: 'var(--text-mute)', label: 'Cancelled' },
-  ABORTED:      { pill: 'pill risk', dot: 'var(--red)',       label: 'Aborted' },
+interface RunTone {
+  label: string;
+  /** Badge paint for the run state; semantic tones, never legacy `.pill`. */
+  badge: string;
+  /**
+   * The status dot. INITIALIZING is the semantic primary/info role
+   * (`bg-primary` → `hsl(var(--primary))`), not the legacy bare
+   * `var(--accent)` colour that collided with the semantic accent token.
+   */
+  dot: string;
+}
+
+const STATUS_TONE: Record<RunStatus, RunTone> = {
+  PENDING: {
+    label: 'Pending',
+    badge: 'border-border bg-muted text-muted-foreground',
+    dot: 'bg-muted-foreground',
+  },
+  INITIALIZING: {
+    label: 'Initializing',
+    badge: 'border-primary/30 bg-primary/10 text-primary',
+    dot: 'bg-primary',
+  },
+  RUNNING: {
+    label: 'Running',
+    badge: 'border-warning/30 bg-warning/10 text-warning',
+    dot: 'bg-warning',
+  },
+  PAUSED: {
+    label: 'Paused',
+    badge: 'border-warning/30 bg-warning/10 text-warning',
+    dot: 'bg-warning',
+  },
+  WAITING_INPUT: {
+    label: 'Waiting for your answer',
+    badge: 'border-warning/30 bg-warning/10 text-warning',
+    dot: 'bg-warning',
+  },
+  COMPLETED: {
+    label: 'Completed',
+    badge: 'border-success/30 bg-success/10 text-success',
+    dot: 'bg-success',
+  },
+  FAILED: {
+    label: 'Failed',
+    badge: 'border-destructive/30 bg-destructive/10 text-destructive',
+    dot: 'bg-destructive',
+  },
+  CANCELLED: {
+    label: 'Cancelled',
+    badge: 'border-border bg-muted text-muted-foreground',
+    dot: 'bg-muted-foreground',
+  },
+  ABORTED: {
+    label: 'Aborted',
+    badge: 'border-destructive/30 bg-destructive/10 text-destructive',
+    dot: 'bg-destructive',
+  },
 };
 
 function relativeTime(iso: string): string {
@@ -71,37 +129,28 @@ function durationOf(run: Run): string {
   return `${h}h ${m % 60}m`;
 }
 
-function approvalKindOf(reason: string | null | undefined): { label: string; pill: string } {
+function approvalKindOf(reason: string | null | undefined): { label: string; badge: string } {
   const r = (reason ?? '').toLowerCase();
-  if (r.includes('deploy') || r.includes('release')) return { label: 'Deployment', pill: 'pill ba' };
-  if (r.includes('knowledge') || r.includes('skill') || r.includes('script'))
-    return { label: 'Knowledge', pill: 'pill qa' };
-  if (r.includes('write') || r.includes('delete') || r.includes('exec')) return { label: 'Action', pill: 'pill warn' };
-  return { label: 'Action', pill: 'pill dev' };
+  if (r.includes('deploy') || r.includes('release')) {
+    return { label: 'Deployment', badge: 'border-primary/30 bg-primary/10 text-primary' };
+  }
+  if (r.includes('knowledge') || r.includes('skill') || r.includes('script')) {
+    return { label: 'Knowledge', badge: 'border-border bg-secondary text-secondary-foreground' };
+  }
+  if (r.includes('write') || r.includes('delete') || r.includes('exec')) {
+    return { label: 'Action', badge: 'border-warning/30 bg-warning/10 text-warning' };
+  }
+  return { label: 'Action', badge: 'border-border bg-muted text-muted-foreground' };
 }
 
-/** Token colours for the legacy `pill` shim classes. */
-function pillTone(shim: string): string {
-  if (shim.includes('ok')) return 'border-success/30 bg-success/10 text-success';
-  if (shim.includes('risk')) return 'border-destructive/30 bg-destructive/10 text-destructive';
-  if (shim.includes('warn')) return 'border-warning/30 bg-warning/10 text-warning';
-  if (shim.includes('qa')) return 'border-cyan-400/30 bg-cyan-400/10 text-cyan-300';
-  if (shim.includes('ba') || shim.includes('dev')) return 'border-primary/30 bg-primary/10 text-primary';
-  return 'border-border bg-muted text-muted-foreground';
-}
-
-const BTN_CLASS =
-  'btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50';
-const BTN_DANGER_CLASS =
-  'btn danger inline-flex h-8 items-center justify-center rounded-lg border border-destructive/40 bg-background px-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50';
-
-function eventToneOf(eventType: string): string {
+/** Dot paint for one activity event; text carries the same meaning beside it. */
+function eventDotOf(eventType: string): string {
   const t = eventType.toLowerCase();
-  if (t.includes('approval')) return 'app';
-  if (t.includes('error') || t.includes('fail')) return 'blk';
-  if (t.includes('agent') || t.includes('run')) return 'qa';
-  if (t.includes('night') || t.includes('schedule')) return 'night';
-  return '';
+  if (t.includes('approval')) return 'bg-success';
+  if (t.includes('error') || t.includes('fail')) return 'bg-destructive';
+  if (t.includes('agent') || t.includes('run')) return 'bg-primary';
+  if (t.includes('night') || t.includes('schedule')) return 'bg-muted-foreground';
+  return 'bg-border';
 }
 
 function avatarInitials(name: string): string {
@@ -109,17 +158,6 @@ function avatarInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
-function avatarTone(role: string | undefined): string {
-  switch ((role ?? '').toLowerCase()) {
-    case 'qa':           return 'qa';
-    case 'ba':           return 'ba';
-    case 'orchestrator': return 'ba';
-    case 'verifier':     return 'ver';
-    case 'sm':           return 'sm';
-    default:             return 'dev';
-  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -239,14 +277,21 @@ export default function OpsPage() {
 
   /* ---------- Derived: Activity Timeline ---------- */
   const timeline = useMemo(() => {
-    const native = (activityQ.data ?? []).map((ev) => ({
-      ts: ev.timestamp,
-      tone: eventToneOf(ev.eventType),
-      msg: `${ev.action} · ${ev.resourceType.toLowerCase()}`,
-      type: ev.eventType,
-      details: ev.details,
-      conversationId: ev.conversationId,
-    }));
+    const native = (activityQ.data ?? []).map((ev) => {
+      // UX-03: an agent resource is named from the roster; unresolved names fall
+      // back to human text. Run/task ids are technical and never printed here.
+      const agentName = ev.resourceType.toLowerCase() === 'agent'
+        ? agentMap.get(ev.resourceId)?.name?.trim()
+        : undefined;
+      return {
+        ts: ev.timestamp,
+        dot: eventDotOf(ev.eventType),
+        msg: `${ev.action} · ${ev.resourceType.toLowerCase()}${agentName ? ` ${agentName}` : ''}`,
+        type: ev.eventType,
+        details: ev.details,
+        conversationId: ev.conversationId,
+      };
+    });
 
     if (native.length > 0) return native.slice(0, 12);
 
@@ -255,19 +300,37 @@ export default function OpsPage() {
       .slice(0, 12)
       .map((r) => ({
         ts: r.completedAt ?? r.createdAt,
-        tone:
-          r.status === 'COMPLETED' ? 'app' :
-          r.status === 'FAILED'    ? 'blk' :
-          r.status === 'RUNNING'   ? 'qa' : '',
+        dot: eventDotOf(
+          r.status === 'COMPLETED' ? 'approval'
+            : r.status === 'FAILED' ? 'error'
+              : r.status === 'RUNNING' ? 'run' : '',
+        ),
         msg: `${agentMap.get(r.agentId)?.name ?? 'Agent'} · ${r.status.toLowerCase()}`,
         type: r.status,
       }));
   }, [activityQ.data, runsQ.data, agentMap]);
 
-  /* ---------- Derived: Briefing ---------- */
+  /* ---------- Derived: Activity failure states ----------
+   * Task 08 review P2: a failed activity read is unknown, not silent. A first
+   * load with no cached events renders the actual failure instead of "Quiet on
+   * the wire."; a failed REFETCH keeps the events already on screen and marks
+   * them stale, because dropping them would hide the last known state.
+   */
+  const activityError = activityQ.isError
+    ? presentError(activityQ.error, 'Failed to load recent activity.')
+    : null;
+  const activityMissing = activityError !== null && activityQ.data === undefined;
+
+  /* ---------- Derived: Briefing ----------
+   * A failed source is unknown, not zero (C: truthful feedback). The null
+   * values render as an em dash, so an unreachable summary cannot look like a
+   * measured quiet day.
+   */
   const briefing = useMemo(() => {
     const s = summaryQ.data;
     const runs = runsQ.data ?? [];
+    const summaryUnknown = summaryQ.isError;
+    const runsUnknown = runsQ.isError;
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
     const completedToday = runs.filter(
@@ -277,25 +340,29 @@ export default function OpsPage() {
       (r) => r.status === 'FAILED' && r.completedAt && new Date(r.completedAt) >= startOfDay,
     ).length;
     return {
-      activeAgents: s?.activeAgents ?? 0,
-      runningRuns: s?.runningRuns ?? 0,
+      activeAgents: summaryUnknown ? null : s?.activeAgents ?? 0,
+      runningRuns: summaryUnknown ? null : s?.runningRuns ?? 0,
       // One authority: the backend's open-decision count. Never the local list
       // length — that fallback is a different (filtered) number.
-      pendingDecisions: s?.pendingDecisions ?? 0,
-      tokens: s?.totalTokensBurned ?? 0,
-      completedToday,
-      failedToday,
+      pendingDecisions: summaryUnknown ? null : s?.pendingDecisions ?? 0,
+      tokens: summaryUnknown ? null : s?.totalTokensBurned ?? 0,
+      completedToday: runsUnknown ? null : completedToday,
+      failedToday: runsUnknown ? null : failedToday,
     };
-  }, [summaryQ.data, runsQ.data]);
+  }, [summaryQ.data, summaryQ.isError, runsQ.data, runsQ.isError]);
 
   const briefingNarrative = useMemo(() => {
+    if (briefing.activeAgents === null || briefing.runningRuns === null || briefing.failedToday === null) {
+      return 'Some operations sources could not be read — the metrics below stay unknown until they are refreshed.';
+    }
     const hr = now.getHours();
     const greeting = hr < 5 ? 'Night watch' : hr < 12 ? 'Morning' : hr < 18 ? 'Afternoon' : 'Evening';
+    const pendingDecisions = briefing.pendingDecisions ?? 0;
     const tail =
       briefing.failedToday > 0
         ? `${briefing.failedToday} run${briefing.failedToday === 1 ? '' : 's'} failed — investigate.`
-        : briefing.pendingDecisions > 0
-          ? `${briefing.pendingDecisions} decision${briefing.pendingDecisions === 1 ? '' : 's'} awaiting your call.`
+        : pendingDecisions > 0
+          ? `${pendingDecisions} decision${pendingDecisions === 1 ? '' : 's'} awaiting your call.`
           : 'All systems nominal.';
     return `${greeting}. ${briefing.activeAgents} agent${briefing.activeAgents === 1 ? '' : 's'} on deck, ${briefing.runningRuns} active run${briefing.runningRuns === 1 ? '' : 's'}. ${tail}`;
   }, [briefing, now]);
@@ -317,26 +384,28 @@ export default function OpsPage() {
     <div className="view-zone mx-auto w-full max-w-[1400px] p-4 sm:p-6" data-view="ops">
       {/* ---------- Header ---------- */}
       <PageHeader
-        title="◈ Operations"
+        title="Operations"
         description="Command Surface — approval queue, run history, live activity, and morning briefing in one focused work surface."
         actions={
           <>
             <Badge
               variant="outline"
-              className="badge live gap-1.5 border-success/30 bg-success/10 text-success"
+              className="gap-1.5 border-success/30 bg-success/10 text-success"
               title="Auto-refreshing every 8–15s"
             >
-              <span className="dot size-1.5 rounded-full bg-success" />Live
+              <span className="size-1.5 rounded-full bg-success" aria-hidden />Live
             </Badge>
-            <button
-              className={BTN_CLASS}
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => {
                 qc.invalidateQueries({ queryKey: ['ops'] });
                 setToast({ kind: 'info', msg: 'Refreshing ops surface…' });
               }}
             >
-              ↻ Refresh
-            </button>
+              <RefreshCw className="size-4" aria-hidden />
+              Refresh
+            </Button>
           </>
         }
       />
@@ -344,7 +413,7 @@ export default function OpsPage() {
       {/* ---------- Degraded panels: name what could not be loaded ---------- */}
       {degradedPanels.length > 0 && (
         <div
-          className="error-state mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+          className="mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm leading-[22px] text-destructive"
           role="alert"
         >
           {Array.from(new Set(degradedPanels)).join(' ')}
@@ -362,9 +431,10 @@ export default function OpsPage() {
               <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border">
                 <h2
                   id="ops-approvals-h"
-                  className="flex flex-wrap items-center gap-2 text-sm font-semibold text-card-foreground"
+                  className="m-0 flex flex-wrap items-center gap-2 border-0 bg-transparent p-0 text-[14px] leading-[22px] tracking-normal normal-case text-card-foreground"
                 >
-                  <span className="text-primary">⚖</span> Pending Approvals
+                  <Scale className="size-4 text-primary" aria-hidden />
+                  Pending Approvals
                   <Badge
                     variant="outline"
                     className={
@@ -379,7 +449,9 @@ export default function OpsPage() {
               </CardHeader>
               <CardContent className="p-0">
                 {pendingQ.isLoading && (
-                  <div className="px-4 py-3 text-sm text-muted-foreground">Loading queue…</div>
+                  <div className="px-4 py-3 text-sm leading-[22px] text-muted-foreground">
+                    Loading queue…
+                  </div>
                 )}
                 {/* The refused decision, in the panel it was made from: the route is
                     operator-only, so the notice names the action and the remedy. */}
@@ -398,14 +470,14 @@ export default function OpsPage() {
                   </div>
                 )}
                 {!pendingQ.isLoading && !pendingQ.isError && pending.length === 0 && (
-                  <div className="flex items-center gap-2.5 px-4 py-5 text-sm text-muted-foreground">
-                    <span className="text-2xl text-success">✓</span>
+                  <div className="flex items-center gap-2.5 px-4 py-5 text-sm leading-[22px] text-muted-foreground">
+                    <Check className="size-5 text-success" aria-hidden />
                     Inbox zero. All requests resolved.
                   </div>
                 )}
 
                 {pending.length > 0 && (
-                  <div className="queue flex flex-col gap-2 p-3">
+                  <div className="flex flex-col gap-2 p-3">
                     {pending.map((a, idx) => {
                       const approvalRun = runMap.get(a.runId);
                       const requester = approvalRun ? agentMap.get(approvalRun.agentId) ?? null : null;
@@ -418,27 +490,31 @@ export default function OpsPage() {
                         <div
                           key={a.id}
                           data-approval-id={a.id}
-                          className={`qitem rounded-xl border border-border bg-card p-3 text-sm ${
-                            idx === 0 ? 'highlight border-warning/40' : ''
+                          className={`qitem flex flex-col gap-2 rounded-md border p-3 ${
+                            idx === 0
+                              ? 'border-warning/40 bg-warning/5'
+                              : 'border-border bg-muted/20'
                           }`}
                         >
-                          <div className="h flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             {permission ? (
                               <NativePermissionKindPill permission={permission} />
                             ) : (
-                              <span className={`${kind.pill} rounded-full border px-2 py-0.5 text-xs font-medium ${pillTone(kind.pill)}`}>
+                              <Badge variant="outline" className={kind.badge}>
                                 {kind.label}
-                              </span>
+                              </Badge>
                             )}
                             <span
-                              className={`ml-auto text-[11px] tabular-nums ${stale ? 'text-warning' : 'text-muted-foreground'}`}
+                              className={`ml-auto text-[12px] leading-[18px] tabular-nums ${
+                                stale ? 'text-warning' : 'text-muted-foreground'
+                              }`}
                               title={formatTimestamp(a.requestedAt)}
                             >
                               {relativeTime(a.requestedAt)}
                             </span>
                           </div>
 
-                          <div className="ttl mt-1 text-sm font-semibold text-foreground">
+                          <div className="break-words wrap-anywhere text-[14px] leading-[22px] font-semibold text-foreground">
                             {permission
                               ? nativePermissionSummary(permission)
                               : a.reason?.trim()
@@ -447,43 +523,50 @@ export default function OpsPage() {
                                   ? 'Tool call requires sign-off'
                                   : 'Approval requires sign-off'}
                           </div>
-                          <div className="desc mt-1 mb-2 flex items-center gap-2 text-[11px] text-muted-foreground">
+                          <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-muted-foreground">
                             <span
-                              className={`avatar ${avatarTone(requester?.role)} flex size-5 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary`}
+                              className="flex size-5 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary"
                               aria-hidden
                             >
                               {avatarInitials(requester?.name ?? 'AG')}
                             </span>
-                            <span className="text-foreground">{requester?.name ?? 'Unknown agent'}</span>
+                            <span className="break-words text-foreground">{requester?.name ?? 'Unknown agent'}</span>
                           </div>
 
                           {permission && (
-                            <div className="ask-meta">
+                            <div className="flex flex-wrap items-center gap-2">
                               <NativePermissionFacts ask={a} permission={permission} />
                             </div>
                           )}
 
                           {a.source === 'CLARIFICATION' ? (
-                            <div className="row text-xs text-muted-foreground">
+                            <div className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[12px] leading-[18px] text-warning">
                               This ask is waiting on the run - answer it on the kanban card (Answer &amp;
                               continue) or finalize the run from there.
                             </div>
                           ) : (
-                            <div className="row flex gap-1.5">
-                              <button
-                                className="btn inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-success/40 bg-success/10 px-2.5 text-sm font-medium text-success transition-colors hover:bg-success/20 disabled:opacity-50"
+                            <div className="flex gap-2">
+                              <Button
+                                className="flex-1"
+                                size="sm"
                                 disabled={busy}
                                 onClick={() => approveM.mutate(a.id)}
                               >
-                                ✓ Approve
-                              </button>
-                              <button
-                                className="btn danger inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-destructive/40 bg-background px-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+                                {approveM.isPending && approveM.variables === a.id
+                                  ? 'Approving…'
+                                  : 'Approve'}
+                              </Button>
+                              <Button
+                                className="flex-1"
+                                variant="destructive"
+                                size="sm"
                                 disabled={busy}
                                 onClick={() => rejectM.mutate(a.id)}
                               >
-                                ✕ Deny
-                              </button>
+                                {rejectM.isPending && rejectM.variables === a.id
+                                  ? 'Denying…'
+                                  : 'Deny'}
+                              </Button>
                             </div>
                           )}
                         </div>
@@ -501,29 +584,41 @@ export default function OpsPage() {
               <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border">
                 <h2
                   id="ops-runs-h"
-                  className="flex flex-wrap items-center gap-2 text-sm font-semibold text-card-foreground"
+                  className="m-0 flex flex-wrap items-center gap-2 border-0 bg-transparent p-0 text-[14px] leading-[22px] tracking-normal normal-case text-card-foreground"
                 >
-                  <span className="text-primary">▣</span> Recent Runs
-                  <span className="text-[11px] font-normal text-muted-foreground">{runs.length} latest</span>
+                  <ListChecks className="size-4 text-primary" aria-hidden />
+                  Recent Runs
+                  <span className="text-[12px] leading-[18px] font-normal text-muted-foreground">
+                    {runs.length} latest
+                  </span>
                 </h2>
               </CardHeader>
               <CardContent className="p-0">
-                {runsQ.isLoading && (
-                  <div className="px-4 py-3 text-sm text-muted-foreground">Loading runs…</div>
+                {runsQ.isLoading && !runsQ.isError && (
+                  <div className="px-4 py-3 text-sm leading-[22px] text-muted-foreground">
+                    Loading runs…
+                  </div>
                 )}
-                {!runsQ.isLoading && runs.length === 0 && (
-                  <div className="px-4 py-3 text-sm text-muted-foreground">No runs yet.</div>
+                {runsQ.isError && (
+                  <div className="p-3">
+                    <ErrorNotice presented={presentError(runsQ.error, 'Failed to load runs.')} />
+                  </div>
+                )}
+                {!runsQ.isLoading && !runsQ.isError && runs.length === 0 && (
+                  <div className="px-4 py-3 text-sm leading-[22px] text-muted-foreground">
+                    No runs yet.
+                  </div>
                 )}
 
                 {runs.length > 0 && (
                   <div className="min-w-0 overflow-x-auto">
                     <div role="table" className="flex min-w-max flex-col text-xs">
                     <div role="row" className="flex border-b border-border bg-muted/50">
-                      <div role="columnheader" className="min-w-0 flex-[1.1] px-3 py-2.5 text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Agent</div>
-                      <div role="columnheader" className="min-w-0 flex-[2.4] px-3 py-2.5 text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Prompt</div>
-                      <div role="columnheader" className="flex-[0_0_110px] px-3 py-2.5 text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Status</div>
-                      <div role="columnheader" className="flex-[0_0_80px] px-3 py-2.5 text-right text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">Duration</div>
-                      <div role="columnheader" className="flex-[0_0_90px] px-3 py-2.5 text-right text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase">When</div>
+                      <div role="columnheader" className="min-w-0 flex-[1.1] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Agent</div>
+                      <div role="columnheader" className="min-w-0 flex-[2.4] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Prompt</div>
+                      <div role="columnheader" className="flex-[0_0_150px] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Status</div>
+                      <div role="columnheader" className="flex-[0_0_80px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Duration</div>
+                      <div role="columnheader" className="flex-[0_0_90px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">When</div>
                     </div>
                     {runs.map((r) => {
                       const agent = agentMap.get(r.agentId);
@@ -540,30 +635,44 @@ export default function OpsPage() {
                         >
                           <div className="flex min-w-0 flex-[1.1] items-center gap-2 px-3 py-2.5">
                             <span
-                              className={`avatar ${avatarTone(agent?.role)} flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary`}
+                              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary"
                               aria-hidden
                             >
                               {avatarInitials(agent?.name ?? 'AG')}
                             </span>
-                            <span className="truncate">{agent?.name ?? 'Unknown agent'}</span>
+                            <span className="line-clamp-2 min-w-0 break-words">
+                              {agent?.name ?? 'Unknown agent'}
+                            </span>
                           </div>
                           <div
-                            className="block min-w-0 flex-[2.4] truncate px-3 py-2.5 leading-[22px] text-muted-foreground"
+                            className="min-w-0 flex-[2.4] px-3 py-2.5 leading-[22px] text-muted-foreground line-clamp-2 break-words"
                             title={r.promptSeed}
                           >
                             {r.promptSeed || <span className="text-muted-foreground">—</span>}
                           </div>
-                          <div className="flex flex-[0_0_110px] items-center px-3 py-2.5">
-                            <span className={`${tone.pill} inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${pillTone(tone.pill)}`}>
-                              <span className="size-1.5 rounded-full bg-current" />
-                              {tone.label}
-                            </span>
+                          <div className="flex flex-[0_0_150px] items-center px-3 py-2.5">
+                            {/* The track is fixed at 150px, so a long status label
+                                wraps (up to its readable height) instead of being
+                                silently ellipsized; the full text stays in the DOM. */}
+                            <Badge
+                              variant="outline"
+                              className={`${tone.badge} h-auto! max-w-full gap-1.5 py-0.5 text-[12px] leading-[18px]`}
+                            >
+                              <span
+                                data-status-dot={r.status}
+                                className={`size-1.5 shrink-0 rounded-full ${tone.dot}`}
+                                aria-hidden
+                              />
+                              <span className="min-w-0 break-words whitespace-normal wrap-anywhere">
+                                {tone.label}
+                              </span>
+                            </Badge>
                           </div>
                           <div className="flex flex-[0_0_80px] items-center justify-end px-3 py-2.5 text-muted-foreground tabular-nums">
                             {durationOf(r)}
                           </div>
                           <div
-                            className="flex flex-[0_0_90px] items-center justify-end px-3 py-2.5 text-[11px] text-muted-foreground"
+                            className="flex flex-[0_0_90px] items-center justify-end px-3 py-2.5 text-[12px] leading-[18px] text-muted-foreground"
                             title={formatTimestamp(r.createdAt)}
                           >
                             {relativeTime(r.createdAt)}
@@ -585,30 +694,59 @@ export default function OpsPage() {
           <section className="panel" aria-labelledby="ops-activity-h">
             <Card className="gap-0">
               <CardHeader className="border-b border-border">
-                <h2 id="ops-activity-h" className="flex items-center gap-2 text-sm font-semibold text-card-foreground">
-                  <span className="text-primary">◴</span> Activity Timeline
+                <h2
+                  id="ops-activity-h"
+                  className="m-0 flex items-center gap-2 border-0 bg-transparent p-0 text-[14px] leading-[22px] tracking-normal normal-case text-card-foreground"
+                >
+                  <Activity className="size-4 text-primary" aria-hidden />
+                  Activity Timeline
                 </h2>
               </CardHeader>
               <CardContent>
-                <div className="timeline">
-                  {activityQ.isLoading && timeline.length === 0 ? (
-                    <div className="text-sm text-muted-foreground">Listening for events…</div>
-                  ) : timeline.length === 0 ? (
-                    <div className="text-sm text-muted-foreground">Quiet on the wire.</div>
-                  ) : (
-                    <div className="tline relative space-y-2 border-l border-border pl-4">
-                      {timeline.map((ev, i) => (
-                        <div
-                          key={`${ev.ts}-${i}`}
-                          className={`ev ${ev.tone} relative text-sm`}
-                        >
-                          <span className="time mr-2 text-[10.5px] text-muted-foreground tabular-nums">{clockHHMM(ev.ts)}</span>
-                          <span className="msg text-foreground">{ev.msg}</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                {activityMissing && activityError ? (
+                  <ErrorNotice presented={activityError} />
+                ) : (
+                  <>
+                    {activityError && (
+                      <div
+                        role="status"
+                        data-testid="ops-activity-stale"
+                        className="mb-3 flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-[12px] leading-[18px] text-warning"
+                      >
+                        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        <span className="min-w-0 break-words wrap-anywhere">
+                          The latest activity refresh failed — showing the last loaded events.{' '}
+                          {activityError.text}
+                        </span>
+                      </div>
+                    )}
+                    {timeline.length === 0
+                      ? !activityError && (
+                          <div className="text-sm leading-[22px] text-muted-foreground">
+                            {activityQ.isLoading ? 'Listening for events…' : 'Quiet on the wire.'}
+                          </div>
+                        )
+                      : (
+                        <ol className="relative space-y-3 border-l border-border pl-4">
+                          {timeline.map((ev, i) => (
+                            <li
+                              key={`${ev.ts}-${i}`}
+                              className="relative text-sm leading-[22px]"
+                            >
+                              <span
+                                className={`absolute -left-[21px] top-1.5 size-1.5 rounded-full ${ev.dot}`}
+                                aria-hidden
+                              />
+                              <span className="mr-2 text-[12px] leading-[18px] text-muted-foreground tabular-nums">
+                                {clockHHMM(ev.ts)}
+                              </span>
+                              <span className="break-words wrap-anywhere text-foreground">{ev.msg}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                  </>
+                )}
               </CardContent>
             </Card>
           </section>
@@ -617,15 +755,19 @@ export default function OpsPage() {
           <section className="panel" aria-labelledby="ops-brief-h">
             <Card className="gap-0">
               <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border">
-                <h2 id="ops-brief-h" className="flex items-center gap-2 text-sm font-semibold text-card-foreground">
-                  <span className="text-primary">☀</span> Today&apos;s Briefing
+                <h2
+                  id="ops-brief-h"
+                  className="m-0 flex items-center gap-2 border-0 bg-transparent p-0 text-[14px] leading-[22px] tracking-normal normal-case text-card-foreground"
+                >
+                  <Sun className="size-4 text-primary" aria-hidden />
+                  Today&apos;s Briefing
                 </h2>
-                <span className="text-[10px] tracking-[1.2px] text-muted-foreground tabular-nums">
+                <span className="text-[12px] leading-[18px] tracking-[1px] text-muted-foreground tabular-nums">
                   Generated {clockHHMM(now.toISOString())}
                 </span>
               </CardHeader>
               <CardContent className="space-y-3.5">
-                <p className="m-0 border-l-2 border-primary pl-3 text-[13.5px] leading-relaxed text-foreground">
+                <p className="m-0 border-l-2 border-primary pl-3 text-[14px] leading-[22px] text-foreground">
                   {briefingNarrative}
                 </p>
 
@@ -636,9 +778,9 @@ export default function OpsPage() {
                   <BriefStat label="Pending decisions" value={briefing.pendingDecisions} tone="purple" />
                 </div>
 
-                {briefing.failedToday > 0 && (
-                  <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-xs text-destructive">
-                    <span>⚠</span>
+                {briefing.failedToday !== null && briefing.failedToday > 0 && (
+                  <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[12px] leading-[18px] text-destructive">
+                    <TriangleAlert className="size-4" aria-hidden />
                     {briefing.failedToday} failed run{briefing.failedToday === 1 ? '' : 's'} need attention.
                   </div>
                 )}
@@ -677,7 +819,7 @@ function BriefStat({
   tone,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   tone: 'brand' | 'amber' | 'green' | 'purple';
 }) {
   const accentClass =
@@ -692,12 +834,12 @@ function BriefStat({
                         'bg-primary';
   return (
     <div className="relative overflow-hidden rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-      <span className={`absolute inset-y-0 left-0 w-[3px] ${barClass}`} />
-      <div className="pl-1 text-[10px] tracking-[1px] text-muted-foreground uppercase">
+      <span className={`absolute inset-y-0 left-0 w-[3px] ${value === null ? 'bg-muted-foreground' : barClass}`} aria-hidden />
+      <div className="pl-1 text-[12px] leading-[18px] tracking-[1px] text-muted-foreground uppercase">
         {label}
       </div>
-      <div className={`pl-1 text-xl font-bold tabular-nums ${accentClass}`}>
-        {value}
+      <div className={`pl-1 text-[24px] leading-[30px] font-semibold tabular-nums ${value === null ? 'text-muted-foreground' : accentClass}`}>
+        {value === null ? '—' : value}
       </div>
     </div>
   );

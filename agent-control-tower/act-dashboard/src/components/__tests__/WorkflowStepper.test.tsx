@@ -81,6 +81,26 @@ describe('WorkflowStepper', () => {
     expect(done).toHaveClass('step-chip', 'done');
   });
 
+  // Task 16: completed and pending steps carry shared status semantics, and no
+  // percentage/activity runtime is invented to fill the row.
+  it('labels each step as completed or pending without inventing progress', async () => {
+    getToolCalls.mockResolvedValue([{ toolName: 'git_clone' }]);
+    renderStepper('run-5');
+
+    const done = await screen.findByText('✓ Clone');
+    expect(done).toHaveAttribute('data-state', 'completed');
+    expect(done).toHaveAttribute('data-tone', 'success');
+    expect(done).toHaveAttribute('aria-label', 'Clone: completed');
+
+    const pending = screen.getByText('1. Discover');
+    expect(pending).toHaveAttribute('data-state', 'pending');
+    expect(pending).toHaveAttribute('data-tone', 'neutral');
+    expect(pending).toHaveAttribute('aria-label', 'Discover: pending');
+
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(document.querySelector('[aria-valuenow]')).toBeNull();
+  });
+
   it('does not fetch tool calls when runId is empty', () => {
     renderStepper('');
     expect(getToolCalls).not.toHaveBeenCalled();

@@ -1,13 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { listProviders, createProvider, updateProvider, deleteProvider, testProvider, activateProvider } from '../api/llmProviders';
 import { apiErrorMessage, isOperatorRejection } from '../api/operatorSession';
 import { presentError } from '../api/errorPresentation';
 import { ErrorNotice } from '../components/ErrorNotice';
+import { StateNotice } from '../components/StateNotice';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
 import type { LlmProvider, LlmProviderType, CreateLlmProviderRequest } from '../types';
 
 interface ToastMessage {
@@ -47,6 +51,19 @@ const toastTone = (type: ToastMessage['type']): string => {
   return 'border-border bg-muted';
 };
 
+// C table anatomy. `.data-table` remains a stable hook with no paint; the
+// header/border/typography live in these token utilities.
+const TH_CLASS =
+  'border-b border-border bg-muted/40 px-3.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const TD_CLASS = 'border-b border-border px-3.5 py-2.5 text-sm leading-[22px] align-middle';
+// `.type-badge` stays a hook; the shared Badge paints these token utilities.
+const TYPE_BADGE =
+  'rounded-sm border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+// `.card`/`.form-card` stay compatibility hooks; these utilities state the C
+// surface (6px card radius, 16px padding) rather than relying on legacy paint.
+const CARD_OVERRIDES =
+  'gap-0 rounded-lg border-0 bg-card p-4 ring-1 ring-foreground/10';
+
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const [showForm, setShowForm] = useState(false);
@@ -68,7 +85,7 @@ export function SettingsPage() {
   // behind `.modal-overlay` (z-index 2000), unreadable where it matters.
   const [deleteFailure, setDeleteFailure] = useState<unknown | null>(null);
 
-  const { data: providers, isLoading, error } = useQuery({
+  const { data: providers, isLoading, error, refetch } = useQuery({
     queryKey: ['llm-providers'],
     queryFn: listProviders,
   });
@@ -206,20 +223,45 @@ export function SettingsPage() {
     setFormErrors({});
   };
 
+  const dismissConfirmDelete = () => {
+    setConfirmDelete({ open: false, id: '', name: '' });
+    setDeleteRefusal(null);
+    setDeleteFailure(null);
+  };
+
+  // The delete confirmation is the topmost overlay while it is open: Escape
+  // dismisses this layer without deleting. Configure's own Escape handler sees
+  // `.modal-overlay` and leaves itself open, so one press closes one layer.
+  useEffect(() => {
+    if (!confirmDelete.open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setConfirmDelete({ open: false, id: '', name: '' });
+      setDeleteRefusal(null);
+      setDeleteFailure(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [confirmDelete.open]);
+
   const activeProvider = providers?.find((p) => p.active);
 
   return (
-    <div className="page">
-      <div className="page-header">
-        <div>
-          <h2>Model providers</h2>
+    <div className="space-y-4">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 className="sr-only">Settings</h2>
+          {/* The Configure dialog embeds this view on its LLM tab; a level-two
+              heading names the major section without competing with the route
+              h1s outside the modal. */}
+          <h2 className="text-[18px] leading-[26px] font-semibold text-foreground">Model providers</h2>
           {/* M1 (live QA): this list is the MODEL providers behind platform LLM
               calls, not the agent cores that run agents. Saying so here keeps
               "No model providers configured" from reading as a contradiction of
               the header's agent-core health badge. */}
           <p
             data-testid="model-provider-scope"
-            className="mt-1 max-w-2xl text-xs text-muted-foreground"
+            className="mt-1 max-w-2xl text-sm leading-[22px] text-muted-foreground"
           >
             Used for platform LLM calls (reports, Aria). They are not agent cores: Qoder and
             OpenCode run the agents, and their health is the <strong>Agent cores</strong> badge
@@ -227,17 +269,18 @@ export function SettingsPage() {
           </p>
         </div>
         <Button size="sm" onClick={() => { setShowForm(true); setEditState({ open: false, provider: null }); setForm(emptyForm); setFormErrors({}); }}>
-          + Add Provider
+          <Plus aria-hidden="true" />
+          Add Provider
         </Button>
-      </div>
+      </header>
 
       {/* Active Provider Info */}
       {activeProvider && (
-        <Card className="mb-4 border border-success/40">
-          <div className="flex flex-wrap items-center gap-2 px-(--card-spacing)">
+        <Card className={`mb-4 ${CARD_OVERRIDES} ring-success/40`}>
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-bold text-success">● Active Provider</span>
             <span className="text-sm font-semibold text-card-foreground">{activeProvider.name}</span>
-            <Badge variant="secondary" className="type-badge">{activeProvider.type}</Badge>
+            <Badge variant="secondary" className={`type-badge ${TYPE_BADGE}`}>{activeProvider.type}</Badge>
             <span className="text-sm text-muted-foreground">
               {activeProvider.defaultModel} @ {activeProvider.baseUrl}
             </span>
@@ -247,8 +290,8 @@ export function SettingsPage() {
 
       {/* Fallback YAML Config Notice — the fallback covers platform LLM calls
           only; agent cores resolve their own credentials and are unaffected. */}
-      {!activeProvider && (
-        <Card className="mb-4">
+      {!activeProvider && !isLoading && !error && (
+        <Card className={`mb-4 ${CARD_OVERRIDES}`}>
           <div
             data-testid="model-provider-fallback"
             className="flex flex-wrap items-center gap-2 px-(--card-spacing) text-sm"
@@ -265,58 +308,71 @@ export function SettingsPage() {
 
       {/* Create/Edit Form */}
       {(showForm || editState.open) && (
-        <Card className="form-card mb-4">
-          <form onSubmit={handleSubmit}>
-            <h3 className="form-title text-sm font-bold text-card-foreground">
+        <Card className={`form-card mb-4 ${CARD_OVERRIDES}`}>
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <h3 className="text-sm leading-[22px] font-semibold text-card-foreground">
               {editState.open ? `Edit Provider: ${editState.provider?.name}` : 'Add LLM Provider'}
             </h3>
-            <div className="form-grid">
-              <div className={`form-field ${formErrors.name ? 'field-error' : ''}`}>
-                <label htmlFor="settings-provider-name">Name *</label>
-                <Input id="settings-provider-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                {formErrors.name && <span className="error-text">{formErrors.name}</span>}
-              </div>
-              <div className={`form-field ${formErrors.type ? 'field-error' : ''}`}>
-                <label htmlFor="settings-provider-type">Type *</label>
-                <select
-                  id="settings-provider-type"
-                  className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground"
-                  value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value as LlmProviderType })}
-                >
-                  {PROVIDER_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-                {formErrors.type && <span className="error-text">{formErrors.type}</span>}
-              </div>
-              <div className={`form-field ${formErrors.baseUrl ? 'field-error' : ''}`}>
-                <label htmlFor="settings-provider-base-url">Base URL *</label>
-                <Input id="settings-provider-base-url" value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" />
-                {formErrors.baseUrl && <span className="error-text">{formErrors.baseUrl}</span>}
-              </div>
-              <div className={`form-field ${formErrors.apiKey ? 'field-error' : ''}`}>
-                <label htmlFor="settings-provider-api-key">API Key {editState.open ? '(leave empty to keep current)' : '*'}</label>
-                <Input id="settings-provider-api-key" type="password" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
-                {formErrors.apiKey && <span className="error-text">{formErrors.apiKey}</span>}
-              </div>
-              <div className={`form-field ${formErrors.defaultModel ? 'field-error' : ''}`}>
-                <label htmlFor="settings-provider-model">Default Model *</label>
-                <Input id="settings-provider-model" value={form.defaultModel} onChange={(e) => setForm({ ...form, defaultModel: e.target.value })} placeholder="gpt-4" />
-                {formErrors.defaultModel && <span className="error-text">{formErrors.defaultModel}</span>}
-              </div>
-              <div className="form-field">
-                <label htmlFor="settings-provider-max-tokens" title="Caps platform LLM calls such as report generation. Agent runs are bounded by the run deadline, not by this value.">
-                  Max Tokens (platform calls)
-                </label>
-                <Input
-                  id="settings-provider-max-tokens"
-                  type="number"
-                  value={form.maxTokens}
-                  title="Agent runs are not capped by this value."
-                  onChange={(e) => setForm({ ...form, maxTokens: parseInt(e.target.value) || 4096 })}
-                />
-              </div>
+            <div className="grid gap-3.5 sm:grid-cols-2">
+              <Field id="settings-provider-name" label="Name" error={formErrors.name}>
+                {(control) => (
+                  <Input {...control} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+                )}
+              </Field>
+              <Field id="settings-provider-type" label="Type" error={formErrors.type}>
+                {(control) => (
+                  <Select
+                    {...control}
+                    value={form.type}
+                    onChange={(e) => setForm({ ...form, type: e.target.value as LlmProviderType })}
+                  >
+                    {PROVIDER_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </Select>
+                )}
+              </Field>
+              <Field id="settings-provider-base-url" label="Base URL" error={formErrors.baseUrl}>
+                {(control) => (
+                  <Input {...control} value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" />
+                )}
+              </Field>
+              <Field
+                id="settings-provider-api-key"
+                label="API Key"
+                description={editState.open ? 'Leave empty to keep the current key.' : undefined}
+                error={formErrors.apiKey}
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="password"
+                    autoComplete="off"
+                    value={form.apiKey}
+                    onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+                  />
+                )}
+              </Field>
+              <Field id="settings-provider-model" label="Default Model" error={formErrors.defaultModel}>
+                {(control) => (
+                  <Input {...control} value={form.defaultModel} onChange={(e) => setForm({ ...form, defaultModel: e.target.value })} placeholder="gpt-4" />
+                )}
+              </Field>
+              <Field
+                id="settings-provider-max-tokens"
+                label="Max Tokens (platform calls)"
+                description="Caps platform LLM calls such as report generation. Agent runs are bounded by the run deadline, not by this value."
+              >
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="number"
+                    value={form.maxTokens}
+                    title="Agent runs are not capped by this value."
+                    onChange={(e) => setForm({ ...form, maxTokens: parseInt(e.target.value) || 4096 })}
+                  />
+                )}
+              </Field>
             </div>
-            <div className="form-actions">
+            <div className="flex flex-wrap gap-2 pt-1">
               <Button type="submit" size="sm" disabled={createMutation.isPending || updateMutation.isPending}>
                 {createMutation.isPending || updateMutation.isPending ? 'Saving...' : editState.open ? 'Update' : 'Create'}
               </Button>
@@ -326,8 +382,16 @@ export function SettingsPage() {
         </Card>
       )}
 
-      {isLoading && <div className="loading-spinner"><div className="spinner" /><span>Loading providers...</span></div>}
-      {error && <div className="error-state">Failed to load providers.</div>}
+      {isLoading && <StateNotice kind="loading" title="Loading providers…" />}
+      {error && (
+        <StateNotice
+          kind="error"
+          title="Providers unavailable"
+          message="The LLM provider list could not be read, so no configured provider is shown. This is not an empty list."
+          actionLabel="Retry"
+          onAction={() => { void refetch(); }}
+        />
+      )}
 
       {refusal != null && (
         <div className="mb-4">
@@ -340,35 +404,43 @@ export function SettingsPage() {
       )}
 
       {providers && providers.length === 0 && !isLoading && (
-        <div className="empty-state">
-          No model providers configured. Click &quot;Add Provider&quot; to get started — platform LLM
-          calls keep using the server&apos;s llm.provider.* fallback until one is active.
-        </div>
+        <StateNotice
+          kind="empty"
+          title="No model providers configured"
+          message='Add a provider to replace the YAML fallback configuration — platform LLM calls keep using the server&apos;s llm.provider.* fallback until one is active.'
+        />
       )}
 
       {providers && providers.length > 0 && (
-        <div className="table-wrapper">
-          <table className="data-table">
+        <div
+          role="region"
+          aria-label="LLM providers table"
+          tabIndex={0}
+          className="table-wrapper overflow-x-auto rounded-md border border-border"
+        >
+          <table className="data-table w-full border-collapse text-sm">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Type</th>
-                <th>Base URL</th>
-                <th>Model</th>
-                <th>API Key</th>
-                <th>Status</th>
-                <th>Actions</th>
+                <th className={TH_CLASS}>Name</th>
+                <th className={TH_CLASS}>Type</th>
+                <th className={TH_CLASS}>Base URL</th>
+                <th className={TH_CLASS}>Model</th>
+                <th className={TH_CLASS}>API Key</th>
+                <th className={TH_CLASS}>Status</th>
+                <th className={TH_CLASS}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {providers.map((provider) => (
-                <tr key={provider.id} className={provider.active ? 'row-active' : ''}>
-                  <td className="cell-primary">{provider.name}</td>
-                  <td><Badge variant="secondary" className="type-badge">{provider.type}</Badge></td>
-                  <td className="cell-mono text-xs">{provider.baseUrl}</td>
-                  <td>{provider.defaultModel}</td>
-                  <td className="cell-mono">{provider.apiKeyMasked}</td>
-                  <td>
+                <tr key={provider.id} className={provider.active ? 'row-active bg-primary/10' : ''}>
+                  <td className={`${TD_CLASS} font-semibold text-card-foreground`}>{provider.name}</td>
+                  <td className={TD_CLASS}>
+                    <Badge variant="secondary" className={`type-badge ${TYPE_BADGE}`}>{provider.type}</Badge>
+                  </td>
+                  <td className={`${TD_CLASS} font-mono text-xs break-words wrap-anywhere`}>{provider.baseUrl}</td>
+                  <td className={TD_CLASS}>{provider.defaultModel}</td>
+                  <td className={`${TD_CLASS} font-mono text-xs`}>{provider.apiKeyMasked}</td>
+                  <td className={TD_CLASS}>
                     {provider.active
                       ? (
                         <span className="inline-flex items-center gap-1.5 font-semibold text-success">
@@ -384,19 +456,21 @@ export function SettingsPage() {
                       )
                     }
                   </td>
-                  <td className="action-cell">
-                    {!provider.active && (
-                      <Button size="sm" onClick={() => activateMutation.mutate(provider.id)} disabled={activateMutation.isPending}>
-                        Activate
+                  <td className={TD_CLASS}>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {!provider.active && (
+                        <Button size="sm" onClick={() => activateMutation.mutate(provider.id)} disabled={activateMutation.isPending}>
+                          Activate
+                        </Button>
+                      )}
+                      <Button variant="outline" size="sm" onClick={() => handleTest(provider.id)} disabled={testingId === provider.id}>
+                        {testingId === provider.id ? 'Testing...' : 'Test'}
                       </Button>
-                    )}
-                    <Button variant="outline" size="sm" onClick={() => handleTest(provider.id)} disabled={testingId === provider.id}>
-                      {testingId === provider.id ? 'Testing...' : 'Test'}
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={() => handleEdit(provider)}>Edit</Button>
-                    <Button variant="destructive" size="sm" onClick={() => { setConfirmDelete({ open: true, id: provider.id, name: provider.name }); setDeleteFailure(null); setDeleteRefusal(null); }}>
-                      Delete
-                    </Button>
+                      <Button variant="outline" size="sm" onClick={() => handleEdit(provider)}>Edit</Button>
+                      <Button variant="destructive" size="sm" onClick={() => { setConfirmDelete({ open: true, id: provider.id, name: provider.name }); setDeleteFailure(null); setDeleteRefusal(null); }}>
+                        Delete
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -407,16 +481,20 @@ export function SettingsPage() {
 
       {/* Confirm Delete Dialog */}
       {confirmDelete.open && (
-        <div className="modal-overlay" onClick={() => { setConfirmDelete({ open: false, id: '', name: '' }); setDeleteRefusal(null); setDeleteFailure(null); }}>
+        <div className="modal-overlay bg-black/50 p-4" onClick={dismissConfirmDelete}>
           <div
-            className="modal-dialog"
+            className="modal-dialog w-full max-w-md max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-card p-4 text-card-foreground shadow-lg ring-1 ring-foreground/10"
             role="dialog"
             aria-modal="true"
             aria-labelledby="settings-confirm-delete-title"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 id="settings-confirm-delete-title">Confirm Delete</h3>
-            <p>Are you sure you want to delete <strong>{confirmDelete.name}</strong>?</p>
+            <h3 id="settings-confirm-delete-title" className="mb-2 text-[18px] leading-[26px] font-semibold text-foreground">
+              Confirm Delete
+            </h3>
+            <p className="mb-3 text-sm leading-[22px] text-muted-foreground">
+              Are you sure you want to delete <strong>{confirmDelete.name}</strong>?
+            </p>
             {deleteRefusal != null && (
               <ErrorNotice
                 presented={presentError(deleteRefusal, 'The provider was not deleted.')}
@@ -429,11 +507,11 @@ export function SettingsPage() {
               // fault, and a toast would be behind this overlay.
               <ErrorNotice presented={presentError(deleteFailure, 'The provider was not deleted.')} />
             )}
-            <div className="modal-actions">
+            <div className="modal-actions flex justify-end gap-2">
               <Button variant="destructive" size="sm" onClick={() => deleteMutation.mutate(confirmDelete.id)} disabled={deleteMutation.isPending}>
                 {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
               </Button>
-              <Button variant="outline" size="sm" onClick={() => { setConfirmDelete({ open: false, id: '', name: '' }); setDeleteRefusal(null); setDeleteFailure(null); }}>Cancel</Button>
+              <Button variant="outline" size="sm" onClick={dismissConfirmDelete}>Cancel</Button>
             </div>
           </div>
         </div>
@@ -441,11 +519,16 @@ export function SettingsPage() {
 
       {/* Toasts */}
       {toasts.length > 0 && (
-        <div className="toast-container" style={{ position: 'fixed', bottom: '1rem', right: '1rem', zIndex: 1000 }}>
+        <div
+          className="toast-container flex flex-col gap-2"
+          aria-live="polite"
+          style={{ position: 'fixed', bottom: '1rem', right: '1rem', zIndex: 1000 }}
+        >
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`toast-item rounded-md border px-4 py-2 text-sm text-card-foreground shadow-lg ${toastTone(toast.type)}`}
+              role="status"
+              className={`toast-item rounded-md border px-4 py-2 text-sm leading-[22px] text-card-foreground shadow-lg ${toastTone(toast.type)}`}
               style={{ marginBottom: '0.5rem' }}
             >
               {toast.message}

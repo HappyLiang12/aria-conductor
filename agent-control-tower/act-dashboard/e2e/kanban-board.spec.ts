@@ -32,8 +32,8 @@ test.describe('Kanban board (Overview governed flow)', () => {
     await page.waitForLoadState('networkidle');
   });
 
-  const boardPanel = (page: Page) =>
-    page.locator('section.panel').filter({ hasText: 'Kanban Board' });
+  const boardPanel = (page: import('@playwright/test').Page) =>
+    page.getByTestId('kanban-board');
 
   // A seeded/created TODO card may be auto-dispatched and settle into REVIEW.
   // REVIEW results are folded into a disclosure; open it before asserting.

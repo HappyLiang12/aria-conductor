@@ -106,8 +106,9 @@ describe('ScheduledJobsPage delete confirmation (Task 10)', () => {
 
 // ---------------------------------------------------------------------------
 // Wave 2 C5: each job renders on the shadcn token card surface. The hooks the
-// E2E spec pins (`.job-card`, `.job-card-title`, `.pill`, `.page-header h2`)
-// and the schedule copy stay exactly where they were.
+// E2E spec pins (`.job-card`, `.job-card-title`, `.pill`) and the schedule copy
+// stay exactly where they were. UX-02 moves the page title to the route's h1
+// (the coordinator updates the E2E `.page-header h2` selectors to match).
 // ---------------------------------------------------------------------------
 describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
   beforeEach(() => {
@@ -126,9 +127,9 @@ describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
     expect(card).toHaveTextContent('Next:');
     expect(card).toHaveTextContent('Last:');
     expect(card!.querySelector('.pill')).toHaveTextContent('ACTIVE');
-    // The header stays an h2 under .page-header (E2E `.page-header h2`).
-    const header = document.querySelector('.page-header');
-    expect(header?.querySelector('h2')).toHaveTextContent('Scheduled Jobs');
+    // UX-02: the page title is the route's level-one heading.
+    const heading = screen.getByRole('heading', { level: 1, name: /Scheduled Jobs/ });
+    expect(heading).toBeInTheDocument();
   });
 
   it('opens the create form with accessible modal semantics', async () => {
@@ -141,5 +142,13 @@ describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
     expect(dialog.querySelector('h3')).toHaveTextContent('New Job');
     expect(dialog.querySelector('input[data-slot="input"]')).not.toBeNull();
     expect(screen.getByRole('button', { name: 'Close job form' })).toBeInTheDocument();
+  });
+
+  it('exposes the create form as an accessible named dialog', async () => {
+    ui();
+    await userEvent.click(screen.getByRole('button', { name: /New Job/ }));
+    // String `name` already matches exactly; `exact` is not part of ByRoleOptions.
+    expect(screen.getByRole('dialog', { name: 'New Job' })).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument();
   });
 });

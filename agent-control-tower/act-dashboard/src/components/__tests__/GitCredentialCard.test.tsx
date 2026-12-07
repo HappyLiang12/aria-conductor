@@ -103,3 +103,21 @@ describe('GitCredentialCard (F8)', () => {
     expect(mockedStore).not.toHaveBeenCalled();
   });
 });
+
+// Task 22: the card is the shared token Card surface and keeps a named
+// component heading plus a label-associated masked input.
+describe('GitCredentialCard configuration anatomy (Task 22)', () => {
+  it('renders the editor on a named token card with an associated label', () => {
+    ui();
+
+    const card = screen.getByTestId('git-credential-card');
+    expect(card).toHaveAttribute('data-slot', 'card');
+    expect(
+      screen.getByRole('heading', { name: 'Git pack credential', level: 3 }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Git credential (GITHUB_TOKEN)')).toHaveAttribute(
+      'type',
+      'password',
+    );
+  });
+});

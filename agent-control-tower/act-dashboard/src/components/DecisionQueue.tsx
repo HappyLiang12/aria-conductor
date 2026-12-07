@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import type { ReactElement } from 'react';
 import type { DecisionRow } from '../hooks/useDecisionQueue';
 import type { QueryPhase } from '../utils/queryState';
@@ -10,6 +10,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Textarea } from './ui/textarea';
+import { Field } from './ui/field';
 import { sanitizeTechnicalText } from '../utils/reference';
 
 export interface DecisionActionError {
@@ -105,7 +106,6 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
   onDecide: (row: DecisionRow, approved: boolean) => void;
   onAnswer: (row: DecisionRow, answer: string) => void;
 }): ReactElement {
-  const answerId = useId();
   const [answerOpen, setAnswerOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const taskless = row.taskId === null;
@@ -118,14 +118,15 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
 
   return (
     <li
-      className="decision-row list-none border-0! bg-transparent! p-0!"
+      className="decision-row min-w-0 list-none"
       data-risk={row.riskTier ?? undefined}
       data-testid={`decision-row-${row.id}`}
+      aria-busy={busy || undefined}
     >
       <Card size="sm">
         <CardContent className="space-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <strong className="min-w-0 text-sm font-semibold break-words text-card-foreground">
+            <strong className="min-w-0 text-sm leading-[22px] font-semibold break-words text-card-foreground">
               {row.title}
             </strong>
             <Badge variant={risk.variant}>{risk.label}</Badge>
@@ -133,47 +134,50 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
               <span className="font-mono text-xs text-muted-foreground">{row.toolName}</span>
             )}
           </div>
-          <p className="line-clamp-2 text-xs break-words text-muted-foreground">{reasonText(row)}</p>
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <p className="line-clamp-2 text-[12px] leading-[18px] break-words text-muted-foreground">{reasonText(row)}</p>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] leading-[18px] text-muted-foreground">
             <span>{waited(row.requestedAt)}</span>
             {expiry && <span>{expiry}</span>}
-            {slotNote && <span className="text-amber-500">{slotNote}</span>}
+            {slotNote && <span className="text-warning">{slotNote}</span>}
             {taskless && !clarification && (
-              <span className="text-amber-500">Task details unavailable — decide here.</span>
+              <span className="text-warning">Task details unavailable — decide here.</span>
             )}
           </div>
           <div className="flex flex-wrap items-end gap-2">
             {!taskless && (
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => onActivate(row)}>
+              <Button type="button" variant="outline" size="sm" busy={busy} onClick={() => onActivate(row)}>
                 {actionLabel(row)}
               </Button>
             )}
             {taskless && !clarification && (
               <>
-                <Button type="button" size="sm" disabled={busy} onClick={() => onDecide(row, true)}>
+                <Button type="button" size="sm" busy={busy} onClick={() => onDecide(row, true)}>
                   Approve
                 </Button>
-                <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => onDecide(row, false)}>
+                <Button type="button" variant="destructive" size="sm" busy={busy} onClick={() => onDecide(row, false)}>
                   Deny
                 </Button>
               </>
             )}
             {clarification && !answerOpen && (
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setAnswerOpen(true)}>
+              <Button type="button" variant="outline" size="sm" busy={busy} onClick={() => setAnswerOpen(true)}>
                 Answer
               </Button>
             )}
             {clarification && answerOpen && (
-              <div className="flex w-full flex-col gap-1.5">
-                <label htmlFor={answerId} className="text-xs text-muted-foreground">Answer</label>
-                <Textarea
-                  id={answerId}
-                  className="min-h-0"
-                  value={draft}
-                  rows={2}
-                  disabled={busy}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
+              <div className="flex w-full flex-col gap-2">
+                <Field label="Answer">
+                  {(control) => (
+                    <Textarea
+                      {...control}
+                      className="min-h-0"
+                      value={draft}
+                      rows={2}
+                      disabled={busy}
+                      onChange={(event) => setDraft(event.target.value)}
+                    />
+                  )}
+                </Field>
                 <Button
                   type="button"
                   size="sm"
@@ -229,7 +233,7 @@ export function DecisionQueue({
   return (
     <QueueSection
       className="decision-queue"
-      countClassName="decision-queue__count text-sm! font-semibold! text-muted-foreground!"
+      countClassName="decision-queue__count"
       countAriaLabel={`${count ?? 'unknown'} decisions waiting`}
       title="Needs your decision"
       collapsedLabel="No decisions waiting"

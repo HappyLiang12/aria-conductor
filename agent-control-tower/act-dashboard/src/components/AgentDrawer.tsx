@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  ChevronRight,
+  OctagonX,
+  Pause,
+  Play,
+  RotateCw,
+  Send,
+  Square,
+  Target,
+  X,
+} from 'lucide-react';
 import { getAgent } from '../api/agents';
 import { listRuns, getRunProgress, pauseRun, resumeRun, cancelRun, injectRunMessage } from '../api/runs';
 import { RuntimeBadge } from './RuntimeBadge';
@@ -8,6 +20,9 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Textarea } from './ui/textarea';
+import { StatusBadge } from './StatusBadge';
+import { StateNotice } from './StateNotice';
+import { ConfirmDialog } from './ConfirmDialog';
 import { useDrawerContext } from './DrawerContext';
 import { apiErrorMessage } from '../api/operatorSession';
 import { useWebSocketContext } from './Layout';
@@ -89,6 +104,20 @@ function fmtTime(d: string | Date): string {
 // reply used to arrive as THINKING and was rendered under the think affordance.
 // A kind missing here falls back to 'warn', so an unmapped new kind is loud, not
 // silently styled as something it is not.
+/** Token tones for the live-stream tag chips; the tag names stay hooks. */
+const STREAM_TAG_TONE: Record<StreamLine['tag'], string> = {
+  read: 'bg-primary/15 text-primary',
+  edit: 'bg-primary/15 text-primary',
+  run: 'bg-primary/15 text-primary',
+  answer: 'bg-primary/15 text-primary',
+  ok: 'bg-success/15 text-success',
+  warn: 'bg-warning/15 text-warning',
+  err: 'bg-destructive/15 text-destructive',
+  think: 'bg-muted text-muted-foreground',
+  tool_call: 'bg-muted text-muted-foreground',
+  tool_result: 'bg-muted text-muted-foreground',
+};
+
 const PROGRESS_TAG: Record<string, StreamLine['tag']> = {
   THINKING: 'think',
   ANSWER: 'answer',
@@ -96,10 +125,6 @@ const PROGRESS_TAG: Record<string, StreamLine['tag']> = {
   TOOL_RESULT: 'ok',
   ERROR: 'err',
 };
-
-function truncate(text: string): string {
-  return text.length > 200 ? text.slice(0, 200) + '...' : text;
-}
 
 function progressToEntry(
   p: {
@@ -244,6 +269,11 @@ function clampPercent(n: number): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
+/** The stop gate's own run authority: only a live RUNNING/PAUSED run can be stopped. */
+function isStoppableRun(run: Run | undefined): boolean {
+  return Boolean(run && (run.status === 'RUNNING' || run.status === 'PAUSED'));
+}
+
 /* -------------------------------------------------------------------------- */
 /*  AgentDrawer                                                               */
 /* -------------------------------------------------------------------------- */
@@ -251,18 +281,117 @@ function clampPercent(n: number): number {
 export function AgentDrawer() {
   const { state, closeAgentDrawer } = useDrawerContext();
   const { open, agentId } = state.agentDrawer;
-  const { subscribe, isConnected } = useWebSocketContext();
+  const { subscribe } = useWebSocketContext();
   const queryClient = useQueryClient();
 
   const [order, setOrder] = useState('');
   const [stream, setStream] = useState<StreamLine[]>([]);
   // S2: fixed-height stream window with collapse + auto-follow (UX contract).
   const [streamCollapsed, setStreamCollapsed] = useState(false);
+  // Task 10 review (Medium): the destructive stop is gated behind an explicit
+  // confirmation that PINS the run it was opened for. A refetch can end that run
+  // or swap in a newer one while the dialog is open, so Confirm must resolve the
+  // pinned id — never `activeRun`, which by then may name a different run.
+  const [stopTarget, setStopTarget] = useState<{ runId: string; label: string } | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   // S11: client-side dedupe for pump watermark resets. Seq counters restart per
   // run, so the key must include the runId; clear when the drawer re-opens or
   // switches agent to avoid unbounded growth.
   const seenSeqs = useRef(new Map<string, Set<number>>());
+
+  // Task 10 focus contract (mirrors TaskDrawer/Task 7): opening moves focus to the
+  // agent heading (the first thing worth reading), closing returns it to the
+  // opener; if the opener is gone, the close control is the fallback. The opener
+  // is captured before the programmatic focus so a dialog-like open cannot capture
+  // its own heading. The target can change while open (a queue row names another
+  // agent), so the opener is re-captured for the new selection.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    wasOpenRef.current = true;
+    const active = document.activeElement;
+    const drawerEl = headingRef.current?.closest('.agent-drawer.open');
+    if (
+      active instanceof HTMLElement
+      && active !== document.body
+      && !(drawerEl && drawerEl.contains(active))
+    ) {
+      openerRef.current = active;
+    }
+    const raf = requestAnimationFrame(() => {
+      const heading = headingRef.current;
+      if (!heading) return;
+      // A late frame yields to an already-focused control inside the drawer so a
+      // draft typed in the order console is never pulled out from under the caret.
+      const drawer = heading.closest('.agent-drawer.open');
+      const current = document.activeElement;
+      if (
+        drawer
+        && current instanceof HTMLElement
+        && current !== drawer
+        && current !== heading
+        && drawer.contains(current)
+      ) {
+        return;
+      }
+      heading.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open, agentId]);
+
+  // Closing restores the opener (or the close control when it left the DOM). One
+  // microtask later wins over React's post-commit focus restoration.
+  useLayoutEffect(() => {
+    if (open) return;
+    if (!wasOpenRef.current) return;
+    wasOpenRef.current = false;
+    const opener = openerRef.current;
+    openerRef.current = null;
+    const target = opener?.isConnected ? opener : closeRef.current;
+    queueMicrotask(() => {
+      if (target?.isConnected) target.focus();
+    });
+  }, [open]);
+
+  // Unmounting mid-drawer still returns the operator to the trigger.
+  useEffect(() => () => {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener?.isConnected) opener.focus();
+  }, []);
+
+  // Closing the drawer drops any pending stop gate (and its pinned run), so it
+  // cannot re-open over the next selection.
+  useEffect(() => {
+    if (!open) setStopTarget(null);
+  }, [open]);
+
+  // Focus starts inside the drawer (the heading), and DrawerContext deliberately
+  // ignores Escape that originates inside it. Keep Escape working for the drawer
+  // itself without stealing the key from the order draft or from the stop dialog
+  // stacked on top.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const drawer = document.querySelector('.agent-drawer.open');
+      const target = e.target instanceof Node ? e.target : null;
+      if (!drawer || !target || !drawer.contains(target)) return;
+      if (document.querySelector('.modal-overlay, .modal.open')) return;
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+      closeAgentDrawer();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, closeAgentDrawer]);
 
   const agentQuery = useQuery<Agent>({
     queryKey: ['agents', 'detail', agentId],
@@ -496,8 +625,6 @@ export function AgentDrawer() {
     return null;
   }, [agent?.config]);
 
-  // Files touched — now shows tool usage from active run
-
   const submitOrder = async () => {
     if (!order.trim() || !agent || !activeRun) return;
     const instruction = order.trim();
@@ -514,6 +641,8 @@ export function AgentDrawer() {
 
     try {
       const result = await injectRunMessage(activeRun.id, instruction);
+      // Task 10: the operator sees the acknowledgement and the turn, never a raw
+      // internal message id in the stream.
       const okLn: StreamLine = {
         id: `cmd-ok-${Date.now()}`,
         ts: fmtTime(new Date()),
@@ -540,8 +669,53 @@ export function AgentDrawer() {
     }
   };
 
-  return (
-    <>
+  // Task 10: only the confirmation's Confirm reaches the stop mutation. The gate
+  // keeps the same cancelRun authority — the UI guard adds no new backend
+  // permission and never reports a stop before the request is sent.
+  //
+  // Review (Medium): Confirm resolves the PINNED run, not `activeRun`. If the
+  // pinned run ended (or a newer run took over the active slot) while the dialog
+  // was open, the gate closes without cancelling anything and the stream says so
+  // — the operator is never told a different run was stopped, and no stop is
+  // silently swallowed.
+  const confirmStop = () => {
+    const target = stopTarget;
+    setStopTarget(null);
+    if (!target) return;
+    const current = agentRuns.find((r) => r.id === target.runId);
+    if (!isStoppableRun(current)) {
+      setStream((prev) => [
+        ...prev.slice(-59),
+        {
+          id: `stop-skip-${Date.now()}`,
+          ts: fmtTime(new Date()),
+          tag: 'warn',
+          msg: `Stop not sent: "${target.label}" is no longer stoppable (${current?.status ?? 'no longer reported'}). Nothing was cancelled.`,
+        },
+      ]);
+      return;
+    }
+    cancelRun(target.runId)
+      .then(() => queryClient.invalidateQueries({ queryKey: ['runs'] }))
+      .catch((err: unknown) => {
+        setStream((prev) => [
+          ...prev.slice(-59),
+          {
+            id: `stop-err-${Date.now()}`,
+            ts: fmtTime(new Date()),
+            tag: 'err',
+            msg: `Stop failed: ${apiErrorMessage(err, 'request failed')}`,
+          },
+        ]);
+      });
+  };
+
+  const stopTargetRun = stopTarget
+    ? agentRuns.find((r) => r.id === stopTarget.runId)
+    : undefined;
+  const stopTargetStoppable = isStoppableRun(stopTargetRun);
+
+  return (    <>
       {open && (
         <div
           className="agent-drawer-backdrop"
@@ -550,10 +724,10 @@ export function AgentDrawer() {
           role="presentation"
         />
       )}
-      {/* Wave 2 D4: the drawer keeps its inline shell. `.agent-drawer.open` is
-          the DrawerContext Escape guard's hook, so it wears the sheet token
-          surfaces (`data-slot="sheet-*"`) rather than mounting a Base UI
-          popup — the design's revisit clause allows this. */}
+      {/* Wave 2 D4 / Task 10: the drawer keeps its inline shell. `.agent-drawer.open`
+          is the DrawerContext Escape guard's hook, so it wears the sheet token
+          surfaces (`data-slot="sheet-*"`) rather than mounting a Base UI popup —
+          the design's revisit clause allows this. */}
       <aside
         className={`agent-drawer${open ? ' open' : ''} fixed inset-y-0 left-0 z-[110] flex w-[min(430px,94vw)] flex-col border-r border-border bg-card text-card-foreground shadow-2xl transition-transform`}
         data-slot="sheet-content"
@@ -564,80 +738,85 @@ export function AgentDrawer() {
           className="flex items-center gap-2.5 border-b border-border px-4 py-3"
           data-slot="sheet-header"
         >
-          <div className="avatar flex size-[38px] shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground">
+          {/* C16 identity tile: initials are decorative (the name follows), and the
+              legacy `.avatar` gradient/glow recipe is deliberately not worn. */}
+          <div
+            className="flex size-[38px] shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground"
+            data-slot="avatar"
+            aria-hidden="true"
+          >
             {agent ? initials(agent.name) : '··'}
           </div>
-          <div className="who min-w-0 flex-1">
-            <div className="role text-[11px] tracking-wider text-muted-foreground uppercase">
+          <div className="min-w-0 flex-1">
+            <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
               {agent
                 ? `${agent.role || agent.agentType} · ${agent.model || '—'}`
                 : agentQuery.isLoading
                 ? 'Loading…'
                 : 'Select an agent'}
             </div>
-            <h3 className="mt-0.5 truncate text-base font-semibold text-foreground">
-              {agent?.name ?? '—'}
+            <h3
+              ref={headingRef}
+              tabIndex={-1}
+              className="mt-0.5 line-clamp-2 break-words text-[18px] leading-[26px] font-semibold text-foreground"
+              title={agent ? agent.name?.trim() || undefined : undefined}
+            >
+              {agent ? (agent.name?.trim() || 'Unknown agent') : '—'}
             </h3>
             {agent && <RuntimeBadge core={agent.adkProvider} mode={agent.executionMode} />}
           </div>
-          {agent && (
-            <Badge variant="outline" className="live-pill gap-1.5">
-              <span className="dot size-1.5 rounded-full bg-success" />
-              <span>{HEALTH_LABEL[agent.healthStatus]}</span>
-            </Badge>
-          )}
-          <div
-            className="close cursor-pointer rounded-md px-2 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+          {agent && <StatusBadge status={agent.healthStatus} />}
+          <button
+            ref={closeRef}
+            type="button"
+            className="close ml-auto inline-flex min-h-11 min-w-11 items-center justify-center rounded-sm p-2 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             onClick={closeAgentDrawer}
-            role="button"
             aria-label="Close"
           >
-            ✕
-          </div>
+            <X aria-hidden="true" className="size-4" />
+          </button>
         </header>
 
-        <div className="ad-body min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-3">
-          {agentQuery.isLoading && (
-            <div className="loading-spinner py-5">
-              <div className="spinner" />
-              <span>Loading agent…</span>
-            </div>
-          )}
+        <div className="ad-body min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          {agentQuery.isLoading && <StateNotice kind="loading" title="Loading agent…" />}
 
           {agentQuery.isError && !agentQuery.isLoading && (
-            <div className="evidence-error rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              Failed to load agent.
-            </div>
+            <StateNotice kind="error" title="Failed to load agent." />
           )}
 
           {agent && (
             <>
               {/* Now-task / active run */}
               {activeRun ? (
-                <Card size="sm" className="now-task">
+                <Card size="sm" className="now-task rounded-lg mt-0 border border-primary/30 bg-primary/10">
                   <CardContent>
-                    <div className="lbl text-[10.5px] tracking-wider text-primary uppercase">
+                    <div className="text-[12px] leading-[18px] tracking-wider text-primary uppercase">
                       Active Run
                     </div>
-                    <div className="ttl mt-0.5 mb-1 text-[13.5px] font-semibold text-foreground">
+                    <div
+                      className="mt-0.5 mb-1 line-clamp-2 break-words text-sm leading-[22px] font-semibold text-foreground"
+                      title={activeRun.promptSeed?.trim() || undefined}
+                    >
                       {activeRun.promptSeed?.trim()
-                        ? activeRun.promptSeed.trim().slice(0, 80)
+                        ? activeRun.promptSeed.trim()
                         : `Untitled run · started ${formatTimestamp(activeRun.createdAt)}`}
                     </div>
-                    <div className="meta flex items-center gap-2 text-[11px] text-muted-foreground">
-                      <span className="pill dev">{activeRun.status}</span>
-                      <span>{activeRun.iterationCount} turns</span>
-                      <span className="ml-auto">{runtimeMin}m elapsed</span>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] leading-[18px] text-muted-foreground">
+                      <StatusBadge status={activeRun.status} />
+                      <span className="tabular-nums">
+                        Iter {activeRun.iterationCount} / {activeRun.maxIterations}
+                      </span>
+                      <span className="ml-auto tabular-nums">{runtimeMin}m elapsed</span>
                     </div>
                   </CardContent>
                 </Card>
               ) : (
-                <Card size="sm" className="now-task opacity-70">
+                <Card size="sm" className="now-task rounded-lg mt-0 border border-primary/30 bg-primary/10 opacity-70">
                   <CardContent>
-                    <div className="lbl text-[10.5px] tracking-wider text-primary uppercase">
+                    <div className="text-[12px] leading-[18px] tracking-wider text-primary uppercase">
                       Status
                     </div>
-                    <div className="ttl mt-0.5 text-[13.5px] font-semibold text-foreground">
+                    <div className="mt-0.5 text-sm leading-[22px] font-semibold text-foreground">
                       Idle — awaiting work
                     </div>
                   </CardContent>
@@ -650,20 +829,20 @@ export function AgentDrawer() {
                   because activeRun only ever holds RUNNING/INITIALIZING/PAUSED. */}
               {replayRun?.finalOutput && (
                 <>
-                  <div className="section-h text-[11px] tracking-wider text-success uppercase">
+                  <div className="section-h text-[12px] leading-[18px] tracking-wider text-success uppercase">
                     Run Result
                   </div>
-                  <div className="evidence-body mb-3 max-h-[300px] overflow-y-auto rounded-lg border border-success/20 bg-success/10 px-3.5 py-3 text-[13px] leading-relaxed whitespace-pre-wrap">
+                  <div className="evidence-body mb-3 max-h-[300px] overflow-y-auto rounded-md border border-success/20 bg-success/10 px-3.5 py-3 text-sm leading-[22px] whitespace-pre-wrap break-words">
                     {replayRun.finalOutput}
                   </div>
                 </>
               )}
               {replayRun?.errorMessage && (
                 <>
-                  <div className="section-h text-[11px] tracking-wider text-destructive uppercase">
+                  <div className="section-h text-[12px] leading-[18px] tracking-wider text-destructive uppercase">
                     Run Failed
                   </div>
-                  <div className="evidence-error mb-3 rounded-lg border border-destructive/30 bg-destructive/10 px-3.5 py-3 text-xs">
+                  <div className="mb-3 rounded-md border border-destructive/30 bg-destructive/10 px-3.5 py-3 text-sm leading-[22px]">
                     <RunErrorNotice
                       message={replayRun.errorMessage}
                       surface={replayRun.errorSurface}
@@ -674,7 +853,7 @@ export function AgentDrawer() {
               )}
 
               {/* Live activity stream (S2: fixed window + collapse + auto-follow) */}
-              <div className="section-h flex items-center gap-2 text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h flex items-center gap-2 text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Live Activity Stream
                 <span className="winbadge rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] tracking-normal normal-case">
                   window · last 60 lines · auto-follow
@@ -687,7 +866,12 @@ export function AgentDrawer() {
                   className="tgl"
                   onClick={() => setStreamCollapsed((v) => !v)}
                 >
-                  {streamCollapsed ? '▸ expand' : '▾ collapse'}
+                  {streamCollapsed ? (
+                    <ChevronRight aria-hidden="true" />
+                  ) : (
+                    <ChevronDown aria-hidden="true" />
+                  )}
+                  {streamCollapsed ? 'expand' : 'collapse'}
                 </Button>
               </div>
               <div
@@ -697,7 +881,7 @@ export function AgentDrawer() {
                 {stream.length === 0 ? (
                   <div className="ln flex flex-wrap gap-2">
                     <span className="ts text-muted-foreground/70">{fmtTime(new Date())}</span>
-                    <span className="tag think rounded bg-muted px-1.5 text-[10px] font-bold tracking-wide">
+                    <span className={`tag think rounded px-1.5 text-[10px] font-bold tracking-wide ${STREAM_TAG_TONE.think}`}>
                       idle
                     </span>
                     <span className="msg caret text-foreground" />
@@ -709,7 +893,7 @@ export function AgentDrawer() {
                       className={`ln flex flex-wrap gap-2${idx === stream.length - 1 ? ' new' : ''}`}
                     >
                       <span className="ts text-muted-foreground/70">{ln.ts}</span>
-                      <span className={`tag ${ln.tag} rounded bg-muted px-1.5 text-[10px] font-bold tracking-wide`}>
+                      <span className={`tag ${ln.tag} rounded px-1.5 text-[10px] font-bold tracking-wide ${STREAM_TAG_TONE[ln.tag]}`}>
                         {ln.tag.toUpperCase()}
                       </span>
                       <span className="msg break-words text-foreground">{ln.msg}</span>
@@ -732,32 +916,32 @@ export function AgentDrawer() {
               </div>
 
               {/* Resource grid */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Resources
               </div>
-              <div className="resgrid grid grid-cols-2 gap-2">
-                <div className="res green rounded-lg border border-border bg-muted/20 p-2.5">
-                  <div className="l text-[10.5px] tracking-wider text-muted-foreground uppercase">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-md border border-border bg-muted/20 p-2.5">
+                  <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                     Active runs
                   </div>
-                  <div className="v text-base font-semibold text-foreground">
+                  <div className="text-2xl leading-[30px] font-semibold tabular-nums text-foreground">
                     {agentRuns.filter((r) => r.status === 'RUNNING').length}
                   </div>
-                  <div className="sub text-[10.5px] text-muted-foreground">total {agentRuns.length}</div>
-                  <div className="bar mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+                  <div className="text-[12px] leading-[18px] tabular-nums text-muted-foreground">total {agentRuns.length}</div>
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
                     <i
                       className="block h-full rounded-full bg-success"
                       style={{ width: `${clampPercent(agentRuns.length * 20)}%` }}
                     />
                   </div>
                 </div>
-                <div className="res amber rounded-lg border border-border bg-muted/20 p-2.5">
-                  <div className="l text-[10.5px] tracking-wider text-muted-foreground uppercase">
+                <div className="rounded-md border border-border bg-muted/20 p-2.5">
+                  <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                     Runtime
                   </div>
-                  <div className="v text-base font-semibold text-foreground">{runtimeMin}m</div>
-                  <div className="sub text-[10.5px] text-muted-foreground">since current run start</div>
-                  <div className="bar mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
+                  <div className="text-2xl leading-[30px] font-semibold tabular-nums text-foreground">{runtimeMin}m</div>
+                  <div className="text-[12px] leading-[18px] text-muted-foreground">since current run start</div>
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
                     <i
                       className="block h-full rounded-full bg-warning"
                       style={{ width: `${clampPercent(runtimeMin * 5)}%` }}
@@ -767,109 +951,120 @@ export function AgentDrawer() {
               </div>
 
               {/* Assigned Skills */}
-              <div className="section-h text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Assigned Skills
               </div>
-              <div className="files grid gap-1.5">
-                {agent.skills?.length ? agent.skills.map(s => (
-                  <div key={s} className="file flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-xs">
-                    <span className="op read rounded bg-primary/15 px-1.5 text-[10px] text-primary">SKILL</span>
-                    <span>{s}</span>
+              <div className="grid gap-1.5">
+                {agent.skills?.length ? agent.skills.map((s) => (
+                  <div key={s} className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-sm leading-[22px]">
+                    <Badge variant="outline" className="rounded-sm px-1.5 text-[12px] leading-[18px] text-primary">SKILL</Badge>
+                    <span className="min-w-0 break-words">{s}</span>
                   </div>
                 )) : (
-                  <div className="file flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-xs">
-                    <span className="op read rounded bg-muted px-1.5 text-[10px] text-muted-foreground">--</span>
-                    <span>No skills assigned</span>
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-sm leading-[22px]">
+                    <Badge variant="outline" className="rounded-sm px-1.5 text-[12px] leading-[18px] text-muted-foreground">--</Badge>
+                    <span className="text-muted-foreground">No skills assigned</span>
                   </div>
                 )}
               </div>
 
               {/* Config (collapsed) */}
               <details className="mt-3">
-                <summary className="section-h inline cursor-pointer text-[11px] tracking-wider text-muted-foreground uppercase">
+                <summary className="section-h inline cursor-pointer text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                   Config
                 </summary>
-                <div className="files mt-2 grid gap-1.5">
-                  <div className="file flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-xs">
-                    <span className="op read rounded bg-primary/15 px-1.5 text-[10px] text-primary">CFG</span>
-                    <span>maxToolCallRounds</span>
-                    <span className="delta ml-auto text-muted-foreground">{String(agentConfig?.maxToolCallRounds ?? '—')}</span>
+                <div className="mt-2 grid gap-1.5">
+                  <div className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-sm leading-[22px]">
+                    <Badge variant="outline" className="rounded-sm px-1.5 text-[12px] leading-[18px] text-primary">CFG</Badge>
+                    <span className="min-w-0 break-words">maxToolCallRounds</span>
+                    <span className="ml-auto tabular-nums text-muted-foreground">{String(agentConfig?.maxToolCallRounds ?? '—')}</span>
                   </div>
                   {agentConfig && Object.entries(agentConfig)
                     .filter(([k]) => k !== 'maxToolCallRounds' && k !== 'systemPrompt')
                     .map(([k, v]) => (
-                      <div key={k} className="file flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-xs">
-                        <span className="op read rounded bg-primary/15 px-1.5 text-[10px] text-primary">CFG</span>
-                        <span className="overflow-hidden text-ellipsis">{k}</span>
-                        <span className="delta ml-auto text-muted-foreground">{String(v)}</span>
+                      <div key={k} className="flex items-center gap-2 rounded-md border border-border bg-muted/20 px-2 py-1.5 text-sm leading-[22px]">
+                        <Badge variant="outline" className="rounded-sm px-1.5 text-[12px] leading-[18px] text-primary">CFG</Badge>
+                        <span className="truncate">{k}</span>
+                        <span className="ml-auto tabular-nums text-muted-foreground">{String(v)}</span>
                       </div>
                     ))}
                 </div>
               </details>
 
               {/* Order console */}
-              <div className="section-h flex items-center text-[11px] tracking-wider text-muted-foreground uppercase">
+              <div className="section-h flex items-center text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Order Console
-                <span className="ml-auto text-[10px] tracking-normal text-muted-foreground normal-case">
+                <span className="ml-auto text-[12px] leading-[18px] tracking-normal text-muted-foreground normal-case">
                   ⌘ + ↵ to send
                 </span>
               </div>
-              <div className="order-console mt-2 rounded-lg border border-border bg-muted/20 p-2.5">
-                <div className="oc-h mb-1.5 text-[11px] text-muted-foreground">
-                  ▶ Send instruction to <span className="ml-1 text-foreground">{agent.name}</span>
+              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3">
+                <div className="mb-2 text-sm leading-[22px] text-muted-foreground">
+                  Send instruction to <span className="text-foreground">{agent.name}</span>
                 </div>
-                <div className="chips mb-2 flex flex-wrap gap-1.5">
-                  <Badge
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
                     variant="outline"
-                    className="chip cursor-pointer"
+                    size="sm"
+                    className="min-h-11"
                     onClick={() => setOrder('Focus on the highest-priority task in the queue.')}
                   >
-                    🎯 Focus highest priority
-                  </Badge>
-                  <Badge
+                    <Target aria-hidden="true" />
+                    Focus highest priority
+                  </Button>
+                  <Button
+                    type="button"
                     variant="outline"
-                    className="chip cursor-pointer"
+                    size="sm"
+                    className="min-h-11"
                     onClick={() => setOrder('Submit current evidence and request review.')}
                   >
-                    🔁 Submit when ready
-                  </Badge>
-                  <Badge
+                    <RotateCw aria-hidden="true" />
+                    Submit when ready
+                  </Button>
+                  <Button
+                    type="button"
                     variant="outline"
-                    className="chip warn cursor-pointer"
+                    size="sm"
+                    className="min-h-11 border-warning/40 text-warning"
                     onClick={() => setOrder('Pause and wait for review.')}
                   >
-                    ⏸ Pause &amp; wait
-                  </Badge>
-                  <Badge
-                    variant="destructive"
-                    className="chip danger cursor-pointer"
+                    <Pause aria-hidden="true" />
+                    Pause &amp; wait
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="min-h-11 border-destructive/40 text-destructive"
                     onClick={() => setOrder('Stop work immediately and report state.')}
                   >
-                    ⛔ Stop run
-                  </Badge>
+                    <OctagonX aria-hidden="true" />
+                    Stop run
+                  </Button>
                 </div>
-                <div className="order-row flex items-end gap-2">
+                <div className="flex items-end gap-2">
                   <Textarea
                     aria-label="Order instruction"
                     placeholder="Type a clear instruction…"
                     value={order}
                     onChange={(e) => setOrder(e.target.value)}
                     onKeyDown={onOrderKeyDown}
-                    className="min-h-9 flex-1"
+                    className="min-h-9 flex-1 text-sm!"
                   />
                   <Button
                     variant="default"
                     size="sm"
-                    className="send"
+                    className="min-h-11"
                     onClick={submitOrder}
                     disabled={!order.trim() || !activeRun}
                   >
-                    Send ▶
+                    <Send aria-hidden="true" />
+                    Send
                   </Button>
                 </div>
               </div>
-
-              {/* Knowledge Space — no entries yet */}
             </>
           )}
         </div>
@@ -881,35 +1076,68 @@ export function AgentDrawer() {
           <Button
             variant="outline"
             size="sm"
-            className="btn warn flex-1"
+            className="min-h-11 flex-1"
             disabled={!activeRun || activeRun.status !== 'RUNNING'}
             onClick={() => activeRun && pauseRun(activeRun.id).then(() => queryClient.invalidateQueries({ queryKey: ['runs'] }))}
           >
-            ⏸ Pause
+            <Pause aria-hidden="true" />
+            Pause
           </Button>
           <Button
             variant="default"
             size="sm"
-            className="btn primary flex-1"
+            className="min-h-11 flex-1"
             disabled={!activeRun || activeRun.status !== 'PAUSED'}
             onClick={() => activeRun && resumeRun(activeRun.id).then(() => queryClient.invalidateQueries({ queryKey: ['runs'] }))}
           >
-            ▶ Resume
+            <Play aria-hidden="true" />
+            Resume
           </Button>
           <Button
             variant="destructive"
             size="sm"
-            className="btn danger flex-1"
+            className="min-h-11 flex-1"
             disabled={!activeRun || (activeRun.status !== 'RUNNING' && activeRun.status !== 'PAUSED')}
-            onClick={() => activeRun && cancelRun(activeRun.id).then(() => queryClient.invalidateQueries({ queryKey: ['runs'] }))}
+            onClick={() => {
+              if (!activeRun) return;
+              // Pin the run NOW: the confirmation must stop this run only.
+              setStopTarget({
+                runId: activeRun.id,
+                label: activeRun.promptSeed?.trim() || 'Run in progress',
+              });
+            }}
           >
-            ⛔ Stop
+            <Square aria-hidden="true" />
+            Stop
           </Button>
-          <Button variant="outline" size="sm" className="btn flex-1" onClick={closeAgentDrawer}>
+          <Button variant="outline" size="sm" className="min-h-11 flex-1" onClick={closeAgentDrawer}>
             Close
           </Button>
         </footer>
       </aside>
+
+      {/* Shared destructive-action confirmation (Task 10). Rendered outside the
+          transformed drawer so the fixed overlay covers the viewport and owns
+          Escape before the underlying sheet. */}
+      <ConfirmDialog
+        open={open && stopTarget !== null}
+        danger
+        title="Stop run — confirmation required"
+        message={
+          <>
+            This stops the run &quot;{stopTarget?.label}&quot; and cancels the work in
+            progress. The stop is only requested when you confirm.
+            {stopTarget && !stopTargetStoppable && (
+              <span className="mt-2 block font-medium text-destructive">
+                That run is no longer running. Confirming will only dismiss this
+                dialog — nothing is stopped.
+              </span>
+            )}
+          </>
+        }
+        onConfirm={confirmStop}
+        onCancel={() => setStopTarget(null)}
+      />
     </>
   );
 }

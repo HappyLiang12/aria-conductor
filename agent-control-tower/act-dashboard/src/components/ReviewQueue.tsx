@@ -28,6 +28,14 @@ function timeAgo(iso: string): string {
   return `${d}d ago`;
 }
 
+/**
+ * The shared pending-approval queue (Chat page rail, Overview-era consumers and
+ * the Ops page stylesheet). Task 07 (C): the surface, heading and rows read at
+ * the C component/body scale; the `#panel-queue`, `.panel`, `.queue` and
+ * `.qitem` hooks stay because the E2E specs and the Ops page still select them.
+ * The queue only ever decides one ask per row — it offers no batch action, so a
+ * native permission ask can never be swept up with the others.
+ */
 export default function ReviewQueue({ runId }: { runId?: string } = {}) {
   const queryClient = useQueryClient();
   // Task 37 / Item 6: the refusal keeps the error itself, not its message, so the
@@ -81,17 +89,17 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
   const items = (approvals ?? []).filter((a) => !runId || a.runId === runId);
 
   return (
-    <Card id="panel-queue" className="panel gap-0">
-      <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border">
-        <h2 className="flex items-center gap-1.5 text-sm font-semibold text-card-foreground">
+    <Card id="panel-queue" className="panel gap-0! rounded-lg bg-card shadow-none">
+      <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border px-4! py-3!">
+        <h2 className="flex items-center gap-1.5 bg-transparent text-[14px] leading-[22px] tracking-normal normal-case text-card-foreground">
           <span>Review Queue</span>
-          <span className="accent text-xs font-normal text-muted-foreground">
+          <span className="accent text-xs leading-[18px] font-normal text-muted-foreground">
             · {items.length} pending
           </span>
         </h2>
       </CardHeader>
       {actionError && (
-        <div className="px-3 pt-2">
+        <div className="px-4 pt-3">
           <ErrorNotice
             presented={presentError(actionError.error, actionError.fallback)}
             operatorSession
@@ -99,9 +107,9 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
           />
         </div>
       )}
-      <CardContent className="queue">
+      <CardContent className="queue flex flex-col gap-3! p-4!">
         {isLoading && (
-          <div className="px-1 py-2 text-xs text-muted-foreground">
+          <div className="px-1 py-2 text-sm leading-[22px] text-muted-foreground">
             Loading approvals…
           </div>
         )}
@@ -109,7 +117,7 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
           <ErrorNotice presented={presentError(error, 'Failed to load approvals.')} />
         )}
         {!isLoading && !error && items.length === 0 && (
-          <div className="px-1 py-3 text-xs text-muted-foreground">
+          <div className="px-1 py-3 text-sm leading-[22px] text-muted-foreground">
             No pending approvals — queue is clear.
           </div>
         )}
@@ -120,21 +128,23 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
           return (
             <div
               key={approval.id ?? `row-${idx}`}
-              className={`qitem rounded-lg border border-border bg-muted/20 p-3${isFirst ? ' highlight' : ''}`}
+              className={`qitem flex flex-col gap-2 rounded-md border border-border bg-muted/20 p-3${
+                isFirst ? ' highlight' : ''
+              }`}
             >
-              <div className="h">
+              <div className="flex items-center gap-2">
                 {permission ? (
                   <NativePermissionKindPill permission={permission} />
                 ) : (
-                  <span className="pill warn">Review</span>
+                  <span className="rounded-sm border border-warning/40 bg-warning/10 px-2 py-0.5 text-[12px] leading-[18px] text-warning">Review</span>
                 )}
-                <span className="owner ml-auto text-[11px] text-muted-foreground">
+                <span className="ml-auto text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                   {timeAgo(approval.requestedAt)}
                 </span>
               </div>
-              <div className="ttl text-xs font-semibold text-foreground">
+              <div className="ttl text-sm leading-[22px] font-semibold break-words text-foreground">
                 {approval.toolName ? (
-                  <span className="cell-mono">{approval.toolName}</span>
+                  <span className="font-mono">{approval.toolName}</span>
                 ) : (
                   'Approval request'
                 )}
@@ -145,13 +155,13 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
                   already names the kind (pill), tool, risk and expiry (facts),
                   the request id travels in the Copy request payload, and the
                   sentence itself is never rendered. */}
-              <div className="desc mb-2 text-[11px] text-muted-foreground">
+              <div className="desc mb-1 text-sm leading-[22px] break-words text-muted-foreground">
                 {permission
                   ? 'Awaiting human verification before tool execution proceeds.'
                   : sanitizeTechnicalText(approval.content ?? approval.reason ?? 'Review requested — open the run for context.')}
               </div>
               {permission && (
-                <div className="ask-meta">
+                <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px] text-muted-foreground">
                   <NativePermissionFacts ask={approval} permission={permission} />
                 </div>
               )}
@@ -167,14 +177,14 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
                 // continue) or the run is finalized from the kanban card's
                 // decision panel, never approved/denied here. Point at that
                 // instead of offering buttons that can only fail.
-                <div className="ask-ctx rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-[11px] text-warning">
+                <div className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-[18px] text-warning">
                   This ask is waiting on the run — answer it on the kanban card
                   (Answer &amp; continue) or finalize the run from there.
                 </div>
               ) : (
-                <div className="row flex gap-1.5">
+                <div className="flex gap-2">
                   <Button
-                    className="btn primary flex-1"
+                    className="flex-1"
                     variant="default"
                     size="sm"
                     disabled={pending}
@@ -185,7 +195,7 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
                       : 'Approve'}
                   </Button>
                   <Button
-                    className="btn danger flex-1"
+                    className="flex-1"
                     variant="destructive"
                     size="sm"
                     disabled={pending}

@@ -85,7 +85,7 @@ export function ShellTopBar() {
     refetchInterval: 15_000,
   });
 
-  const { data: providers } = useQuery({
+  const { data: providers, isError: providersFailed, isPending: providersPending } = useQuery({
     queryKey: ['adk-providers'],
     queryFn: listAdkProviders,
     refetchInterval: 15_000,
@@ -94,7 +94,7 @@ export function ShellTopBar() {
   // There is no runtime endpoint in Phase 1. The fleet is uniform (the backend
   // refuses a mixed runtime), so the first non-retired agent IS the runtime;
   // the provider catalog supplies the core when no agent exists yet.
-  const { data: fleet } = useQuery({
+  const { data: fleet, isPending: fleetPending } = useQuery({
     queryKey: ['agents'],
     queryFn: listAgents,
     refetchInterval: 30_000,
@@ -148,23 +148,38 @@ export function ShellTopBar() {
   // Honesty rule: the badge may only report a verdict it actually has evidence for.
   // `data` is the only field that carries a verdict — a pending probe has none yet and
   // an errored probe never produced one (an error is absence of evidence, not proof of
-  // unhealth). So evidence is: the provider list settled AND every probe has data.
+  // unhealth). So evidence is: a non-empty provider list settled AND every probe has data.
   const hasProviderEvidence =
-    providers !== undefined && healthResults.every((r) => r.data !== undefined);
-  const providerBadgeState: 'healthy' | 'unavailable' | 'unknown' =
-    healthyProviders > 0 ? 'healthy' : hasProviderEvidence ? 'unavailable' : 'unknown';
+    providers !== undefined
+    && providers.length > 0
+    && healthResults.every((r) => r.data !== undefined);
+  const providerBadgeState: 'healthy' | 'unavailable' | 'empty' | 'unknown' =
+    healthyProviders > 0
+      ? 'healthy'
+      : providersFailed && providers === undefined
+        ? 'unknown'
+        : providers !== undefined && providers.length === 0
+          ? 'empty'
+          : hasProviderEvidence
+            ? 'unavailable'
+            : 'unknown';
+  // C07: absence of evidence is neutral and readable, never a success colour.
   const providerBadgeDot =
     providerBadgeState === 'healthy'
-      ? 'bg-emerald-400'
+      ? 'bg-success'
       : providerBadgeState === 'unavailable'
-        ? 'bg-amber-400'
-        : 'bg-muted-foreground/50';
+        ? 'bg-warning'
+        : 'bg-muted-foreground';
   const providerBadgeText =
     providerBadgeState === 'healthy'
       ? `${healthyProviders} of ${providers?.length ?? 0} Agent cores healthy`
       : providerBadgeState === 'unavailable'
         ? 'Agent cores unavailable'
-        : 'Checking agent cores…';
+        : providerBadgeState === 'empty'
+          ? 'No provider probes'
+          : providersFailed && providers === undefined
+            ? 'Provider health unknown'
+            : 'Checking agent cores…';
   // M1 (live QA): Configure → LLM Providers said "No LLM providers configured"
   // under a header that said "2 of 2 Providers Healthy". Both were true, but
   // they count different inventories, so the badge now names its own and points
@@ -189,21 +204,36 @@ export function ShellTopBar() {
   const runtimeAgent = (fleet ?? []).find(
     (agent) => agent.healthStatus !== 'RETIRED' && agent.adkProvider !== undefined,
   );
-  const runtimePair = runtimeAgent ? effectiveRuntimeOf(runtimeAgent).split('/') : null;
-  const runtimeLabel = runtimePair
-    ? formatRuntime(runtimePair[0], runtimePair[1])
-    : formatRuntime(defaultProvider?.id, defaultProvider?.executionModes?.[0]);
+  const runtimeCore = runtimeAgent?.adkProvider ?? defaultProvider?.id;
+  const runtimeMode = runtimeAgent?.executionMode ?? defaultProvider?.executionModes?.[0];
+  const runtimeLabel = runtimeCore
+    ? `${runtimeCore}${runtimeMode ? `/${runtimeMode}` : ''}`
+    : 'runtime unknown';
+  const runtimeTitle = runtimeCore
+    ? 'Default agent core from the provider catalog'
+    : providersFailed && providers === undefined
+      ? 'Provider catalog unavailable; core/mode not established'
+      : providersPending || fleetPending
+        // While either source is still loading there is no evidence to say
+        // nothing declares a core/mode — only that it is not established yet.
+        ? 'Runtime not established yet'
+        : 'No agent or provider declares a core/mode yet';
 
   return (
     <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-3 py-1.5">
       <SidebarTrigger />
       <div className="flex min-w-0 flex-col leading-tight">
         <span className="truncate text-sm font-semibold text-foreground">Aria Conductor</span>
-        <span className="truncate text-[10px] text-muted-foreground">Local</span>
+        <span className="truncate text-xs text-muted-foreground">Local</span>
       </div>
 
       <div className="ml-2 flex min-w-0 flex-wrap items-center gap-1.5">
-        <Badge variant="outline" data-testid="runtime-badge" title="Default agent core from the provider catalog">
+        <Badge
+          variant="outline"
+          data-testid="runtime-badge"
+          title={runtimeTitle}
+          className={runtimeCore ? undefined : 'text-muted-foreground'}
+        >
           {runtimeLabel}
         </Badge>
         <Badge
@@ -211,11 +241,11 @@ export function ShellTopBar() {
           data-testid="ws-indicator"
           role="status"
           aria-label={isConnected ? 'Live feed connected' : 'Live feed offline'}
-          className="gap-1.5 font-normal text-muted-foreground"
+          className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground"
         >
           <span
             aria-hidden="true"
-            className={`size-1.5 rounded-full ${isConnected ? 'bg-emerald-400' : 'bg-amber-400'}`}
+            className={`size-1.5 rounded-full ${isConnected ? 'bg-success' : 'bg-warning'}`}
           />
           {isConnected ? 'Live feed' : 'Live feed offline'}
         </Badge>

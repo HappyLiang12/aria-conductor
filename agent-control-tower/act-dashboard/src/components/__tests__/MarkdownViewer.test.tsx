@@ -27,6 +27,46 @@ describe('MarkdownViewer', () => {
     expect(container.firstElementChild).toHaveClass('spec-review-markdown', 'extra');
   });
 
+  // Task 03 ruling: the legacy unlayered `.spec-review-markdown` paint is gone,
+  // so the reader itself must declare the C hierarchy (14/22 body, 18/26 h1).
+  it('declares the C reading hierarchy the retired stylesheet used to paint', () => {
+    const { container } = render(<MarkdownViewer content={'# Title'} />);
+    const root = container.firstElementChild as HTMLElement;
+    expect(root).toHaveClass('text-sm', 'leading-[22px]', 'text-muted-foreground');
+    expect(root.className).toContain('[&_h1]:text-[18px]');
+    expect(root.className).toContain('[&_p]:my-1.5');
+    expect(root.className).toContain('[&_pre]:overflow-x-auto');
+    expect(root.className).toContain('[&_table]:w-full');
+  });
+
+  // C17 containment: the retired block's `word-break: break-word` must survive
+  // as overflow-safe utilities so long unbroken tokens/tables never push the
+  // document wider. jsdom has no layout engine, so this pins the classes the
+  // browser will apply; the painted overflow itself stays browser-only.
+  it('contains long unbroken text and wide tables via overflow-safe utilities', () => {
+    const long = 'x'.repeat(240);
+    const md = [
+      '| Token | Risk |',
+      '| --- | --- |',
+      `| ${long} | High |`,
+      '',
+      long,
+    ].join('\n');
+    const { container } = render(<MarkdownViewer content={md} className="extra" />);
+    const root = container.firstElementChild as HTMLElement;
+
+    expect(root).toHaveClass('break-words');
+    expect(root).toHaveClass('spec-review-markdown', 'extra');
+    expect(root.className).toContain('[&_table]:table-fixed');
+    expect(root.className).toContain('[&_th]:break-words');
+    expect(root.className).toContain('[&_td]:break-words');
+
+    // Structure is unchanged: the long token reaches a real cell, unescaped.
+    const td = container.querySelector('td');
+    expect(td?.textContent).toBe(long);
+    expect(container.querySelector('table')).not.toBeNull();
+  });
+
   it('wraps multiple list items in a single <ul> element', () => {
     const { container } = render(<MarkdownViewer content={'- a\n- b\n- c'} />);
     const ul = container.querySelector('ul');

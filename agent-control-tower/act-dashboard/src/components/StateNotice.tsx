@@ -35,9 +35,9 @@ export function StateNotice({
       className={`state-notice state-notice--${kind}`}
       data-testid={`state-notice-${kind}`}
     >
-      <AlertTitle className="text-sm font-semibold">{title}</AlertTitle>
+      <AlertTitle className="text-sm leading-[22px] font-semibold">{title}</AlertTitle>
       {message && (
-        <AlertDescription className="min-w-0 text-sm break-words">
+        <AlertDescription className="min-w-0 text-sm leading-[22px] break-words">
           {message}
         </AlertDescription>
       )}

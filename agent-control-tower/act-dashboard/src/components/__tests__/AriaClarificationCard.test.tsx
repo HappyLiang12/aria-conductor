@@ -115,4 +115,27 @@ describe('AriaClarificationCard', () => {
     expect(screen.getByText(/expired/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/your answer/i)).not.toBeInTheDocument();
   });
+
+  // C card surface: the parked question is one token Card, its Answer control is
+  // the shared token Button, and the field uses the 14/22 reading scale.
+  it('renders on the token card surface with a keyboard-visible Answer control', () => {
+    render(<AriaClarificationCard item={question} onSettled={vi.fn()} />);
+
+    const card = screen.getByText('Which PR should I review?').closest('.ai-decision-card') as HTMLElement;
+    expect(card).toHaveAttribute('data-slot', 'card');
+    expect(card).toHaveClass('ask-card', 'rounded-lg', 'border-border', 'bg-card');
+
+    const answer = screen.getByRole('button', { name: /^answer$/i });
+    expect(answer).toHaveAttribute('data-slot', 'button');
+    expect(answer).toHaveClass('ai-decision-answer', 'focus-visible:ring-2');
+    expect(screen.getByLabelText(/your answer/i)).toHaveClass('ai-clarify-input', 'text-sm', 'leading-[22px]');
+  });
+
+  // C 4.1 long content: a long question wraps instead of pushing the answer out.
+  it('wraps a long question inside the card instead of overflowing', () => {
+    const longQuestion = 'Which repository and branch should I deploy '.repeat(12).trim();
+    render(<AriaClarificationCard item={{ ...question, question: longQuestion }} onSettled={vi.fn()} />);
+
+    expect(screen.getByText(longQuestion)).toHaveClass('break-words', 'min-w-0');
+  });
 });

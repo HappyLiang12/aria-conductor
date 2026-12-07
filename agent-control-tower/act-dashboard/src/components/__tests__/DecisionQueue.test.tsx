@@ -50,6 +50,32 @@ describe('DecisionQueue', () => {
     expect(section.querySelector('[data-slot="card"]')).not.toBeNull();
   });
 
+  it('heads the queue as a major decision group on the shared C type scale', () => {
+    renderQueue();
+    const heading = screen.getByRole('heading', { level: 2, name: /needs your decision/i });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+  });
+
+  it('marks only the row whose decision is in flight as busy', () => {
+    renderQueue({
+      rows: [row, { ...row, id: 'ap-2', approvalId: 'ap-2', title: 'Second decision' }],
+      count: 2,
+      busyIds: new Set(['ap-1']),
+    });
+
+    expect(screen.getByTestId('decision-row-ap-1')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('decision-row-ap-2')).not.toHaveAttribute('aria-busy');
+  });
+
+  it('keeps a long title and reason readable without widening the row', () => {
+    const long = 'deploy-the-long-running-migration-without-dropping-any-table-'.repeat(4);
+    renderQueue({ rows: [{ ...row, title: long, reason: `${long}-reason` }], count: 1 });
+
+    const title = screen.getByText(long);
+    expect(title).toHaveClass('break-words');
+    expect(screen.getByTestId('decision-row-ap-1')).toHaveClass('min-w-0');
+  });
+
   it('renders the task, reason and one task-backed action', async () => {
     const onActivate = vi.fn();
     renderQueue({ onActivate });
@@ -91,6 +117,14 @@ describe('DecisionQueue', () => {
     );
     expect(screen.getByRole('alert')).toHaveTextContent(/unavailable/i);
     expect(screen.queryByText(/no decisions waiting/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps the rows and names the partial source instead of claiming all clear', () => {
+    renderQueue({ phase: 'success', partial: true, count: 1 });
+
+    expect(screen.getByText(/refresh failed — showing last known decisions/i)).toBeInTheDocument();
+    expect(screen.getByTestId('decision-row-ap-1')).toBeInTheDocument();
+    expect(screen.queryByText(/^No decisions waiting$/)).not.toBeInTheDocument();
   });
 
   it('keeps an unlinked approval actionable with direct decide and inline answer', async () => {

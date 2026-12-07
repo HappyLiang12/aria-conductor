@@ -21,6 +21,14 @@ import java.util.Optional;
  * backend on loopback; a SANDBOX run may only use the operator's configured
  * sandbox-reachable host — when it is blank the run is left without the platform
  * MCP (a guessed address is never emitted).
+ *
+ * <p>This gate is deliberate for worker/Kanban runs: a card assigned to a
+ * non-Aria agent receives no platform MCP tools. To exercise
+ * {@code store_knowledge}/{@code remember_fact} through a dispatched card, the
+ * card must be assigned the Aria assistant agent, {@code aria.mcp.enabled=true},
+ * {@code aria.mcp.auth-mode=actor}, and a reachable {@code aria.mcp.port}; the
+ * qoder bridge must also be built so its worker-MCP flags are consumed. The
+ * QA recipe lives in {@code docs/live-operations.md}.
  */
 @Component
 public class RunMcpWiring {

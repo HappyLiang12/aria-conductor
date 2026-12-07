@@ -3,24 +3,26 @@ import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { useIsomorphicLayoutEffect } from "../utils/useIsomorphicLayoutEffect";
 
-export const paper = "bg-background border border-border/60 dark:bg-popover";
+/** C floating surface: the popover/card tone, one hairline border, no blur. */
+export const paper = "bg-popover text-popover-foreground border border-border";
 
-export const floating = "bg-background border border-border/60 dark:bg-popover";
+export const floating = "bg-popover text-popover-foreground border border-border";
 
-export const field =
-  "bg-foreground/[0.04] forced-colors:border dark:bg-foreground/[0.06]";
+/** Quiet grouping fill (C3.2 `--muted`), not an ad-hoc foreground opacity. */
+export const field = "bg-muted forced-colors:border";
 
 export const fieldInteractive =
-  "bg-foreground/[0.04] transition-colors hover:bg-foreground/[0.07] forced-colors:border dark:bg-foreground/[0.06] dark:hover:bg-foreground/[0.09]";
+  "bg-muted transition-colors hover:bg-foreground/10 forced-colors:border";
 
 export const pressable =
   "transition-transform duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] motion-reduce:transition-none";
 
 export const ghostButton =
-  "flex items-center justify-center rounded-full text-muted-foreground outline-hidden transition-[background-color,color,scale] duration-150 hover:bg-foreground/[0.06] hover:text-foreground/90 active:scale-[0.96] focus-visible:ring-1 focus-visible:ring-foreground/20 motion-reduce:transition-none dark:hover:bg-foreground/[0.09]";
+  "flex items-center justify-center rounded-full text-muted-foreground outline-hidden transition-[background-color,color,scale] duration-150 hover:bg-muted hover:text-foreground active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none";
 
+/** High-contrast action on media surfaces: the one primary/ink action tone. */
 export const inkButton =
-  "bg-foreground text-background transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:opacity-90 active:scale-[0.96] motion-reduce:transition-none forced-colors:border";
+  "bg-primary text-primary-foreground transition-[opacity,scale] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] hover:bg-primary/90 active:scale-[0.96] motion-reduce:transition-none forced-colors:border";
 
 export const iconSwap =
   "[grid-area:1/1] transition-[opacity,scale,filter] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none";
@@ -40,9 +42,10 @@ export const labelSwapOut =
 export const collapsePanel =
   "h-(--collapsible-panel-height) overflow-hidden transition-[height] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] data-[ending-style]:h-0 data-[starting-style]:h-0 motion-reduce:transition-none";
 
-export const live = "text-blue-500 dark:text-blue-400";
+export const live = "text-primary";
 
-export const mono = "font-mono text-[11px] tracking-tight";
+/** C3.3 metadata: 12/18, tabular so aligned evidence stays comparable. */
+export const mono = "font-mono text-xs leading-[18px] tabular-nums tracking-tight";
 
 export function ShimmerLabel({
   active = true,

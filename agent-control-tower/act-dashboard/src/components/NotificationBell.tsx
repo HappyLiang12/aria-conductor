@@ -17,6 +17,10 @@ import { Bell } from 'lucide-react';
  * dropdown listing the feed, and manual mark-read. No OS notification, no
  * auto-close, no countdown — the operator closes it.
  *
+ * UX-01 boundary: this dropdown owns the persisted feed. Only an explicit row
+ * click or "Mark all read" calls the mark-read APIs; the Toast stack is a
+ * local, manually dismissed summary and never mutates read state here.
+ *
  * Wave 2 F2: the bell, count and dropdown are token surfaces (`Badge`, `Card`,
  * `Button`). The `notif-*` hooks, the accessible names and every handler stay
  * unchanged for the E2E specs.

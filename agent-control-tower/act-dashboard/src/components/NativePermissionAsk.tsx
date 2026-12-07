@@ -2,6 +2,7 @@ import { formatTimestamp } from '../utils/formatTime';
 import { decisionRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
 import type { Approval } from '../types';
+import { Badge } from './ui/badge';
 
 /**
  * The normalized correlation of a native permission ask, rendered by every
@@ -40,7 +41,11 @@ export function nativePermissionOf(ask: Approval): NativePermissionAsk | null {
 
 /** The kind pill every pending surface renders for a normalized native ask. */
 export function NativePermissionKindPill({ permission }: { permission: NativePermissionAsk }) {
-  return <span className="pill risk">Native permission · {permission.kind}</span>;
+  return (
+    <Badge variant="destructive" className="text-[12px]! leading-[18px]!">
+      Native permission · {permission.kind}
+    </Badge>
+  );
 }
 
 /**
@@ -68,15 +73,32 @@ export function NativePermissionFacts({
 }) {
   return (
     <>
-      <span className="owner cell-mono">tool {permission.toolName}</span>
+      {/* Task 07 fix: a native tool name can be a single unbroken `mcp__…`
+          token far wider than its flex row. `wrap-anywhere` (overflow-wrap:
+          anywhere) lets the value break mid-token and `min-w-0` lets the flex
+          item shrink below its content, so the fact wraps instead of pushing the
+          row past `flex-wrap`. Painted overflow is asserted only in a browser;
+          `NativePermissionFacts` is a flex item here, so the fix lives on the
+          value, not only on the wrapping parent. */}
+      <span className="min-w-0 font-mono text-[12px] leading-[18px] wrap-anywhere text-muted-foreground">
+        tool {permission.toolName}
+      </span>
       <CopyReferenceButton
         size="xs"
         variant="outline"
         label="Copy request"
         reference={decisionRef(permission.requestId, 'permission request')}
       />
-      {ask.riskTier && <span className="pill warn">risk {ask.riskTier}</span>}
-      {ask.expiresAt && <span className="owner">expires {formatTimestamp(ask.expiresAt)}</span>}
+      {ask.riskTier && (
+        <Badge variant="outline" className="border-warning/50 text-[12px]! leading-[18px]! text-warning">
+          risk {ask.riskTier}
+        </Badge>
+      )}
+      {ask.expiresAt && (
+        <span className="text-[12px] leading-[18px] text-muted-foreground">
+          expires {formatTimestamp(ask.expiresAt)}
+        </span>
+      )}
     </>
   );
 }

@@ -236,9 +236,13 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
     expect(
       await screen.findByText(sanitizeTechnicalText(REVIEW_REQUEST_CONTENT)),
     ).toBeInTheDocument();
-    // The run's short correlation is stripped from the served content.
+    // Main's sanitization contract plus the C warning-token chip.
     expect(screen.queryByText(/1234abcd/)).not.toBeInTheDocument();
-    expect(screen.getByText('Review')).toHaveClass('pill', 'warn');
+    expect(screen.getByText('Review')).toHaveClass(
+      'border-warning/40',
+      'bg-warning/10',
+      'text-warning',
+    );
     expect(
       screen.queryByText('Awaiting human verification before tool execution proceeds.'),
     ).not.toBeInTheDocument();
@@ -636,5 +640,97 @@ describe('ReviewQueue operator refusals (Task 37)', () => {
 
     expect(await screen.findByText('approval store unavailable')).toBeInTheDocument();
     expect(screen.queryByTestId('operator-session-notice')).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 07 (C migration): the queue at the C component scale. The `#panel-queue`,
+// `.panel` and `.qitem` hooks stay (the queue is shared with Chat and the Ops
+// page's stylesheet), but the surface itself must read at C: 14/22 heading,
+// body-scale rows and wrapping long evidence.
+// ---------------------------------------------------------------------------
+
+describe('ReviewQueue C reading scale (Task 07)', () => {
+  beforeEach(() => {
+    requests.length = 0;
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+  });
+
+  it('renders the queue heading at 14/22 sentence case and the rows at body scale', async () => {
+    serve([gateAsk()]);
+    ui();
+
+    await screen.findByText('Review');
+    const heading = screen.getByRole('heading', { name: /review queue/i });
+    expect(heading).toHaveClass('text-[14px]', 'leading-[22px]', 'normal-case');
+
+    const row = document.querySelector('.qitem') as HTMLElement;
+    expect(row).toHaveClass('rounded-md', 'p-3');
+
+    const title = document.querySelector('.qitem .ttl') as HTMLElement;
+    expect(title).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+
+    const reason = document.querySelector('.qitem .desc') as HTMLElement;
+    expect(reason).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+  });
+
+  it('wraps long tool names and reasons instead of truncating them', async () => {
+    const longTool = `mcp__aria__${'x'.repeat(120)}`;
+    serve([
+      {
+        ...gateAsk(),
+        toolName: longTool,
+        content: `Investigate the ${'long-unbroken-token-'.repeat(16)}tail marker`,
+      } as Approval,
+    ]);
+    ui();
+
+    expect(await screen.findByText(/tail marker/)).toBeInTheDocument();
+    const title = document.querySelector('.qitem .ttl') as HTMLElement;
+    expect(title).toHaveClass('break-words');
+    expect(title).not.toHaveClass('truncate');
+    expect(title.textContent).toContain(longTool);
+  });
+
+  // Task 07 fix: a real native tool can be one unbroken `mcp__…` token. The
+  // wrapping guarantee must live on the flex ITEM (the fact value), not only on
+  // the parent `flex-wrap`: without `min-w-0` the item cannot shrink below its
+  // content and without `overflow-wrap: anywhere` the token cannot break. jsdom
+  // does no layout, so the painted overflow stays a browser-only check; here we
+  // pin the class/structure that makes the browser wrap it.
+  it('puts the wrapping guarantee on the native tool fact itself for an unbroken mcp__ name', async () => {
+    const longTool = `mcp__aria__${'x'.repeat(90)}`;
+    serve([
+      {
+        ...nativeAsk(),
+        id: 'a-native-long',
+        reason: `Native permission request req-77 from session sess-9 for tool ${longTool} (NATIVE_TOOL)`,
+      } as Approval,
+    ]);
+    ui();
+
+    const toolFact = await screen.findByText(new RegExp(`^tool ${longTool}$`));
+    // The value is a flex item that can shrink and break anywhere…
+    expect(toolFact).toHaveClass('min-w-0', 'wrap-anywhere');
+    // …and it renders the full token in the DOM (never truncated).
+    expect(toolFact.textContent).toBe(`tool ${longTool}`);
+    expect(toolFact).not.toHaveClass('truncate');
+    // Structure: the fact sits inside the wrapping facts row, so the shrink +
+    // anywhere-break pair is what keeps an unbroken name inside the row.
+    expect(toolFact.parentElement).toHaveClass('flex', 'flex-wrap');
+  });
+
+  it('keeps a native permission row individually decidable with no batch control', async () => {
+    serve([nativeAsk()]);
+    ui();
+
+    await screen.findByText('Native permission · NATIVE_TOOL');
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /approve all/i })).toBeNull();
+    expect(screen.queryByText(/allow all/i)).not.toBeInTheDocument();
   });
 });

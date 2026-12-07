@@ -1,55 +1,73 @@
+/*
+  C / Dense Operations semantic palette — the single colour authority.
+  Every colour is an HSL channel triple consumed as hsl(var(--token)); hex
+  review values live in docs/superpowers/specs/2026-12-06-ui-c-component-guideline.md
+  (Section 3.2), never in this file.
+*/
 @layer base {
   :root {
-    --background: 225 55% 6%;
-    --foreground: 225 100% 95%;
-    --card: 222 43% 10%;
-    --card-foreground: 225 100% 95%;
-    --popover: 222 43% 10%;
-    --popover-foreground: 225 100% 95%;
-    --primary: 206 100% 35%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 222 36% 14%;
-    --secondary-foreground: 225 60% 82%;
-    --muted: 222 36% 14%;
-    --muted-foreground: 224 40% 70%;
-    --accent: 206 100% 20%;
-    --accent-foreground: 225 100% 95%;
-    --destructive: 353 100% 71%;
-    --border: 225 41% 21%;
-    --input: 225 41% 21%;
-    --ring: 206 100% 35%;
-    --radius: 8px;
-    --success: 160 65% 52%;
-    --warning: 43 90% 65%;
-    /* #4DA6D9: 6.79:1 on the card surface (#0d1426), 7.26:1 on #070b18. */
-    --link: 202 65% 58%;
+    --background: 222.9 14.3% 9.6%;
+    --foreground: 228 20% 95%;
+    --card: 222 14.7% 13.3%;
+    --card-foreground: 228 20% 95%;
+    --popover: 222 14.7% 13.3%;
+    --popover-foreground: 228 20% 95%;
+    --primary: 227 100% 82%;
+    --primary-foreground: 227 47% 17%;
+    --secondary: 221.5 14.6% 17.5%;
+    --secondary-foreground: 228 20% 95%;
+    --muted: 221.5 14.6% 17.5%;
+    --muted-foreground: 220.9 14.1% 69.4%;
+    --accent: 223.3 30.5% 23.1%;
+    --accent-foreground: 228 20% 95%;
+    --destructive: 353 76% 80%;
+    --destructive-surface: 337 20% 21%;
+    --border: 219 15.4% 25.5%;
+    --input: 219 13% 52%;
+    --ring: 227 100% 82%;
+    /* Control radius; the legacy 8px owner in index.css is retired. */
+    --radius: 6px;
+    /* Default control visual height (guideline 3.4). */
+    --control-height: 32px;
+    --success: 145.6 43.6% 69.4%;
+    --success-surface: 155 26% 18%;
+    --warning: 37.9 69.1% 70.8%;
+    --warning-surface: 36 20.4% 19.2%;
+    /* Link shares the primary action colour. */
+    --link: 227 100% 82%;
+    /* Contrast on opaque surfaces: main text 14.44:1, secondary text 7.24:1,
+       primary-on-primary 8.18:1, input boundary/card 4.10:1,
+       success/success-surface 7.04:1, warning 7.38:1, danger 6.71:1. */
   }
 
+  /* Light is the light counterpart of C, not a second direction. */
   body.light {
-    --background: 223 47% 97%;
-    --foreground: 226 55% 13%;
+    --background: 220 23.1% 97.5%;
+    --foreground: 223.6 14.7% 14.7%;
     --card: 0 0% 100%;
-    --card-foreground: 226 55% 13%;
+    --card-foreground: 223.6 14.7% 14.7%;
     --popover: 0 0% 100%;
-    --popover-foreground: 226 55% 13%;
-    --primary: 226 76% 56%;
+    --popover-foreground: 223.6 14.7% 14.7%;
+    --primary: 225.2 79.9% 55.1%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 219 42% 94%;
-    --secondary-foreground: 226 45% 25%;
-    --muted: 219 42% 94%;
-    --muted-foreground: 224 30% 38%;
-    --accent: 219 60% 92%;
-    --accent-foreground: 226 55% 13%;
-    /* 353 75% 42%: 6.33:1 on white and 5.35:1 on its own 10% tint. The dark
-       value is 2.75:1 on white, so the light theme needs its own reading. */
-    --destructive: 353 75% 42%;
-    --border: 219 42% 92%;
-    --input: 219 42% 92%;
-    --ring: 226 76% 56%;
-    /* Status text on white: success 5.89:1, warning 5.31:1. */
-    --success: 158 80% 25%;
-    --warning: 30 90% 34%;
-    /* #2552cf: 6.59:1 on white. */
-    --link: 224 70% 48%;
+    --secondary: 216 21.7% 95.5%;
+    --secondary-foreground: 223.6 14.7% 14.7%;
+    --muted: 216 21.7% 95.5%;
+    --muted-foreground: 219 9% 43%;
+    --accent: 223.3 100% 96.5%;
+    --accent-foreground: 223.6 14.7% 14.7%;
+    --destructive: 355.9 48.3% 47.1%;
+    --destructive-surface: 356 100% 97%;
+    --border: 216 19.2% 89.8%;
+    --input: 215.5 9.7% 55.7%;
+    --ring: 225.2 79.9% 55.1%;
+    --success: 153.1 52% 29.4%;
+    --success-surface: 138 38% 95%;
+    --warning: 35.7 78.4% 32.7%;
+    --warning-surface: 39.1 100% 95.5%;
+    --link: 225.2 79.9% 55.1%;
+    /* Contrast on opaque surfaces: main text 15.71:1, secondary text 5.36:1,
+       primary-on-primary 5.39:1, input boundary/card 3.40:1,
+       success/success-surface 5.33:1, warning 4.98:1, danger 5.17:1. */
   }
 }

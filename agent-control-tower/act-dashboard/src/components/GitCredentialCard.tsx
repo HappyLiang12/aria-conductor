@@ -7,6 +7,10 @@ import {
   type PackCredentialStoreResult,
 } from '../api/packCredentials';
 import { apiErrorMessage } from '../api/operatorSession';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
+import { Field } from './ui/field';
+import { Input } from './ui/input';
 
 /**
  * F8 (SDD hardening): editor for the git pack credential (`pack-git-0001`).
@@ -78,59 +82,59 @@ export function GitCredentialCard() {
   };
 
   return (
-    <div className="card" style={{ marginTop: 24 }} data-testid="git-credential-card">
-      <h3 className="form-title">Git pack credential</h3>
-      <p style={{ color: 'var(--text-dim)', fontSize: 12 }}>
-        The workflow git handoff resolves its token from <code>{GIT_PACK_ID}</code> as{' '}
-        <code>{GIT_PACK_CREDENTIAL_KEY}</code>. The value is stored by the backend and never
+    <Card
+      className="mt-6 gap-3! p-4"
+      data-testid="git-credential-card"
+    >
+      <h3 className="text-sm leading-[22px] font-semibold text-foreground">Git pack credential</h3>
+      <p className="text-sm leading-[22px] text-muted-foreground">
+        The workflow git handoff resolves its token from <code className="rounded bg-muted px-1 py-0.5 text-xs text-foreground">{GIT_PACK_ID}</code> as{' '}
+        <code className="rounded bg-muted px-1 py-0.5 text-xs text-foreground">{GIT_PACK_CREDENTIAL_KEY}</code>. The value is stored by the backend and never
         returned to the dashboard.
       </p>
-      <p style={{ color: 'var(--text-mute)', fontSize: 11.5 }}>
+      <p className="text-xs leading-[18px] text-muted-foreground">
         The pack credential endpoint has no read route, so this editor cannot show whether one is
         stored — saving replaces the stored value.
       </p>
 
       <form onSubmit={submit}>
-        <label
-          htmlFor="git-credential-value"
-          style={{ display: 'block', fontSize: 10.5, color: 'var(--text-dim)', margin: '8px 0 4px', letterSpacing: '.8px', textTransform: 'uppercase' }}
-        >
-          Git credential (GITHUB_TOKEN)
-        </label>
-        <input
-          id="git-credential-value"
-          type="password"
-          autoComplete="off"
-          value={secret}
-          placeholder="Paste a GitHub token with repo access"
-          onChange={(e) => setSecret(e.target.value)}
-          style={{ width: '100%', padding: '8px 10px', borderRadius: 8, background: 'rgba(0,0,0,.25)', color: 'var(--text)', border: '1px solid var(--line-2)', font: 'inherit', fontSize: 13, boxSizing: 'border-box' }}
-        />
-        <div className="actions" style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
-          <button type="submit" className="btn primary" disabled={save.isPending}>
+        <Field id="git-credential-value" label="Git credential (GITHUB_TOKEN)">
+          {(control) => (
+            <Input
+              {...control}
+              type="password"
+              autoComplete="off"
+              value={secret}
+              placeholder="Paste a GitHub token with repo access"
+              onChange={(e) => setSecret(e.target.value)}
+            />
+          )}
+        </Field>
+        <div className="actions mt-2.5 flex flex-wrap gap-2">
+          <Button type="submit" size="sm" disabled={save.isPending}>
             {save.isPending ? 'Storing…' : 'Save git credential'}
-          </button>
+          </Button>
         </div>
       </form>
 
       {outcome && (
         <div
           role="status"
-          style={{ marginTop: 8, fontSize: 11.5 }}
+          className="mt-2 text-xs leading-[18px] text-foreground"
           data-testid="git-credential-outcome"
         >
           <div>{outcome.restartRequired ? GIT_CREDENTIAL_STORED_RESTART : GIT_CREDENTIAL_STORED_IMMEDIATE}</div>
           {outcome.result.key && !outcome.restartRequired && (
-            <div style={{ color: 'var(--text-mute)' }}>Stored key: {outcome.result.key}</div>
+            <div className="text-muted-foreground">Stored key: {outcome.result.key}</div>
           )}
         </div>
       )}
       {error && (
-        <div role="alert" style={{ marginTop: 8, color: 'var(--red)', fontSize: 11.5 }}>
+        <div role="alert" className="mt-2 text-xs leading-[18px] text-destructive">
           {error}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 

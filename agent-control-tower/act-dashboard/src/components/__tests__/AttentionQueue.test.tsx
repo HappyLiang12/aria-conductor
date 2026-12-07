@@ -41,7 +41,37 @@ function renderQueue(over: Partial<React.ComponentProps<typeof AttentionQueue>> 
   );
 }
 
+/** Root causes start collapsed; per-row facts live behind their Show control. */
+async function expandAll() {
+  for (const button of screen.getAllByRole('button', { name: /^Show / })) {
+    await userEvent.click(button);
+  }
+}
+
 describe('AttentionQueue', () => {
+  it('heads the queue as a major recovery group on the shared C type scale', () => {
+    renderQueue();
+    const heading = screen.getByRole('heading', { level: 2, name: /needs attention/i });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+  });
+
+  it('marks only the row whose remedy is in flight as busy', async () => {
+    renderQueue({ busyId: pickup.id });
+    await expandAll();
+
+    expect(screen.getByTestId(`attention-row-${pickup.id}`)).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId(`attention-row-${run.id}`)).not.toHaveAttribute('aria-busy');
+  });
+
+  it('wraps a long recovery reason inside the row', async () => {
+    const long = 'provider-health-check-failed-because-the-runtime-socket-'.repeat(4);
+    renderQueue({ rows: [{ ...pickup, reason: long }], count: 1 });
+    await expandAll();
+
+    expect(screen.getByText(long)).toHaveClass('break-words');
+    expect(screen.getByTestId(`attention-row-${pickup.id}`)).toHaveClass('min-w-0');
+  });
+
   it('shows one issue row per root cause, not one row per symptom', () => {
     const repeated = Array.from({ length: 34 }, (_, i) => ({
       ...run,

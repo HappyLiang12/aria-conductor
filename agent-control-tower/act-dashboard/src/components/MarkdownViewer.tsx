@@ -155,13 +155,42 @@ function toHtml(md: string): string {
   return blocks.join('\n');
 }
 
+// The legacy unlayered `.spec-review-markdown` rules are retired (Task 05);
+// the reader now declares the C hierarchy itself so utilities stay authoritative
+// in both themes. `spec-review-markdown` remains the stable test/consumer hook.
+// C17 containment: the retired block carried `word-break: break-word`; the
+// reader replaces it with `break-words` (overflow-wrap) on the column plus a
+// `table-fixed`/per-cell break so long unbroken tokens and wide tables wrap
+// instead of forcing document-level horizontal scroll. Painted overflow is a
+// browser concern; jsdom can only assert the classes and structure below.
+const READER_CLASSES = [
+  'min-w-0 break-words text-sm leading-[22px] text-muted-foreground',
+  '[&>*:first-child]:mt-0',
+  '[&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-[18px] [&_h1]:leading-[26px] [&_h1]:font-semibold [&_h1]:text-foreground',
+  '[&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-[14px] [&_h2]:leading-[22px] [&_h2]:font-semibold [&_h2]:text-foreground',
+  '[&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-[14px] [&_h3]:leading-[22px] [&_h3]:font-semibold [&_h3]:text-foreground',
+  '[&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-[14px] [&_h4]:leading-[22px] [&_h4]:font-semibold [&_h4]:text-foreground',
+  '[&_h5]:mt-3 [&_h5]:mb-1.5 [&_h5]:text-[14px] [&_h5]:leading-[22px] [&_h5]:font-semibold [&_h5]:text-foreground',
+  '[&_h6]:mt-3 [&_h6]:mb-1.5 [&_h6]:text-[14px] [&_h6]:leading-[22px] [&_h6]:font-semibold [&_h6]:text-foreground',
+  '[&_p]:my-1.5',
+  '[&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5',
+  '[&_code]:rounded-sm [&_code]:border [&_code]:border-border [&_code]:bg-muted [&_code]:px-1 [&_code]:text-xs',
+  '[&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:border-border [&_pre]:bg-muted [&_pre]:p-2.5',
+  '[&_pre_code]:border-0 [&_pre_code]:bg-transparent [&_pre_code]:p-0',
+  '[&_a]:text-link [&_a]:underline [&_a]:underline-offset-2',
+  '[&_table]:my-2 [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:text-xs',
+  '[&_th]:border [&_th]:border-border [&_th]:bg-muted [&_th]:break-words [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:text-foreground',
+  '[&_td]:border [&_td]:border-border [&_td]:break-words [&_td]:px-2 [&_td]:py-1 [&_td]:text-left',
+].join(' ');
+
 export function MarkdownViewer({ content, className }: Props) {
   // ADD_ATTR keeps target/rel on self-generated safe anchors (DOMPurify's
-  // default allowlist drops them).
+  // default allowlist drops them). C17/C3.3: the reader keeps the sanitised
+  // contract class and declares the 14/22 reading scale + contained overflow.
   const html = DOMPurify.sanitize(toHtml(content ?? ''), { ADD_ATTR: ['target', 'rel'] });
   return (
     <div
-      className={`spec-review-markdown ${className ?? ''}`}
+      className={`spec-review-markdown ${READER_CLASSES} ${className ?? ''}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

@@ -8,6 +8,7 @@ import { apiErrorMessage } from '../api/operatorSession';
 import TemplateEditorModal from './TemplateEditorModal';
 import RunTemplateModal from './RunTemplateModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { Alert, AlertDescription } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -86,9 +87,9 @@ export default function TemplatesPanel({ onInstantiate }: Props) {
   const handleEdit = (item: KnowledgeItem) => { setEditingItem(item); setEditorOpen(true); };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2.5">
-        <span className="text-sm text-muted-foreground">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="text-sm leading-[22px] text-muted-foreground tabular-nums">
           {visible.length} template{visible.length !== 1 ? 's' : ''}
         </span>
         <Button size="sm" className="ml-auto" onClick={handleCreate}>
@@ -96,12 +97,20 @@ export default function TemplatesPanel({ onInstantiate }: Props) {
         </Button>
       </div>
 
-      {isLoading && <p className="text-sm text-muted-foreground">Loading templates...</p>}
-      {error && <p className="text-sm text-destructive">Failed to load templates</p>}
-      {actionError && (
-        <p role="alert" className="my-2 text-xs text-destructive">
-          {actionError}
+      {isLoading && (
+        <p role="status" className="text-sm leading-[22px] text-muted-foreground">
+          Loading templates...
         </p>
+      )}
+      {error && (
+        <Alert variant="destructive">
+          <AlertDescription>Failed to load templates.</AlertDescription>
+        </Alert>
+      )}
+      {actionError && (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError}</AlertDescription>
+        </Alert>
       )}
 
       {visible.length === 0 && !isLoading && (
@@ -113,26 +122,26 @@ export default function TemplatesPanel({ onInstantiate }: Props) {
         />
       )}
 
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-3">
         {visible.map((t) => (
-          <Card key={t.id} className="gap-0 py-(--card-spacing)">
-            <div className="space-y-1.5 px-(--card-spacing)">
-              <div className="flex items-center gap-2.5">
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-card-foreground">{t.name}</span>
-                <Badge
-                  variant="outline"
-                  className="gap-1.5 px-2 py-0.5 text-[10px] tracking-wide uppercase"
-                >
-                  <span
-                    className={`size-1.5 rounded-full ${t.status === 'APPROVED' ? 'bg-success' : 'bg-warning'}`}
-                    aria-hidden="true"
-                  />
-                  {t.status}
-                </Badge>
-                <span className="text-[11px] text-muted-foreground">{t.currentVersion}</span>
-              </div>
+          <Card key={t.id} className="gap-3">
+            <div className="flex items-center gap-2.5 px-(--card-spacing)">
+              <span className="min-w-0 flex-1 truncate text-sm leading-[22px] font-semibold text-card-foreground">{t.name}</span>
+              <Badge
+                variant="outline"
+                className="gap-1.5 px-2 py-0.5 text-xs font-medium"
+              >
+                <span
+                  className={`size-1.5 rounded-full ${t.status === 'APPROVED' ? 'bg-success' : 'bg-warning'}`}
+                  aria-hidden="true"
+                />
+                {t.status}
+              </Badge>
+              <span className="text-xs leading-[18px] text-muted-foreground tabular-nums">{t.currentVersion}</span>
+            </div>
+            <div className="space-y-2 px-(--card-spacing)">
               {t.description && (
-                <p className="text-xs text-muted-foreground">{t.description}</p>
+                <p className="text-sm leading-[22px] text-muted-foreground">{t.description}</p>
               )}
               <div className="flex flex-wrap gap-2">
                 <Button

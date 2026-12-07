@@ -62,4 +62,27 @@ describe('AriaActivityStrip', () => {
     expect(screen.getByText(/running/i)).toBeInTheDocument();
     expect(screen.queryByText(/failed/i)).not.toBeInTheDocument();
   });
+
+  // C card surface and long content: the strip is one token surface and the
+  // expanded evidence is a bounded, wrapping block — a long tool payload must
+  // not widen or escape the transcript column.
+  it('renders a token surface that wraps and bounds long evidence', () => {
+    const long = 'y'.repeat(500);
+    render(
+      <AriaActivityStrip
+        item={strip({
+          collapsed: false,
+          tools: [{ name: 'mcp__aria-conductor__list_runs', status: 'ok', startedAt: 0, durationMs: 240, result: long }],
+        })}
+      />,
+    );
+
+    expect(document.querySelector('.ai-activity')).toHaveClass(
+      'rounded-lg', 'border-border', 'bg-muted/40',
+    );
+    expect(screen.getByRole('button', { name: /tool call/ })).toHaveClass('focus-visible:ring-2');
+    expect(screen.getByText(long)).toHaveClass(
+      'break-words', 'max-h-[180px]', 'overflow-auto',
+    );
+  });
 });

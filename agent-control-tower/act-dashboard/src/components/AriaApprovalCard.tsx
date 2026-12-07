@@ -13,6 +13,8 @@ import { announceApprovalSettled } from '../utils/approvalSignals';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
 import { ApprovalPolicyLabel, policyApprovalMode } from './approval/ApprovalPolicyLabel';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
 
 type AriaApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 /** The states a decision can produce; `pending` is the absence of one. */
@@ -114,20 +116,23 @@ export function AriaApprovalCard({
   }
 
   return (
-    <div className={`ai-decision-card ask-card ai-decision-approval ai-decision-${item.state}`}>
-      <div className="ai-decision-head">
-        <span className="ask-q ai-decision-tool"><code>{item.toolName}</code></span>
-        <span className="ai-decision-tags">
-          {item.riskTier !== undefined && <span className="pill risk">{item.riskTier}</span>}
+    <Card
+      className={`ai-decision-card ask-card ai-decision-approval ai-decision-${item.state} gap-2 rounded-lg border border-solid border-border bg-card p-0! text-sm leading-[22px] text-card-foreground ring-0! shadow-none [--card-spacing:0px]`}
+    >
+      <div className="flex flex-col gap-2 px-3 py-2">
+      <div className="ai-decision-head flex items-start justify-between gap-2">
+        <span className="ask-q ai-decision-tool m-0"><code className="break-all font-mono text-[13px] leading-5 font-semibold text-primary">{item.toolName}</code></span>
+        <span className="ai-decision-tags flex flex-wrap gap-1">
+          {item.riskTier !== undefined && <span className="pill risk rounded border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-xs leading-[18px] text-destructive">{item.riskTier}</span>}
           {/* Spec :504-505: a tool the catalog does not classify still resolves to
               READ for backward compatibility, but the card must say it is
               unclassified rather than let a bare tier imply it was reviewed. */}
           {toolPolicy !== null
-            ? <span className="pill dim">{toolPolicy}</span>
-            : <span className="pill dim ai-decision-unclassified">unclassified</span>}
+            ? <span className="pill dim rounded border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] text-muted-foreground">{toolPolicy}</span>
+            : <span className="pill dim ai-decision-unclassified rounded border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] text-muted-foreground">unclassified</span>}
         </span>
       </div>
-      <div className="ask-meta ai-decision-meta">
+      <div className="ask-meta ai-decision-meta text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
         Run · {policyMode !== null ? 'settled by the run’s approval mode' : metaCopy(item.state)}
         <CopyReferenceButton
           className="ml-2"
@@ -136,7 +141,7 @@ export function AriaApprovalCard({
       </div>
       {summary !== '' ? (
         <pre
-          className="ask-args ai-decision-args"
+          className="ask-args ai-decision-args mt-1 max-h-[180px] overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-background p-2 font-mono text-[12px] leading-[18px] text-muted-foreground"
           title={argument.detail !== '' ? argument.detail : undefined}
         >
           {summary}
@@ -144,46 +149,50 @@ export function AriaApprovalCard({
       ) : item.argsStatus === 'unavailable' ? (
         // Not "no arguments": the read failed. Say so, so the operator knows the
         // card is showing them less than the ask carries.
-        <div className="ask-meta ai-decision-meta ai-decision-args-unavailable">
+        <div className="ask-meta ai-decision-meta ai-decision-args-unavailable text-xs leading-[18px] tracking-normal normal-case text-muted-foreground">
           The arguments could not be read, so this ask is shown by tool name only.
         </div>
       ) : item.argsStatus === 'reading' ? (
-        <div className="ask-meta ai-decision-meta ai-decision-args-reading">Reading the arguments…</div>
+        <div className="ask-meta ai-decision-meta ai-decision-args-reading text-xs leading-[18px] tracking-normal normal-case text-muted-foreground">Reading the arguments…</div>
       ) : null}
       {settled ? (
         policyMode !== null ? (
-          <div className="ai-decision-settled ai-decision-policy-settled flex flex-wrap items-center gap-1.5">
+          <div className="ai-decision-settled ai-decision-policy-settled flex flex-wrap items-center gap-1.5 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
             <ApprovalPolicyLabel reason={item.reason} />
             <span>settled by the run’s mode, not by you.</span>
           </div>
         ) : (
-          <div className="ai-decision-settled">
+          <div className="ai-decision-settled text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
             {item.state === 'approved' ? 'Allowed once' : item.state === 'denied' ? 'Denied' : 'Expired before a decision'}
             {item.reason !== undefined && item.reason !== '' ? ` — ${item.reason}` : ''}
           </div>
         )
       ) : (
-        <div className="ask-actions ai-decision-actions">
-          <button
+        <div className="ask-actions ai-decision-actions flex flex-wrap items-center gap-2">
+          <Button
             type="button"
-            className="btn btn-primary ai-decision-allow"
+            size="sm"
+            className="ai-decision-allow"
             onClick={() => { void decide(true); }}
             disabled={submitting !== null}
           >
             {submitting === 'allow' ? 'Allowing…' : 'Allow once'}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="btn btn-ghost ai-decision-deny"
+            size="sm"
+            variant="outline"
+            className="ai-decision-deny"
             onClick={() => { void decide(false); }}
             disabled={submitting !== null}
           >
             Deny
-          </button>
+          </Button>
         </div>
       )}
-      {error !== null && <div role="alert" className="ai-decision-error error-text">{error}</div>}
-    </div>
+      {error !== null && <div role="alert" className="ai-decision-error error-text text-sm leading-[22px] text-destructive">{error}</div>}
+      </div>
+    </Card>
   );
 }
 

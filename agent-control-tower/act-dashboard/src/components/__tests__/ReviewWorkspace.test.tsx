@@ -530,3 +530,124 @@ describe('ReviewWorkspace REVIEW badge vs open asks (F24)', () => {
     expect(screen.queryByRole('button', { name: /request changes/i })).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 07 (C migration): the readable review body, the correct record per task
+// and keyboard ownership. Geometry is asserted as emitted class names; painted
+// values are a browser/coordinator gate.
+// ---------------------------------------------------------------------------
+
+describe('ReviewWorkspace C reading scale (Task 07)', () => {
+  it('renders the card title at 18/26 and the panes at the C body scale', async () => {
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ linkedRunId: 'run-7' }));
+    renderWorkspace();
+    await openReview();
+
+    const heading = await screen.findByRole('heading', { name: 'Spec task' });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+    expect(heading).not.toHaveClass('truncate');
+
+    const spec = document.querySelector('.rf-spec') as HTMLElement;
+    expect(spec).toHaveClass('p-4', 'rounded-md');
+
+    const meta = document.querySelector('.rf-meta') as HTMLElement;
+    expect(meta).toHaveClass('text-xs', 'leading-[18px]');
+
+    const reader = document.querySelector('.rf-spec .spec-review-markdown') as HTMLElement;
+    expect(reader).toHaveClass('text-sm', 'leading-[22px]');
+
+    // Every header/decision control is a native button so the 44px touch rule
+    // (button/[role=button]) can reach it.
+    const workspace = screen.getByTestId('review-workspace');
+    const native = workspace.querySelectorAll('button');
+    const anyRole = workspace.querySelectorAll('button, [role="button"]');
+    expect(native.length).toBeGreaterThan(0);
+    expect(anyRole).toHaveLength(native.length);
+  });
+
+  it('wraps a long card title instead of truncating it', async () => {
+    const longTitle =
+      'Reconcile the quarterly partner export for every archived region before the audit closes';
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ title: longTitle }));
+    renderWorkspace();
+    await openReview();
+
+    const heading = await screen.findByRole('heading', { name: longTitle });
+    expect(heading).toHaveClass('line-clamp-2', 'break-words');
+    expect(heading.textContent).toBe(longTitle);
+  });
+});
+
+describe('ReviewWorkspace different-task evidence (Task 07)', () => {
+  it('shows the next card’s own description and run output, never the previous card’s', async () => {
+    const user = userEvent.setup();
+    mockedGetKanbanItem.mockImplementation(async (id: string) =>
+      id === 'task-2'
+        ? mkItem({
+            id: 'task-2',
+            title: 'Second review',
+            description: 'Second description',
+            linkedRunId: 'run-8',
+          })
+        : mkItem({ linkedRunId: 'run-7' }),
+    );
+    mockedGetRun.mockImplementation(async (id: string) =>
+      id === 'run-8'
+        ? mkRun({ id: 'run-8', finalOutput: 'Second run output' })
+        : mkRun({ id: 'run-7', finalOutput: 'First run output' }),
+    );
+    renderWorkspace([mkItem(), mkItem({ id: 'task-2', title: 'Second review' })]);
+    await openReview();
+    await screen.findByText('Spec task');
+    expect(await screen.findByText('First run output')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /next/i }));
+
+    expect(await screen.findByText('Second review')).toBeInTheDocument();
+    expect(await screen.findByText('Second description')).toBeInTheDocument();
+    expect(await screen.findByText('Second run output')).toBeInTheDocument();
+    expect(mockedGetRun).toHaveBeenLastCalledWith('run-8');
+    // No leak of the first record's evidence or its decision rail.
+    expect(screen.queryByText('First run output')).not.toBeInTheDocument();
+    expect(screen.queryByText('Write the spec')).not.toBeInTheDocument();
+    expect(screen.getByTestId('task-open').textContent).toBe('false');
+  });
+
+  it('moves focus to the next card’s heading while the drawer stays collapsed', async () => {
+    const user = userEvent.setup();
+    mockedGetKanbanItem.mockImplementation(async (id: string) =>
+      id === 'task-2' ? mkItem({ id: 'task-2', title: 'Second review' }) : mkItem(),
+    );
+    renderWorkspace([mkItem(), mkItem({ id: 'task-2', title: 'Second review' })]);
+    await openReview();
+    await screen.findByText('Spec task');
+
+    await user.click(screen.getByRole('button', { name: /next/i }));
+
+    const heading = await screen.findByRole('heading', { name: 'Second review' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.getByTestId('task-open').textContent).toBe('false');
+  });
+});
+
+describe('ReviewWorkspace draft-safe Escape (Task 07)', () => {
+  it('Escape while answering a clarification keeps the workspace and the draft', async () => {
+    const user = userEvent.setup();
+    mockedListAsks.mockResolvedValue([
+      mkAsk({ id: 'c1', askType: 'QUESTION', content: 'Which database?', source: 'CLARIFICATION' }),
+    ]);
+    renderWorkspace();
+    await openReview();
+    await screen.findByText('Spec task');
+
+    const answer = await screen.findByLabelText('Answer: Which database?');
+    await user.type(answer, 'postgres');
+    act(() => {
+      answer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    expect(screen.getByTestId('review-target').textContent).toBe('task-1');
+    expect(screen.getByTestId('review-workspace')).not.toBeNull();
+    expect((answer as HTMLTextAreaElement).value).toBe('postgres');
+  });
+});

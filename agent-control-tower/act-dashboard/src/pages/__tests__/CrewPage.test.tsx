@@ -276,6 +276,9 @@ const GOVERNED_CORES = [
   },
 ];
 
+/** The execution-mode trigger: a button named "Execution mode: <current>". */
+const executionModeTrigger = () => screen.getByRole('button', { name: /^Execution mode:/ });
+
 describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -303,11 +306,22 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
     await openWithGovernedCores();
 
     expect(await screen.findByText('OpenCode')).toBeInTheDocument();
-    expect(screen.getByLabelText('Execution mode').textContent).toBe('Sandbox');
+    expect(executionModeTrigger().textContent).toBe('Sandbox');
     expect(screen.queryByText('LangChain ADK')).not.toBeInTheDocument();
 
     // The declared default core is applied explicitly (never an invented one).
     await waitFor(() => expect(screen.getByLabelText('Agent core')).toHaveValue('opencode'));
+  });
+
+  it('gives the execution-mode trigger an explicit accessible name with its mode', async () => {
+    await openWithGovernedCores();
+    await screen.findByText('OpenCode');
+
+    const trigger = executionModeTrigger();
+    expect(trigger).toHaveAccessibleName('Execution mode: Sandbox');
+    expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
+    // The Field label still renders for sighted operators.
+    expect(screen.getByText('Execution mode')).toBeInTheDocument();
   });
 
   it('shows an explicit unavailable state instead of a removed-core fallback', async () => {
@@ -343,15 +357,15 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
     await openWithGovernedCores();
     await screen.findByText('OpenCode');
 
-    expect(screen.getByLabelText('Execution mode').textContent).toBe('Sandbox');
+    expect(executionModeTrigger().textContent).toBe('Sandbox');
     expect(screen.queryByLabelText('Repository path')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Direct directory')).not.toBeInTheDocument();
 
     const user = userEvent.setup();
-    await user.click(screen.getByLabelText('Execution mode'));
+    await user.click(executionModeTrigger());
     await user.click(screen.getByRole('option', { name: 'Host' }));
 
-    expect(screen.getByLabelText('Execution mode').textContent).toBe('Host');
+    expect(executionModeTrigger().textContent).toBe('Host');
     // Host workspace defaults to a managed worktree over an admitted repository.
     expect(screen.getByLabelText('Host workspace mode')).toHaveValue('WORKTREE');
     expect(screen.getByLabelText('Repository path')).toBeInTheDocument();
@@ -401,7 +415,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText('Name'), 'Atlas-7');
-    await user.click(screen.getByLabelText('Execution mode'));
+    await user.click(executionModeTrigger());
     await user.click(screen.getByRole('option', { name: 'Host' }));
     await user.type(screen.getByLabelText('Repository path'), '/srv/repos/atlas');
     await user.type(screen.getByLabelText('Base ref (optional)'), 'main');
@@ -551,15 +565,193 @@ describe('CrewPage token surfaces (Wave 2 B1)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Task 09: the Crew surface reads at the C component scale. The title is plain
+// text, roster actions are the shared 32px control (raised to 44px by the
+// coarse-pointer rule), choice rows provide their own 44px target, and every
+// preserved behaviour stays.
+// ---------------------------------------------------------------------------
+describe('CrewPage C surface (Task 09)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('leads with a plain Crew title instead of an emoji-prefixed heading', async () => {
+    const { container } = ui();
+
+    const title = await screen.findByRole('heading', { level: 1, name: 'Crew' });
+    expect(title.closest('[data-slot="page-header"]')).not.toBeNull();
+    expect(title.textContent).toBe('Crew');
+    expect(container.textContent).not.toContain('👥');
+  });
+
+  it('moves roster actions onto shared controls and keeps icons out of their names', () => {
+    ui();
+
+    const leftovers = screen.getByRole('button', { name: /^Select cleanup candidates \(0\)$/i });
+    const add = screen.getByRole('button', { name: '+ Add Agent' });
+    for (const button of [leftovers, add]) {
+      expect(button).toHaveAttribute('data-slot', 'button');
+      expect(button.querySelector('svg')).not.toBeNull();
+    }
+    // The icon is decorative: the emoji never becomes part of the action name.
+    expect(leftovers.textContent).not.toContain('🧹');
+    expect(leftovers.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('gives every recommended-skill row a 44px label target around a native ChoiceControl', async () => {
+    const { getRoleDefaults } = await import('../../api/agents');
+    (getRoleDefaults as ReturnType<typeof vi.fn>).mockResolvedValue({
+      skills: [{ id: 's-1', name: 'Read files' }],
+    });
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+
+    const label = (await screen.findByText('Read files')).closest('label');
+    expect(label).not.toBeNull();
+    expect(label!.className).toContain('min-h-11');
+    expect(label!.querySelector('[data-slot="choice-control"]')).not.toBeNull();
+  });
+
+  it('folds origin-classified and legacy e2e- fixtures into a collapsed rail and keeps them reachable', async () => {
+    const { listAgents } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: 'a-1', name: 'SDD BA Agent', healthStatus: 'HEALTHY' },
+      { id: 't-1', name: 'Production Agent', healthStatus: 'HEALTHY', origin: 'E2E' },
+      // An explicit user origin wins over a misleading e2e- name.
+      { id: 'a-2', name: 'e2e-canary', healthStatus: 'HEALTHY', origin: 'USER' },
+      // No origin (the current backend): the e2e- harness convention folds.
+      { id: 'a-3', name: 'e2e-orphan-agent', healthStatus: 'HEALTHY' },
+    ]);
+    const { container } = ui();
+    await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(4));
+
+    const grid = container.querySelector('.crew-grid') as HTMLElement;
+    expect(grid).not.toBeNull();
+    expect(within(grid).getAllByTestId('agent-card')).toHaveLength(2);
+    expect(within(grid).getByText('SDD BA Agent')).toBeInTheDocument();
+    expect(within(grid).getByText('e2e-canary')).toBeInTheDocument();
+
+    const rail = container.querySelector('[data-testid="crew-test-rail"]') as HTMLDetailsElement;
+    expect(rail).not.toBeNull();
+    expect(rail.open).toBe(false);
+    expect(within(rail).getByText('Test / stale (2)')).toBeInTheDocument();
+    expect(within(rail).getByText('Production Agent')).toBeInTheDocument();
+    expect(within(rail).getByText('e2e-orphan-agent')).toBeInTheDocument();
+  });
+
+  it('reports a missing name on the field itself', async () => {
+    const { listAdkProviders } = await import('../../api/adk');
+    (listAdkProviders as ReturnType<typeof vi.fn>).mockResolvedValue(GOVERNED_CORES);
+    const { createAgent } = await import('../../api/agents');
+
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    await screen.findByText('OpenCode');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Hire Agent' }));
+
+    const name = screen.getByLabelText('Name');
+    expect(name).toHaveAttribute('aria-invalid', 'true');
+    expect(name.getAttribute('aria-describedby')).toBeTruthy();
+    expect(screen.getByText('Name is required')).toBeInTheDocument();
+    expect(createAgent).not.toHaveBeenCalled();
+  });
+
+  it('names a failed retire by the agent label, never by a short uuid', async () => {
+    const { listAgents, retireAgent } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 'abcdef12-3456-7890-abcd-ef1234567890',
+        name: 'Atlas-7',
+        healthStatus: 'HEALTHY',
+      },
+    ]);
+    (retireAgent as ReturnType<typeof vi.fn>).mockRejectedValue({
+      response: { status: 500, data: { message: 'agent store unavailable' } },
+    });
+
+    ui();
+    await waitFor(() => expect(screen.getAllByTestId('agent-card')).toHaveLength(1));
+    fireEvent.click(screen.getByLabelText('select Atlas-7'));
+    fireEvent.click(screen.getByRole('button', { name: /retire selected/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+
+    const note = await screen.findByText(/some retires failed/i);
+    expect(note).toHaveTextContent('Atlas-7');
+    expect(note.textContent).not.toContain('abcdef12');
+    expect(note.textContent).not.toContain('⚠');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 09 review: the Add-Agent dialog claims aria-modal, so it must contain
+// focus while open, close on Escape and restore the durable opener.
+// ---------------------------------------------------------------------------
+describe('CrewPage Add Agent dialog containment (Task 09 review)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { listAdkProviders } = await import('../../api/adk');
+    (listAdkProviders as ReturnType<typeof vi.fn>).mockResolvedValue(GOVERNED_CORES);
+    const { listAgents, getTemplates } = await import('../../api/agents');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+  });
+
+  it('traps Tab inside, closes on Escape and restores the opener', async () => {
+    const user = userEvent.setup();
+    ui();
+    const opener = screen.getByRole('button', { name: '+ Add Agent' });
+    await user.click(opener);
+
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+
+    const name = screen.getByLabelText('Name');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
+    );
+    await waitFor(() => expect(name).toHaveFocus());
+
+    // Tab from the last control wraps to the first, Shift+Tab from the first
+    // wraps to the last; focus never leaves the dialog.
+    const hire = screen.getByRole('button', { name: 'Hire Agent' });
+    hire.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(name).toHaveFocus();
+
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(hire).toHaveFocus();
+
+    // Escape closes only this surface and returns focus to + Add Agent.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /Add Agent/ })).not.toBeInTheDocument(),
+    );
+    expect(opener).toHaveFocus();
+  });
+
+  it('restores the opener when the backdrop closes the dialog', async () => {
+    const user = userEvent.setup();
+    const { container } = ui();
+    const opener = screen.getByRole('button', { name: '+ Add Agent' });
+    await user.click(opener);
+
+    fireEvent.click(container.querySelector('.mini-scrim') as Element);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /Add Agent/ })).not.toBeInTheDocument(),
+    );
+    expect(opener).toHaveFocus();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // D2: test/stale fixtures belong to the harness, not the home crew. The real
 // crew renders first in the grid; test/stale agents fold into one collapsed
 // <details> section and stay reachable.
 // ---------------------------------------------------------------------------
 describe('CrewPage real crew vs test/stale agents (D2)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
   const realCrew = [
     { id: 'a-1', name: 'SDD BA Agent', healthStatus: 'HEALTHY' },
     { id: 'a-2', name: 'Developer Agent', healthStatus: 'HEALTHY' },
@@ -615,4 +807,3 @@ describe('CrewPage real crew vs test/stale agents (D2)', () => {
     expect(within(details).getByText('Production Agent')).toBeInTheDocument();
   });
 });
-

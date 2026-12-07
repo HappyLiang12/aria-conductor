@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Pencil, Play, Square, TriangleAlert } from 'lucide-react';
 import { transitionKanbanItem } from '../api/kanban';
 import { answerAsk, approveApproval, finalizeRun, rejectApproval } from '../api/approvals';
 import { applyOperatorHeaders, isCrossOriginRejection, isOperatorRejection } from '../api/operatorSession';
@@ -22,7 +23,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Textarea } from './ui/textarea';
-import type { Approval, ApprovalDecisionReceipt, KanbanItem, RunStatus } from '../types';
+import type { Approval, ApprovalDecisionReceipt, KanbanItem, KanbanStatus, RunStatus } from '../types';
 
 interface PanelProps {
   item: KanbanItem;
@@ -32,14 +33,14 @@ interface PanelProps {
 function AskMeta({ ask, permission }: { ask: Approval; permission: ReturnType<typeof nativePermissionOf> }) {
   if (permission) {
     return (
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px] text-muted-foreground">
         <NativePermissionKindPill permission={permission} />
         <NativePermissionFacts ask={ask} permission={permission} />
       </div>
     );
   }
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px] text-muted-foreground">
       <Badge variant="outline">{ask.approvalType ?? 'TOOL_CALL'}</Badge>
       {ask.riskTier && <Badge variant="secondary">risk {ask.riskTier}</Badge>}
       {ask.expiresAt && <span>expires {formatTimestamp(ask.expiresAt)}</span>}
@@ -146,6 +147,10 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
       return transitionKanbanItem(item.id, { status: 'TODO', feedback: feedback.trim() || undefined });
     },
     onSuccess: () => {
+      // Task 07: the draft is cleared only once the move is acknowledged — a
+      // refused request-changes must keep the operator's reason for a retry.
+      setRequestFeedback('');
+      setError(null);
       queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
       queryClient.invalidateQueries({ queryKey: ['kanban'] });
     },
@@ -160,20 +165,26 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
 
   return (
     <div
-      className="decision-zone flex flex-col border-0! bg-transparent! p-0!"
+      className="decision-zone mb-0 flex flex-col border-0 bg-transparent p-0"
       role="region"
       aria-label="Decision panel"
     >
-      <Card>
-        <CardHeader>
-          <CardTitle className="dz-title text-sm font-semibold">
-            ⚑ NEEDS YOUR DECISION · {pendingAsks.length} asks
+      <Card className="gap-0">
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-[18px]! leading-[26px]! text-warning">
+            <TriangleAlert className="size-4 shrink-0" aria-hidden="true" />
+            <span>
+              NEEDS YOUR DECISION · {pendingAsks.length} ask{pendingAsks.length === 1 ? '' : 's'}
+            </span>
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4 pt-3">
           {pendingAsks.map((ask) => (
-            <div key={ask.id} className="ask-card flex flex-col gap-2 rounded-lg border! border-solid! border-border! p-3!">
-              <div className="ask-q text-sm font-semibold break-words text-card-foreground">
+            <div
+              key={ask.id}
+              className="ask-card flex flex-col gap-3 rounded-md border border-solid border-border bg-muted/20 p-3"
+            >
+              <div className="ask-q text-sm leading-[22px] font-semibold break-words text-card-foreground">
                 {ask.askType === 'QUESTION' ? 'Question' : ask.askType === 'REVIEW_REQUEST' ? 'Review' : 'Approval'}
                 : {ask.content ? sanitizeTechnicalText(ask.content).slice(0, 160) : null}
               </div>
@@ -182,7 +193,11 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
                   carries them; a native ask already names its tool in the facts
                   row above, so only the arguments are added for it. */}
               <ApprovalToolDetails ask={ask} includeToolName={nativePermissionOf(ask) === null} />
-              {ask.contextMd && <div className="text-xs text-muted-foreground">{sanitizeTechnicalText(ask.contextMd)}</div>}
+              {ask.contextMd && (
+                <div className="text-xs leading-[18px] break-words text-muted-foreground">
+                  {sanitizeTechnicalText(ask.contextMd)}
+                </div>
+              )}
               <Textarea
                 className="min-h-0"
                 rows={2}
@@ -202,14 +217,16 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
                       disabled={resolveAsk.isPending || !(answers[ask.id] ?? '').trim()}
                       onClick={() => resolve({ ask, approved: true, answer: answers[ask.id] })}
                     >
-                      ▶ Answer &amp; continue
+                      <Play aria-hidden="true" />
+                      Answer &amp; continue
                     </Button>
                     <Button
                       variant="outline"
                       disabled={finalize.isPending}
                       onClick={() => finalize.mutate(ask.runId)}
                     >
-                      ■ Finalize
+                      <Square aria-hidden="true" />
+                      Finalize
                     </Button>
                   </>
                 ) : (
@@ -232,7 +249,7 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
             ✓ Approve all ({batchApprovable.length})
           </Button>
           {nativeAsks.length > 0 && (
-            <div className="text-xs text-muted-foreground">
+            <div className="text-xs leading-[18px] text-muted-foreground">
               {nativeAsks.length} native permission ask{nativeAsks.length === 1 ? '' : 's'} not included in
               Approve all: each is an allow-once decision and must be resolved individually.
             </div>
@@ -252,10 +269,10 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
             onClick={() => {
               setError(null);
               requestChanges.mutate(requestFeedback);
-              setRequestFeedback('');
             }}
           >
-            ✎ Request changes (starts 1 fresh run)
+            <Pencil aria-hidden="true" />
+            Request changes (starts 1 fresh run)
           </Button>
           {/* A refusal is answered by the remedy below, not by the server's wording
               (on a refusal that wording points at no fix — Task 41 m4: Finalize's
@@ -265,7 +282,7 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
               panel keeps its own frame (what was refused, and that it decided
               nothing) because a refusal here may also carry the server's wording. */}
           {operatorRejected && (
-            <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+            <div className="rounded-md border border-border bg-muted/40 p-3 text-xs leading-[18px] text-muted-foreground">
               {crossOriginRejected ? (
                 <>
                   {crossSiteSessionMessage(refusedAction)} Nothing was decided by the refused
@@ -293,10 +310,10 @@ type KnownRunOutcome = 'COMPLETED' | 'FAILED' | 'ACTIVE' | 'CANCELLED';
 
 /** Chip tone per outcome, following this file's existing pill classes. */
 const RUN_OUTCOME_PILL: Record<KnownRunOutcome, string> = {
-  COMPLETED: 'pill ok',
-  FAILED: 'pill risk',
-  ACTIVE: 'pill',
-  CANCELLED: 'pill dim',
+  COMPLETED: 'pill ok border-success/40 bg-success/10 text-success',
+  FAILED: 'pill risk border-destructive/40 bg-destructive/10 text-destructive',
+  ACTIVE: 'pill border-border bg-muted text-muted-foreground',
+  CANCELLED: 'pill dim border-border bg-muted text-muted-foreground',
 };
 
 const RUN_OUTCOME_BADGE: Record<KnownRunOutcome, 'secondary' | 'destructive' | 'outline'> = {
@@ -326,7 +343,10 @@ export function RunOutcomeChip({ outcome }: { outcome: KanbanItem['runOutcome'] 
   const known = knownRunOutcome(outcome);
   if (!known) return null;
   return (
-    <Badge variant={RUN_OUTCOME_BADGE[known]} className={RUN_OUTCOME_PILL[known]}>
+    <Badge
+      variant={RUN_OUTCOME_BADGE[known]}
+      className={`${RUN_OUTCOME_PILL[known]} text-[12px] leading-[18px]`}
+    >
       {known}
     </Badge>
   );
@@ -354,6 +374,86 @@ export function runOutcomeFromStatus(status: RunStatus | null | undefined): Kanb
       // for operator input is still an in-flight (active) run.
       return 'ACTIVE';
   }
+}
+
+/** Quick decision surface for ask-less Review cards (spec 10.1). */
+export function ShortApprovalView({
+  item,
+  runOutcome,
+}: {
+  item: KanbanItem;
+  /**
+   * Effective outcome when the caller already resolved it (the drawer and the
+   * workspace fetch the linked run separately; the single-item payload does
+   * not carry runOutcome).
+   */
+  runOutcome?: KanbanItem['runOutcome'];
+}) {
+  const queryClient = useQueryClient();
+  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState<PresentedError | null>(null);
+  const move = useMutation({
+    mutationFn: ({ status, feedback: fb }: { status: KanbanStatus; feedback?: string }) =>
+      transitionKanbanItem(item.id, { status, feedback: fb }),
+    onSuccess: () => {
+      // Task 07: one move at a time, and the draft leaves only after the
+      // authoritative acknowledgement — a refused move keeps the reason.
+      setFeedback('');
+      setError(null);
+      queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
+      // Drawer item query staleness (title/status/asks read on open).
+      queryClient.invalidateQueries({ queryKey: ['kanban'] });
+    },
+    onError: (err: unknown) => setError(presentError(err, 'Move failed — the card is unchanged.')),
+  });
+
+  // Task 7: the linked run's outcome drives both the chip and the copy — a
+  // FAILED/CANCELLED/ACTIVE run must never read as "Run completed".
+  const effectiveOutcome = runOutcome ?? item.runOutcome;
+  const outcome = knownRunOutcome(effectiveOutcome);
+
+  return (
+    <div
+      className="decision-zone short-view mb-0 flex flex-col border-0 bg-transparent p-0"
+      role="region"
+      aria-label="Decision panel"
+    >
+      <Card className="gap-0">
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-[18px]! leading-[26px]!">
+            <RunOutcomeChip outcome={effectiveOutcome} />{' '}
+            {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Quick decision'}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 pt-3">
+          <div className="text-xs leading-[18px] break-words text-muted-foreground">
+            agent {item.assignee ?? 'n/a'} · run {item.linkedRunId ? item.linkedRunId.slice(0, 8) : '—'}
+          </div>
+          <Textarea
+            className="min-h-0"
+            rows={2}
+            aria-label="Request-changes feedback"
+            placeholder="What should change? (sent back to the agent)"
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+          />
+          {error && <ErrorNotice className="kanban-form-error" presented={error} />}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={move.isPending} onClick={() => move.mutate({ status: 'DONE' })}>Approve</Button>
+            <Button
+              variant="outline"
+              disabled={move.isPending}
+              onClick={() => move.mutate({ status: 'TODO', feedback: feedback.trim() || undefined })}
+            >
+              <Pencil aria-hidden="true" />
+              Request changes (starts 1 fresh run)
+            </Button>
+            <Button variant="destructive" disabled={move.isPending} onClick={() => move.mutate({ status: 'CANCELLED' })}>Deny</Button>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 /**
@@ -388,15 +488,15 @@ export function ReviewResultView({
       role="region"
       aria-label="Result summary"
     >
-      <Card>
-        <CardHeader>
-          <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-sm font-semibold">
+      <Card className="gap-0">
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="dz-title flex flex-wrap items-center gap-2 text-[18px]! leading-[26px]!">
             <RunOutcomeChip outcome={effectiveOutcome} />{' '}
             {outcome ? RUN_OUTCOME_TITLE[outcome] : 'Result'}
           </CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2">
-          <div className="text-xs text-muted-foreground">
+        <CardContent className="space-y-3 pt-3">
+          <div className="text-xs leading-[18px] break-words text-muted-foreground">
             {hasLinkedRun
               ? `agent ${item.assignee ?? 'Unknown agent'}`
               : 'No linked run'}

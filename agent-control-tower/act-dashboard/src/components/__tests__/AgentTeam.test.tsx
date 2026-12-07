@@ -3,30 +3,41 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import AgentTeam from '../AgentTeam';
+import AgentTeam, { isTestOrStaleAgent } from '../AgentTeam';
 import { listAgents } from '../../api/agents';
-import type { Agent } from '../../types';
+import type { Agent, AgentHealthStatus } from '../../types';
 
-vi.mock('../../api/agents', () => ({ listAgents: vi.fn() }));
+vi.mock('../../api/agents', () => ({
+  listAgents: vi.fn(),
+}));
 
-const agent = (over: Partial<Agent> = {}): Agent => ({
-  id: 'a-1',
-  name: 'Dev Agent',
+/**
+ * Overview shares this component's identity language with the Crew cards, so
+ * these cases pin the labels and the test/stale fold here (not through the
+ * Overview page, which is unchanged).
+ */
+const BASE: Agent = {
+  id: 'base',
+  name: '',
   description: '',
   agentType: 'ADK',
-  role: 'dev',
-  model: 'gpt-4o-mini',
-  provider: 'opencode',
+  role: '',
+  model: '',
+  provider: '',
   healthStatus: 'HEALTHY',
   createdAt: '2026-01-01T00:00:00Z',
-  ...over,
-});
+};
+
+/** A stored agent, optionally with the backend origin the type does not model. */
+function agent(overrides: Partial<Agent> & { origin?: string }): Agent {
+  return { ...BASE, ...overrides } as Agent;
+}
 
 const real = [
-  agent({ id: 'a-1', name: 'Dev Agent' }),
-  agent({ id: 'a-2', name: 'QA Agent' }),
-  agent({ id: 'a-3', name: 'Review Agent' }),
-  agent({ id: 'a-4', name: 'Ops Agent' }),
+  agent({ id: 'a-1', name: 'Dev Agent', role: 'dev' }),
+  agent({ id: 'a-2', name: 'QA Agent', role: 'qa' }),
+  agent({ id: 'a-3', name: 'Review Agent', role: 'review' }),
+  agent({ id: 'a-4', name: 'Ops Agent', role: 'ops' }),
 ];
 const testAgents = Array.from({ length: 30 }, (_, i) =>
   agent({ id: `t-${i}`, name: `e2e-agent-${i}` }));
@@ -44,11 +55,129 @@ function ui() {
 
 const visibleRows = (container: HTMLElement) => container.querySelectorAll('.agent');
 
-describe('AgentTeam real crew vs test/stale agents', () => {
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('AgentTeam identity (Task 09)', () => {
   beforeEach(() => {
-    vi.mocked(listAgents).mockReset();
+    vi.mocked(listAgents).mockResolvedValue([]);
   });
 
+  it('renders name, role/model, health, runtime and pickup as separate signals', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({
+        id: 'a-1',
+        name: 'Atlas-7',
+        role: 'dev',
+        model: 'gpt-4o',
+        healthStatus: 'HEALTHY',
+        adkProvider: 'opencode',
+        executionMode: 'HOST',
+      }),
+      agent({
+        id: 'a-2',
+        name: 'Sick Agent',
+        role: 'qa',
+        model: '',
+        healthStatus: 'UNHEALTHY',
+        pickupEligible: false,
+        pickupIneligibleReasons: ['PICKUP_DISABLED'],
+      }),
+      agent({ id: 'a-3', name: 'Degraded Agent', role: 'dev', model: 'x', healthStatus: 'DEGRADED' }),
+    ]);
+    ui();
+
+    expect(await screen.findByText('Atlas-7')).toBeInTheDocument();
+    // A missing model is stated, never rendered as an empty line.
+    expect(screen.getByText('qa · no model selected')).toBeInTheDocument();
+    expect(screen.getByText('No pickup')).toBeInTheDocument();
+  });
+
+  it('labels an unnamed agent as a human "Unknown agent", not an id', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'abcdef12-3456', name: '   ', healthStatus: undefined as unknown as AgentHealthStatus }),
+      agent({ id: 'a-2', name: 'Named Agent', healthStatus: 'HEALTHY' }),
+    ]);
+    ui();
+
+    expect(await screen.findByText('Unknown agent')).toBeInTheDocument();
+    // Missing health is its own state, never optimistically "Active".
+    expect(screen.getAllByText('Unknown')).toHaveLength(1);
+    expect(screen.queryByText('abcdef12')).not.toBeInTheDocument();
+  });
+
+  it('drops retired agents from both the home crew and the rail', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'Home Agent', healthStatus: 'HEALTHY' }),
+      agent({ id: 'a-2', name: 'Retired Agent', healthStatus: 'RETIRED' }),
+    ]);
+    ui();
+
+    expect(await screen.findByText('Home Agent')).toBeInTheDocument();
+    expect(screen.queryByText('Retired Agent')).not.toBeInTheDocument();
+  });
+});
+
+describe('AgentTeam test/stale fold semantics (Task 09)', () => {
+  beforeEach(() => {
+    vi.mocked(listAgents).mockResolvedValue([]);
+  });
+
+  it('folds E2E and legacy e2e- fixtures, but never a USER-origin agent', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'SDD BA Agent', role: 'dev', model: 'x', healthStatus: 'HEALTHY' }),
+      agent({ id: 'a-2', name: 'Production Agent', role: 'dev', model: 'x', healthStatus: 'HEALTHY', origin: 'E2E' }),
+      // An explicit user origin wins over a misleading e2e- name.
+      agent({ id: 'a-3', name: 'e2e-canary', role: 'dev', model: 'x', healthStatus: 'HEALTHY', origin: 'USER' }),
+      // No origin (the current backend): the e2e- harness convention folds.
+      agent({ id: 'a-4', name: 'e2e-agent-1', role: 'dev', model: 'x', healthStatus: 'HEALTHY' }),
+      agent({ id: 'a-5', name: 'e2e-retired', role: 'dev', model: 'x', healthStatus: 'RETIRED' }),
+    ]);
+    const { container } = ui();
+
+    expect(await screen.findByText('SDD BA Agent')).toBeInTheDocument();
+    const rail = container.querySelector('[data-testid="agent-team-test-rail"]') as HTMLElement;
+    expect(rail).not.toBeNull();
+    expect(screen.getByRole('button', { name: /show test \/ stale \(2\)/i })).toHaveAttribute('aria-expanded', 'false');
+
+    // Folded: classified E2E and the name-convention fixture.
+    await userEvent.click(screen.getByRole('button', { name: /show test \/ stale \(2\)/i }));
+    expect(rail.contains(screen.getByText('Production Agent'))).toBe(true);
+    expect(rail.contains(screen.getByText('e2e-agent-1'))).toBe(true);
+    // Never folded: the home agent and an explicit USER origin.
+    expect(rail.contains(screen.getByText('SDD BA Agent'))).toBe(false);
+    expect(rail.contains(screen.getByText('e2e-canary'))).toBe(false);
+    // RETIRED is filtered before folding.
+    expect(screen.queryByText('e2e-retired')).not.toBeInTheDocument();
+    // The fold is still reachable and keeps the row/action shape.
+    expect(rail.querySelectorAll('[data-agent]')).toHaveLength(2);
+  });
+
+  it('says the crew is empty when every visible agent is folded', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'e2e-agent-1', healthStatus: 'HEALTHY' }),
+    ]);
+    ui();
+
+    expect(
+      await screen.findByText('No home crew agents — test / stale agents are folded below.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /show test \/ stale \(1\)/i })).toBeInTheDocument();
+  });
+
+  it('classifies by origin when present and by the e2e- convention otherwise', () => {
+    expect(isTestOrStaleAgent({ name: 'e2e-anything' })).toBe(true);
+    expect(isTestOrStaleAgent({ name: 'Atlas-7' })).toBe(false);
+    // Origin is authoritative in both directions.
+    expect(isTestOrStaleAgent({ name: 'e2e-canary', origin: 'USER' })).toBe(false);
+    expect(isTestOrStaleAgent({ name: 'user', origin: 'user' })).toBe(false);
+    expect(isTestOrStaleAgent({ name: 'Production Agent', origin: 'E2E' })).toBe(true);
+    expect(isTestOrStaleAgent({ name: 'e2e-lowercase', origin: 'e2e' })).toBe(true);
+  });
+});
+
+describe('AgentTeam real crew vs test/stale agents', () => {
   it('shows 4 real crew rows and folds 30 test agents behind one collapsed section', async () => {
     vi.mocked(listAgents).mockResolvedValue([...real, ...testAgents]);
     const { container } = ui();

@@ -226,7 +226,7 @@ test.describe('kanban HITL board', () => {
     await reviewCard.click();
     const dzTitle = page.locator('.decision-zone .dz-title');
     await expect(dzTitle).toContainText('NEEDS YOUR DECISION');
-    await expect(dzTitle).toContainText('1 asks');
+    await expect(dzTitle).toContainText('1 ask');
 
     // Cleanup: cancel denies the open ask and cancels the linked run, so the
     // stack is not left with a run blocked on the approval gate. The accepted

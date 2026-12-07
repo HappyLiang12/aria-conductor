@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TemplatesPanel from '../TemplatesPanel';
@@ -168,5 +168,45 @@ describe('TemplatesPanel retire confirmation (Task 10)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Retire failed: boom');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(mockRetire).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TemplatesPanel template editor invalid template', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockList.mockResolvedValue([]);
+    mockCreate.mockRejectedValue({
+      response: {
+        status: 400,
+        data: { message: 'Invalid workflow template: steps[0].prompt_template is required' },
+      },
+    });
+  });
+
+  it('keeps the editor open with the draft when the server rejects an invalid template', async () => {
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: /New Template/ }));
+
+    const dialog = await screen.findByRole('dialog', { name: /Create Workflow Template/ });
+    const name = within(dialog).getByLabelText('Name');
+    const yaml = within(dialog).getByLabelText(/YAML template/i);
+    await userEvent.type(name, 'broken-flow');
+    await userEvent.type(yaml, 'steps:\n  - kind: ba');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    // The backend's validation wording is the only truthful source for an
+    // invalid template; it must be announced, not painted as quiet text.
+    await waitFor(() =>
+      expect(within(dialog).getByText(/Invalid workflow template/)).toBeInTheDocument(),
+    );
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'Invalid workflow template: steps[0].prompt_template is required',
+    );
+
+    // The rejected save preserves the editor and both inputs — no silent close
+    // and no lost draft.
+    expect(dialog).toBeInTheDocument();
+    expect(name).toHaveValue('broken-flow');
+    expect(yaml).toHaveValue('steps:\n  - kind: ba');
   });
 });

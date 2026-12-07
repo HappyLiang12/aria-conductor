@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   listKnowledge,
@@ -20,7 +20,10 @@ import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Textarea } from '../components/ui/textarea';
 import { formatTimestamp } from '../utils/formatTime';
 import type {
@@ -56,9 +59,14 @@ function stageClass(item: KnowledgeItem): string {
   return item.type.toLowerCase();
 }
 
+/**
+ * Avatar initial. A missing/blank name is never turned into an id character:
+ * the placeholder glyph is the only honest thing to draw when no name exists.
+ */
 function avatarChar(name?: string): string {
-  if (!name) return '·';
-  return name.trim().charAt(0).toUpperCase();
+  const trimmed = name?.trim();
+  if (!trimmed) return '?';
+  return trimmed.charAt(0).toUpperCase();
 }
 
 function formatDate(iso: string): string {
@@ -97,6 +105,168 @@ function retiredCount(items: KnowledgeItem[]): number {
 /** The single bucket key used by the space map and both filters. */
 function ownerKeyOf(item: ExtendedKnowledgeItem, agents: Agent[]): string {
   return ownerOf(item, agents)?.id ?? UNATTRIBUTED;
+}
+
+/**
+ * Partial ownership is a label, never a blank cell or a raw id: an owning agent
+ * whose name is missing still owns the item, so the page says the name is
+ * unavailable instead of falling back to a UUID or inventing a different owner.
+ */
+function agentNameLabel(agent: Agent): string {
+  const name = agent.name?.trim();
+  return name ? name : 'Agent name unavailable';
+}
+
+function agentRoleLabel(agent: Agent): string {
+  const role = (agent.role || agent.agentType || '').trim();
+  return role ? role : 'Role not recorded';
+}
+
+// ---------- aria-modal containment ---------- //
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/**
+ * Open aria-modal dialogs, oldest first. Escape is answered only by the top
+ * entry, so a stacked dialog closes one at a time instead of all at once.
+ * Module scope is safe because the stack is emptied by each dialog's cleanup.
+ */
+const openDialogs: object[] = [];
+
+/**
+ * The local modal contract for the two hand-rolled knowledge dialogs:
+ * focus the declared initial target (or the first control) on open, trap
+ * Tab/Shift+Tab inside, restore the opener on close, and let only the
+ * topmost dialog consume Escape.
+ */
+function useDialogContainment<T extends HTMLElement = HTMLElement>(open: boolean, onDismiss: () => void) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const initialFocusRef = useRef<T>(null);
+  const tokenRef = useRef<object>({});
+  const openerRef = useRef<HTMLElement | null>(null);
+  const dismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    if (!open) return;
+    const token = tokenRef.current;
+    openDialogs.push(token);
+    // Capture the opener before the programmatic focus moves inside the dialog.
+    const active = document.activeElement;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+
+    const focusFirst = () => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const target =
+        initialFocusRef.current ?? dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? dialog;
+      target.focus();
+    };
+    focusFirst();
+    // Any deferred focus move from an older surface must not win: only the top
+    // dialog re-asserts in the next frame, and only into itself.
+    const raf = requestAnimationFrame(() => {
+      if (openDialogs[openDialogs.length - 1] !== token) return;
+      const dialog = dialogRef.current;
+      if (dialog && !dialog.contains(document.activeElement)) focusFirst();
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      const index = openDialogs.indexOf(token);
+      if (index !== -1) openDialogs.splice(index, 1);
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const token = tokenRef.current;
+      if (e.key === 'Escape') {
+        if (openDialogs[openDialogs.length - 1] !== token) return;
+        e.preventDefault();
+        dismissRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const nodes = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (nodes.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement;
+      if (!(active instanceof Node) || !dialog.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && (active === first || active === dialog)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  return { dialogRef, initialFocusRef };
+}
+
+// C type/geometry for the knowledge blocks. Badges are neutral 12/18 at 4px,
+// not type-coloured pills; metric labels are sentence-case metadata at 12/18.
+const STAGE_BADGE =
+  'stage rounded-sm border-border bg-muted px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const METRIC_LABEL = 'text-xs leading-[18px] tracking-normal normal-case text-muted-foreground';
+const METRIC_VALUE = 'block text-sm leading-[22px] text-foreground tabular-nums';
+const ITEM_TITLE = 'ttl block break-words wrap-anywhere text-[13px] leading-5 font-medium text-foreground';
+const ITEM_META = 'desc break-words wrap-anywhere text-xs leading-[18px] text-muted-foreground';
+const DETAIL_CONTENT =
+  'content max-h-40 overflow-auto rounded-lg border-border bg-background/60 p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground';
+const SPACE_CARD =
+  'kspace flex flex-col gap-3 rounded-lg border-border bg-card p-4 text-left text-card-foreground transition-colors hover:border-ring hover:bg-card focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none';
+
+function SpaceMetrics({ owned }: { owned: ExtendedKnowledgeItem[] }) {
+  const draft = owned.filter((i) => i.status === 'DRAFT' || i.status === 'PENDING').length;
+  const live = owned.filter((i) => i.status === 'APPROVED').length;
+  return (
+    <div className="metrics grid grid-cols-4 gap-2">
+      <div className="rounded-sm border-border bg-muted/50 p-2">
+        <b className={METRIC_VALUE}>{owned.length}</b>
+        <span className={METRIC_LABEL}>Total</span>
+      </div>
+      <div className="rounded-sm border-border bg-muted/50 p-2">
+        <b className={METRIC_VALUE}>{draft}</b>
+        <span className={METRIC_LABEL}>In Review</span>
+      </div>
+      <div className="rounded-sm border-border bg-muted/50 p-2">
+        <b className={METRIC_VALUE}>{live}</b>
+        <span className={METRIC_LABEL}>Live</span>
+      </div>
+      <div className="rounded-sm border-border bg-muted/50 p-2">
+        <b className={METRIC_VALUE}>{retiredCount(owned)}</b>
+        <span className={METRIC_LABEL}>Retired</span>
+      </div>
+    </div>
+  );
 }
 
 // ---------- Page ---------- //
@@ -205,6 +375,13 @@ export function KnowledgePage() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // Escape dismisses either hand-rolled decision surface without mutating and
+  // without discarding a typed draft. Containment also owns initial focus, Tab
+  // trapping, opener restore and top-of-stack Escape ordering. ConfirmDialog
+  // owns its own Escape path.
+  const reviewDialog = useDialogContainment<HTMLButtonElement>(!!confirmReview, () => setConfirmReview(null));
+  const submitDialog = useDialogContainment<HTMLInputElement>(showSubmit, () => setShowSubmit(false));
+
   // derived
   const pending = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
   const approved = useMemo(() => items.filter((i) => i.status === 'APPROVED'), [items]);
@@ -228,9 +405,12 @@ export function KnowledgePage() {
 
   const unattributedItems = itemsByAgent.get(UNATTRIBUTED) ?? [];
 
-  /** Owner display label; unavailable ownership never reads as "Unattributed". */
-  const ownerLabelOf = (item: ExtendedKnowledgeItem): string =>
-    ownerOf(item, agents)?.name ?? (ownershipKnown ? 'Unattributed' : 'ownership unavailable');
+  /** Owner display label; unavailable or partial ownership never reads as an id. */
+  const ownerLabelOf = (item: ExtendedKnowledgeItem): string => {
+    const owner = ownerOf(item, agents);
+    if (owner) return agentNameLabel(owner);
+    return ownershipKnown ? 'Unattributed' : 'ownership unavailable';
+  };
 
   const filteredApproved = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -319,14 +499,22 @@ export function KnowledgePage() {
   const spacesCount = ownershipKnown
     ? `${agents.length} agents${unattributedItems.length > 0 ? ` · ${unattributedItems.length} unattributed` : ''}`
     : 'ownership unavailable';
+  const activeAgent = activeAgentId && activeAgentId !== UNATTRIBUTED
+    ? agents.find((a) => a.id === activeAgentId)
+    : undefined;
   const reviewCount = `/ ${visiblePending.length} pending${
     activeAgentId
-      ? ` · ${activeAgentId === UNATTRIBUTED ? 'Unattributed' : agents.find((a) => a.id === activeAgentId)?.name}`
+      ? ` · ${activeAgentId === UNATTRIBUTED ? 'Unattributed' : activeAgent ? agentNameLabel(activeAgent) : 'ownership unavailable'}`
       : ''
   }`;
+  // Field-level validation where the message belongs to one control; every
+  // other refusal (permission, backend validation) stays a single alert.
+  const titleError = formError === 'Name is required' ? formError : undefined;
+  const descriptionError = formError === 'Description is required' ? formError : undefined;
+  const submitError = formError && !titleError && !descriptionError ? formError : undefined;
 
   return (
-    <div className="view-zone space-y-4 p-4" data-view="knowledge">
+    <div className="view-zone mx-auto w-full max-w-[1400px] space-y-4 p-4 sm:p-6" data-view="knowledge">
       <PageHeader
         title="Knowledge Governance"
         description="Status lifecycle for every skill, prompt, script and template — draft to retirement."
@@ -353,14 +541,18 @@ export function KnowledgePage() {
       {/* ---------- 1. Promotion Path ---------- */}
       <section className="panel">
         <SectionCard title="Promotion Path / governance flow">
-          <div className="knowledge-flow grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="knowledge-flow grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {FLOW_STEPS.map((s) => (
-              <Card key={s.num} size="sm" className="kstep p-3">
-                <div className="num text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+              <Card
+                key={s.num}
+                size="sm"
+                className="kstep"
+              >
+                <div className="num text-xs leading-[18px] font-medium tracking-normal text-muted-foreground normal-case">
                   Stage {s.num}
                 </div>
-                <div className="ttl mt-1 text-sm font-semibold text-foreground">{s.ttl}</div>
-                <div className="desc mt-1 text-xs leading-relaxed text-muted-foreground">{s.desc}</div>
+                <div className="ttl mt-1 text-sm leading-[22px] font-semibold text-foreground">{s.ttl}</div>
+                <div className="desc mt-1 text-xs leading-[18px] text-muted-foreground">{s.desc}</div>
               </Card>
             ))}
           </div>
@@ -370,7 +562,7 @@ export function KnowledgePage() {
       {/* ---------- 2. Per-Agent Knowledge Spaces ---------- */}
       <section className="panel">
         <SectionCard title="Per-Agent Spaces" count={`/ ${spacesCount}`}>
-          <div className="knowledge-spaces grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="knowledge-spaces grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {!ownershipKnown && (
               <div className="sm:col-span-2 xl:col-span-3" data-testid="ownership-unavailable">
                 {agentsLoading ? (
@@ -395,16 +587,13 @@ export function KnowledgePage() {
             )}
             {ownershipKnown && agents.map((a) => {
               const owned = itemsByAgent.get(a.id) ?? [];
-              const draft = owned.filter((i) => i.status === 'DRAFT' || i.status === 'PENDING').length;
-              const live = owned.filter((i) => i.status === 'APPROVED').length;
-              const retired = retiredCount(owned);
               const isActive = activeAgentId === a.id;
               return (
                 <button
                   type="button"
                   key={a.id}
-                  className={`kspace flex flex-col gap-3 rounded-xl bg-card p-4 text-left text-card-foreground ring-1 ring-foreground/10 transition-colors hover:ring-ring ${
-                    isActive ? 'active ring-2 ring-primary' : ''
+                  className={`${SPACE_CARD} ${
+                    isActive ? 'active border-primary! ring-2 ring-primary' : 'ring-1 ring-foreground/10'
                   }`}
                   aria-pressed={isActive}
                   onClick={() => setActiveAgentId(isActive ? null : a.id)}
@@ -414,42 +603,33 @@ export function KnowledgePage() {
                       {avatarChar(a.name)}
                     </div>
                     <div className="min-w-0">
-                      <div className="name truncate text-sm font-semibold text-foreground">{a.name}</div>
-                      <div className="sub truncate text-xs text-muted-foreground">{a.role || a.agentType}</div>
-                    </div>
-                  </div>
-                  <div className="metrics grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{owned.length}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Total</span>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{draft}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">In Review</span>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{live}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Live</span>
+                      <div
+                        className="name break-words wrap-anywhere text-[13px] leading-5 font-semibold text-foreground"
+                        title={a.name?.trim() || undefined}
+                      >
+                        {agentNameLabel(a)}
+                      </div>
+                      <div className="sub break-words wrap-anywhere text-xs leading-[18px] text-muted-foreground">
+                        {agentRoleLabel(a)}
+                      </div>
                     </div>
                     <div className="rounded-lg bg-muted/50 p-2" title="Retired and rejected items — still listed, never reaching agents">
-                      <b className="block text-sm text-foreground">{retired}</b>
+                      <b className="block text-sm text-foreground">{retiredCount(owned)}</b>
                       <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Retired</span>
                     </div>
                   </div>
+                  <SpaceMetrics owned={owned} />
                 </button>
               );
             })}
             {ownershipKnown && unattributedItems.length > 0 && (() => {
               const owned = unattributedItems;
-              const draft = owned.filter((i) => i.status === 'DRAFT' || i.status === 'PENDING').length;
-              const live = owned.filter((i) => i.status === 'APPROVED').length;
-              const retired = retiredCount(owned);
               const isActive = activeAgentId === UNATTRIBUTED;
               return (
                 <button
                   type="button"
-                  className={`kspace flex flex-col gap-3 rounded-xl bg-card p-4 text-left text-card-foreground ring-1 ring-foreground/10 transition-colors hover:ring-ring ${
-                    isActive ? 'active ring-2 ring-primary' : ''
+                  className={`${SPACE_CARD} ${
+                    isActive ? 'active border-primary! ring-2 ring-primary' : 'ring-1 ring-foreground/10'
                   }`}
                   aria-pressed={isActive}
                   onClick={() => setActiveAgentId(isActive ? null : UNATTRIBUTED)}
@@ -462,29 +642,14 @@ export function KnowledgePage() {
                     </div>
                     <div className="min-w-0">
                       <div className="name">
-                        <Badge variant="outline" className="pill dim">Unattributed</Badge>
+                        <Badge variant="outline" className="rounded-sm normal-case">
+                          Unattributed
+                        </Badge>
                       </div>
                       <div className="sub text-xs text-muted-foreground">No owner recorded</div>
                     </div>
                   </div>
-                  <div className="metrics grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{owned.length}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Total</span>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{draft}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">In Review</span>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <b className="block text-sm text-foreground">{live}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Live</span>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2" title="Retired and rejected items — still listed, never reaching agents">
-                      <b className="block text-sm text-foreground">{retired}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Retired</span>
-                    </div>
-                  </div>
+                  <SpaceMetrics owned={owned} />
                 </button>
               );
             })()}
@@ -515,7 +680,7 @@ export function KnowledgePage() {
             <div className="knowledge-review space-y-3">
               {/* Batch toolbar */}
               <div className="flex flex-wrap items-center gap-3 border-b border-dashed border-border pb-3">
-                <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[13px] leading-5 text-muted-foreground">
                   <input
                     type="checkbox"
                     className="accent-primary"
@@ -529,7 +694,7 @@ export function KnowledgePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-emerald-700 dark:text-emerald-400"
+                    className="text-success"
                     disabled={checkedIds.size === 0 || batchMut.isPending}
                     onClick={() =>
                       setConfirmReview({
@@ -575,21 +740,24 @@ export function KnowledgePage() {
                     <Card
                       key={it.id}
                       size="sm"
-                      className="kitem grid grid-cols-[auto_auto_1fr_auto] items-center gap-3 p-3"
+                      className="kitem grid! grid-cols-[auto_auto_1fr_auto] items-center gap-3! border border-border p-3!"
                     >
-                      <input
-                        type="checkbox"
-                        className="accent-primary"
-                        checked={checked}
-                        onChange={() => toggleChecked(it.id)}
-                      />
-                      <Badge variant="secondary" className={`stage ${stageClass(it)}`}>
+                      <label className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center sm:min-h-8 sm:min-w-8">
+                        <span className="sr-only">Select {it.name}</span>
+                        <input
+                          type="checkbox"
+                          className="size-4 accent-primary"
+                          checked={checked}
+                          onChange={() => toggleChecked(it.id)}
+                        />
+                      </label>
+                      <Badge variant="outline" className={`${STAGE_BADGE} ${stageClass(it)}`}>
                         {it.type}
                       </Badge>
                       <div className="min-w-0">
-                        <div className="ttl truncate text-sm font-medium text-foreground">{it.name}</div>
-                        <div className="desc truncate text-xs text-muted-foreground">
-                          {ownerLabelOf(it)} · submitted {formatDate(it.createdAt)}
+                        <div className={ITEM_TITLE} title={it.name}>{it.name}</div>
+                        <div className={ITEM_META}>
+                          {ownerLabelOf(it)} · created {formatDate(it.createdAt)}
                           {it.description ? ` · ${it.description.slice(0, 60)}${it.description.length > 60 ? '…' : ''}` : ''}
                         </div>
                       </div>
@@ -597,7 +765,7 @@ export function KnowledgePage() {
                         <Button
                           size="icon-sm"
                           variant="outline"
-                          className="text-emerald-700 dark:text-emerald-400"
+                          className="text-success"
                           onClick={() => setConfirmReview({ ids: [it.id], approved: true, batch: false })}
                           disabled={reviewMut.isPending}
                           title="Approve"
@@ -630,20 +798,16 @@ export function KnowledgePage() {
 
               {/* Reason */}
               {(visiblePending.length > 0 || checkedIds.size > 0) && (
-                <div className="space-y-1">
-                  <label
-                    htmlFor="knowledge-review-reason"
-                    className="block text-[10px] font-medium tracking-wider text-muted-foreground uppercase"
-                  >
-                    Review note (optional)
-                  </label>
-                  <Input
-                    id="knowledge-review-reason"
-                    value={reviewReason}
-                    onChange={(e) => setReviewReason(e.target.value)}
-                    placeholder="e.g. Approved per security review SR-2031"
-                  />
-                </div>
+                <Field id="knowledge-review-reason" label="Review note (optional)">
+                  {(props) => (
+                    <Input
+                      {...props}
+                      value={reviewReason}
+                      onChange={(e) => setReviewReason(e.target.value)}
+                      placeholder="e.g. Approved per security review SR-2031"
+                    />
+                  )}
+                </Field>
               )}
             </div>
           </SectionCard>
@@ -652,18 +816,28 @@ export function KnowledgePage() {
         {/* Unified knowledge space */}
         <section className="panel">
           <SectionCard title="Unified Knowledge Space" count={`/ ${filteredApproved.length} approved`}>
-            <div className="kb-toolbar mb-3 flex flex-wrap items-center gap-3">
-              <Input
-                className="max-w-xs"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search title, description, type…"
-              />
-              <span className="text-xs text-muted-foreground">{approved.length} total</span>
+            <div className="kb-toolbar mb-3 flex flex-wrap items-end gap-3">
+              <Field id="knowledge-search" label="Search library">
+                {(props) => (
+                  <Input
+                    {...props}
+                    className="max-w-xs flex-none rounded-sm border-input bg-background px-2.5 py-1 text-sm"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search title, description, type…"
+                  />
+                )}
+              </Field>
+              <span className="text-xs leading-[18px] text-muted-foreground">{approved.length} total</span>
             </div>
 
             <div className="kb-layout grid gap-3 lg:grid-cols-2">
-              <div className="unified-list grid content-start gap-2">
+              <div
+                role="region"
+                aria-label="Unified knowledge library"
+                tabIndex={0}
+                className="unified-list grid content-start gap-2"
+              >
                 {!itemsError && filteredApproved.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
                     {approved.length === 0 ? 'No approved knowledge yet.' : 'No items match your search.'}
@@ -672,34 +846,37 @@ export function KnowledgePage() {
                 {filteredApproved.map((it) => {
                   const isActive = selectedItemId === it.id;
                   return (
-                    <Card
+                    <button
                       key={it.id}
-                      size="sm"
-                      className={`kitem selectable cursor-pointer p-3 ${
-                        isActive ? 'active ring-2 ring-primary' : ''
+                      type="button"
+                      className={`kitem selectable flex w-full cursor-pointer items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-ring hover:bg-card ${
+                        isActive ? 'active border-primary! ring-2 ring-primary' : 'ring-1 ring-foreground/10'
                       }`}
+                      // Selecting an item only reveals it in the detail pane; it
+                      // does not toggle back off, so aria-pressed would claim a
+                      // state this control never has. The name carries the
+                      // context a screen reader needs to tell rows apart.
+                      aria-label={`Inspect ${it.name} (${it.type}, ${formatVersion(it.currentVersion)})`}
                       onClick={() => setSelectedItemId(it.id)}
                     >
-                      <div className="flex items-center gap-3">
-                        <Badge variant="secondary" className={`stage ${stageClass(it)}`}>
-                          {it.type}
-                        </Badge>
-                        <div className="min-w-0 flex-1">
-                          <div className="ttl truncate text-sm font-medium text-foreground">{it.name}</div>
-                          <div className="desc text-xs text-muted-foreground">
-                            {formatVersion(it.currentVersion)} · {ownerLabelOf(it)} · {formatDate(it.createdAt)}
-                          </div>
+                      <Badge variant="outline" className={`${STAGE_BADGE} ${stageClass(it)}`}>
+                        {it.type}
+                      </Badge>
+                      <div className="min-w-0 flex-1">
+                        <div className={ITEM_TITLE} title={it.name}>{it.name}</div>
+                        <div className={ITEM_META}>
+                          {formatVersion(it.currentVersion)} · {ownerLabelOf(it)} · created {formatDate(it.createdAt)}
                         </div>
-                        <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
-                          {it.sensitivity}
-                        </span>
                       </div>
-                    </Card>
+                      <span className="text-xs leading-[18px] tracking-normal text-muted-foreground normal-case">
+                        {it.sensitivity}
+                      </span>
+                    </button>
                   );
                 })}
               </div>
 
-              <div className="kb-detail rounded-lg bg-muted/30 p-3 ring-1 ring-foreground/5">
+              <div className="kb-detail rounded-lg border border-border bg-muted/30 p-3 ring-1 ring-foreground/5">
                 {!selected && (
                   <div className="text-xs leading-relaxed text-muted-foreground">
                     <div className="ttl mb-1.5 text-sm font-semibold text-foreground">
@@ -711,43 +888,46 @@ export function KnowledgePage() {
                 )}
                 {selected && (
                   <>
-                    <div className="ttl text-sm font-semibold text-foreground">{selected.name}</div>
-                    <div className="meta mt-2 mb-2 flex flex-wrap items-center gap-2 text-xs leading-relaxed text-muted-foreground">
-                      <Badge variant="secondary" className={`stage ${stageClass(selected)}`}>
+                    <div className="ttl break-words wrap-anywhere text-sm leading-[22px] font-semibold text-foreground">
+                      {selected.name}
+                    </div>
+                    <div className="meta mt-2 mb-2 flex flex-wrap items-center gap-2 text-xs leading-[18px] text-muted-foreground">
+                      <Badge variant="outline" className={`${STAGE_BADGE} ${stageClass(selected)}`}>
                         {selected.type}
                       </Badge>
                       <span>
-                        {formatVersion(selected.currentVersion)} · {ownerLabelOf(selected)} · approved{' '}
+                        {formatVersion(selected.currentVersion)} · {ownerLabelOf(selected)} · created{' '}
                         {formatDate(selected.createdAt)} · {selected.sensitivity}
                       </span>
                     </div>
-                    {selected.type === 'WORKFLOW' && (
-                      <div className="mb-2 flex gap-2">
-                        <Button
-                          size="xs"
-                          variant={viewMode === 'md' ? 'default' : 'outline'}
-                          onClick={() => setViewMode('md')}
-                        >
-                          Markdown
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant={viewMode === 'yaml' ? 'default' : 'outline'}
-                          onClick={() => setViewMode('yaml')}
-                        >
-                          YAML
-                        </Button>
+                    {selected.type === 'WORKFLOW' ? (
+                      <Tabs
+                        value={viewMode}
+                        onValueChange={(next) => setViewMode(String(next) === 'yaml' ? 'yaml' : 'md')}
+                        className="mb-2"
+                      >
+                        <TabsList variant="line">
+                          <TabsTrigger value="md">Markdown</TabsTrigger>
+                          <TabsTrigger value="yaml">YAML</TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="md">
+                          <div className={DETAIL_CONTENT}>
+                            {selected.description || '(no description)'}
+                          </div>
+                        </TabsContent>
+                        <TabsContent value="yaml">
+                          <div className={DETAIL_CONTENT}>
+                            <pre className="m-0 text-xs whitespace-pre-wrap">
+                              {yamlQuery.isLoading ? 'Loading YAML…' : yamlQuery.data || '(no YAML available)'}
+                            </pre>
+                          </div>
+                        </TabsContent>
+                      </Tabs>
+                    ) : (
+                      <div className={DETAIL_CONTENT}>
+                        {selected.description || '(no description)'}
                       </div>
                     )}
-                    <div className="content max-h-40 overflow-auto rounded-lg border border-border bg-background/60 p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
-                      {selected.type === 'WORKFLOW' && viewMode === 'yaml' ? (
-                        <pre className="m-0 text-xs whitespace-pre-wrap">
-                          {yamlQuery.isLoading ? 'Loading YAML…' : yamlQuery.data || '(no YAML available)'}
-                        </pre>
-                      ) : (
-                        selected.description || '(no description)'
-                      )}
-                    </div>
                     <div className="actions mt-3 flex flex-wrap gap-2">
                       <Button variant="outline" onClick={() => setConfirmingPromote(true)}>
                         ⤴ Promote
@@ -777,26 +957,30 @@ export function KnowledgePage() {
           onClick={() => setConfirmReview(null)}
         >
           <div
-            className="modal-dialog w-full max-w-md rounded-xl bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
+            ref={reviewDialog.dialogRef}
+            tabIndex={-1}
+            className="modal-dialog w-full max-w-md max-h-[80vh] overflow-y-auto rounded-[10px] border border-border bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
             role="dialog"
             aria-modal="true"
             aria-label="Confirm Review"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-base font-semibold text-foreground">Confirm Review</h3>
+            {/* The dialog declares its own C 18/26 title and 14/22 body; the
+                legacy unlayered `.modal-dialog h3/p` rules are retired. */}
+            <h3 className="text-lg leading-[26px] font-semibold text-foreground">Confirm Review</h3>
             {confirmReview.approved ? (
-              <p className="mt-2 text-sm text-muted-foreground">
+              <p className="mt-2 text-sm leading-[22px] text-muted-foreground">
                 You are about to <strong className="text-foreground">approve</strong> {confirmReview.ids.length} item(s).
                 They will be published to the unified knowledge library.
               </p>
             ) : (
-              <p className="mt-2 text-sm text-muted-foreground">
+              <p className="mt-2 text-sm leading-[22px] text-muted-foreground">
                 You are about to <strong className="text-foreground">reject</strong> {confirmReview.ids.length} item(s).
                 They will be returned to the submitting agent.
               </p>
             )}
             {reviewReason && (
-              <div className="approval-reason-preview mt-2 rounded-lg bg-muted p-2 text-xs text-muted-foreground">
+              <div className="approval-reason-preview mt-2 rounded-sm bg-muted p-2 text-xs leading-[18px] text-muted-foreground">
                 Reason: {reviewReason}
               </div>
             )}
@@ -812,7 +996,14 @@ export function KnowledgePage() {
                     ? 'Confirm Approve'
                     : 'Confirm Reject'}
               </Button>
-              <Button variant="outline" onClick={() => setConfirmReview(null)}>Cancel</Button>
+              {/* C11: a destructive confirmation initially focuses the safe exit. */}
+              <Button
+                ref={reviewDialog.initialFocusRef}
+                variant="outline"
+                onClick={() => setConfirmReview(null)}
+              >
+                Cancel
+              </Button>
             </div>
           </div>
         </div>
@@ -836,87 +1027,110 @@ export function KnowledgePage() {
       {showSubmit && (
         <>
           <div
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+            className="knowledge-pop-scrim open fixed inset-0 z-40 bg-black/50 backdrop-blur-sm opacity-100 pointer-events-auto"
             onClick={() => setShowSubmit(false)}
           />
           <div
-            className="fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-card text-card-foreground ring-1 ring-foreground/10"
+            // `.knowledge-pop` is the E2E/unit hook. The token utilities are
+            // the dialog's only surface; `transform-none` keeps Tailwind's
+            // translate as the single centring transform.
+            className="knowledge-pop open fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] w-[min(560px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 transform-none flex-col overflow-hidden rounded-[10px] border border-border bg-card text-card-foreground opacity-100 pointer-events-auto ring-1 ring-foreground/10"
+            ref={submitDialog.dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Submit New Knowledge"
           >
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-              <strong className="text-sm font-semibold tracking-wide text-foreground">Submit New Knowledge</strong>
-              <span className="ml-auto text-xs text-muted-foreground">
+              <strong className="text-sm leading-[22px] font-semibold text-foreground">Submit New Knowledge</strong>
+              <span className="ml-auto text-xs leading-[18px] text-muted-foreground">
                 Stored as <em>Pending</em> — a human must approve it before agents can use it.
               </span>
-              <Button variant="ghost" size="icon-sm" onClick={() => setShowSubmit(false)} className="ml-1.5">
+              <Button variant="ghost" size="icon-sm" onClick={() => setShowSubmit(false)} className="ml-1.5" aria-label="Close submit form">
                 ✕
               </Button>
             </div>
             <form onSubmit={submitNew} className="grid gap-3 overflow-auto p-4">
-              <FormRow label="Title" htmlFor="knowledge-title">
-                <Input
-                  id="knowledge-title"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                  placeholder="e.g. PR Review Checklist v2"
-                />
-              </FormRow>
-              <div className="grid grid-cols-2 gap-3">
-                <FormRow label="Type" htmlFor="knowledge-type">
-                  <select
-                    id="knowledge-type"
-                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                    value={form.type}
-                    onChange={(e) => setForm({ ...form, type: e.target.value as KnowledgeType })}
-                  >
-                    <option value="SKILL">Skill</option>
-                    <option value="SCRIPT">Script</option>
-                    <option value="PROMPT">Prompt</option>
-                    <option value="TOOL">Tool</option>
-                    <option value="TEMPLATE">Template</option>
-                    <option value="GUIDELINE">Guideline</option>
-                    <option value="WORKFLOW">Workflow</option>
-                    <option value="SPEC">Spec</option>
-                  </select>
-                </FormRow>
-                <FormRow label="Sensitivity" htmlFor="knowledge-sensitivity">
-                  <select
-                    id="knowledge-sensitivity"
-                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                    value={form.sensitivity}
-                    onChange={(e) => setForm({ ...form, sensitivity: e.target.value as CreateKnowledgeRequest['sensitivity'] })}
-                  >
-                    <option value="PUBLIC">Public</option>
-                    <option value="INTERNAL">Internal</option>
-                    <option value="CONFIDENTIAL">Confidential</option>
-                    <option value="RESTRICTED">Restricted</option>
-                  </select>
-                </FormRow>
+              <Field id="knowledge-title" label="Title" error={titleError}>
+                {(props) => (
+                  <Input
+                    {...props}
+                    ref={submitDialog.initialFocusRef}
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="e.g. PR Review Checklist v2"
+                  />
+                )}
+              </Field>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field id="knowledge-type" label="Type">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={form.type}
+                      onChange={(e) => setForm({ ...form, type: e.target.value as KnowledgeType })}
+                    >
+                      <option value="SKILL">Skill</option>
+                      <option value="SCRIPT">Script</option>
+                      <option value="PROMPT">Prompt</option>
+                      <option value="TOOL">Tool</option>
+                      <option value="TEMPLATE">Template</option>
+                      <option value="GUIDELINE">Guideline</option>
+                      <option value="WORKFLOW">Workflow</option>
+                      <option value="SPEC">Spec</option>
+                    </Select>
+                  )}
+                </Field>
+                <Field id="knowledge-sensitivity" label="Sensitivity">
+                  {(props) => (
+                    <Select
+                      {...props}
+                      value={form.sensitivity}
+                      onChange={(e) => setForm({ ...form, sensitivity: e.target.value as CreateKnowledgeRequest['sensitivity'] })}
+                    >
+                      <option value="PUBLIC">Public</option>
+                      <option value="INTERNAL">Internal</option>
+                      <option value="CONFIDENTIAL">Confidential</option>
+                      <option value="RESTRICTED">Restricted</option>
+                    </Select>
+                  )}
+                </Field>
               </div>
-              <FormRow label="Description" htmlFor="knowledge-description">
-                <Textarea
-                  id="knowledge-description"
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  rows={2}
-                  placeholder="Plain-language summary"
-                  className="resize-y"
-                />
-              </FormRow>
-              <FormRow label="Content" htmlFor="knowledge-content">
-                <Textarea
-                  id="knowledge-content"
-                  value={form.content}
-                  onChange={(e) => setForm({ ...form, content: e.target.value })}
-                  rows={6}
-                  placeholder="Body, code, instructions…"
-                  className="resize-y font-mono"
-                />
-              </FormRow>
+              <Field id="knowledge-description" label="Description" error={descriptionError}>
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                    rows={2}
+                    placeholder="Plain-language summary"
+                    className="min-h-16 resize-y rounded-sm border-input bg-transparent text-sm"
+                  />
+                )}
+              </Field>
+              <Field id="knowledge-content" label="Content">
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    value={form.content}
+                    onChange={(e) => setForm({ ...form, content: e.target.value })}
+                    rows={6}
+                    placeholder="Body, code, instructions…"
+                    className="min-h-32 resize-y rounded-sm border-input bg-transparent font-mono text-sm"
+                  />
+                )}
+              </Field>
+              {/* One alert for whichever error just happened. Field errors keep
+                  their own aria-describedby message (no role), so the live
+                  announcement happens exactly once; the alert mirror is
+                  visually hidden when the field itself already shows it. */}
               {formError && (
-                <div className="text-xs text-destructive" role="alert">{formError}</div>
+                <div
+                  role="alert"
+                  className={submitError ? 'text-sm leading-[22px] text-destructive' : 'sr-only'}
+                >
+                  {formError}
+                </div>
               )}
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setShowSubmit(false)}>
@@ -940,30 +1154,6 @@ export function KnowledgePage() {
           {toast}
         </div>
       )}
-    </div>
-  );
-}
-
-// ---------- Tiny presentational helpers ---------- //
-
-function FormRow({
-  label,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  htmlFor?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="block">
-      <label
-        htmlFor={htmlFor}
-        className="mb-1 block text-[10px] font-medium tracking-wider text-muted-foreground uppercase"
-      >
-        {label}
-      </label>
-      {children}
     </div>
   );
 }

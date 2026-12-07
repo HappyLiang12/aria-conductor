@@ -93,6 +93,6 @@ test('deploy from the Crew catalog, then start a run from the Runs page', async 
   const row = page.getByTestId(`run-row-${run.id}`);
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row.getByTestId('run-status')).toContainText(
-    /PENDING|INITIALIZING|RUNNING|PAUSED|COMPLETED|FAILED|CANCELLED/,
+    /Pending|Initializing|Running|Paused|Completed|Failed|Cancelled|Aborted/,
   );
 });

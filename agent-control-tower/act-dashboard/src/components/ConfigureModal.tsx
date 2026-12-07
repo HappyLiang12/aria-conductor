@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
 import { SystemConfigPanel } from './SystemConfigPanel';
 import { RuntimeCredentialsCard } from './RuntimeCredentialsCard';
@@ -13,6 +14,9 @@ import { ErrorNotice } from './ErrorNotice';
 import { composeRuntimes } from '../utils/runtimeComposition';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
+import { Field } from './ui/field';
+import { Select } from './ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import type { ExecutionMode } from '../types';
 
 interface SkillRow {
@@ -27,6 +31,10 @@ interface SkillRow {
 export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string } = {}) {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const modalRef = useRef<HTMLDivElement>(null);
+  // The durable opener a close returns focus to. Captured before focus moves
+  // into the modal, never overwritten by a control inside the modal.
+  const openerRef = useRef<HTMLElement | null>(null);
 
   // B2: Skills tab is backed by the real skill registry (GET /api/v1/skills), not hardcoded data.
   const { data: realSkills } = useQuery({ queryKey: ['skills'], queryFn: () => listSkills(), enabled: open });
@@ -36,11 +44,21 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
     description: s.description ?? '',
   }));
 
+  const close = useCallback(() => setOpen(false), []);
+
   // Listen for the rail-nav custom event that opens the modal. The event may
   // carry { detail: { tab } } to open directly on a specific tab (the Overview
   // runtime card uses it).
   useEffect(() => {
     const handler = (e: Event) => {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement
+        && active !== document.body
+        && !modalRef.current?.contains(active)
+      ) {
+        openerRef.current = active;
+      }
       setOpen(true);
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
       if (tab) setActiveTab(tab);
@@ -49,14 +67,38 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
     return () => window.removeEventListener('act:open-configure', handler);
   }, []);
 
-  // Escape key closes the modal when it is open.
+  // Escape closes the modal when it is open. A nested confirmation owns the
+  // first Escape: while one is up, this layer stays open (the topmost dialog
+  // dismisses, not both). The overlay check is the same one TaskDrawer uses.
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.modal-overlay')) return;
+      close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, [open, close]);
+
+  // Opening moves focus into the dialog (its selected tab) and closing returns
+  // it to the durable opener. Without both, an aria-modal surface leaves the
+  // keyboard behind it and drops focus on the hidden layer when it closes.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const dialog = modalRef.current;
+    if (!dialog) return;
+    const active = document.activeElement;
+    if (active instanceof Node && dialog.contains(active)) return;
+    const selected = dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+    selected?.focus();
+  }, [open]);
+
+  useEffect(() => {
+    if (open) return;
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener?.isConnected) opener.focus();
   }, [open]);
 
   // Sync the body class so global CSS can react if needed (rail-nav already sets it).
@@ -66,8 +108,6 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
     return () => document.body.classList.remove('configure-open');
   }, [open]);
 
-  const close = () => setOpen(false);
-
   return (
     <>
       <div
@@ -75,83 +115,84 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
         onClick={close}
         aria-hidden={!open}
       />
-      {/* Wave 2 D5: the modal keeps its controlled inline shell (panes stay
-          mounted while closed, and the Escape/focus/visibility contract is
-          pinned by the Configure suite), so it wears the dialog token surfaces
-          instead of mounting a Base UI popup. */}
+      {/* Wave 2 D5 / Task 22: the modal keeps its controlled inline shell
+          (panes stay mounted while closed, and the Escape/focus/visibility
+          contract is pinned by the Configure suite), so it wears the dialog
+          token surfaces instead of mounting a Base UI popup. The section strip
+          is the shared Base UI Tabs: explicit values, roving tabindex and
+          arrow keys replace the raw `div role="tab"` controls. */}
       <div
+        ref={modalRef}
         className={`modal${open ? ' open' : ''} z-[160] flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl`}
         data-slot="dialog-content"
         role="dialog"
         aria-modal="true"
         aria-labelledby="configure-title"
         aria-hidden={!open}
+        // A closed layer must not be reachable by Tab even where the legacy
+        // `.modal` CSS is not loaded (unit/jsdom); the paint rule stays too.
+        inert={!open}
         style={{ width: 'min(720px, 94vw)' }}
       >
         <header
           className="flex items-center gap-3 border-b border-border bg-muted/20 px-4.5 py-3.5"
           data-slot="dialog-header"
         >
-          <h2 id="configure-title" className="text-sm tracking-wide text-muted-foreground uppercase">
-            <b className="mr-2 text-base font-bold tracking-normal text-foreground normal-case">
-              Configure
-            </b>{' '}
-            Governance &amp; Capabilities
+          <h2
+            id="configure-title"
+            className="flex flex-wrap items-baseline gap-2 text-[18px] leading-[26px] font-semibold text-foreground"
+          >
+            Configure
+            <span className="text-sm leading-[22px] font-normal text-muted-foreground">
+              Governance &amp; capabilities
+            </span>
           </h2>
-          <span
-            className="x ml-auto cursor-pointer rounded-lg px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-            role="button"
-            tabIndex={0}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="ml-auto"
             aria-label="Close configuration"
             onClick={close}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') close();
-            }}
           >
-            ✕
-          </span>
+            <X aria-hidden="true" />
+          </Button>
         </header>
 
-        <div className="tabs flex gap-1 border-b border-border px-3.5 pt-2.5" role="tablist">
-          <div
-            className={`tab inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-transparent px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground${activeTab === 'skills' ? ' active border-border bg-card text-foreground' : ''}`}
-            role="tab"
-            aria-selected={activeTab === 'skills'}
-            onClick={() => setActiveTab('skills')}
+        <Tabs
+          value={activeTab}
+          onValueChange={(next) => setActiveTab(String(next))}
+          className="flex min-h-0 flex-1 flex-col gap-0"
+        >
+          <TabsList
+            variant="line"
+            aria-label="Configure sections"
+            className="tabs h-auto w-full shrink-0 justify-start gap-1 overflow-x-auto rounded-none bg-transparent px-3.5 pt-2.5"
           >
-            🧰 Skills
-          </div>
-          <div
-            className={`tab inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-transparent px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground${activeTab === 'llm' ? ' active border-border bg-card text-foreground' : ''}`}
-            role="tab"
-            aria-selected={activeTab === 'llm'}
-            onClick={() => setActiveTab('llm')}
-          >
-            🤖 LLM Providers
-          </div>
-          <div
-            className={`tab inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-transparent px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground${activeTab === 'config' ? ' active border-border bg-card text-foreground' : ''}`}
-            role="tab"
-            aria-selected={activeTab === 'config'}
-            onClick={() => setActiveTab('config')}
-          >
-            ⚙️ System Config
-          </div>
-          <div
-            className={`tab inline-flex cursor-pointer items-center gap-1.5 rounded-t-lg border border-transparent px-3.5 py-2 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground${activeTab === 'runtime' ? ' active border-border bg-card text-foreground' : ''}`}
-            role="tab"
-            aria-selected={activeTab === 'runtime'}
-            onClick={() => setActiveTab('runtime')}
-          >
-            🧩 Runtime
-          </div>
-        </div>
+            <TabsTrigger value="skills" className={CONFIGURE_TAB_CLASS}>
+              Skills
+            </TabsTrigger>
+            <TabsTrigger value="llm" className={CONFIGURE_TAB_CLASS}>
+              LLM Providers
+            </TabsTrigger>
+            <TabsTrigger value="config" className={CONFIGURE_TAB_CLASS}>
+              System Config
+            </TabsTrigger>
+            <TabsTrigger value="runtime" className={CONFIGURE_TAB_CLASS}>
+              Runtime
+            </TabsTrigger>
+          </TabsList>
 
-        <div className="tab-body min-h-0 flex-1 overflow-y-auto px-5 py-4.5">
-          {activeTab === 'skills' && (
+          <TabsContent
+            value="skills"
+            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
+          >
             <SkillsPane skills={skills} />
-          )}
-          {activeTab === 'llm' && (
+          </TabsContent>
+          <TabsContent
+            value="llm"
+            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
+          >
             <div className="m-0 p-0">
               <SettingsPage />
               {/* One-time Qoder runtime credential setup lives next to the LLM
@@ -159,25 +200,31 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
                   separation (matching the modal's margin-based block spacing). */}
               <RuntimeCredentialsCard />
             </div>
-          )}
-          {activeTab === 'config' && (
+          </TabsContent>
+          <TabsContent
+            value="config"
+            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
+          >
             <SystemConfigPanel />
-          )}
-          {activeTab === 'runtime' && (
+          </TabsContent>
+          <TabsContent
+            value="runtime"
+            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
+          >
             <div className="m-0 p-0">
               <RuntimePane open={open} />
               {/* F8: the workflow git handoff credential (pack-git-0001) had no
                   editor; it lives with the other runtime credentials. */}
               <GitCredentialCard />
             </div>
-          )}
-        </div>
+          </TabsContent>
+        </Tabs>
 
         <footer
           className="flex items-center justify-between border-t border-border bg-muted/20 px-4.5 py-3"
           data-slot="dialog-footer"
         >
-          <div className="info text-[11.5px] text-muted-foreground">
+          <div className="info text-xs leading-[18px] text-muted-foreground">
             {activeTab === 'skills'
               ? `${skills.length} skills in the read-only catalog`
               : activeTab === 'llm'
@@ -187,7 +234,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
               : 'Runtime settings stored in the database — changes take effect immediately'}
           </div>
           <div className="actions flex gap-2">
-            <Button type="button" className="btn primary" onClick={close}>
+            <Button type="button" onClick={close}>
               Done
             </Button>
           </div>
@@ -197,6 +244,11 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
   );
 }
 
+// C tabs keep the 44px touch target on a narrow/coarse pointer and the 32px
+// desktop control height; the label is the accessible name (no glyph prefix).
+const CONFIGURE_TAB_CLASS =
+  'h-auto min-h-11 flex-none rounded-t-md px-3.5 py-2 text-[13px] leading-5 font-medium sm:min-h-8';
+
 interface SkillsPaneProps {
   skills: SkillRow[];
 }
@@ -204,45 +256,51 @@ interface SkillsPaneProps {
 function SkillsPane({ skills }: SkillsPaneProps) {
   return (
     <>
-      <div className="configure-reference-note mb-3 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs text-warning">
+      <div className="configure-reference-note mb-3 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
         Read-only catalog. No skill permission is editable or enforced in this build.
       </div>
 
-      <div
-        className="skill-table grid text-xs"
-        style={{ gridTemplateColumns: '1.4fr 1fr' }}
-      >
-        <div className="row" style={{ display: 'contents' }}>
-          <div className="th first text-[10.5px] tracking-wider text-muted-foreground uppercase">
-            Skill
-          </div>
-          <div className="th text-[10.5px] tracking-wider text-muted-foreground uppercase">
-            Category
-          </div>
-        </div>
-        {skills.map((sk) => (
-          <div key={sk.name} className="row" style={{ display: 'contents' }}>
-            <div className="cell skill-name" style={{ justifyContent: 'flex-start' }}>
-              <div>
-                <div className="font-semibold text-foreground">
-                  <code style={{ fontFamily: 'inherit' }}>{sk.name}</code>
-                </div>
-                <div className="mt-px text-[10.5px] font-normal text-muted-foreground">
-                  {sk.description}
-                </div>
-              </div>
-            </div>
-            <div className="cell" style={{ justifyContent: 'flex-start' }}>
-              <Badge variant="outline" className="skill-tag">
-                {sk.category}
-              </Badge>
-            </div>
-          </div>
-        ))}
+      {/* `.skill-table` stays the E2E hook; the grid paint it used to carry is
+          superseded by the real table so headers and rows are announced. */}
+      <div className="skill-table block! overflow-x-auto rounded-md border border-border">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="bg-muted/40">
+              <th className={SKILL_TH_CLASS}>Skill</th>
+              <th className={SKILL_TH_CLASS}>Category</th>
+            </tr>
+          </thead>
+          <tbody>
+            {skills.map((sk) => (
+              <tr key={sk.name} className="border-t border-border">
+                <td className={`${SKILL_TD_CLASS} align-top`}>
+                  <div className="font-semibold text-foreground">
+                    <code className="font-mono text-[13px]">{sk.name}</code>
+                  </div>
+                  <div className="mt-0.5 text-xs leading-[18px] font-normal text-muted-foreground">
+                    {sk.description}
+                  </div>
+                </td>
+                <td className={`${SKILL_TD_CLASS} align-top`}>
+                  <Badge
+                    variant="outline"
+                    className="skill-tag rounded-sm! border-border! bg-muted! text-muted-foreground!"
+                  >
+                    {sk.category}
+                  </Badge>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </>
   );
 }
+
+const SKILL_TH_CLASS =
+  'px-3 py-2 text-left text-xs leading-[18px] font-medium text-muted-foreground';
+const SKILL_TD_CLASS = 'px-3 py-2.5 text-xs leading-[18px] text-foreground';
 
 export default ConfigureModal;
 
@@ -377,49 +435,45 @@ function RuntimePane({ open }: { open: boolean }) {
       >
         {compositionText}
       </div>
-      <div className="form-grid grid grid-cols-2 gap-3.5">
-        <div className="form-field flex flex-col gap-1.5">
-          <label htmlFor="runtime-core" className="text-xs text-muted-foreground">
-            Core
-          </label>
-          <select
-            id="runtime-core"
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground"
-            value={coreId}
-            onChange={(e) => {
-              setCoreId(e.target.value);
-              setMode('');
-            }}
-          >
-            <option value="">Select a core...</option>
-            {(providers ?? []).map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.displayName} ({p.id})
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-field flex flex-col gap-1.5">
-          <label htmlFor="runtime-mode" className="text-xs text-muted-foreground">
-            Execution mode
-          </label>
-          <select
-            id="runtime-mode"
-            className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground"
-            value={mode}
-            disabled={coreId === ''}
-            onChange={(e) => setMode(e.target.value as ExecutionMode)}
-          >
-            <option value="">Select a mode...</option>
-            {modes.map((m) => (
-              <option key={m} value={m}>
-                {RUNTIME_MODE_LABELS[m]}
-              </option>
-            ))}
-          </select>
-        </div>
+      <div className="grid gap-3.5 sm:grid-cols-2">
+        <Field id="runtime-core" label="Core">
+          {(control) => (
+            <Select
+              {...control}
+              value={coreId}
+              onChange={(e) => {
+                setCoreId(e.target.value);
+                setMode('');
+              }}
+            >
+              <option value="">Select a core...</option>
+              {(providers ?? []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.displayName} ({p.id})
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field id="runtime-mode" label="Execution mode">
+          {(control) => (
+            <Select
+              {...control}
+              value={mode}
+              disabled={coreId === ''}
+              onChange={(e) => setMode(e.target.value as ExecutionMode)}
+            >
+              <option value="">Select a mode...</option>
+              {modes.map((m) => (
+                <option key={m} value={m}>
+                  {RUNTIME_MODE_LABELS[m]}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
       </div>
-      <p className="text-xs text-muted-foreground">
+      <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
         Changes apply to every agent and take effect on new runs. A running or waiting run
         keeps the runtime it was frozen with; answering a waiting run continues it on the
         agent&apos;s current core.
@@ -435,7 +489,6 @@ function RuntimePane({ open }: { open: boolean }) {
       )}
       <Button
         type="button"
-        className="btn primary"
         disabled={!canApply || apply.isPending || agentsQuery.isFetching}
         onClick={() => setConfirmOpen(true)}
       >

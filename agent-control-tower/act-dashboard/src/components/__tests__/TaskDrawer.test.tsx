@@ -14,6 +14,7 @@ vi.mock('../../api/kanban', () => ({
 }));
 vi.mock('../../api/approvals', () => ({
   listAsksByKanbanItem: vi.fn(),
+  listAsksByRun: vi.fn(),
   answerAsk: vi.fn(),
   approveApproval: vi.fn(),
   rejectApproval: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('../../api/runs', () => ({
 import { getKanbanItem, transitionKanbanItem } from '../../api/kanban';
 import {
   listAsksByKanbanItem,
+  listAsksByRun,
   answerAsk,
   approveApproval,
   rejectApproval,
@@ -34,6 +36,7 @@ import { getRun } from '../../api/runs';
 const mockedGetKanbanItem = vi.mocked(getKanbanItem);
 const mockedTransition = vi.mocked(transitionKanbanItem);
 const mockedListAsks = vi.mocked(listAsksByKanbanItem);
+const mockedListRunAsks = vi.mocked(listAsksByRun);
 const mockedAnswerAsk = vi.mocked(answerAsk);
 const mockedApproveApproval = vi.mocked(approveApproval);
 const mockedRejectApproval = vi.mocked(rejectApproval);
@@ -137,6 +140,7 @@ beforeEach(() => {
     async (id, req) => ({ ...mkItem({ id }), ...req }),
   );
   mockedListAsks.mockResolvedValue([]);
+  mockedListRunAsks.mockResolvedValue([]);
   mockedAnswerAsk.mockResolvedValue(mkAsk());
   mockedApproveApproval.mockResolvedValue({ approvalId: 'a1', approved: true, status: 'processed' });
   mockedRejectApproval.mockResolvedValue({ approvalId: 'a1', approved: false, status: 'processed' });
@@ -607,6 +611,30 @@ describe('TaskDrawer policy-settled asks', () => {
     expect(within(settled).getAllByText(/auto-approved/i)).toHaveLength(1);
   });
 
+  it('finds a policy-settled ask by the linked run when no card link was written', async () => {
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ linkedRunId: 'run-7', status: 'IN_PROGRESS' }));
+    // The policy settle can win before the review-card mirror, so the approval
+    // keeps kanbanItemId=null and the card-scoped query cannot see it.
+    mockedListAsks.mockResolvedValue([]);
+    mockedListRunAsks.mockResolvedValue([
+      mkAsk({
+        id: 'policy-run-only',
+        runId: 'run-7',
+        kanbanItemId: null,
+        status: 'APPROVED',
+        toolName: 'bash',
+        reason: 'auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash',
+      }),
+    ]);
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const settled = await screen.findByTestId('task-policy-settled');
+    expect(within(settled).getByText(/auto-approved · full/i)).toBeInTheDocument();
+    expect(within(settled).getByText('bash')).toBeInTheDocument();
+    expect(mockedListRunAsks).toHaveBeenCalledWith('run-7');
+  });
+
   it('labels a FULL-mode settle with its own mode', async () => {
     mockedGetKanbanItem.mockResolvedValue(mkItem({ linkedRunId: 'run-7', status: 'IN_PROGRESS' }));
     mockedListAsks.mockResolvedValue([
@@ -945,5 +973,128 @@ describe('TaskDrawer focus contract (Task 7)', () => {
     } finally {
       opener.remove();
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 07 (C migration): the complete drawer body at the C reading scale, the
+// correct record per task, return focus to that task's own trigger, and
+// draft-safe Escape. Geometry is asserted as emitted class names; painted
+// values are a browser/coordinator gate.
+// ---------------------------------------------------------------------------
+
+describe('TaskDrawer C reading scale (Task 07)', () => {
+  it('renders the major title at 18/26, the body at 14/22 and 12/18 eyebrows', async () => {
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const heading = await screen.findByRole('heading', { name: 'Spec task' });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+    expect(heading).not.toHaveClass('truncate');
+
+    const body = document.querySelector('.drawer .body') as HTMLElement;
+    expect(body).toHaveClass('text-sm', 'leading-[22px]');
+
+    const description = screen.getByText('Write the spec');
+    expect(description).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+
+    const eyebrow = body.querySelector('.section-h') as HTMLElement;
+    expect(eyebrow).toHaveClass('text-[12px]', 'leading-[18px]');
+  });
+
+  it('renders the close and footer controls as native buttons for the 44px touch rule', async () => {
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ status: 'TODO' }));
+    renderDrawer();
+    openTaskDrawerEvent();
+    await screen.findByText('Spec task');
+
+    const close = document.querySelector('.drawer .close') as HTMLElement;
+    expect(close.tagName).toBe('BUTTON');
+    const footerButtons = Array.from(document.querySelectorAll('.drawer footer button'));
+    expect(footerButtons.length).toBeGreaterThanOrEqual(3);
+    expect(document.querySelectorAll('.drawer footer [role="button"]:not(button)')).toHaveLength(0);
+  });
+
+  it('keeps the human title as the primary name, never a raw id', async () => {
+    const title = 'Reconcile the quarterly partner export before the audit closes';
+    mockedGetKanbanItem.mockResolvedValue(
+      mkItem({ id: 'task-0f4c2b71-9a44-4c1e-8c2a-7d5f9e3b1a22', title }),
+    );
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const heading = await screen.findByRole('heading', { name: title });
+    expect(heading).toHaveClass('line-clamp-2', 'break-words');
+    expect(heading.textContent).toBe(title);
+    expect(heading.textContent).not.toContain('0f4c2b71');
+  });
+
+  it('wraps a long description instead of clipping it', async () => {
+    const description = `Investigate the ${'unbroken-token-'.repeat(24)}tail marker`;
+    mockedGetKanbanItem.mockResolvedValue(mkItem({ description }));
+    renderDrawer();
+    openTaskDrawerEvent();
+
+    const block = await screen.findByText(new RegExp('tail marker'));
+    expect(block).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+  });
+});
+
+describe('TaskDrawer different-task evidence (Task 07)', () => {
+  it('opens the second task’s evidence and returns focus to that task’s trigger', async () => {
+    mockedGetKanbanItem.mockImplementation(async (id: string) =>
+      id === 'task-2'
+        ? mkItem({ id: 'task-2', title: 'Second task', description: 'Second description' })
+        : mkItem(),
+    );
+    const triggerA = document.createElement('button');
+    triggerA.textContent = 'Open card A';
+    const triggerB = document.createElement('button');
+    triggerB.textContent = 'Open card B';
+    document.body.append(triggerA, triggerB);
+    try {
+      renderDrawer();
+      triggerA.focus();
+      openTaskDrawerEvent('task-1');
+      const firstHeading = await screen.findByRole('heading', { name: 'Spec task' });
+      await waitFor(() => expect(firstHeading).toHaveFocus());
+
+      triggerB.focus();
+      act(() => {
+        window.dispatchEvent(new CustomEvent(TASK_DRAWER_EVENT, { detail: { itemId: 'task-2' } }));
+      });
+
+      const secondHeading = await screen.findByRole('heading', { name: 'Second task' });
+      await waitFor(() => expect(secondHeading).toHaveFocus());
+      expect(await screen.findByText('Second description')).toBeInTheDocument();
+      expect(screen.queryByText('Write the spec')).not.toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      expect(screen.getByTestId('task-open').textContent).toBe('false');
+      await waitFor(() => expect(triggerB).toHaveFocus());
+    } finally {
+      triggerA.remove();
+      triggerB.remove();
+    }
+  });
+});
+
+describe('TaskDrawer draft-safe Escape (Task 07)', () => {
+  it('Escape inside the ask answer keeps the drawer and the draft', async () => {
+    const user = userEvent.setup();
+    mockedListAsks.mockResolvedValue([
+      mkAsk({ id: 'a2', askType: 'QUESTION', content: 'UTF-8 or BOM?' }),
+    ]);
+    renderDrawer();
+    openTaskDrawerEvent();
+    await screen.findByText(/NEEDS YOUR DECISION/);
+
+    const answer = screen.getByLabelText('Answer: UTF-8 or BOM?') as HTMLTextAreaElement;
+    await user.type(answer, 'utf8');
+    fireEvent.keyDown(answer, { key: 'Escape' });
+
+    expect(screen.getByTestId('task-open').textContent).toBe('true');
+    expect(answer.value).toBe('utf8');
   });
 });

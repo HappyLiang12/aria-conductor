@@ -51,6 +51,16 @@ public class ApprovalQueryService {
         return toDetails(approvalRepository.findByKanbanItemId(kanbanItemId));
     }
 
+    /**
+     * Every ask of a run, including a policy-settled ask whose review-card link
+     * was never written. The card drawer reads labels by this scope so a settle
+     * that won the mirror race is still attributable.
+     */
+    @Transactional(readOnly = true)
+    public List<ApprovalController.ApprovalDetail> listByRun(UUID runId) {
+        return toDetails(approvalRepository.findByRunId(runId));
+    }
+
     private List<ApprovalController.ApprovalDetail> toDetails(List<Approval> approvals) {
         // Batch-load tool calls to avoid N+1; risk tier comes from the cached ToolRiskResolver.
         List<UUID> toolCallIds = approvals.stream()

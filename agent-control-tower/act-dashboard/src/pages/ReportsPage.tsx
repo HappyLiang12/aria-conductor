@@ -17,14 +17,19 @@ import { ReportContentViewer } from '../components/ReportContentViewer';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/layout/SectionCard';
+import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
+import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent } from '../components/ui/card';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import { formatTimestamp } from '../utils/formatTime';
 import type {
   GenerateReportRequest,
   ReportArtifact,
+  ReportStatus,
 } from '../types';
 
 interface NewReportForm {
@@ -75,9 +80,50 @@ function formatRelative(iso: string | null | undefined): string {
   return `${day}d ago`;
 }
 
-const METRIC_TILE = 'rounded-lg bg-muted/50 p-2';
-const METRIC_LABEL = 'block text-[10px] font-medium tracking-wider text-muted-foreground uppercase';
-const METRIC_VALUE = 'mt-0.5 block text-sm font-semibold text-foreground';
+const METRIC_TILE = 'rounded-lg border border-border bg-muted/30 p-2.5';
+const METRIC_LABEL =
+  'block text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const METRIC_VALUE = 'mt-0.5 block text-sm leading-[22px] font-semibold tabular-nums text-foreground';
+
+/**
+ * C07: the stored report enums do not change — only the presented label and
+ * tone. Anything outside the union reads as `Unknown`, never a raw fallback.
+ */
+const REPORT_STATUS_PRESENTATION: Readonly<
+  Record<ReportStatus, { label: string; className: string }>
+> = {
+  GENERATED: { label: 'Generated', className: 'border-primary/40 bg-primary/10 text-primary' },
+  AMENDED: { label: 'Amended', className: 'border-primary/40 bg-primary/10 text-primary' },
+  ARCHIVED: {
+    label: 'Archived',
+    className: 'border-border bg-muted text-muted-foreground',
+  },
+  INCOMPLETE: {
+    label: 'Incomplete',
+    className: 'border-warning bg-warning-surface text-warning',
+  },
+  MISSING: {
+    label: 'Missing',
+    className: 'border-destructive bg-destructive-surface text-destructive',
+  },
+};
+
+function reportStatus(status: string): { label: string; className: string } {
+  return (
+    REPORT_STATUS_PRESENTATION[status as ReportStatus] ?? {
+      label: 'Unknown',
+      className: 'border-border bg-muted text-muted-foreground',
+    }
+  );
+}
+
+// The dialog's labels/controls use the shared Field/Input/Select anatomy; the
+// only local geometry left is the 32px control height.
+const DIALOG_FIELD_OVERRIDES =
+  '[&_label]:mt-0 [&_label]:mb-0 [&_label]:text-[13px] [&_label]:leading-5'
+  + ' [&_label]:normal-case [&_label]:tracking-normal [&_label]:text-foreground'
+  + ' [&_p]:m-0 [&_p]:text-xs [&_p]:leading-[18px]';
+const DIALOG_CONTROL_CLASS = 'h-8';
 
 export function ReportsPage() {
   const queryClient = useQueryClient();
@@ -277,9 +323,12 @@ export function ReportsPage() {
   const sectionCount = useMemo(() => countSections(reportHtml), [reportHtml]);
 
   return (
-    <div className="reports-page space-y-4 p-4">
+    <div
+      className="view-zone reports-page mx-auto max-w-[1400px] space-y-4 p-4"
+      data-view="reports"
+    >
       <PageHeader
-        title="📊 Generative UI · Agent Report Workspace"
+        title="Generative UI · Agent Report Workspace"
         description="Agents author sandboxed HTML briefings · review them in tabs · chat to amend or regenerate."
         actions={
           <Button
@@ -314,22 +363,19 @@ export function ReportsPage() {
       )}
 
       {!isLoading && !error && totalReports === 0 && (
-        <section className="panel">
-          <SectionCard title="Reports · no dossiers yet">
-            <div className="max-w-3xl space-y-3 text-sm leading-relaxed text-muted-foreground">
-              <p>
-                The archive is silent. Commission your first dossier — the agent composes structured
-                HTML from a prompt and your data scope, then renders it inside a sandboxed iframe.
-              </p>
-              <Button onClick={() => setShowCreate(true)}>+ Generate Report</Button>
-            </div>
-          </SectionCard>
-        </section>
+        <SectionCard title="Reports · no dossiers yet">
+          <div className="max-w-3xl space-y-3 text-sm leading-[22px] text-muted-foreground">
+            <p>
+              The archive is silent. Commission your first dossier — the agent composes structured
+              HTML from a prompt and your data scope, then renders it inside a sandboxed iframe.
+            </p>
+            <Button onClick={() => setShowCreate(true)}>+ Generate Report</Button>
+          </div>
+        </SectionCard>
       )}
 
       {totalReports > 0 && (
-        <section className="panel">
-          <SectionCard title="Reports · sandboxed render · amend on demand">
+        <SectionCard title="Reports · sandboxed render · amend on demand">
             {/* Delete soft-archives: archived dossiers are hidden unless revealed. */}
             <div className="mb-3 flex justify-end">
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
@@ -342,44 +388,44 @@ export function ReportsPage() {
                 Show archived
               </label>
             </div>
-            <div className="report-grid grid gap-4 lg:grid-cols-[minmax(240px,0.72fr)_minmax(0,1.28fr)]">
-              {/* ============== LEFT: TABS + METRICS ============== */}
-              <aside>
+            <div className="report-grid grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,0.72fr)_minmax(0,1.28fr)]">
+              {/* ============== LEFT: LIST + METRICS ============== */}
+              <aside className="min-w-0">
                 {sortedReports.length === 0 && (
-                  <div className="mb-2 text-xs leading-relaxed text-muted-foreground">
+                  <div className="mb-2 text-xs leading-[18px] text-muted-foreground">
                     No active dossiers — archived reports are hidden.
                   </div>
                 )}
-                <div className="report-tabs grid gap-2">
+                <div className="report-tabs grid gap-2 p-0">
                   {sortedReports.map((r) => {
                     const isActive = r.id === selectedId;
+                    const status = reportStatus(r.status);
                     return (
                       <button
                         key={r.id}
                         type="button"
-                        className={`report-tab rounded-xl border p-3 text-left transition-colors ${
+                        aria-pressed={isActive}
+                        className={`report-tab min-h-11 w-full cursor-pointer rounded-lg border p-3 text-left transition-colors ${
                           isActive
-                            ? 'active border-primary/50 bg-primary/10'
+                            ? 'active border-primary bg-primary/10'
                             : 'border-border bg-card hover:border-ring/50 hover:bg-muted/40'
                         } ${r.status === 'ARCHIVED' ? 'opacity-70' : ''}`}
                         onClick={() => setSelectedId(r.id)}
                       >
-                        <div className="ttl truncate text-sm font-semibold text-foreground">{r.title}</div>
-                        <div className="meta mt-1 text-xs text-muted-foreground">
+                        <div className="truncate text-sm leading-[22px] font-semibold text-foreground">
+                          {r.title}
+                        </div>
+                        <div className="mt-1 text-xs leading-[18px] text-muted-foreground">
                           {formatTimestamp(r.createdAt)}
                           {r.owner ? ` · ${r.owner}` : ''}
                         </div>
-                        <div className="badge-row mt-2 flex flex-wrap gap-1.5">
-                          <span className="mini-badge inline-flex rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-secondary-foreground">
-                            v{r.version}
-                          </span>
-                          <span className="mini-badge inline-flex rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-secondary-foreground">
-                            {r.status}
-                          </span>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          <Badge variant="secondary">v{r.version}</Badge>
+                          <Badge variant="outline" className={status.className}>
+                            {status.label}
+                          </Badge>
                           {r.sensitivity && (
-                            <span className="mini-badge inline-flex rounded-full bg-secondary px-2 py-0.5 text-[10px] font-semibold text-secondary-foreground">
-                              {r.sensitivity}
-                            </span>
+                            <Badge variant="secondary">{r.sensitivity}</Badge>
                           )}
                         </div>
                       </button>
@@ -387,48 +433,54 @@ export function ReportsPage() {
                   })}
                 </div>
 
-                <div className="report-metrics mt-3 grid grid-cols-3 gap-2">
+                <dl className="report-metrics mt-3 grid grid-cols-3 gap-2 p-0">
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Words</span>
-                    <b className={METRIC_VALUE}>{selected ? wordCount.toLocaleString() : '—'}</b>
+                    <dt className={METRIC_LABEL}>Words</dt>
+                    <dd className={METRIC_VALUE}>
+                      {selected ? wordCount.toLocaleString() : '—'}
+                    </dd>
                   </div>
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Sections</span>
-                    <b className={METRIC_VALUE}>{selected ? sectionCount : '—'}</b>
+                    <dt className={METRIC_LABEL}>Sections</dt>
+                    <dd className={METRIC_VALUE}>{selected ? sectionCount : '—'}</dd>
                   </div>
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Version</span>
-                    <b className={METRIC_VALUE}>{selected ? `v${selected.version}` : '—'}</b>
+                    <dt className={METRIC_LABEL}>Version</dt>
+                    <dd className={METRIC_VALUE}>{selected ? `v${selected.version}` : '—'}</dd>
                   </div>
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Generated</span>
-                    <b className={METRIC_VALUE}>{formatRelative(selected?.createdAt)}</b>
+                    <dt className={METRIC_LABEL}>Generated</dt>
+                    <dd className={METRIC_VALUE}>{formatRelative(selected?.createdAt)}</dd>
                   </div>
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Amended</span>
-                    <b className={METRIC_VALUE}>{selected?.amendedAt ? formatRelative(selected.amendedAt) : '—'}</b>
+                    <dt className={METRIC_LABEL}>Amended</dt>
+                    <dd className={METRIC_VALUE}>
+                      {selected?.amendedAt ? formatRelative(selected.amendedAt) : '—'}
+                    </dd>
                   </div>
                   <div className={METRIC_TILE}>
-                    <span className={METRIC_LABEL}>Tabs</span>
-                    <b className={METRIC_VALUE}>{sortedReports.length}</b>
+                    <dt className={METRIC_LABEL}>Reports</dt>
+                    <dd className={METRIC_VALUE}>{sortedReports.length}</dd>
                   </div>
-                </div>
+                </dl>
 
                 {selected && wordCount === 0 && (
-                  <div className="mt-2 rounded-lg bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-                    ⚠ This report has no readable content. It may be truncated. Try Regenerate.
-                  </div>
+                  <Alert variant="destructive" className="mt-2 py-1.5!">
+                    <AlertDescription>
+                      This report has no readable content. It may be truncated. Try Regenerate.
+                    </AlertDescription>
+                  </Alert>
                 )}
               </aside>
 
               {/* ============== RIGHT: TOOLBAR + PREVIEW + CHAT ============== */}
-              <div className="report-main grid gap-3">
-                <div className="report-toolbar flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/60 p-3">
+              <div className="report-main min-w-0 grid gap-3">
+                <div className="report-toolbar flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/60 p-3">
                   <div className="min-w-0">
-                    <div className="report-title truncate text-sm font-semibold text-foreground" title={selected?.title ?? ''}>
+                    <div className="report-title truncate text-sm leading-[22px] font-semibold text-foreground" title={selected?.title ?? ''}>
                       {selected?.title ?? 'No report selected'}
                     </div>
-                    <div className="report-sub mt-1 text-xs text-muted-foreground">
+                    <div className="report-sub mt-1 text-xs leading-[18px] text-muted-foreground">
                       {selected
                         ? `Version ${selected.version} · ${selected.dataScope ?? 'no scope'} · sandboxed preview`
                         : 'Pick a report from the left, or generate a new one.'}
@@ -448,9 +500,11 @@ export function ReportsPage() {
                     <Button
                       variant="outline"
                       onClick={() => selected && regenerateMutation.mutate(selected.id)}
-                      disabled={!selected || regenerateMutation.isPending}
+                      disabled={!selected}
+                      busy={regenerateMutation.isPending}
+                      busyLabel="Regenerating…"
                     >
-                      {regenerateMutation.isPending ? 'Regenerating…' : '↻ Regenerate'}
+                      ↻ Regenerate
                     </Button>
                     <Button
                       variant="outline"
@@ -462,14 +516,15 @@ export function ReportsPage() {
                     <Button
                       variant="destructive"
                       onClick={handleDelete}
-                      disabled={!selected || archiveMutation.isPending}
+                      disabled={!selected}
+                      busy={archiveMutation.isPending}
                     >
                       Delete
                     </Button>
                   </div>
                 </div>
 
-                <Card className="report-preview relative overflow-hidden">
+                <Card className="report-preview relative overflow-hidden bg-card">
                   <CardContent className="relative">
                     {selected ? (
                       <>
@@ -479,57 +534,72 @@ export function ReportsPage() {
                           title={selected.title}
                         />
                         {isBusy && (
-                          <div className="absolute inset-0 flex items-center justify-center bg-background/60 text-sm font-semibold tracking-wide text-foreground uppercase backdrop-blur-sm">
-                            {amendMutation.isPending
-                              ? '✦ Amending report…'
-                              : regenerateMutation.isPending
-                              ? '↻ Regenerating…'
-                              : 'Loading…'}
+                          <div className="absolute inset-0 flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm">
+                            <Alert role="status" className="w-fit">
+                              <AlertTitle className="text-sm leading-[22px]">
+                                {amendMutation.isPending
+                                  ? 'Amending report…'
+                                  : regenerateMutation.isPending
+                                  ? 'Regenerating report…'
+                                  : 'Loading report…'}
+                              </AlertTitle>
+                            </Alert>
                           </div>
                         )}
 
                         {selected?.status === 'INCOMPLETE' && (
-                          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-background/85 p-4 text-center backdrop-blur-sm">
-                            <div className="text-2xl">⚠</div>
-                            <div className="text-sm font-semibold tracking-wide text-destructive uppercase">
-                              Report Incomplete
-                            </div>
-                            <div className="max-w-xs text-xs text-muted-foreground">
-                              LLM output was truncated before the report could finish. Click Regenerate to retry.
-                            </div>
-                            <Button
-                              className="mt-1"
-                              onClick={() => selected && regenerateMutation.mutate(selected.id)}
-                              disabled={!selected || regenerateMutation.isPending}
-                            >
-                              {regenerateMutation.isPending ? 'Regenerating…' : '↻ Regenerate'}
-                            </Button>
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/85 p-4 backdrop-blur-sm">
+                            <Alert variant="destructive" className="w-full max-w-sm">
+                              <AlertTitle className="text-sm leading-[22px] font-semibold">
+                                Report incomplete
+                              </AlertTitle>
+                              <AlertDescription>
+                                LLM output was truncated before the report could finish. Click
+                                Regenerate to retry.
+                              </AlertDescription>
+                              <div>
+                                <Button
+                                  className="mt-1"
+                                  onClick={() => selected && regenerateMutation.mutate(selected.id)}
+                                  busy={regenerateMutation.isPending}
+                                  busyLabel="Regenerating…"
+                                >
+                                  ↻ Regenerate
+                                </Button>
+                              </div>
+                            </Alert>
                           </div>
                         )}
 
                         {selected?.status === 'MISSING' && (
-                          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background/85 p-4 text-center backdrop-blur-sm">
-                            <div className="text-sm text-foreground">
-                              HTML file not found on disk
-                            </div>
-                            <Button
-                              onClick={() => selected && regenerateMutation.mutate(selected.id)}
-                              disabled={!selected || regenerateMutation.isPending}
-                            >
-                              {regenerateMutation.isPending ? 'Regenerating…' : '↻ Regenerate'}
-                            </Button>
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/85 p-4 backdrop-blur-sm">
+                            <Alert className="w-full max-w-sm">
+                              <AlertTitle className="text-sm leading-[22px] font-semibold">
+                                Report file unavailable
+                              </AlertTitle>
+                              <AlertDescription>HTML file not found on disk.</AlertDescription>
+                              <div>
+                                <Button
+                                  onClick={() => selected && regenerateMutation.mutate(selected.id)}
+                                  busy={regenerateMutation.isPending}
+                                  busyLabel="Regenerating…"
+                                >
+                                  ↻ Regenerate
+                                </Button>
+                              </div>
+                            </Alert>
                           </div>
                         )}
                       </>
                     ) : (
-                      <div className="flex h-[560px] items-center justify-center text-sm text-muted-foreground">
+                      <div className="flex h-[560px] items-center justify-center text-sm leading-[22px] text-muted-foreground">
                         Select a report from the archive to preview.
                       </div>
                     )}
                   </CardContent>
                 </Card>
 
-                <div className="report-chat rounded-xl border border-border bg-card/60 p-3">
+                <div className="report-chat rounded-lg border border-border bg-card/60 p-3">
                   <div className="row flex items-end gap-2">
                     <Textarea
                       aria-label="Ask the agent to amend this report"
@@ -541,16 +611,14 @@ export function ReportsPage() {
                     />
                     <Button
                       onClick={handleAmend}
-                      disabled={
-                        !selected ||
-                        amendMutation.isPending ||
-                        !amendInstruction.trim()
-                      }
+                      disabled={!selected || !amendInstruction.trim()}
+                      busy={amendMutation.isPending}
+                      busyLabel="Asking…"
                     >
-                      {amendMutation.isPending ? 'Asking…' : 'Ask Agent'}
+                      Ask Agent
                     </Button>
                   </div>
-                  <div className="report-sub mt-2 text-xs text-muted-foreground">
+                  <div className="report-sub mt-2 text-xs leading-[18px] text-muted-foreground">
                     Chat amendments become new report versions and stay linked to the original prompt,
                     data scope, and run evidence.
                     {amendMutation.isError && (
@@ -564,7 +632,6 @@ export function ReportsPage() {
               </div>
             </div>
           </SectionCard>
-        </section>
       )}
 
       {/* ============== GENERATE REPORT MINI DIALOG ============== */}
@@ -583,66 +650,83 @@ export function ReportsPage() {
         aria-modal="true"
         aria-labelledby="generateReportTitle"
       >
-        <h3 id="generateReportTitle" className="text-base font-semibold text-foreground">Generate New Report</h3>
-        <p className="mt-1 mb-3 text-sm text-muted-foreground">
+        <h3 id="generateReportTitle" className="text-base leading-[22px] font-semibold text-foreground">Generate New Report</h3>
+        <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
           Describe the briefing you want the agent to author. The output renders in a sandboxed iframe —
           no scripts, no exfiltration.
         </p>
 
-        <label htmlFor="report-title" className="mb-1 block text-xs font-medium text-muted-foreground">Title *</label>
-        <Input
-          id="report-title"
-          autoFocus
-          className="mb-3"
-          value={form.title}
-          onChange={(e) => setForm({ ...form, title: e.target.value })}
-          placeholder="e.g. Q1 Agent Performance Brief"
-        />
+        <div className={`flex flex-col gap-3 ${DIALOG_FIELD_OVERRIDES}`}>
+          <Field id="report-title" label="Title *">
+            {(control) => (
+              <Input
+                {...control}
+                autoFocus
+                className={DIALOG_CONTROL_CLASS}
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+                placeholder="e.g. Q1 Agent Performance Brief"
+              />
+            )}
+          </Field>
 
-        <label htmlFor="report-topic" className="mb-1 block text-xs font-medium text-muted-foreground">Topic / Prompt *</label>
-        <Input
-          id="report-topic"
-          className="mb-3"
-          value={form.description}
-          onChange={(e) => setForm({ ...form, description: e.target.value })}
-          placeholder="What should the report cover? Sections, tone, structure…"
-        />
+          <Field id="report-topic" label="Topic / Prompt *">
+            {(control) => (
+              <Input
+                {...control}
+                className={DIALOG_CONTROL_CLASS}
+                value={form.description}
+                onChange={(e) => setForm({ ...form, description: e.target.value })}
+                placeholder="What should the report cover? Sections, tone, structure…"
+              />
+            )}
+          </Field>
 
-        <label htmlFor="report-scope" className="mb-1 block text-xs font-medium text-muted-foreground">Data scope</label>
-        <Input
-          id="report-scope"
-          className="mb-3"
-          value={form.dataScope}
-          onChange={(e) => setForm({ ...form, dataScope: e.target.value })}
-          placeholder="e.g. runs:Q1, agents:coder*"
-        />
+          <Field id="report-scope" label="Data scope">
+            {(control) => (
+              <Input
+                {...control}
+                className={DIALOG_CONTROL_CLASS}
+                value={form.dataScope}
+                onChange={(e) => setForm({ ...form, dataScope: e.target.value })}
+                placeholder="e.g. runs:Q1, agents:coder*"
+              />
+            )}
+          </Field>
 
-        <label htmlFor="report-owner" className="mb-1 block text-xs font-medium text-muted-foreground">Owner</label>
-        <Input
-          id="report-owner"
-          className="mb-3"
-          value={form.owner}
-          onChange={(e) => setForm({ ...form, owner: e.target.value })}
-          placeholder="e.g. alice"
-        />
+          <Field id="report-owner" label="Owner">
+            {(control) => (
+              <Input
+                {...control}
+                className={DIALOG_CONTROL_CLASS}
+                value={form.owner}
+                onChange={(e) => setForm({ ...form, owner: e.target.value })}
+                placeholder="e.g. alice"
+              />
+            )}
+          </Field>
 
-        <label htmlFor="report-sensitivity" className="mb-1 block text-xs font-medium text-muted-foreground">Sensitivity</label>
-        <select
-          id="report-sensitivity"
-          className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-          value={form.sensitivity}
-          onChange={(e) => setForm({ ...form, sensitivity: e.target.value })}
-        >
-          <option value="public">public</option>
-          <option value="internal">internal</option>
-          <option value="confidential">confidential</option>
-          <option value="restricted">restricted</option>
-        </select>
+          <Field id="report-sensitivity" label="Sensitivity">
+            {(control) => (
+              <Select
+                {...control}
+                className={DIALOG_CONTROL_CLASS}
+                value={form.sensitivity}
+                onChange={(e) => setForm({ ...form, sensitivity: e.target.value })}
+              >
+                <option value="public">public</option>
+                <option value="internal">internal</option>
+                <option value="confidential">confidential</option>
+                <option value="restricted">restricted</option>
+              </Select>
+            )}
+          </Field>
+        </div>
 
         {createError && (
-          <div className="mt-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
-            {createError}
-          </div>
+          <Alert variant="destructive" className="mt-2.5 py-1.5!">
+            <AlertDescription>{createError}</AlertDescription>
+          </Alert>
         )}
 
         <div className="actions mt-4 flex justify-end gap-2">
@@ -658,9 +742,10 @@ export function ReportsPage() {
           </Button>
           <Button
             onClick={handleGenerate}
-            disabled={generateMutation.isPending}
+            busy={generateMutation.isPending}
+            busyLabel="✦ Composing…"
           >
-            {generateMutation.isPending ? '✦ Composing…' : '✦ Generate'}
+            ✦ Generate
           </Button>
         </div>
       </div>

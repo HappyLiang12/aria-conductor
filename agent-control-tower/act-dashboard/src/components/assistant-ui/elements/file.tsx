@@ -20,7 +20,9 @@ const fileVariants = cva(
       variant: {
         outline: "border-border hover:bg-muted/50 border",
         ghost: "hover:bg-muted/50",
-        muted: "bg-muted/50 hover:bg-muted/70",
+        // `--muted` and `--secondary` share one value, so a token swap cannot
+        // show hover; the foreground tint is the C quiet-surface delta.
+        muted: "bg-muted hover:bg-foreground/10",
       },
       size: {
         sm: "px-2.5 py-1.5 text-xs",
@@ -262,7 +264,7 @@ function FileDownload({
       download={filename || "download"}
       {...(kind === "url" && { target: "_blank", rel: "noopener noreferrer" })}
       className={cn(
-        "text-muted-foreground hover:bg-accent hover:text-accent-foreground shrink-0 rounded-md p-1 transition-colors",
+        "text-muted-foreground hover:bg-muted hover:text-foreground inline-flex size-8 shrink-0 items-center justify-center rounded-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none",
         className,
       )}
       aria-label={!children ? `Download ${filename || "file"}` : undefined}
@@ -357,7 +359,7 @@ const FileImpl: FileMessagePartComponent = (part) => {
           {bytes !== undefined && (
             <FileSize
               bytes={bytes}
-              className="text-muted-foreground text-[11px]"
+              className="text-muted-foreground text-xs leading-[18px]"
             />
           )}
           <FileDownload

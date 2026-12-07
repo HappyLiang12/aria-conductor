@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createMemoryEntity,
@@ -31,7 +31,10 @@ import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { agentRef } from '../utils/reference';
 
 /**
@@ -46,9 +49,12 @@ import { agentRef } from '../utils/reference';
  * operator-session notice — never an empty list, which would claim there is
  * nothing to decide.
  *
- * Wave 2 C2: the page composes the shared PageHeader/SectionCard token
- * surfaces. The legacy `memory-page`/`.panel`/`.data-table` hooks stay for the
- * E2E specs until the cleanup owner removes their CSS.
+ * Wave 2 C (Task 14): the status filters are the shared `Tabs` (roving focus,
+ * `aria-selected`), the create form composes the shared `Field`/`Select`, the
+ * results are C tables, and the hand-rolled create dialog is a contained
+ * aria-modal (initial focus, Tab trap, opener restore, top-of-stack Escape).
+ * The `.memory-page`/`.data-table` hooks stay for the E2E specs until the
+ * cleanup owner retires their CSS.
  */
 
 const ENTITY_PAGES: Array<{ status: MemoryEntityStatus; label: string }> = [
@@ -97,32 +103,68 @@ function proposalTitle(proposal: MemoryProposalView): string {
   }
 }
 
+/**
+ * The proposal's key label, never its storage id. A proposal the extraction has
+ * not keyed yet is a real state (partial data); naming its UUID would present a
+ * machine identifier the operator cannot act on as if it were a name.
+ */
+function proposalKeyLabel(proposal: MemoryProposalView): string {
+  const key = proposal.factKey?.trim();
+  if (key) return key;
+  const predicate = proposal.predicate?.trim();
+  if (predicate) return predicate;
+  return 'Unknown key';
+}
+
+/** The human handle for a proposal in the decision confirmation — never its id. */
+function proposalLabel(proposal: MemoryProposalView): string {
+  const key = proposal.factKey?.trim();
+  if (key) return key;
+  const predicate = proposal.predicate?.trim();
+  if (predicate) return predicate;
+  const value = proposal.valueText?.trim();
+  if (value) return value;
+  return 'this proposal';
+}
+
+/** The human name of an entity; a blank name reads as unnamed, never as its id. */
+function entityNameLabel(entity: MemoryEntityView | null | undefined): string {
+  const name = entity?.displayName?.trim();
+  return name ? name : 'Unnamed entity';
+}
+
+/** The retired-entity confirmation handle: a real name, else the canonical key. */
+function retireEntityLabel(entity: MemoryEntityView): string {
+  const name = entity.displayName?.trim();
+  if (name) return name;
+  const key = entity.canonicalKey?.trim();
+  return key ? key : 'this entity';
+}
+
 const PILL_BASE =
   'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide ring-1';
 
 function statusPill(status: string | null): string {
   if (status === 'ACTIVE') {
-    return `${PILL_BASE} pill ok bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:text-emerald-400`;
+    return `${PILL_BASE} pill ok bg-success/10 text-success ring-success/30`;
   }
   if (status === 'PENDING') {
-    return `${PILL_BASE} pill warn bg-amber-500/10 text-amber-700 ring-amber-500/30 dark:text-amber-400`;
+    return `${PILL_BASE} pill warn bg-warning/10 text-warning ring-warning/30`;
   }
   return `${PILL_BASE} pill dim bg-muted text-muted-foreground ring-border`;
 }
 
-const FILTER_TAB_BASE =
-  'filter-tab inline-flex h-7 items-center rounded-lg px-2.5 text-xs font-medium transition-colors';
+// C table anatomy. `.data-table` remains a stable E2E hook with no paint; the
+// header/border/typography live in these token utilities. The row keeps a
+// ≥48px compact height via the cell padding.
+const TH_CLASS =
+  'border-b border-border bg-muted/40 px-3.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const TD_CLASS =
+  'border-b border-border px-3.5 py-3 text-sm leading-[22px] align-middle text-foreground';
 
-function filterTabClass(active: boolean): string {
-  return `${FILTER_TAB_BASE} ${
-    active
-      ? 'active bg-primary text-primary-foreground'
-      : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-  }`;
-}
-
-const TABLE_HEAD = 'px-3 py-2 text-left text-xs font-medium text-muted-foreground';
-const TABLE_CELL = 'border-t border-border/60 px-3 py-2 text-sm text-foreground';
+// Shared `Tabs` label rows keep the C 44px touch target on a narrow/coarse
+// pointer and the 32px desktop control height (C11 / Task 02 ruling).
+const TAB_CLASS = 'min-h-11 sm:min-h-8';
 
 /**
  * D4: an agent memory entity's canonical key is `agent:<uuid>` — harness
@@ -142,6 +184,117 @@ const EMPTY_FORM: CreateMemoryEntityRequest = {
   displayName: '',
   sensitivity: 'INTERNAL',
 };
+
+// ---------- aria-modal containment (hand-rolled create dialog) ---------- //
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+/**
+ * Open aria-modal dialogs, oldest first. Escape is answered only by the top
+ * entry, so a stacked dialog closes one at a time instead of all at once.
+ */
+const openDialogs: object[] = [];
+
+/**
+ * The local modal contract for the hand-rolled create dialog: focus the
+ * declared initial target (or the first control) on open, trap Tab/Shift+Tab
+ * inside, restore the opener on close, and let only the topmost dialog consume
+ * Escape. `ConfirmDialog` keeps its own tested inline containment.
+ */
+function useDialogContainment<T extends HTMLElement = HTMLElement>(
+  open: boolean,
+  onDismiss: () => void,
+) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const initialFocusRef = useRef<T>(null);
+  const tokenRef = useRef<object>({});
+  const openerRef = useRef<HTMLElement | null>(null);
+  const dismissRef = useRef(onDismiss);
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    if (!open) return;
+    const token = tokenRef.current;
+    openDialogs.push(token);
+    // Capture the opener before the programmatic focus moves inside the dialog.
+    const active = document.activeElement;
+    openerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+
+    const focusFirst = () => {
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const target =
+        initialFocusRef.current ?? dialog.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? dialog;
+      target.focus();
+    };
+    focusFirst();
+    // Any deferred focus move from an older surface must not win: only the top
+    // dialog re-asserts in the next frame, and only into itself.
+    const raf = requestAnimationFrame(() => {
+      if (openDialogs[openDialogs.length - 1] !== token) return;
+      const dialog = dialogRef.current;
+      if (dialog && !dialog.contains(document.activeElement)) focusFirst();
+    });
+
+    return () => {
+      cancelAnimationFrame(raf);
+      const index = openDialogs.indexOf(token);
+      if (index !== -1) openDialogs.splice(index, 1);
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const token = tokenRef.current;
+      if (e.key === 'Escape') {
+        if (openDialogs[openDialogs.length - 1] !== token) return;
+        e.preventDefault();
+        dismissRef.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const nodes = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+      if (nodes.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      const active = document.activeElement;
+      if (!(active instanceof Node) || !dialog.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && (active === first || active === dialog)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  return { dialogRef, initialFocusRef };
+}
 
 export function MemoryPage() {
   const queryClient = useQueryClient();
@@ -302,6 +455,13 @@ export function MemoryPage() {
     onError: () => undefined,
   });
 
+  // Escape closes the create dialog without submitting and without losing the
+  // typed values; Cancel does the same. The kind input owns initial focus.
+  const createDialog = useDialogContainment<HTMLInputElement>(showCreate, () => {
+    setCreateRefusal(null);
+    setShowCreate(false);
+  });
+
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 2600);
@@ -342,7 +502,7 @@ export function MemoryPage() {
   const decideFailure = decideMut.error;
 
   return (
-    <div className="view-zone memory-page space-y-4 p-4" data-view="memory">
+    <div className="view-zone memory-page mx-auto max-w-[1400px] space-y-4 p-4" data-view="memory">
       <PageHeader
         title="Memory"
         description="Governed long-term memory — entities, facts and the proposals awaiting your decision."
@@ -380,27 +540,21 @@ export function MemoryPage() {
         />
       )}
       {refusal != null && (
-        <div className="memory-notice">
-          <ErrorNotice
-            presented={presentError(refusal.error, 'The memory change was refused.')}
-            operatorSession
-            actionLabel={refusal.action}
-          />
-        </div>
+        <ErrorNotice
+          presented={presentError(refusal.error, 'The memory change was refused.')}
+          operatorSession
+          actionLabel={refusal.action}
+        />
       )}
       {!refused && entitiesQuery.error && (
-        <div className="memory-notice">
-          <ErrorNotice
-            presented={presentError(entitiesQuery.error, 'Failed to load memory entities.')}
-          />
-        </div>
+        <ErrorNotice
+          presented={presentError(entitiesQuery.error, 'Failed to load memory entities.')}
+        />
       )}
       {!refused && proposalsQuery.error && (
-        <div className="memory-notice">
-          <ErrorNotice
-            presented={presentError(proposalsQuery.error, 'Failed to load memory proposals.')}
-          />
-        </div>
+        <ErrorNotice
+          presented={presentError(proposalsQuery.error, 'Failed to load memory proposals.')}
+        />
       )}
 
       {/* ---------- Entities ---------- */}
@@ -408,116 +562,123 @@ export function MemoryPage() {
         title="Entities"
         count={entitiesRefused ? '/ unavailable' : `/ ${countLabel(entities.length, entityStatus.toLowerCase())}`}
       >
-        <div className="filter-tabs mb-3 flex flex-wrap gap-1.5">
-          {ENTITY_PAGES.map((page) => (
-            <button
-              key={page.status}
-              className={filterTabClass(entityStatus === page.status)}
-              aria-label={`${page.label} entities`}
-              aria-pressed={entityStatus === page.status}
-              onClick={() => {
-                // The selection (and the read it opened with) outlives the tab:
-                // only the list under it changes.
-                setEntityStatus(page.status);
-              }}
-            >
-              {page.label}
-            </button>
-          ))}
-        </div>
-
-        {entitiesQuery.isLoading && (
-          <StateNotice kind="loading" title="Loading memory…" />
-        )}
-        {!entitiesQuery.isLoading && !entitiesQuery.error && entities.length === 0 && (
-          <StateNotice
-            kind="empty"
-            title={
-              entityStatus === 'PENDING'
-                ? 'No pending entity proposals'
-                : 'No memory entities yet'
-            }
-            message={
-              entityStatus === 'PENDING'
-                ? 'Pending entities are the ones Aria proposed; decide them in the inbox below.'
-                : 'Aria proposes one when it learns something about you, and it appears here once you approve it.'
-            }
-          />
-        )}
-        {entities.length > 0 && (
-          <div className="table-wrapper overflow-x-auto">
-            <table className="data-table w-full border-collapse text-sm">
-              <thead>
-                <tr>
-                  <th className={TABLE_HEAD}>Name</th>
-                  <th className={TABLE_HEAD}>Canonical key</th>
-                  <th className={TABLE_HEAD}>Kind</th>
-                  <th className={TABLE_HEAD}>Status</th>
-                  <th className={TABLE_HEAD}>Sensitivity</th>
-                  <th className={TABLE_HEAD}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {entities.map((row) => {
-                  const agentId = agentIdOfCanonicalKey(row.canonicalKey);
-                  return (
-                  <tr key={row.id}>
-                    <td className={`cell-primary ${TABLE_CELL} font-medium`}>{row.displayName}</td>
-                    <td className={`cell-mono ${TABLE_CELL} font-mono text-xs text-muted-foreground`}>
-                      <span className="inline-flex items-center gap-1.5">
-                        {displayCanonicalKey(row.canonicalKey)}
-                        {agentId && (
-                          <CopyReferenceButton
-                            reference={agentRef(agentId, agentNameById.get(agentId))}
-                          />
-                        )}
-                      </span>
-                    </td>
-                    <td className={TABLE_CELL}>{row.kind}</td>
-                    <td className={TABLE_CELL}>
-                      <span className={statusPill(row.status)}>{row.status}</span>
-                    </td>
-                    <td className={TABLE_CELL}>{row.sensitivity ?? '—'}</td>
-                    <td className={`action-cell ${TABLE_CELL}`}>
-                      <div className="flex justify-end gap-1.5">
-                        {/* A PENDING row opens through the operator review read
-                            (`status=PENDING`, spec :309-313, review finding M2):
-                            the operator cannot approve what they cannot see. Retire
-                            stays ACTIVE-only — approving is the only way out of
-                            PENDING. */}
-                        {(row.status === 'ACTIVE' || row.status === 'PENDING') && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              setSelection({
-                                id: row.id,
-                                reviewStatus: row.status === 'PENDING' ? 'PENDING' : undefined,
-                              })
-                            }
-                          >
-                            Open
-                          </Button>
-                        )}
-                        {row.status === 'ACTIVE' && (
-                          <Button
-                            size="sm"
-                            variant="destructive"
-                            aria-label={`Retire entity ${row.displayName}`}
-                            onClick={() => setRetireTarget(row)}
-                          >
-                            Retire
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <Tabs
+          value={entityStatus}
+          onValueChange={(next) => {
+            // The selection (and the read it opened with) outlives the tab:
+            // only the list under it changes.
+            setEntityStatus(String(next) as MemoryEntityStatus);
+          }}
+        >
+          <TabsList aria-label="Entity status" className="mb-3">
+            {ENTITY_PAGES.map((page) => (
+              <TabsTrigger
+                key={page.status}
+                value={page.status}
+                aria-label={`${page.label} entities`}
+                className={TAB_CLASS}
+              >
+                {page.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={entityStatus}>
+            {entitiesQuery.isLoading && (
+              <StateNotice kind="loading" title="Loading memory…" />
+            )}
+            {!entitiesQuery.isLoading && !entitiesQuery.error && entities.length === 0 && (
+              <StateNotice
+                kind="empty"
+                title={
+                  entityStatus === 'PENDING'
+                    ? 'No pending entity proposals'
+                    : 'No memory entities yet'
+                }
+                message={
+                  entityStatus === 'PENDING'
+                    ? 'Pending entities are the ones Aria proposed; decide them in the inbox below.'
+                    : 'Aria proposes one when it learns something about you, and it appears here once you approve it.'
+                }
+              />
+            )}
+            {entities.length > 0 && (
+              <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+                <table className="data-table w-full border-collapse text-sm" aria-label="Memory entities">
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>Name</th>
+                      <th className={TH_CLASS}>Canonical key</th>
+                      <th className={TH_CLASS}>Kind</th>
+                      <th className={TH_CLASS}>Status</th>
+                      <th className={TH_CLASS}>Sensitivity</th>
+                      <th className={TH_CLASS}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entities.map((row) => {
+                      const agentId = agentIdOfCanonicalKey(row.canonicalKey);
+                      return (
+                      <tr key={row.id}>
+                        <td className={`${TD_CLASS} font-semibold`}>
+                          {row.displayName?.trim() || 'Unnamed entity'}
+                        </td>
+                        <td className={`${TD_CLASS} font-mono text-xs text-muted-foreground`}>
+                          <span className="inline-flex items-center gap-1.5">
+                            {displayCanonicalKey(row.canonicalKey)}
+                            {agentId && (
+                              <CopyReferenceButton
+                                reference={agentRef(agentId, agentNameById.get(agentId))}
+                              />
+                            )}
+                          </span>
+                        </td>
+                        <td className={TD_CLASS}>{row.kind}</td>
+                        <td className={TD_CLASS}>
+                          <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                        </td>
+                        <td className={TD_CLASS}>{row.sensitivity ?? '—'}</td>
+                        <td className={TD_CLASS}>
+                          <div className="flex min-h-11 items-center justify-end gap-1.5 sm:min-h-0">
+                            {/* A PENDING row opens through the operator review
+                                read (`status=PENDING`, spec :309-313, review
+                                finding M2): the operator cannot approve what
+                                they cannot see. Retire stays ACTIVE-only —
+                                approving is the only way out of PENDING. */}
+                            {(row.status === 'ACTIVE' || row.status === 'PENDING') && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setSelection({
+                                    id: row.id,
+                                    reviewStatus: row.status === 'PENDING' ? 'PENDING' : undefined,
+                                  })
+                                }
+                              >
+                                Open
+                              </Button>
+                            )}
+                            {row.status === 'ACTIVE' && (
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                aria-label={`Retire entity ${row.displayName?.trim() || row.canonicalKey}`}
+                                onClick={() => setRetireTarget(row)}
+                              >
+                                Retire
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
       </SectionCard>
 
       {/* ---------- Proposal inbox ---------- */}
@@ -525,93 +686,99 @@ export function MemoryPage() {
         title="Proposal Inbox"
         count={proposalsRefused ? '/ unavailable' : `/ ${countLabel(proposals.length, proposalStatus.toLowerCase())}`}
       >
-        <div className="filter-tabs mb-3 flex flex-wrap gap-1.5">
-          {PROPOSAL_PAGES.map((page) => (
-            <button
-              key={page.status}
-              className={filterTabClass(proposalStatus === page.status)}
-              aria-pressed={proposalStatus === page.status}
-              onClick={() => setProposalStatus(page.status)}
-            >
-              {page.label}
-            </button>
-          ))}
-        </div>
-
-        {proposalsQuery.isLoading && <StateNotice kind="loading" title="Loading proposals…" />}
-        {!proposalsQuery.isLoading && !proposalsQuery.error && proposals.length === 0 && (
-          <StateNotice
-            kind="empty"
-            title={
-              proposalStatus === 'PENDING'
-                ? 'No proposals awaiting a decision'
-                : `No ${proposalStatus.toLowerCase()} proposals`
-            }
-          />
-        )}
-        <div className="grid gap-2">
-          {proposals.map((row) => (
-            <Card
-              key={row.id}
-              size="sm"
-              className="kitem p-3"
-              data-testid="memory-proposal"
-              data-proposal-status={row.status ?? ''}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="ttl text-sm font-medium text-foreground">
-                    {proposalTitle(row)}{' '}
-                    <Badge variant="outline" className="pill">
-                      {row.factKey ?? row.predicate ?? row.id}
-                    </Badge>
+        <Tabs
+          value={proposalStatus}
+          onValueChange={(next) => setProposalStatus(String(next) as MemoryFactStatus)}
+        >
+          <TabsList aria-label="Proposal status" className="mb-3">
+            {PROPOSAL_PAGES.map((page) => (
+              <TabsTrigger
+                key={page.status}
+                value={page.status}
+                aria-label={`${page.label} proposals`}
+                className={TAB_CLASS}
+              >
+                {page.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={proposalStatus}>
+            {proposalsQuery.isLoading && <StateNotice kind="loading" title="Loading proposals…" />}
+            {!proposalsQuery.isLoading && !proposalsQuery.error && proposals.length === 0 && (
+              <StateNotice
+                kind="empty"
+                title={
+                  proposalStatus === 'PENDING'
+                    ? 'No proposals awaiting a decision'
+                    : `No ${proposalStatus.toLowerCase()} proposals`
+                }
+              />
+            )}
+            <div className="grid gap-2">
+              {proposals.map((row) => (
+                <Card
+                  key={row.id}
+                  size="sm"
+                  className="p-3"
+                  data-testid="memory-proposal"
+                  data-proposal-status={row.status ?? ''}
+                >
+                  <div className="flex min-h-11 flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="ttl text-sm leading-[22px] font-medium text-foreground">
+                        {proposalTitle(row)}{' '}
+                        <Badge variant="outline" className="max-w-full font-mono">
+                          {proposalKeyLabel(row)}
+                        </Badge>
+                      </div>
+                      <div className="desc mt-1 text-xs leading-[18px] text-muted-foreground">
+                        {row.valueText?.trim() || row.predicate?.trim() || '—'}
+                        {row.sensitivity ? ` · ${row.sensitivity}` : ''}
+                        {row.origin ? ` · proposed by ${row.origin}` : ''}
+                      </div>
+                    </div>
+                    {row.status === 'PENDING' ? (
+                      <div className="ask-actions flex gap-1.5">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            // The confirmation dialog is the only place a refused
+                            // decision is reported (Task 35), so a new decision
+                            // starts from no failure: a stale refusal would read
+                            // as this proposal's outcome.
+                            decideMut.reset();
+                            setPendingDecision({ proposal: row, decision: 'APPROVE' });
+                          }}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            decideMut.reset();
+                            setPendingDecision({ proposal: row, decision: 'REJECT' });
+                          }}
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                    )}
                   </div>
-                  <div className="desc mt-1 text-xs text-muted-foreground">
-                    {row.valueText ?? row.predicate ?? '—'}
-                    {row.sensitivity ? ` · ${row.sensitivity}` : ''}
-                    {row.origin ? ` · proposed by ${row.origin}` : ''}
-                  </div>
-                </div>
-                {row.status === 'PENDING' ? (
-                  <div className="ask-actions flex gap-1.5">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        // The confirmation dialog is the only place a refused
-                        // decision is reported (Task 35), so a new decision starts
-                        // from no failure: a stale refusal would read as this
-                        // proposal's outcome.
-                        decideMut.reset();
-                        setPendingDecision({ proposal: row, decision: 'APPROVE' });
-                      }}
-                    >
-                      Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        decideMut.reset();
-                        setPendingDecision({ proposal: row, decision: 'REJECT' });
-                      }}
-                    >
-                      Reject
-                    </Button>
-                  </div>
-                ) : (
-                  <span className={statusPill(row.status)}>{row.status}</span>
-                )}
-              </div>
-            </Card>
-          ))}
-        </div>
+                </Card>
+              ))}
+            </div>
+          </TabsContent>
+        </Tabs>
       </SectionCard>
 
       {/* ---------- Entity detail ---------- */}
       {selectedEntityId && (
         <SectionCard
           title="Entity Detail"
-          count={`/ ${detail?.entity.displayName ?? selectedEntityId}`}
+          count={detail ? `/ ${entityNameLabel(detail.entity)}` : undefined}
           actions={
             <Button size="sm" variant="outline" onClick={() => setSelection(null)}>
               Close
@@ -620,38 +787,55 @@ export function MemoryPage() {
         >
           {detailQuery.isLoading && <StateNotice kind="loading" title="Loading entity…" />}
           {detailQuery.error && (
+            // A refused detail read is an authority problem, not a fetch fault:
+            // it reads as the shared operator notice, never a retry the operator
+            // cannot make work. A 500 keeps the server's own wording.
             <ErrorNotice
               presented={presentError(detailQuery.error, 'Failed to load this entity.')}
+              operatorSession
+              actionLabel="Reading this entity"
             />
           )}
           {detail && (
             <>
-              <div className="ask-ctx mb-3 text-xs text-muted-foreground">
-                {detail.facts.length} fact(s) · {detail.relations.length} relation(s) ·{' '}
-                {detail.links.length} knowledge link(s) · {detail.assertions.length} assertion(s)
+              {/* Provenance from the entity view: status, origin and sensitivity
+                  are recorded facts, so they are labelled; a missing value reads
+                  as unknown rather than being guessed. */}
+              <div className="ask-ctx mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-[18px] text-muted-foreground">
+                <span className={statusPill(detail.entity.status)}>
+                  {detail.entity.status ?? 'UNKNOWN'}
+                </span>
+                <span>{`origin ${detail.entity.origin?.trim() || 'unknown'}`}</span>
+                <span>{`sensitivity ${detail.entity.sensitivity?.trim() || 'unrecorded'}`}</span>
+                <span>
+                  {detail.facts.length} fact(s) · {detail.relations.length} relation(s) ·{' '}
+                  {detail.links.length} knowledge link(s) · {detail.assertions.length} assertion(s)
+                </span>
               </div>
-              <div className="table-wrapper overflow-x-auto">
-                <table className="data-table w-full border-collapse text-sm">
+              <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+                <table className="data-table w-full border-collapse text-sm" aria-label="Entity facts">
                   <thead>
                     <tr>
-                      <th className={TABLE_HEAD}>Fact key</th>
-                      <th className={TABLE_HEAD}>Value</th>
-                      <th className={TABLE_HEAD}>Status</th>
-                      <th className={TABLE_HEAD}>Sensitivity</th>
-                      <th className={TABLE_HEAD}>Actions</th>
+                      <th className={TH_CLASS}>Fact key</th>
+                      <th className={TH_CLASS}>Value</th>
+                      <th className={TH_CLASS}>Status</th>
+                      <th className={TH_CLASS}>Sensitivity</th>
+                      <th className={TH_CLASS}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {detail.facts.map((row) => (
                       <tr key={row.id}>
-                        <td className={`cell-mono ${TABLE_CELL} font-mono text-xs text-muted-foreground`}>{row.factKey}</td>
-                        <td className={TABLE_CELL}>{row.valueText}</td>
-                        <td className={TABLE_CELL}>
-                          <span className={statusPill(row.status)}>{row.status}</span>
+                        <td className={`${TD_CLASS} font-mono text-xs text-muted-foreground`}>
+                          {row.factKey}
                         </td>
-                        <td className={TABLE_CELL}>{row.sensitivity ?? '—'}</td>
-                        <td className={`action-cell ${TABLE_CELL}`}>
-                          <div className="flex justify-end">
+                        <td className={TD_CLASS}>{row.valueText}</td>
+                        <td className={TD_CLASS}>
+                          <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                        </td>
+                        <td className={TD_CLASS}>{row.sensitivity ?? '—'}</td>
+                        <td className={TD_CLASS}>
+                          <div className="flex min-h-11 items-center justify-end sm:min-h-0">
                             {/* A fact is mutable only once it is memory. A PENDING
                                 fact is review material: its decision belongs to the
                                 proposal card's approve/reject, and retiring it here
@@ -682,67 +866,70 @@ export function MemoryPage() {
       {showCreate && (
         <div
           className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          onClick={() => setShowCreate(false)}
+          onClick={() => {
+            setCreateRefusal(null);
+            setShowCreate(false);
+          }}
         >
           <div
-            className="modal-dialog w-full max-w-md rounded-xl bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
+            ref={createDialog.dialogRef}
+            tabIndex={-1}
+            className="modal-dialog w-full max-w-md max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
             role="dialog"
             aria-modal="true"
             aria-label="Create memory entity"
             onClick={(event) => event.stopPropagation()}
           >
-            <h3 className="text-base font-semibold text-foreground">Create memory entity</h3>
-            <form onSubmit={submitCreate} className="memory-form mt-3 grid gap-3">
-              <div className="form-field grid gap-1">
-                <label htmlFor="memory-kind" className="text-xs font-medium text-muted-foreground">
-                  Kind
-                </label>
-                <Input
-                  id="memory-kind"
-                  value={form.kind}
-                  onChange={(event) => setForm({ ...form, kind: event.target.value })}
-                />
-              </div>
-              <div className="form-field grid gap-1">
-                <label htmlFor="memory-canonical-key" className="text-xs font-medium text-muted-foreground">
-                  Canonical key
-                </label>
-                <Input
-                  id="memory-canonical-key"
-                  value={form.canonicalKey}
-                  onChange={(event) => setForm({ ...form, canonicalKey: event.target.value })}
-                  placeholder="e.g. person:happy"
-                />
-              </div>
-              <div className="form-field grid gap-1">
-                <label htmlFor="memory-display-name" className="text-xs font-medium text-muted-foreground">
-                  Display name
-                </label>
-                <Input
-                  id="memory-display-name"
-                  value={form.displayName}
-                  onChange={(event) => setForm({ ...form, displayName: event.target.value })}
-                  placeholder="e.g. Happy"
-                />
-              </div>
-              <div className="form-field grid gap-1">
-                <label htmlFor="memory-sensitivity" className="text-xs font-medium text-muted-foreground">
-                  Sensitivity
-                </label>
-                <select
-                  id="memory-sensitivity"
-                  className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 py-1 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30"
-                  value={form.sensitivity}
-                  onChange={(event) =>
-                    setForm({ ...form, sensitivity: event.target.value as MemorySensitivity })
-                  }
-                >
-                  <option value="PUBLIC">Public</option>
-                  <option value="INTERNAL">Internal</option>
-                  <option value="CONFIDENTIAL">Confidential</option>
-                  <option value="RESTRICTED">Restricted</option>
-                </select>
-              </div>
+            <h3 className="text-lg leading-[26px] font-semibold text-foreground">
+              Create memory entity
+            </h3>
+            <form onSubmit={submitCreate} className="mt-3 grid gap-3">
+              <Field id="memory-kind" label="Kind">
+                {(props) => (
+                  <Input
+                    {...props}
+                    ref={createDialog.initialFocusRef}
+                    value={form.kind}
+                    onChange={(event) => setForm({ ...form, kind: event.target.value })}
+                  />
+                )}
+              </Field>
+              <Field id="memory-canonical-key" label="Canonical key">
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={form.canonicalKey}
+                    onChange={(event) => setForm({ ...form, canonicalKey: event.target.value })}
+                    placeholder="e.g. person:happy"
+                  />
+                )}
+              </Field>
+              <Field id="memory-display-name" label="Display name">
+                {(props) => (
+                  <Input
+                    {...props}
+                    value={form.displayName}
+                    onChange={(event) => setForm({ ...form, displayName: event.target.value })}
+                    placeholder="e.g. Happy"
+                  />
+                )}
+              </Field>
+              <Field id="memory-sensitivity" label="Sensitivity">
+                {(props) => (
+                  <Select
+                    {...props}
+                    value={form.sensitivity}
+                    onChange={(event) =>
+                      setForm({ ...form, sensitivity: event.target.value as MemorySensitivity })
+                    }
+                  >
+                    <option value="PUBLIC">Public</option>
+                    <option value="INTERNAL">Internal</option>
+                    <option value="CONFIDENTIAL">Confidential</option>
+                    <option value="RESTRICTED">Restricted</option>
+                  </Select>
+                )}
+              </Field>
               {createRefusal && (
                 <ErrorNotice
                   presented={presentError(
@@ -788,8 +975,8 @@ export function MemoryPage() {
             You are about to{' '}
             <strong>{pendingDecision?.decision === 'APPROVE' ? 'approve' : 'reject'}</strong> the
             proposal{' '}
-            <span className="cell-mono">
-              {pendingDecision?.proposal.factKey ?? pendingDecision?.proposal.id}
+            <span className="font-mono text-xs text-muted-foreground">
+              {pendingDecision ? proposalLabel(pendingDecision.proposal) : 'this proposal'}
             </span>
             .{' '}
             {pendingDecision?.proposal.subjectType === 'ENTITY'
@@ -808,7 +995,7 @@ export function MemoryPage() {
                     crossOrigin={isCrossOriginRejection(decideFailure)}
                   />
                 ) : (
-                  <span className="error-text" role="alert">
+                  <span className="error-text text-destructive" role="alert">
                     {apiErrorMessage(decideFailure, 'The proposal was not decided.')}
                   </span>
                 )}
@@ -832,9 +1019,12 @@ export function MemoryPage() {
         danger
         message={
           <>
-            You are about to <strong>retire</strong> {retireTarget?.displayName} (
-            {displayCanonicalKey(retireTarget?.canonicalKey ?? '')}). It stays readable as retired but no longer reaches a
-            prompt.
+            You are about to <strong>retire</strong>{' '}
+            {retireTarget ? retireEntityLabel(retireTarget) : 'this entity'}
+            {retireTarget?.displayName?.trim() && retireTarget?.canonicalKey
+              ? ` (${retireTarget.canonicalKey})`
+              : ''}
+            . It stays readable as retired but no longer reaches a prompt.
           </>
         }
         onConfirm={() => {

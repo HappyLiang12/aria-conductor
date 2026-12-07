@@ -1,19 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
-import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AgentDrawer } from '../AgentDrawer';
-import { listRuns, getRunProgress } from '../../api/runs';
+import { listRuns, getRunProgress, cancelRun } from '../../api/runs';
 import type { RunProgressEntry } from '../../api/runs';
 import type { Run, WsEvent } from '../../types';
 
-vi.mock('../../api/agents', () => ({
-  getAgent: vi.fn().mockResolvedValue({
+// A mutable agent-by-id resolver lets the two-agent selection fixture swap the
+// served record between a-1 and a-2 without leaking a mockImplementation into
+// the single-agent suites below.
+const agentFixture = vi.hoisted(() => {
+  const fallback = {
     id: 'a-1', name: 'SDD DEV Agent', role: 'dev', agentType: 'ADK',
     healthStatus: 'HEALTHY', description: '', model: '', provider: 'opencode',
     createdAt: '2026-01-01T00:00:00Z',
-  }),
+  };
+  return { fallback, byId: {} as Record<string, any> };
+});
+vi.mock('../../api/agents', () => ({
+  getAgent: vi.fn(async (id: string) => agentFixture.byId[id] ?? agentFixture.fallback),
 }));
 vi.mock('../../api/runs', () => ({
   listRuns: vi.fn().mockResolvedValue([]),
@@ -45,18 +52,25 @@ vi.mock('../Layout', () => ({
   useWebSocketContext: () => mockCtx,
 }));
 // Drawer open/agent state is mutable so D5 tests can close and reopen the
-// drawer (the real DrawerContext drives this through Layout).
+// drawer (the real DrawerContext drives this through Layout). The close handler
+// is hoisted so the Task 10 focus/Escape contract can assert it fires.
 const drawerState = vi.hoisted(() => ({ open: true, agentId: 'a-1' }));
+const drawerFns = vi.hoisted(() => ({
+  openTaskDrawer: vi.fn(),
+  closeTaskDrawer: vi.fn(),
+  openAgentDrawer: vi.fn(),
+  closeAgentDrawer: vi.fn(),
+}));
 vi.mock('../DrawerContext', () => ({
   useDrawerContext: () => ({
     state: {
       agentDrawer: { open: drawerState.open, agentId: drawerState.agentId },
       taskDrawer: { open: false, itemId: null },
     },
-    openTaskDrawer: vi.fn(),
-    closeTaskDrawer: vi.fn(),
-    openAgentDrawer: vi.fn(),
-    closeAgentDrawer: vi.fn(),
+    openTaskDrawer: drawerFns.openTaskDrawer,
+    closeTaskDrawer: drawerFns.closeTaskDrawer,
+    openAgentDrawer: drawerFns.openAgentDrawer,
+    closeAgentDrawer: drawerFns.closeAgentDrawer,
   }),
 }));
 
@@ -444,7 +458,9 @@ describe('AgentDrawer backlog replay + stub removal (Task 6)', () => {
     vi.mocked(listRuns).mockResolvedValue([runningRun]);
     ui();
 
-    await waitFor(() => expect(screen.getByText(/3 turns/)).toBeInTheDocument());
+    // The Active Run block shows the honest iteration counter (replaces the
+    // removed token/context cards); tokens are never fabricated.
+    await waitFor(() => expect(screen.getByText('Iter 3 / 15')).toBeInTheDocument());
     expect(screen.queryByText('Tokens')).not.toBeInTheDocument();
     expect(screen.queryByText('Context')).not.toBeInTheDocument();
     expect(screen.queryByText(/^cap /)).not.toBeInTheDocument();
@@ -647,5 +663,382 @@ describe('AgentDrawer token shell (Wave 2 D4)', () => {
     expect(drawer.querySelector('[data-slot="card"]')).not.toBeNull();
     expect(drawer.querySelector('.stream')).not.toBeNull();
     expect(drawer.querySelector('.stream .ln')).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 10 (C migration): correct-object selection, the C reading scale, the
+// honest run-state labels, 44px touch actions, focus return and the nested
+// stop confirmation. Geometry is asserted as emitted class names; painted
+// values are the coordinator's browser gate (NOT RUN here).
+// ---------------------------------------------------------------------------
+describe('AgentDrawer C agent selection (Task 10)', () => {
+  const agentOne = {
+    id: 'a-1', name: 'Atlas One', role: 'dev', agentType: 'ADK',
+    healthStatus: 'HEALTHY', description: '', model: 'gpt-5', provider: 'opencode',
+    adkProvider: 'opencode', executionMode: 'HOST', createdAt: '2026-01-01T00:00:00Z',
+  };
+  const agentTwo = {
+    id: 'a-2', name: 'Beacon Two', role: 'ba', agentType: 'ADK',
+    healthStatus: 'DEGRADED', description: '', model: 'gpt-5', provider: 'opencode',
+    adkProvider: 'opencode', executionMode: 'HOST', createdAt: '2026-01-01T00:00:00Z',
+  };
+  const runA: Run = {
+    id: 'run-alpha', agentId: 'a-1', status: 'RUNNING', promptSeed: 'Alpha mission',
+    maxIterations: 5, totalTokensUsed: 0, iterationCount: 1,
+    errorMessage: null, finalOutput: null, createdAt: '2026-09-06T06:00:00Z', completedAt: null,
+  };
+  const runB: Run = {
+    id: 'run-beta', agentId: 'a-2', status: 'RUNNING', promptSeed: 'Beta mission',
+    maxIterations: 8, totalTokensUsed: 0, iterationCount: 2,
+    errorMessage: null, finalOutput: null, createdAt: '2026-09-06T06:01:00Z', completedAt: null,
+  };
+  const backlogA: RunProgressEntry[] = [
+    { id: 'pa', runId: 'run-alpha', agentId: 'a-1', iteration: 1, kind: 'THINKING', seq: 1, content: 'alpha stream line', toolName: null, createdAt: '2026-09-06T06:00:01Z' },
+  ];
+  const backlogB: RunProgressEntry[] = [
+    { id: 'pb', runId: 'run-beta', agentId: 'a-2', iteration: 1, kind: 'THINKING', seq: 1, content: 'beta stream line', toolName: null, createdAt: '2026-09-06T06:01:01Z' },
+  ];
+
+  beforeEach(() => {
+    mockCtx.lastMessage = null;
+    mockCtx.isConnected = false;
+    wsHandlers = [];
+    drawerState.open = true;
+    drawerState.agentId = 'a-1';
+    agentFixture.byId = { 'a-1': agentOne, 'a-2': agentTwo };
+    vi.mocked(listRuns).mockResolvedValue([runA, runB]);
+    vi.mocked(getRunProgress).mockImplementation(async (rid) =>
+      rid === 'run-beta' ? backlogB : backlogA,
+    );
+  });
+
+  afterEach(() => {
+    agentFixture.byId = {};
+    vi.mocked(listRuns).mockResolvedValue([]);
+    vi.mocked(getRunProgress).mockResolvedValue([]);
+  });
+
+  it('re-selects a different agent without leaking the first agent title or activity', async () => {
+    const { container, qc, rerender } = ui();
+    expect(await screen.findByRole('heading', { name: 'Atlas One' })).toBeInTheDocument();
+    expect(await screen.findByText('alpha stream line')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Beacon Two' })).not.toBeInTheDocument();
+    expect(screen.queryByText('beta stream line')).not.toBeInTheDocument();
+
+    drawerState.agentId = 'a-2';
+    await act(async () => {
+      rerenderDrawer(rerender, qc);
+    });
+
+    const second = await screen.findByRole('heading', { name: 'Beacon Two' });
+    // C reading scale: the object name wraps to two lines before truncation and
+    // keeps the full value available in its title.
+    expect(second).toHaveClass('line-clamp-2', 'break-words');
+    expect(second).not.toHaveClass('truncate');
+    expect(second.getAttribute('title')).toBe('Beacon Two');
+    expect(await screen.findByText('beta stream line')).toBeInTheDocument();
+
+    // No first-agent leak: identity, prompt and stream activity are gone.
+    expect(screen.queryByRole('heading', { name: 'Atlas One' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Alpha mission')).not.toBeInTheDocument();
+    expect(screen.queryByText('alpha stream line')).not.toBeInTheDocument();
+    // Exactly the second agent's single replayed line is on screen.
+    expect(container.querySelectorAll('.stream .ln')).toHaveLength(1);
+  });
+
+  it('renders a long agent name and prompt on two wrapping lines, never a clipped label', async () => {
+    const longName = 'Reconciliation and Settlement Supervisor for the International Ledger';
+    const longPrompt = `Reconcile the ${'quarterly-partner-export-'.repeat(12)}tail marker`;
+    agentFixture.byId = { 'a-1': { ...agentOne, name: longName } };
+    vi.mocked(listRuns).mockResolvedValue([{ ...runA, promptSeed: longPrompt }]);
+    ui();
+
+    const heading = await screen.findByRole('heading', { name: longName });
+    expect(heading).toHaveClass('line-clamp-2', 'break-words');
+    expect(heading).not.toHaveClass('truncate');
+    expect(heading.getAttribute('title')).toBe(longName);
+
+    const prompt = await screen.findByText(/tail marker/);
+    expect(prompt).toHaveClass('line-clamp-2', 'break-words', 'text-sm', 'leading-[22px]');
+  });
+
+  it('renders the idle state at the C reading scale when the agent has no active run', async () => {
+    vi.mocked(listRuns).mockResolvedValue([]);
+    vi.mocked(getRunProgress).mockResolvedValue([]);
+    ui();
+
+    const idle = await screen.findByText('Idle — awaiting work');
+    expect(idle).toHaveClass('text-sm', 'leading-[22px]');
+    expect(screen.queryByText('Active Run')).not.toBeInTheDocument();
+  });
+
+  // Review (Medium): the drawer health must be the CENTRAL StatusBadge mapping,
+  // not a heading-only or stream-only claim. Each stored enum resolves to its
+  // sentence-case label and semantic tone, and an unmapped value is Unknown.
+  it.each([
+    ['HEALTHY', 'Healthy', 'success'],
+    ['DEGRADED', 'Degraded', 'warning'],
+    ['UNHEALTHY', 'Unhealthy', 'danger'],
+    ['PROBING', 'Unknown', 'neutral'],
+  ])(
+    'renders the central health mapping for %s as "%s" on the %s tone',
+    async (status, label, tone) => {
+      agentFixture.byId = { 'a-1': { ...agentOne, healthStatus: status } };
+      const { container } = ui();
+      await screen.findByRole('heading', { name: 'Atlas One' });
+
+      const header = container.querySelector('.agent-drawer header') as HTMLElement;
+      const badges = header.querySelectorAll('.status-badge');
+      // Exactly the health badge: the runtime badge uses its own hook.
+      expect(badges).toHaveLength(1);
+      expect(badges[0].textContent).toBe(label);
+      expect(badges[0]).toHaveAttribute('data-tone', tone);
+      // The stored enum is never the presented label.
+      expect(screen.queryByText(status)).not.toBeInTheDocument();
+    },
+  );
+
+  it('labels an active run with the human fallback, never its internal id, when the prompt is empty', async () => {
+    vi.mocked(listRuns).mockResolvedValue([{ ...runA, id: 'run-0badf00d-2', promptSeed: '' }]);
+    ui();
+
+    expect(await screen.findByText('Active Run')).toBeInTheDocument();
+    expect(screen.getByText(/Untitled run · started/)).toBeInTheDocument();
+    expect(screen.queryByText(/0badf00d/)).not.toBeInTheDocument();
+  });
+
+  it('labels a queued run with its human status, not the raw enum', async () => {
+    vi.mocked(listRuns).mockResolvedValue([{ ...runA, status: 'INITIALIZING', iterationCount: 0 }]);
+    ui();
+
+    expect(await screen.findByText('Active Run')).toBeInTheDocument();
+    expect(screen.getByText('Initializing')).toBeInTheDocument();
+    expect(screen.queryByText('INITIALIZING')).not.toBeInTheDocument();
+    expect(screen.getByText('Iter 0 / 5')).toBeInTheDocument();
+  });
+
+  it('labels a running run with its status, honest iteration counter and no raw run id', async () => {
+    vi.mocked(listRuns).mockResolvedValue([runA]);
+    ui();
+
+    expect(await screen.findByText('Active Run')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
+    expect(screen.queryByText('RUNNING')).not.toBeInTheDocument();
+    expect(screen.getByText('Iter 1 / 5')).toBeInTheDocument();
+    expect(screen.getByText('Alpha mission')).toBeInTheDocument();
+    expect(screen.queryByText('run-alpha')).not.toBeInTheDocument();
+  });
+
+  it('shows a failed run on the destructive evidence surface without a raw id title', async () => {
+    const failed: Run = {
+      ...runA, id: 'run-0badf00d-1', status: 'FAILED', promptSeed: '',
+      errorMessage: 'provider exploded during tool call', finalOutput: null,
+    };
+    vi.mocked(listRuns).mockResolvedValue([failed]);
+    ui();
+
+    const failedHeading = await screen.findByText('Run Failed');
+    expect(failedHeading).toHaveClass('text-[12px]', 'leading-[18px]');
+    expect(screen.getByText(/provider exploded/)).toBeInTheDocument();
+    // A failed run is not an active run; an empty prompt must not fall back to the id.
+    expect(screen.queryByText('Active Run')).not.toBeInTheDocument();
+    expect(screen.queryByText(/0badf00d/)).not.toBeInTheDocument();
+  });
+
+  it('renders actions as native controls with 44px touch targets', async () => {
+    vi.mocked(listRuns).mockResolvedValue([runA]);
+    const { container } = ui();
+    await screen.findByText('Active Run');
+
+    const footer = container.querySelector('footer') as HTMLElement;
+    const footerButtons = Array.from(footer.querySelectorAll('button'));
+    expect(footerButtons.length).toBeGreaterThanOrEqual(4);
+    for (const button of footerButtons) {
+      expect(button).toHaveClass('min-h-11');
+    }
+    // The close control is a real button, not a clickable div.
+    expect(container.querySelector('.agent-drawer header .close')!.tagName).toBe('BUTTON');
+    // Order presets are real buttons, not clickable spans, and are 44px tall.
+    const focusChip = screen.getByRole('button', { name: /Focus highest priority/i });
+    expect(focusChip.tagName).toBe('BUTTON');
+    expect(focusChip).toHaveClass('min-h-11');
+    expect(screen.getByRole('button', { name: /Stop run/i })).toHaveClass('min-h-11');
+  });
+});
+
+describe('AgentDrawer focus return and stop confirmation (Task 10)', () => {
+  const runningRun: Run = {
+    id: 'run-stop', agentId: 'a-1', status: 'RUNNING', promptSeed: 'Hold the line',
+    maxIterations: 5, totalTokensUsed: 0, iterationCount: 1,
+    errorMessage: null, finalOutput: null, createdAt: '2026-09-06T06:00:00Z', completedAt: null,
+  };
+
+  beforeEach(() => {
+    mockCtx.lastMessage = null;
+    mockCtx.isConnected = false;
+    wsHandlers = [];
+    drawerState.open = true;
+    drawerState.agentId = 'a-1';
+    agentFixture.byId = {};
+    vi.mocked(listRuns).mockResolvedValue([]);
+    vi.mocked(getRunProgress).mockResolvedValue([]);
+    vi.mocked(cancelRun).mockClear();
+    drawerFns.closeAgentDrawer.mockClear();
+  });
+
+  afterEach(() => {
+    agentFixture.byId = {};
+    drawerState.open = true;
+    drawerState.agentId = 'a-1';
+  });
+
+  it('moves focus to the agent heading on open and returns it to the opener on close', async () => {
+    const opener = document.createElement('button');
+    opener.textContent = 'Open agent';
+    document.body.append(opener);
+    try {
+      drawerState.open = false;
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const utils = render(drawerTree(qc));
+      opener.focus();
+      expect(opener).toHaveFocus();
+
+      drawerState.open = true;
+      act(() => {
+        utils.rerender(drawerTree(qc));
+      });
+      const heading = await screen.findByRole('heading', { name: 'SDD DEV Agent' });
+      await waitFor(() => expect(heading).toHaveFocus());
+
+      drawerState.open = false;
+      act(() => {
+        utils.rerender(drawerTree(qc));
+      });
+      await waitFor(() => expect(opener).toHaveFocus());
+    } finally {
+      opener.remove();
+    }
+  });
+
+  it('closes the drawer when Escape is pressed on the focused heading', async () => {
+    ui();
+    const heading = await screen.findByRole('heading', { name: 'SDD DEV Agent' });
+    await waitFor(() => expect(heading).toHaveFocus());
+
+    fireEvent.keyDown(heading, { key: 'Escape' });
+
+    expect(drawerFns.closeAgentDrawer).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires an explicit confirmation before stopping a running run', async () => {
+    vi.mocked(listRuns).mockResolvedValue([runningRun]);
+    const { container } = ui();
+    await screen.findByText('Active Run');
+
+    const footer = container.querySelector('footer') as HTMLElement;
+    const stop = within(footer).getByRole('button', { name: /stop/i });
+    // A real pointer click focuses the destructive opener; jsdom's fireEvent does
+    // not, so set it explicitly — the confirmation captures it as the durable opener.
+    stop.focus();
+    fireEvent.click(stop);
+
+    // Nothing is cancelled until the operator confirms.
+    expect(cancelRun).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog', { name: /Stop run/i });
+    expect(dialog).toBeInTheDocument();
+
+    // A danger dialog focuses the safe exit first.
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus(),
+    );
+
+    // Escape dismisses only the confirmation, without mutating, and returns focus.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(cancelRun).not.toHaveBeenCalled();
+    await waitFor(() => expect(stop).toHaveFocus());
+
+    // The explicit Confirm is the only path that stops the run.
+    fireEvent.click(stop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run-stop'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  // Review (Medium): the confirmation PINS the run it was opened for. While it is
+  // open the pinned run must still be cancelled when it is still the active run...
+  it('stops exactly the pinned run when it is still the active run at Confirm', async () => {
+    vi.mocked(listRuns).mockResolvedValue([runningRun]);
+    const { container } = ui();
+    await screen.findByText('Active Run');
+
+    const footer = container.querySelector('footer') as HTMLElement;
+    const stop = within(footer).getByRole('button', { name: /stop/i });
+    stop.focus();
+    fireEvent.click(stop);
+
+    const dialog = await screen.findByRole('dialog', { name: /Stop run/i });
+    // The dialog names the pinned run, so confirmation is about one known object.
+    expect(within(dialog).getByText(/"Hold the line"/)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run-stop'));
+    expect(cancelRun).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  // ...and never the run that took over the active slot (nor a silent no-op) when
+  // the pinned run ended while the dialog was open.
+  it('never cancels a newer run and reports honestly when the pinned run changed before Confirm', async () => {
+    const nextRun: Run = {
+      id: 'run-next', agentId: 'a-1', status: 'RUNNING', promptSeed: 'Next mission',
+      maxIterations: 5, totalTokensUsed: 0, iterationCount: 1,
+      errorMessage: null, finalOutput: null,
+      createdAt: '2026-09-06T06:02:00Z', completedAt: null,
+    };
+    vi.mocked(listRuns).mockResolvedValue([runningRun]);
+    const { container } = ui();
+    await screen.findByText('Active Run');
+
+    const footer = container.querySelector('footer') as HTMLElement;
+    const stop = within(footer).getByRole('button', { name: /stop/i });
+    stop.focus();
+    fireEvent.click(stop);
+    const dialog = await screen.findByRole('dialog', { name: /Stop run/i });
+
+    // The pinned run ends and a NEWER run takes the active slot while the dialog
+    // is open: a lifecycle frame invalidates the runs query.
+    vi.mocked(listRuns).mockResolvedValue([nextRun]);
+    act(() => {
+      push({
+        type: 'run.started',
+        payload: { runId: 'run-next', agentId: 'a-1' },
+        timestamp: '2026-09-06T06:02:00Z',
+      });
+    });
+    expect(await screen.findByText('Next mission')).toBeInTheDocument();
+    // The dialog admits the pinned run is gone instead of implying it can stop it.
+    expect(within(dialog).getByText(/no longer running/i)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+
+    // The newer run was never cancelled, and the gate did not fail silently.
+    expect(cancelRun).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Stop not sent/)).toBeInTheDocument();
+    expect(screen.getByText(/Nothing was cancelled/)).toBeInTheDocument();
+  });
+
+  it('keeps the order draft when Escape is pressed inside the order textarea', async () => {
+    vi.mocked(listRuns).mockResolvedValue([runningRun]);
+    ui();
+    const box = await screen.findByLabelText('Order instruction');
+    fireEvent.change(box, { target: { value: 'Draft instruction that must survive' } });
+
+    fireEvent.keyDown(box, { key: 'Escape' });
+
+    expect(drawerFns.closeAgentDrawer).not.toHaveBeenCalled();
+    expect(box).toHaveValue('Draft instruction that must survive');
   });
 });

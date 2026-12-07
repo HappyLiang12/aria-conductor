@@ -3,7 +3,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listConfig, updateConfig, resetConfig, type SystemConfig } from '../api/systemConfig';
 import { apiErrorMessage } from '../api/operatorSession';
 import { RUN_DEADLINE } from '../utils/runDeadline';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
 import { Input } from './ui/input';
+import { StateNotice } from './StateNotice';
 
 /* ── category metadata ── */
 
@@ -17,14 +20,12 @@ interface ConfigMeta {
 }
 
 interface CategoryDef {
-  icon: string;
   title: string;
   keys: ConfigMeta[];
 }
 
 const CATEGORIES: CategoryDef[] = [
   {
-    icon: '🤖',
     title: 'LLM Settings',
     keys: [
       { key: 'llm.request.timeout.seconds', label: 'LLM Request Timeout', min: 30, max: 3600, step: 1, unit: 's' },
@@ -32,7 +33,6 @@ const CATEGORIES: CategoryDef[] = [
     ],
   },
   {
-    icon: '⚙️',
     title: 'Execution',
     keys: [
       {
@@ -46,7 +46,6 @@ const CATEGORIES: CategoryDef[] = [
     ],
   },
   {
-    icon: '📊',
     title: 'Report Generation',
     keys: [
       { key: 'report.generate.max.tokens', label: 'Generate Max Tokens', min: 4096, max: 131072, step: 1024 },
@@ -143,53 +142,39 @@ export function SystemConfigPanel() {
   };
 
   if (isLoading) {
-    return (
-      <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-dim)' }}>
-        Loading configuration…
-      </div>
-    );
+    return <StateNotice kind="loading" title="Loading configuration…" />;
   }
 
   if (error) {
     return (
-      <div style={{ padding: 24, textAlign: 'center', color: '#ff8d99' }}>
-        Failed to load configuration. Is the backend running?
-      </div>
+      <StateNotice
+        kind="error"
+        title="Configuration unavailable"
+        message="Failed to load configuration. Is the backend running?"
+      />
     );
   }
 
   return (
-    <div style={{ position: 'relative' }}>
-      <p style={{ color: 'var(--text-dim)', fontSize: 12.5, margin: '0 0 14px' }}>
-        Runtime-configurable settings stored in the database. Changes take effect on the next
-        request or restart — no rebuild required.
-      </p>
+    <div className="relative space-y-5">
+      <header className="space-y-1">
+        <h2 className="text-[18px] leading-[26px] font-semibold text-foreground">System Config</h2>
+        <p className="text-sm leading-[22px] text-muted-foreground">
+          Runtime-configurable settings stored in the database. Changes take effect on the next
+          request or restart — no rebuild required.
+        </p>
+      </header>
 
       {CATEGORIES.map((cat) => (
-        <div key={cat.title} style={{ marginBottom: 20 }}>
-          <h4
-            style={{
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: '.6px',
-              textTransform: 'uppercase',
-              color: 'var(--text-dim)',
-              margin: '0 0 8px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-            }}
+        <section key={cat.title} aria-labelledby={`config-category-${cat.title}`}>
+          <h3
+            id={`config-category-${cat.title}`}
+            className="mb-2 text-sm leading-[22px] font-semibold text-foreground"
           >
-            <span>{cat.icon}</span> {cat.title}
-          </h4>
+            {cat.title}
+          </h3>
 
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-            }}
-          >
+          <div className="flex flex-col gap-2">
             {cat.keys.map((meta) => {
               const val = currentVal(meta.key);
               const dirty = isDirty(meta.key);
@@ -202,78 +187,52 @@ export function SystemConfigPanel() {
                 val !== '' &&
                 (!Number.isFinite(numVal) || !Number.isInteger(numVal)
                   || numVal < meta.min || numVal > meta.max);
+              const controlId = `config-${meta.key}`;
+              const range = `Range: ${meta.min}–${meta.max}${meta.unit ? ` ${meta.unit}` : ''}`;
 
               return (
                 <div
                   key={meta.key}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 140px 90px',
-                    gap: 10,
-                    alignItems: 'center',
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    background: dirty
-                      ? 'rgba(91,140,255,.06)'
-                      : 'rgba(255,255,255,.02)',
-                    border: `1px solid ${
-                      invalidValue
-                        ? 'rgba(255,107,122,.5)'
-                        : dirty
-                        ? 'rgba(91,140,255,.35)'
-                        : 'var(--line)'
-                    }`,
-                    transition: 'border-color .2s, background .2s',
-                  }}
+                  className={`grid gap-3 rounded-md border px-3 py-2.5 sm:grid-cols-[minmax(0,1fr)_150px_auto] sm:items-center ${
+                    invalidValue
+                      ? 'border-destructive/50 bg-muted/30'
+                      : dirty
+                        ? 'border-primary/35 bg-primary/5'
+                        : 'border-border bg-muted/30'
+                  }`}
                 >
                   {/* label + description */}
-                  <div>
-                    <div style={{ fontSize: 12.5, fontWeight: 600 }}>
-                      {meta.label}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label
+                        htmlFor={controlId}
+                        className="text-[13px] leading-5 font-semibold text-foreground"
+                      >
+                        {meta.label}
+                      </label>
                       {dirty && (
-                        <span
-                          style={{
-                            marginLeft: 6,
-                            fontSize: 9,
-                            color: 'var(--brand)',
-                            fontWeight: 700,
-                            letterSpacing: '.5px',
-                            textTransform: 'uppercase',
-                          }}
+                        <Badge
+                          variant="outline"
+                          className="rounded-sm! border-primary/35! bg-primary/10! px-1.5! py-0! text-[11px]! leading-[18px]! font-medium! tracking-normal! text-primary!"
                         >
-                          modified
-                        </span>
+                          Modified
+                        </Badge>
                       )}
                     </div>
-                    <div
-                      style={{
-                        fontSize: 10.5,
-                        color: 'var(--text-dim)',
-                        marginTop: 1,
-                      }}
-                    >
-                      {desc}
-                      {meta.unit && (
-                        <span style={{ marginLeft: 4 }}>
-                          Range: {meta.min}–{meta.max} {meta.unit}
-                        </span>
-                      )}
-                      {!meta.unit && (
-                        <span style={{ marginLeft: 4 }}>
-                          Range: {meta.min}–{meta.max}
-                        </span>
-                      )}
-                    </div>
+                    <p className="mt-0.5 text-xs leading-[18px] text-muted-foreground">
+                      {desc ? `${desc} ` : ''}
+                      {range}
+                    </p>
                   </div>
 
                   {/* input */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <div className="flex items-center gap-1.5">
                     <Input
+                      id={controlId}
                       type="number"
                       min={meta.min}
                       max={meta.max}
                       step={meta.step}
-                      aria-label={meta.label}
                       aria-invalid={invalidValue || undefined}
                       title={invalidValue ? `Value must be a whole number between ${meta.min} and ${meta.max}` : undefined}
                       value={val}
@@ -283,88 +242,59 @@ export function SystemConfigPanel() {
                       }}
                     />
                     {meta.unit && (
-                      <span
-                        style={{
-                          fontSize: 10,
-                          color: 'var(--text-mute)',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
+                      <span className="text-xs whitespace-nowrap text-muted-foreground">
                         {meta.unit}
                       </span>
                     )}
                   </div>
 
                   {/* actions */}
-                  <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
-                    <button
+                  <div className="flex justify-end gap-1.5">
+                    <Button
                       type="button"
-                      className="btn"
+                      variant="outline"
+                      size="sm"
                       title={`Save ${meta.label}`}
                       disabled={!dirty || invalidValue || saveMutation.isPending}
                       onClick={() => handleSave(meta.key)}
-                      style={{
-                        padding: '5px 8px',
-                        fontSize: 12,
-                        opacity: dirty ? 1 : 0.35,
-                      }}
                     >
-                      💾
-                    </button>
-                    <button
+                      Save
+                    </Button>
+                    <Button
                       type="button"
-                      className="btn"
+                      variant="ghost"
+                      size="sm"
                       title="Reset to default"
                       disabled={resetMutation.isPending}
                       onClick={() => handleReset(meta.key)}
-                      style={{ padding: '5px 8px', fontSize: 12 }}
                     >
-                      ↩
-                    </button>
+                      Reset
+                    </Button>
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </section>
       ))}
 
       {/* local toast stack */}
       {toasts.length > 0 && (
         <div
-          style={{
-            position: 'absolute',
-            bottom: 8,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-            zIndex: 10,
-          }}
+          className="absolute bottom-2 left-1/2 z-10 flex -translate-x-1/2 flex-col gap-1.5"
+          aria-live="polite"
         >
           {toasts.map((t) => (
             <div
               key={t.id}
-              style={{
-                padding: '8px 14px',
-                borderRadius: 8,
-                background:
-                  t.kind === 'success'
-                    ? 'linear-gradient(180deg, #1a2342, #131b32)'
-                    : 'linear-gradient(180deg, #2a1520, #1a0e14)',
-                border: `1px solid ${
-                  t.kind === 'success'
-                    ? 'rgba(91,140,255,.45)'
-                    : 'rgba(255,107,122,.45)'
-                }`,
-                fontSize: 12,
-                color: 'var(--text)',
-                whiteSpace: 'nowrap',
-                animation: 'toastIn .3s ease',
-              }}
+              role="status"
+              className={`rounded-md border px-3.5 py-2 text-xs leading-[18px] whitespace-nowrap text-foreground ${
+                t.kind === 'success'
+                  ? 'border-success/45 bg-success-surface'
+                  : 'border-destructive/45 bg-destructive-surface'
+              }`}
             >
-              {t.kind === 'success' ? '✓' : '✗'} {t.message}
+              {t.message}
             </div>
           ))}
         </div>

@@ -74,3 +74,19 @@ describe('SystemConfigPanel run deadline validation', () => {
     );
   });
 });
+
+// Task 22: the pane names itself for the Configure tab it owns (level-two
+// dialog section) and every numeric row keeps a programmatically associated
+// label. The save/reset titles stay the E2E hooks.
+describe('SystemConfigPanel anatomy (Task 22)', () => {
+  it('names the pane and associates each value with its label', async () => {
+    renderPanel();
+
+    expect(
+      await screen.findByRole('heading', { name: 'System Config', level: 2 }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Run Deadline')).toBeInTheDocument();
+    expect(screen.getByLabelText('LLM Request Timeout')).toBeInTheDocument();
+    expect(screen.getByLabelText('Aria SSE Timeout')).toBeInTheDocument();
+  });
+});

@@ -796,4 +796,21 @@ describe('AriaProposalCard token surface', () => {
     expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /reject/i })).toBeInTheDocument();
   });
+
+  // C card surface: the decisions are the shared token Button, so both carry the
+  // C focus ring, and a long proposal value wraps inside the card.
+  it('keeps its decisions on the shared token button surface', () => {
+    render(<AriaProposalCard item={proposal()} onSettled={vi.fn()} />);
+
+    const approve = screen.getByRole('button', { name: /approve/i });
+    expect(approve).toHaveAttribute('data-slot', 'button');
+    expect(approve).toHaveClass('focus-visible:ring-2');
+    expect(screen.getByRole('button', { name: /reject/i })).toHaveAttribute('data-slot', 'button');
+  });
+
+  it('wraps a long proposal value inside the card', () => {
+    render(<AriaProposalCard item={proposal({ valueText: 'z'.repeat(300) })} onSettled={vi.fn()} />);
+
+    expect(screen.getByTestId('proposal-value')).toHaveClass('break-words');
+  });
 });

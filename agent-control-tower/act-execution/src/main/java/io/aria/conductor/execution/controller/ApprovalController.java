@@ -132,9 +132,16 @@ public class ApprovalController {
     @GetMapping
     public ResponseEntity<List<ApprovalDetail>> listApprovals(
             @RequestParam(required = false) ApprovalStatus status,
-            @RequestParam(required = false) String kanbanItemId) {
+            @RequestParam(required = false) String kanbanItemId,
+            @RequestParam(required = false) UUID runId) {
         if (kanbanItemId != null && !kanbanItemId.isBlank()) {
             return ResponseEntity.ok(approvalQueryService.listByKanbanItem(kanbanItemId));
+        }
+        if (runId != null) {
+            // Policy-settled asks can settle before the review-card mirror links
+            // them, so they keep kanbanItemId=null. A card that already owns a
+            // run reads its labels by the run, never by the missing link.
+            return ResponseEntity.ok(approvalQueryService.listByRun(runId));
         }
         return ResponseEntity.ok(approvalQueryService.list(status));
     }

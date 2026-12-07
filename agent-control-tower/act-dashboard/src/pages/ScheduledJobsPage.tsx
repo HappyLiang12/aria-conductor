@@ -6,10 +6,16 @@ import {
 import type { ScheduledJob, CreateScheduledJobRequest, JobCategory, JobStatus } from '../types';
 import { apiErrorMessage } from '../api/operatorSession';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FilterBar } from '../components/layout/FilterBar';
+import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { ChoiceControl } from '../components/ui/choice-control';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import { formatTimestamp } from '../utils/formatTime';
 
@@ -86,6 +92,21 @@ function statusDot(status: JobStatus): string {
   if (status === 'PAUSED') return 'bg-warning';
   return 'bg-muted-foreground';
 }
+
+// The shared Select keeps its token anatomy; the filter bar only widens it.
+const FILTER_CONTROL = 'w-auto! min-w-[9.5rem]';
+
+// `.modal-dialog` is retained as the scheduled-jobs E2E hook. Its legacy
+// unlayered paint is retired, so the token utilities below are the dialog's
+// only surface (C card fill, 10px radius, 1px border, bounded height).
+const DIALOG_SHELL =
+  'modal-dialog z-50! max-h-[85vh]! gap-0 overflow-auto! rounded-[10px]! border border-border! bg-card! bg-none! p-0! text-card-foreground! shadow-lg!';
+const DIALOG_TITLE = 'm-0 text-base leading-[22px] font-semibold tracking-normal text-foreground';
+const DIALOG_FIELD_OVERRIDES =
+  '[&_label]:mt-0 [&_label]:mb-0 [&_label]:text-[13px] [&_label]:leading-5'
+  + ' [&_label]:normal-case [&_label]:tracking-normal [&_label]:text-foreground'
+  + ' [&_p]:m-0 [&_p]:text-xs [&_p]:leading-[18px]';
+const DIALOG_CONTROL_CLASS = 'h-8';
 
 export function ScheduledJobsPage() {
   const queryClient = useQueryClient();
@@ -187,44 +208,51 @@ export function ScheduledJobsPage() {
   };
 
   return (
-    <div className="page scheduled-jobs-page">
-      {/* The header keeps `.page-header` + `h2` (E2E pins `.page-header h2`). */}
-      <div className="page-header">
-        <h2 className="flex items-center gap-2">📅 Scheduled Jobs</h2>
-        <Button size="sm" onClick={openCreateModal}>+ New Job</Button>
-      </div>
+    <div className="page scheduled-jobs-page space-y-4">
+      <PageHeader
+        title="Scheduled Jobs"
+        description="One-shot and recurring agent jobs, their next fire time and the notification they deliver."
+        actions={<Button size="sm" onClick={openCreateModal}>+ New Job</Button>}
+      />
 
-      <div className="scheduled-jobs-toolbar">
-        <div className="filter-tabs">
-          {(['ALL', 'REMINDER', 'MONITOR', 'BRIEF'] as const).map(tab => (
-            <button
-              key={tab}
-              type="button"
-              aria-pressed={categoryFilter === tab}
-              className={`filter-tab${categoryFilter === tab ? ' active' : ''}`}
-              onClick={() => setCategoryFilter(tab)}
+      <FilterBar label="Job filters">
+        <Field id="job-filter-category" label="Category">
+          {(control) => (
+            <Select
+              {...control}
+              className={FILTER_CONTROL}
+              value={categoryFilter}
+              onChange={e => setCategoryFilter(e.target.value as TabFilter)}
             >
-              {tab === 'ALL' ? 'All' : `${categoryEmoji[tab] || ''} ${tab}`}
-            </button>
-          ))}
-        </div>
-        <select
-          className="select-filter h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground"
-          value={statusFilter}
-          onChange={e => setStatusFilter(e.target.value as JobStatus | '')}
-        >
-          <option value="">All Status</option>
-          <option value="ACTIVE">Active</option>
-          <option value="PAUSED">Paused</option>
-          <option value="COMPLETED">Completed</option>
-        </select>
-      </div>
+              <option value="ALL">All</option>
+              <option value="REMINDER">{categoryEmoji.REMINDER} Reminder</option>
+              <option value="MONITOR">{categoryEmoji.MONITOR} Monitor</option>
+              <option value="BRIEF">{categoryEmoji.BRIEF} Brief</option>
+            </Select>
+          )}
+        </Field>
+        <Field id="job-filter-status" label="Status">
+          {(control) => (
+            <Select
+              {...control}
+              className={FILTER_CONTROL}
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as JobStatus | '')}
+            >
+              <option value="">All Status</option>
+              <option value="ACTIVE">Active</option>
+              <option value="PAUSED">Paused</option>
+              <option value="COMPLETED">Completed</option>
+            </Select>
+          )}
+        </Field>
+      </FilterBar>
 
       {isLoading && <div className="loading-spinner"><div className="spinner" /><span>Loading jobs…</span></div>}
-      {isError && <div className="evidence-error">{apiErrorMessage(jobsError, 'Failed to load jobs.')}</div>}
+      {isError && <div className="px-4 py-4 text-center text-sm text-destructive">{apiErrorMessage(jobsError, 'Failed to load jobs.')}</div>}
 
       {!isLoading && !isError && jobs.length === 0 && (
-        <div className="rounded-xl border border-dashed border-border px-6 py-10 text-center">
+        <div className="rounded-lg border border-dashed border-border px-6 py-10 text-center">
           <p className="text-sm text-muted-foreground">No scheduled jobs found.</p>
         </div>
       )}
@@ -238,7 +266,13 @@ export function ScheduledJobsPage() {
                 <div className="job-card-title min-w-0 flex-1 truncate text-sm font-semibold text-card-foreground">{job.title}</div>
                 <Badge
                   variant="outline"
-                  className={`pill gap-1.5 ${job.status === 'ACTIVE' ? 'ok' : job.status === 'PAUSED' ? 'warn' : ''}`}
+                  className={`pill gap-1.5 ${
+                    job.status === 'ACTIVE'
+                      ? 'ok border-success/40 bg-success/10 text-success'
+                      : job.status === 'PAUSED'
+                        ? 'warn border-warning/40 bg-warning/10 text-warning'
+                        : 'dim border-border bg-muted text-muted-foreground'
+                  }`}
                 >
                   <span className={`size-1.5 rounded-full ${statusDot(job.status)}`} aria-hidden="true" />
                   {job.status}
@@ -272,60 +306,82 @@ export function ScheduledJobsPage() {
         ))}
       </div>
 
-      {/* Create/Edit Modal */}
+      {/* Create/Edit dialog. Conditionally mounted so a closed dialog leaves no
+          focusable nodes behind; the shared Dialog owns Escape, backdrop close
+          and focus handling. The `modal-dialog` hook stays because the
+          scheduled-jobs E2E addresses it, and the title renders as `<h3>`. */}
       {modalOpen && (
-        <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div
-            className="modal-dialog"
-            role="dialog"
+        <Dialog open onOpenChange={(next) => { if (!next) setModalOpen(false); }}>
+          <DialogContent
+            className={DIALOG_SHELL}
             aria-modal="true"
-            aria-labelledby="scheduled-job-form-title"
-            onClick={e => e.stopPropagation()}
-            style={{ maxWidth: 520 }}
+            aria-labelledby="job-dialog-title"
+            style={{ width: 'min(520px, 94vw)', maxHeight: '85vh', maxWidth: 'calc(100vw - 2rem)' }}
           >
-            <div className="modal-header">
-              <h3 id="scheduled-job-form-title">{editingJob ? 'Edit Job' : 'New Job'}</h3>
-              <button type="button" className="close" aria-label="Close job form" onClick={() => setModalOpen(false)}>✕</button>
+            <div className="relative space-y-1 border-b border-border px-5 py-4">
+              <DialogTitle id="job-dialog-title" render={<h3 />} className={DIALOG_TITLE}>
+                {editingJob ? 'Edit Job' : 'New Job'}
+              </DialogTitle>
+              <DialogDescription className="m-0! text-xs! leading-[18px]! text-muted-foreground!">
+                {editingJob
+                  ? 'Update the schedule or the notification this job delivers.'
+                  : 'Schedule a one-shot run or a recurring cron job and the notification it delivers.'}
+              </DialogDescription>
+              <DialogClose
+                render={<Button variant="ghost" size="icon-sm" aria-label="Close job form" />}
+                className="absolute top-3 right-3"
+              >
+                ✕
+              </DialogClose>
             </div>
           <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
-            <div className="modal-body flex flex-col gap-3">
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Title
-                <Input required value={form.title} onChange={e => updateForm('title', e.target.value)} placeholder="Daily summary brief" />
-              </label>
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Category
-                <select
-                  className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground"
-                  value={form.category}
-                  onChange={e => updateForm('category', e.target.value as JobCategory)}
-                >
-                  <option value="REMINDER">🔔 Reminder</option>
-                  <option value="MONITOR">📊 Monitor</option>
-                  <option value="BRIEF">📋 Brief</option>
-                </select>
-              </label>
-              <fieldset className="flex gap-4 border-0 p-0">
-                <legend className="mb-1 text-sm font-medium text-foreground">Schedule Type</legend>
-                <label className="flex cursor-pointer items-center gap-1 text-sm text-muted-foreground">
-                  <input type="radio" name="scheduleType" value="ONE_SHOT"
+            <div className={`flex flex-col gap-3 px-5 py-4 ${DIALOG_FIELD_OVERRIDES}`}>
+              <Field id="job-title" label="Title">
+                {(control) => (
+                  <Input {...control} required className={DIALOG_CONTROL_CLASS}
+                    value={form.title} onChange={e => updateForm('title', e.target.value)}
+                    placeholder="Daily summary brief" />
+                )}
+              </Field>
+              <Field id="job-category" label="Category">
+                {(control) => (
+                  <Select {...control} className={DIALOG_CONTROL_CLASS}
+                    value={form.category}
+                    onChange={e => updateForm('category', e.target.value as JobCategory)}
+                  >
+                    <option value="REMINDER">🔔 Reminder</option>
+                    <option value="MONITOR">📊 Monitor</option>
+                    <option value="BRIEF">📋 Brief</option>
+                  </Select>
+                )}
+              </Field>
+              <fieldset className="m-0 flex flex-wrap gap-4 border-0 p-0">
+                <legend className="mb-1 text-[13px] leading-5 font-medium text-foreground">Schedule Type</legend>
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                  <ChoiceControl type="radio" name="scheduleType" value="ONE_SHOT"
                     checked={form.scheduleType === 'ONE_SHOT'}
                     onChange={() => updateForm('scheduleType', 'ONE_SHOT')} />
                   One-Shot
                 </label>
-                <label className="flex cursor-pointer items-center gap-1 text-sm text-muted-foreground">
-                  <input type="radio" name="scheduleType" value="RECURRING"
+                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                  <ChoiceControl type="radio" name="scheduleType" value="RECURRING"
                     checked={form.scheduleType === 'RECURRING'}
                     onChange={() => updateForm('scheduleType', 'RECURRING')} />
                   Recurring
                 </label>
               </fieldset>
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Schedule Expression {form.scheduleType === 'RECURRING' && <span className="text-xs text-muted-foreground">(cron: min hour day month weekday)</span>}
-                <Input required value={form.scheduleExpression}
-                  onChange={e => updateForm('scheduleExpression', e.target.value)}
-                  placeholder={form.scheduleType === 'ONE_SHOT' ? '2026-07-15T09:00:00' : '0 9 * * *'} />
-              </label>
+              <Field
+                id="job-schedule"
+                label="Schedule Expression"
+                description={form.scheduleType === 'RECURRING' ? 'cron: min hour day month weekday' : undefined}
+              >
+                {(control) => (
+                  <Input {...control} required className={DIALOG_CONTROL_CLASS}
+                    value={form.scheduleExpression}
+                    onChange={e => updateForm('scheduleExpression', e.target.value)}
+                    placeholder={form.scheduleType === 'ONE_SHOT' ? '2026-07-15T09:00:00' : '0 9 * * *'} />
+                )}
+              </Field>
               {/* Cron Preview */}
               {form.scheduleType === 'RECURRING' && form.scheduleExpression && (
                 <div className="cron-preview rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
@@ -339,16 +395,24 @@ export function ScheduledJobsPage() {
                   )}
                 </div>
               )}
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Notification Title
-                <Input required value={form.notificationTitle} onChange={e => updateForm('notificationTitle', e.target.value)} placeholder="Daily brief ready" />
-              </label>
-              <label className="flex flex-col gap-1 text-sm text-muted-foreground">
-                Notification Body <span className="text-xs text-muted-foreground">(optional)</span>
-                <Textarea rows={3} value={form.notificationBody} onChange={e => updateForm('notificationBody', e.target.value)} placeholder="Your daily summary is ready for review." />
-              </label>
+              <Field id="job-notification-title" label="Notification Title">
+                {(control) => (
+                  <Input {...control} required className={DIALOG_CONTROL_CLASS}
+                    value={form.notificationTitle}
+                    onChange={e => updateForm('notificationTitle', e.target.value)}
+                    placeholder="Daily brief ready" />
+                )}
+              </Field>
+              <Field id="job-notification-body" label="Notification Body" description="Optional">
+                {(control) => (
+                  <Textarea {...control} rows={3} className={DIALOG_CONTROL_CLASS}
+                    value={form.notificationBody}
+                    onChange={e => updateForm('notificationBody', e.target.value)}
+                    placeholder="Your daily summary is ready for review." />
+                )}
+              </Field>
             </div>
-            <div className="modal-footer">
+            <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
               <Button variant="outline" size="sm" type="button" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button size="sm" type="submit"
                 disabled={createMut.isPending || updateMut.isPending}>
@@ -356,8 +420,8 @@ export function ScheduledJobsPage() {
               </Button>
             </div>
           </form>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Shared destructive-action confirmation (Task 10): the Delete control

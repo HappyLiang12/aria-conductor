@@ -321,10 +321,53 @@ describe('KanbanBoard live move feedback (S6)', () => {
       rerender(<QueryClientProvider client={qc}><DrawerProvider><KanbanBoard /></DrawerProvider></QueryClientProvider>);
     });
     const card = container.querySelector('[data-card="k-1"]');
-    expect(card!.className).toMatch(/moving/);
+    expect(card).toHaveAttribute('data-flash', 'ok');
+    // Outline, not ring: the card's state ring is box-shadow based, so the
+    // flash must stay on the separate outline property. (Computed paint is
+    // browser-only; this pins the emitted classes.)
+    expect(card!.className).toContain('outline-2');
+    expect(card!.className).toContain('outline-primary/60');
+    expect(card!.className).not.toContain('ring-2');
 
     act(() => { vi.advanceTimersByTime(1300); });
-    expect(container.querySelector('[data-card="k-1"]')!.className).not.toMatch(/moving/);
+    expect(container.querySelector('[data-card="k-1"]')).not.toHaveAttribute('data-flash');
+  });
+
+  it('keeps the flash perceivable on a REVIEW card and restores the gate outline after it', async () => {
+    vi.useFakeTimers();
+    kanbanData = [
+      baseItem({ id: 'k-rev', title: 'Gate card', status: 'REVIEW' }),
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container, rerender } = ui(qc);
+    await act(async () => { vi.advanceTimersByTime(50); });
+
+    act(() => {
+      mockCtx = {
+        lastMessage: {
+          type: 'kanban.transitioned',
+          payload: { itemId: 'k-rev', fromStatus: 'IN_PROGRESS', toStatus: 'REVIEW' },
+          timestamp: 't',
+        },
+        isConnected: true,
+      };
+      rerender(<QueryClientProvider client={qc}><DrawerProvider><KanbanBoard /></DrawerProvider></QueryClientProvider>);
+    });
+
+    const card = container.querySelector('[data-card="k-rev"]') as HTMLElement;
+    expect(card).toHaveAttribute('data-flash', 'ok');
+    // Both affordances share the outline property, so the permanent gate outline
+    // yields only while the flash is active — never the other way round.
+    expect(card.className).toContain('outline-2');
+    expect(card.className).toContain('outline-primary/60');
+    expect(card.className).not.toContain('outline-warning/30');
+
+    // Once the flash clears, the REVIEW gate outline must come back.
+    act(() => { vi.advanceTimersByTime(1300); });
+    const settled = container.querySelector('[data-card="k-rev"]') as HTMLElement;
+    expect(settled).not.toHaveAttribute('data-flash');
+    expect(settled.className).not.toContain('outline-2');
+    expect(settled.className).toContain('outline-warning/30');
   });
 });
 
@@ -349,9 +392,12 @@ describe('KanbanBoard assigning indicator (spec 4.2)', () => {
     });
 
     const card = container.querySelector('[data-card="k-1"]');
-    expect(card!.textContent).toContain('◐ Aria assigning…');
-    // Same moving affordance as the transition flash.
-    expect(card!.className).toMatch(/moving/);
+    expect(card!.textContent).toContain('Aria assigning…');
+    // Same C flash affordance as the transition result: an outline (not a ring).
+    expect(card).toHaveAttribute('data-flash', 'assign');
+    expect(card!.className).toContain('outline-2');
+    expect(card!.className).toContain('outline-warning/60');
+    expect(card!.className).not.toContain('ring-2');
 
     act(() => { vi.advanceTimersByTime(1300); });
     expect(container.querySelector('[data-card="k-1"]')!.textContent).not.toContain('Aria assigning…');
@@ -390,7 +436,7 @@ describe('KanbanBoard status board + DnD (Task 12)', () => {
     await renderBoard([]);
     const column = screen.getByTestId('lane-REVIEW');
     expect(column).toHaveAttribute('data-col', 'REVIEW');
-    expect(column.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(column).toHaveAttribute('data-slot', 'card');
   });
 
   it('renders five status-driven columns and NOT QA Gate / Cancelled', async () => {
@@ -410,6 +456,15 @@ describe('KanbanBoard status board + DnD (Task 12)', () => {
   it('shows the "{n} asks" badge on a REVIEW card with pendingAskCount', async () => {
     await renderBoard([baseItem({ id: 'k-3', status: 'REVIEW', pendingAskCount: 2 })]);
     expect(screen.getByText('2 asks')).toBeInTheDocument();
+    // journey-agent-run-report.spec.ts parses the count out of `.pill.warn`, so
+    // the hook must mirror the item's pendingAskCount, not just the testid.
+    const badge = screen.getByTestId('ask-count-badge');
+    expect(badge).toHaveClass('pill', 'warn');
+    expect(badge).toHaveTextContent('2 asks');
+    const parsed = Array.from(document.querySelectorAll('.pill.warn'))
+      .map((el) => el.textContent ?? '')
+      .find((text) => /\d+\s*asks?/.test(text));
+    expect(parsed).toContain('2 asks');
   });
 
   it('never prints a technical id on the card face', async () => {
@@ -771,9 +826,10 @@ describe('KanbanBoard new-task modal (Task 13)', () => {
     await openModal();
     expect(screen.getByLabelText('Title *')).toBeInTheDocument();
     expect(screen.getByLabelText('Description')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'LOW' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'CRITICAL' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'MEDIUM' }).className).toContain('on');
+    const priority = screen.getByRole('radiogroup', { name: 'Priority' });
+    expect(within(priority).getByRole('radio', { name: 'LOW' })).toBeInTheDocument();
+    expect(within(priority).getByRole('radio', { name: 'CRITICAL' })).toBeInTheDocument();
+    expect(within(priority).getByRole('radio', { name: 'MEDIUM' })).toBeChecked();
 
     const select = screen.getByLabelText('Assign to') as HTMLSelectElement;
     expect(select.value).toBe('');
@@ -835,9 +891,11 @@ describe('KanbanBoard new-task modal (Task 13)', () => {
     await openModal();
     await userEvent.click(screen.getByRole('button', { name: 'Create in Todo' }));
     expect(screen.getByText('Title is required')).toBeInTheDocument();
-    // The hosted board spec (and the red form-error styling) key off this
-    // class; the structured create error must keep it.
+    expect(screen.getByText('Title is required')).toBeInTheDocument();
+    // The hosted kanban-board spec selects this wrapper hook by text; keep it
+    // on the rendered error notice.
     expect(screen.getByText('Title is required').closest('.kanban-form-error')).not.toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('Title is required');
     expect(createKanbanItem).not.toHaveBeenCalled();
   });
 
@@ -1306,6 +1364,97 @@ describe('KanbanBoard honest query states and mobile lane selector', () => {
     expect(screen.queryByText('Todo item')).not.toBeInTheDocument();
     expect(screen.queryByTestId('lane-TODO')).not.toBeInTheDocument();
     mockedMedia.mockReturnValue(false);
+  });
+});
+
+describe('KanbanBoard C composition and focus continuity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockCtx = { lastMessage: null, isConnected: false };
+    vi.mocked(listKanbanItems).mockImplementation(() => Promise.resolve(kanbanData) as never);
+  });
+
+  const renderBoard = async (data: KanbanItem[]) => {
+    kanbanData = data;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const utils = ui(qc);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    return utils;
+  };
+
+  const flushDragState = async () => {
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  };
+
+  it('renders lanes and cards on C Card surfaces while keeping their test hooks', async () => {
+    const { container } = await renderBoard([baseItem({ status: 'REVIEW' })]);
+
+    const lane = screen.getByTestId('lane-REVIEW');
+    expect(lane).toHaveAttribute('data-col', 'REVIEW');
+    expect(lane).toHaveAttribute('data-slot', 'card');
+    expect(lane).toHaveClass('min-w-0');
+    // Retained only as the E2E selector hook; the `.col-k` paint is retired by
+    // the coordinator with this packet.
+    expect(lane).toHaveClass('col-k');
+
+    const card = container.querySelector('[data-card="k-1"]') as HTMLElement;
+    expect(card).toHaveClass('card');
+    // multi-agent-lifecycle.spec.ts counts `.kanban-card` nodes on the board.
+    expect(card).toHaveClass('kanban-card');
+    expect(card).toHaveAttribute('data-slot', 'card');
+    const title = card.querySelector('.t') as HTMLElement;
+    expect(title).toHaveClass('break-words');
+  });
+
+  it('keeps keyboard focus on the moved card opener after a confirmed drop', async () => {
+    const { transitionKanbanItem } = await import('../../api/kanban');
+    vi.mocked(transitionKanbanItem).mockResolvedValue(baseItem({ status: 'IN_PROGRESS' }));
+    const { container } = await renderBoard([baseItem()]);
+    // The refetch after the authoritative transition returns the card in its
+    // new lane, exactly like the server would.
+    kanbanData = [baseItem({ status: 'IN_PROGRESS' })];
+
+    const card = container.querySelector('[data-card="k-1"]') as HTMLElement;
+    fireEvent.dragStart(card);
+    await flushDragState();
+    const lane = screen.getByTestId('lane-IN_PROGRESS');
+    fireEvent.dragOver(lane);
+    fireEvent.drop(lane);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Open task Test task' })).toHaveFocus(),
+    );
+  });
+
+  it('returns focus to the board heading when a denied card leaves the board', async () => {
+    const { transitionKanbanItem } = await import('../../api/kanban');
+    vi.mocked(transitionKanbanItem).mockResolvedValue(baseItem({ status: 'CANCELLED' }));
+    await renderBoard([baseItem({ id: 'k-gone', status: 'REVIEW', pendingAskCount: 1 })]);
+    kanbanData = [];
+
+    await userEvent.click(screen.getByLabelText('Quick deny'));
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 2, name: /kanban board/i })).toHaveFocus(),
+    );
+  });
+
+  it('uses the shared field and a native priority radiogroup in the new-task editor', async () => {
+    await renderBoard([]);
+    act(() => { screen.getByRole('button', { name: /\+ new item/i }).click(); });
+
+    const dialog = screen.getByRole('dialog', { name: 'New task' });
+    expect(dialog.querySelectorAll('[data-slot="field"]').length).toBeGreaterThanOrEqual(3);
+    expect(dialog.querySelector('[data-slot="input"]')).not.toBeNull();
+    expect(dialog.querySelector('[data-slot="textarea"]')).not.toBeNull();
+    // The row class is retained as the hosted-spec hook; the priority control is
+    // now a native radiogroup rather than the retired `.priority-seg` buttons.
+    expect(dialog.querySelectorAll('.kanban-form-row')).toHaveLength(4);
+    expect(dialog.querySelector('.priority-seg')).toBeNull();
+
+    const low = within(dialog).getByRole('radio', { name: 'LOW' });
+    await userEvent.click(low);
+    expect(low).toBeChecked();
   });
 });
 

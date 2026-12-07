@@ -335,4 +335,39 @@ describe('AriaApprovalCard', () => {
     expect(onSettled).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /allow once/i })).toBeEnabled();
   });
+
+  // C card surface: the ask is one decision card on the token Card, and its
+  // controls are the shared token Button so keyboard focus is visible.
+  it('renders on the token card surface with keyboard-visible token controls', () => {
+    render(<AriaApprovalCard item={pendingAsk} onSettled={vi.fn()} />);
+
+    const card = screen.getByText('mcp__aria-conductor__remember_fact')
+      .closest('.ai-decision-card') as HTMLElement;
+    expect(card).toHaveAttribute('data-slot', 'card');
+    expect(card).toHaveClass('ask-card', 'rounded-lg', 'border-border', 'bg-card');
+
+    const allow = screen.getByRole('button', { name: /allow once/i });
+    expect(allow).toHaveAttribute('data-slot', 'button');
+    expect(allow).toHaveClass('ai-decision-allow', 'focus-visible:ring-2');
+  });
+
+  // C 4.1 long/mixed content: a long tool name and a long unbroken argument
+  // stay inside the card — the pre is bounded and wraps, the name may break.
+  it('wraps a long tool name and a long argument summary inside the card', () => {
+    const longTool = `mcp__aria-conductor__${'very_long_tool_name_'.repeat(6)}`;
+    render(
+      <AriaApprovalCard
+        item={{ ...pendingAsk, toolName: longTool, args: JSON.stringify({ command: 'x'.repeat(400) }) }}
+        onSettled={vi.fn()}
+      />,
+    );
+
+    const card = screen.getByText(longTool).closest('.ai-decision-card') as HTMLElement;
+    expect((card.querySelector('.ai-decision-tool code') as HTMLElement))
+      .toHaveClass('break-all');
+    expect((card.querySelector('.ai-decision-args') as HTMLElement))
+      .toHaveClass('break-words', 'whitespace-pre-wrap', 'max-h-[180px]', 'overflow-auto');
+    expect((card.querySelector('.ai-decision-meta') as HTMLElement))
+      .toHaveClass('text-xs', 'leading-[18px]');
+  });
 });

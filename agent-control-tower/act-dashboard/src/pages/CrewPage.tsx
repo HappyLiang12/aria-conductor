@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, Eraser, Sparkles, TriangleAlert } from 'lucide-react';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
@@ -25,6 +26,11 @@ import { EmptyState } from '../components/layout/EmptyState';
 import { PageFrame } from '../components/layout/PageFrame';
 import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/layout/SectionCard';
+import { Button } from '../components/ui/button';
+import { ChoiceControl } from '../components/ui/choice-control';
+import { Field } from '../components/ui/field';
+import { Input } from '../components/ui/input';
+import { Select } from '../components/ui/select';
 import { StatTile } from '../components/layout/StatTile';
 
 
@@ -36,18 +42,21 @@ interface CreateAgentError extends Error {
  * Crew view — a "control room" for the agent roster.
  *
  * Layout:
- *  1. View header with title + "Add Agent" CTA.
+ *  1. PageHeader (one h1) with the roster actions.
  *  2. Live cost banner derived from the current roster.
- *  3. Active agent grid (rendered as <AgentCard>).
+ *  3. Active agent grid (rendered as <AgentCard>), with origin-classified
+ *     test/stale fixtures folded into one reachable disclosure.
  *  4. Hire-from-catalog template grid (<AgentCatalog>).
  *
- * Add-Agent flow uses the .mini-scrim / .mini-dialog convention so the
- * roster page never navigates away to a separate form. The dialog selects the
- * governed core explicitly from the provider inventory, the execution mode
- * through an explicit picker (Host is never preselected) and, for Host runs,
- * the workspace binding (worktree default, base ref, or an explicitly selected
- * Direct directory). A removed-core value renders as an explicit unsupported
- * state instead of silently falling back to another core.
+ * C (Task 09): the whole surface — cards, test/stale rail, catalog, the
+ * Add-Agent form and the retire controls — reads at the C component scale.
+ * The Add-Agent flow keeps the roster page in place; its `.mini-scrim` /
+ * `.mini-dialog open` hooks remain because the crew E2E flows wait for them.
+ * The dialog selects the governed core explicitly from the provider inventory,
+ * the execution mode through an explicit picker (Host is never preselected)
+ * and, for Host runs, the workspace binding (worktree default, base ref, or an
+ * explicitly selected Direct directory). A removed-core value renders as an
+ * explicit unsupported state instead of silently falling back to another core.
  */
 
 interface AddAgentForm {
@@ -89,13 +98,19 @@ const DOCUMENTED_EXECUTION_MODES: ExecutionMode[] = ['SANDBOX', 'HOST'];
  * Explicit execution-mode selector. The trigger displays exactly the current
  * mode; choosing another mode — including Host — is an explicit action in the
  * opened list, so no mode is ever selected implicitly.
+ *
+ * C (Task 09): the label, control and helper copy are the shared Field anatomy;
+ * the trigger is a control-sized button (raised to 44px at coarse pointers by
+ * the shared rule) with a decorative Lucide chevron.
  */
 function ExecutionModePicker({
+  id,
   value,
   modes,
   disabled,
   onChange,
 }: {
+  id: string;
   value: ExecutionMode;
   modes: ExecutionMode[];
   disabled: boolean;
@@ -103,51 +118,53 @@ function ExecutionModePicker({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="relative">
-      <span
-        id="add-agent-execution-mode-label"
-        className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase"
-      >
-        Execution mode
-      </span>
-      <button
-        type="button"
-        id="add-agent-execution-mode"
-        className="mode-picker-trigger flex w-full items-center justify-between rounded-lg border border-input bg-background px-2.5 py-2 text-left text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
-        aria-labelledby="add-agent-execution-mode-label"
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => setOpen((prev) => !prev)}
-      >
-        {EXECUTION_MODE_LABELS[value]}
-      </button>
-      {open && (
-        <div
-          role="listbox"
-          aria-label="Execution modes"
-          className="absolute inset-x-0 top-full z-20 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl"
-        >
-          {modes.map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="option"
-              aria-selected={mode === value}
-              onClick={() => {
-                onChange(mode);
-                setOpen(false);
-              }}
-              className={`block w-full rounded-md px-2 py-1.5 text-left text-sm text-foreground ${
-                mode === value ? 'bg-primary/15' : 'hover:bg-muted'
-              }`}
+    <Field id={id} label="Execution mode">
+      {(control) => (
+        <div className="relative">
+          {/* A `<button>` is not reliably named by the Field's `<label>` in
+              real AT, so the trigger carries the name explicitly and still
+              announces the current mode. */}
+          <button
+            {...control}
+            type="button"
+            className="flex h-8 w-full items-center justify-between rounded-sm border border-input bg-transparent px-2.5 text-left text-[13px] leading-5 text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            aria-label={`Execution mode: ${EXECUTION_MODE_LABELS[value]}`}
+            disabled={disabled}
+            onClick={() => setOpen((prev) => !prev)}
+          >
+            {EXECUTION_MODE_LABELS[value]}
+            <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          </button>
+          {open && (
+            <div
+              role="listbox"
+              aria-label="Execution modes"
+              className="absolute inset-x-0 top-full z-30 mt-1 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
             >
-              {EXECUTION_MODE_LABELS[mode]}
-            </button>
-          ))}
+              {modes.map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  role="option"
+                  aria-selected={mode === value}
+                  onClick={() => {
+                    onChange(mode);
+                    setOpen(false);
+                  }}
+                  className={`flex min-h-11 w-full items-center rounded-sm px-2.5 text-left text-[13px] leading-5 text-foreground ${
+                    mode === value ? 'bg-primary/15' : 'hover:bg-muted'
+                  }`}
+                >
+                  {EXECUTION_MODE_LABELS[mode]}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
-    </div>
+    </Field>
   );
 }
 
@@ -156,10 +173,14 @@ export default function CrewPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<AddAgentForm>(EMPTY_FORM);
   const [error, setError] = useState<PresentedError | null>(null);
+  // C02: the missing-name validation belongs to the Name field, not to a
+  // floating notice; server/admission errors keep the shared ErrorNotice.
+  const [nameError, setNameError] = useState<string | null>(null);
   // H3 bulk retire selection.
   const [selectedAgents, setSelectedAgents] = useState<Set<string>>(new Set());
   const [retireBusy, setRetireBusy] = useState(false);
   const [retireNote, setRetireNote] = useState<string | null>(null);
+  const [retireNoteFailed, setRetireNoteFailed] = useState(false);
   // retireAgent is operator-only server-side; a refusal is rendered as the
   // operator-session notice (what to do), never as the transport message.
   const [retireRefusal, setRetireRefusal] = useState<unknown | null>(null);
@@ -167,6 +188,12 @@ export default function CrewPage() {
   // Retire selected… control only opens this flag, never the retire itself.
   const [confirmingRetire, setConfirmingRetire] = useState(false);
   const [selectedSkills, setSelectedSkills] = useState<Set<string>>(new Set());
+  // Add-Agent dialog containment (Task 09 review). The surface claims
+  // aria-modal, so it owns focus while open: the opener is captured before
+  // the programmatic focus, Tab is trapped inside, Escape closes it, and the
+  // opener is restored on every close path (cancel, backdrop, Escape, hire).
+  const addAgentDialogRef = useRef<HTMLDivElement | null>(null);
+  const addAgentOpenerRef = useRef<HTMLElement | null>(null);
 
   const toggle = (prev: Set<string>, id: string, on: boolean) => {
     const next = new Set(prev);
@@ -328,9 +355,12 @@ export default function CrewPage() {
     [agents],
   );
 
-  // D2: test/stale fixtures are harness material, not the home crew. The real
-  // crew renders first in the grid; fixtures fold into a collapsed section so
-  // they stay reachable (and selectable) without crowding the roster.
+  // D2: test/stale fixtures belong to the harness, not the home crew. An
+  // authoritative origin decides (E2E folds, USER never does); a record without
+  // one falls back to the `e2e-` harness name so the rail stays reachable on the
+  // current backend, which serves no origin yet. The real crew renders first in
+  // the grid; fixtures fold into a collapsed section so they stay reachable
+  // (and selectable) without crowding the roster.
   const crewAgents = useMemo(
     () => activeAgents.filter((a) => !isTestOrStaleAgent(a)),
     [activeAgents],
@@ -353,22 +383,33 @@ export default function CrewPage() {
   const costSummary = useMemo(() => {
     let totalTokens = 0;
     let totalRuns = 0;
+    let runsWithoutUsage = 0;
     let quietCount = 0;
     for (const a of activeAgents) {
       if (a.healthStatus === 'UNHEALTHY') continue;
       const t = telemetryByAgent.get(a.id);
       totalTokens += t?.totalTokensToday ?? 0;
       totalRuns += t?.runCountToday ?? 0;
+      // L3: a zero beside recorded runs means nothing was measured, not a
+      // measured zero. Count those runs so the banner can say "not reported".
+      if (t && t.runCountToday > 0 && t.totalTokensToday === 0) {
+        runsWithoutUsage += t.runCountToday;
+      }
       if ((t?.runCountToday ?? 0) === 0) quietCount += 1;
     }
     return {
       totalTokens,
       totalRuns,
+      runsWithoutUsage,
       quietCount,
       onlineCount: activeAgents.filter(a => a.healthStatus !== 'UNHEALTHY').length,
       idleCount: activeAgents.filter(a => a.healthStatus === 'DEGRADED').length,
     };
   }, [activeAgents, telemetryByAgent]);
+
+  // The aggregate only exists once a telemetry read has answered; before that
+  // (loading, or a failed first read) a token total is unknown, not zero.
+  const telemetryMissing = telemetryList === undefined;
 
   // H3: one-click preset for obvious leftovers (e2e test agents / unhealthy).
   const leftoverAgents = useMemo(
@@ -382,8 +423,9 @@ export default function CrewPage() {
   const tokensUnrecorded = costSummary.totalTokens === 0 && silentRuns > 0;
 
   const selectLeftovers = () => {
+    setRetireNoteFailed(false);
     if (leftoverAgents.length === 0) {
-      setRetireNote('🧹 No leftover agents found (e2e-* / UNHEALTHY).');
+      setRetireNote('No leftover agents found (e2e-* / UNHEALTHY).');
       return;
     }
     setRetireNote(null);
@@ -410,7 +452,10 @@ export default function CrewPage() {
           refusal = refusal ?? e;
         } else {
           // Not a refusal: the backend's own text, never the bare transport message.
-          const agentName = activeAgents.find((a) => a.id === id)?.name ?? 'Unknown agent';
+          // UX-03: name the agent from the roster; an unknown one is human text,
+          // never an eight-character slice of a technical id.
+          const agentName =
+            activeAgents.find((a) => a.id === id)?.name?.trim() || 'Unknown agent';
           failures.push(
             `${agentName}: ${sanitizeTechnicalText(apiErrorMessage(e, (e as Error)?.message ?? 'failed'))}`,
           );
@@ -420,12 +465,13 @@ export default function CrewPage() {
     setSelectedAgents(new Set());
     setRetireBusy(false);
     setRetireRefusal(refusal);
+    setRetireNoteFailed(failures.length > 0);
     setRetireNote(
       failures.length
-        ? `⚠ Some retires failed — ${failures.join('; ')}`
+        ? `Some retires failed — ${failures.join('; ')}`
         : refusal
           ? null
-          : '🧹 Selected agents retired.',
+          : 'Selected agents retired.',
     );
     queryClient.invalidateQueries({ queryKey: ['agents'] });
   };
@@ -444,26 +490,84 @@ export default function CrewPage() {
 
   const cancelRetire = () => setConfirmingRetire(false);
 
-  const openDialog = () => {
+  const openDialog = useCallback(() => {
+    const active = document.activeElement;
+    addAgentOpenerRef.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
     setForm(EMPTY_FORM);
     setError(null);
+    setNameError(null);
     setSelectedSkills(new Set());
     setDialogOpen(true);
-  };
+  }, []);
 
-  const closeDialog = () => {
+  const closeDialog = useCallback(() => {
     if (createMutation.isPending) return;
     setDialogOpen(false);
     setError(null);
-  };
+    setNameError(null);
+  }, [createMutation.isPending]);
+
+  // Restore the durable opener on every close path, including the success
+  // path where the mutation callback closes the dialog. The effect owns the
+  // dialog's mounted lifetime, so cleanup runs exactly when it disappears.
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const opener = addAgentOpenerRef.current;
+    return () => {
+      addAgentOpenerRef.current = null;
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [dialogOpen]);
+
+  // Escape dismisses and Tab cycles inside the dialog. The listener lives on
+  // the window because a click on static dialog chrome (title/copy) moves
+  // focus to <body>; a dialog-scoped handler would then miss the next Tab and
+  // let focus reach the page behind. Same containment policy as the shared
+  // ConfirmDialog; no new dialog engine.
+  useEffect(() => {
+    if (!dialogOpen) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeDialog();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const dialog = addAgentDialogRef.current;
+      if (!dialog) return;
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((element) => element.getAttribute('aria-hidden') !== 'true');
+      event.preventDefault();
+      if (focusables.length === 0) {
+        dialog.focus();
+        return;
+      }
+      const active = document.activeElement;
+      const index = active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+      const step = event.shiftKey ? -1 : 1;
+      const next =
+        index === -1
+          ? focusables[event.shiftKey ? focusables.length - 1 : 0]
+          : focusables[(index + step + focusables.length) % focusables.length];
+      next?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [dialogOpen, closeDialog]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const name = form.name.trim();
     if (!name) {
-      setError({ text: 'Name is required' });
+      setNameError('Name is required');
       return;
     }
+    setNameError(null);
     if (submissionBlocked) {
       // The blocking selection problem is already rendered in the dialog and the
       // submit control is disabled while it is present; the still-loading
@@ -495,6 +599,15 @@ export default function CrewPage() {
     createMutation.mutate(body);
   };
 
+  // Dialog rows use the shared Field/Input/Select anatomy at the 32px control
+  // height and 13/20 label scale.
+  const dialogFieldOverrides =
+    '[&_label]:mt-0 [&_label]:mb-0 [&_label]:text-[13px] [&_label]:leading-5'
+    + ' [&_label]:normal-case [&_label]:tracking-normal [&_label]:text-foreground'
+    + ' [&_p]:m-0 [&_p]:text-xs [&_p]:leading-[18px]';
+  const dialogControlClass =
+    'h-8';
+
   return (
     <PageFrame>
       <section className="view-zone" data-view="crew" style={{ display: 'block' }}>
@@ -503,9 +616,9 @@ export default function CrewPage() {
           description="Agents on the crew, workload signals, and a hiring catalog of pre-configured roles."
           actions={
             <>
-              <button
-                type="button"
-                className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed! disabled:border-border! disabled:bg-muted/40! disabled:text-muted-foreground! disabled:hover:bg-muted/40!"
+              <Button
+                variant="outline"
+                size="sm"
                 disabled={noLeftovers}
                 title={
                   noLeftovers
@@ -514,15 +627,11 @@ export default function CrewPage() {
                 }
                 onClick={selectLeftovers}
               >
-                Select cleanup candidates ({leftoverAgents.length})
-              </button>
-              <button
-                type="button"
-                className="btn primary inline-flex h-8 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80"
-                onClick={openDialog}
-              >
-                + Add Agent
-              </button>
+                <Eraser className="size-4" aria-hidden="true" /> Select cleanup candidates ({leftoverAgents.length})
+              </Button>
+              <Button size="sm" onClick={openDialog}>
+                <Sparkles className="size-4" aria-hidden="true" /> + Add Agent
+              </Button>
             </>
           }
         />
@@ -532,8 +641,9 @@ export default function CrewPage() {
         <div className="mb-4">
           <SectionCard title="Crew Activity" meta="today">
             {telemetryError && (
-              <div className="mb-2 text-[11px] text-warning">
-                ⚠ Telemetry temporarily unavailable — showing cached or zero values
+              <div className="mb-2 flex items-start gap-2 text-xs leading-[18px] text-warning">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <span>Telemetry temporarily unavailable — showing cached or zero values.</span>
               </div>
             )}
             <div className="crew-cost grid gap-2.5 p-0! sm:grid-cols-3">
@@ -564,10 +674,10 @@ export default function CrewPage() {
         {/* Active agents */}
         <SectionCard title="Agents on Crew" count={`${crewAgents.length} on crew`}>
           {isLoading && (
-            <div className="crew-empty px-3 py-7 text-center text-sm text-muted-foreground">Loading crew…</div>
+            <div className="crew-empty px-3 py-7 text-center text-sm leading-[22px] text-muted-foreground">Loading crew…</div>
           )}
           {queryError && !isLoading && (
-            <div className="crew-empty px-3 py-7 text-center text-sm text-destructive">
+            <div className="crew-empty px-3 py-7 text-center text-sm leading-[22px] text-destructive">
               Failed to load agents. Retry from the rail.
             </div>
           )}
@@ -587,7 +697,7 @@ export default function CrewPage() {
             </div>
           )}
           {!isLoading && crewAgents.length > 0 && (
-            <div className="crew-grid grid grid-cols-1! gap-3 sm:grid-cols-2! xl:grid-cols-4!">
+            <div className="crew-grid grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {crewAgents.map((a) => (
                 <AgentCard
                   key={a.id}
@@ -602,13 +712,13 @@ export default function CrewPage() {
             </div>
           )}
           {/* D2: harness fixtures stay reachable, but collapsed and after the
-              real crew — the roster reads as the crew, not as the test history. */}
+              real crew — the roster reads as the crew, not as test history. */}
           {!isLoading && testAgents.length > 0 && (
-            <details className="mt-3 border-t border-border/60 pt-2" data-testid="crew-test-rail">
-              <summary className="cursor-pointer px-0.5 py-1 text-xs font-medium text-muted-foreground">
+            <details className="mt-3 border-t border-border pt-2" data-testid="crew-test-rail">
+              <summary className="cursor-pointer px-1 py-1 text-xs leading-[18px] font-medium text-muted-foreground">
                 Test / stale ({testAgents.length})
               </summary>
-              <div className="crew-test-grid mt-2 grid grid-cols-1! gap-3 sm:grid-cols-2! xl:grid-cols-4!">
+              <div className="crew-test-grid mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {testAgents.map((a) => (
                   <AgentCard
                     key={a.id}
@@ -624,19 +734,32 @@ export default function CrewPage() {
             </details>
           )}
           {selectedAgents.size > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-xl border border-dashed border-primary/40 px-3 py-2">
-              <span>{selectedAgents.size} selected</span>
+            <div className="mt-3 flex flex-wrap items-center gap-2.5 rounded-lg border border-dashed border-primary/40 px-3 py-2">
+              <span className="text-[13px] leading-5 text-foreground">{selectedAgents.size} selected</span>
               <span className="flex-1" />
-              <button
-                className="btn danger inline-flex h-8 items-center justify-center rounded-lg border border-destructive/40 bg-background px-2.5 text-sm font-medium text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+              <Button
+                variant="destructive"
+                size="sm"
                 disabled={retireBusy}
                 onClick={() => setConfirmingRetire(true)}
               >
                 Retire selected…
-              </button>
+              </Button>
             </div>
           )}
-          {retireNote && <div className="mt-2 text-[11.5px]">{retireNote}</div>}
+          {retireNote && (
+            <div
+              role="status"
+              className={`mt-2 flex items-start gap-2 text-[13px] leading-5 ${
+                retireNoteFailed ? 'text-warning' : 'text-muted-foreground'
+              }`}
+            >
+              {retireNoteFailed
+                ? <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                : <Eraser className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
+              <span className="min-w-0 break-words wrap-anywhere">{retireNote}</span>
+            </div>
+          )}
           {retireRefusal != null && (
             <div className="mt-2">
               <ErrorNotice
@@ -651,7 +774,7 @@ export default function CrewPage() {
         {/* Catalog */}
         <div className="mt-4">
           <SectionCard title="Hire from Catalog">
-            <p className="mb-2 text-xs text-muted-foreground">
+            <p className="mb-2 text-xs leading-[18px] text-muted-foreground">
               Deploy a pre-configured role.
             </p>
             <AgentCatalog />
@@ -659,251 +782,276 @@ export default function CrewPage() {
         </div>
       </section>
 
-      {/* Add Agent mini dialog */}
-      <div
-        className={`mini-scrim fixed inset-0 z-[165] bg-black/55 backdrop-blur-sm transition-opacity ${
-          dialogOpen ? 'open opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-        onClick={closeDialog}
-        aria-hidden={!dialogOpen}
-      />
-      <div
-        className={`mini-dialog fixed top-1/2 left-1/2 z-[170] max-h-[86vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl transition-opacity ${
-          dialogOpen ? 'open opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="add-agent-title"
-        aria-hidden={!dialogOpen}
-        inert={!dialogOpen}
-      >
-        <h3 id="add-agent-title" className="text-base font-semibold text-foreground">Add Agent</h3>
-        <p className="mt-1 mb-3 text-xs text-muted-foreground">
-          Provision a new agent on the crew. You can refine its prompt in the drawer afterwards.
-        </p>
-        <form onSubmit={handleSubmit}>
-          <label htmlFor="add-agent-name" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-            Name
-          </label>
-          <input
-            id="add-agent-name"
-            type="text"
-            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-            value={form.name}
-            placeholder="e.g. Atlas-7 · Release Steward"
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-            autoFocus
+      {/* Add Agent dialog. The `mini-scrim` / `mini-dialog open` hooks stay
+          because the crew E2E flows wait for them; token utilities paint it. */}
+      {dialogOpen && (
+        <>
+          <div
+            className="mini-scrim open fixed inset-0 z-50 bg-black/50"
+            onClick={closeDialog}
+            aria-hidden="true"
           />
-
-          <label htmlFor="add-agent-role" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-            Role
-          </label>
-          <select
-            id="add-agent-role"
-            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-            value={form.role}
-            onChange={(e) => {
-              const role = e.target.value;
-              // Template-driven form: carry the template's core verbatim. A
-              // removed core is kept (and flagged unsupported) — never
-              // substituted for another; a template without a core leaves the
-              // choice to the inventory default / the operator.
-              const template = templates?.find((t) => t.role === role);
-              setForm((prev) => ({
-                ...prev,
-                role,
-                adkProvider: template?.adkProvider ?? '',
-              }));
-            }}
+          <div
+            ref={addAgentDialogRef}
+            className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-4 text-card-foreground shadow-2xl"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-agent-title"
+            tabIndex={-1}
+            onClick={(e) => e.stopPropagation()}
           >
-            {(templates ?? []).map((t) => (
-              <option key={t.id} value={t.role}>{t.label}</option>
-            ))}
-          </select>
+            <h3 id="add-agent-title" className="text-[18px] leading-[26px] font-semibold text-foreground">
+              Add Agent
+            </h3>
+            <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
+              Provision a new agent on the crew. You can refine its prompt in the drawer afterwards.
+            </p>
+            <form onSubmit={handleSubmit} className={`flex flex-col gap-3 ${dialogFieldOverrides}`}>
+              <Field id="add-agent-name" label="Name" error={nameError ?? undefined}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    autoFocus
+                    value={form.name}
+                    placeholder="e.g. Atlas-7 · Release Steward"
+                    className={dialogControlClass}
+                    onChange={(e) => {
+                      setNameError(null);
+                      setForm({ ...form, name: e.target.value });
+                    }}
+                  />
+                )}
+              </Field>
 
-          <label htmlFor="add-agent-model" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-            Model <span className="font-normal tracking-normal text-muted-foreground normal-case">(optional)</span>
-          </label>
-          <input
-            id="add-agent-model"
-            type="text"
-            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-            value={form.model}
-            placeholder="e.g. gpt-4o-mini"
-            onChange={(e) => setForm({ ...form, model: e.target.value })}
-          />
+              <Field id="add-agent-role" label="Role">
+                {(control) => (
+                  <Select
+                    {...control}
+                    value={form.role}
+                    className={dialogControlClass}
+                    onChange={(e) => {
+                      const role = e.target.value;
+                      // Template-driven form: carry the template's core verbatim. A
+                      // removed core is kept (and flagged unsupported) — never
+                      // substituted for another; a template without a core leaves the
+                      // choice to the inventory default / the operator.
+                      const template = templates?.find((t) => t.role === role);
+                      setForm((prev) => ({
+                        ...prev,
+                        role,
+                        adkProvider: template?.adkProvider ?? '',
+                      }));
+                    }}
+                  >
+                    {(templates ?? []).map((t) => (
+                      <option key={t.id} value={t.role}>{t.label}</option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
 
-          <label htmlFor="add-agent-core" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-            Agent core
-          </label>
-          <select
-            id="add-agent-core"
-            className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-            value={form.adkProvider}
-            onChange={(e) => setForm({ ...form, adkProvider: e.target.value })}
-          >
-            {form.adkProvider === '' && (
-              <option value="" disabled>Select an agent core…</option>
-            )}
-            {form.adkProvider !== '' && !selectedCoreInfo && (
-              // A stored/removed core is shown as unsupported, never remapped.
-              <option value={form.adkProvider}>{form.adkProvider} — unsupported core</option>
-            )}
-            {(adkProviders ?? []).map((p) => (
-              <option key={p.id} value={p.id}>{p.displayName}</option>
-            ))}
-          </select>
+              <Field id="add-agent-model" label="Model (optional)">
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={form.model}
+                    placeholder="e.g. gpt-4o-mini"
+                    className={dialogControlClass}
+                    onChange={(e) => setForm({ ...form, model: e.target.value })}
+                  />
+                )}
+              </Field>
 
-          <ExecutionModePicker
-            value={form.executionMode}
-            modes={supportedModes}
-            disabled={!selectedCoreInfo}
-            onChange={(mode) =>
-              setForm((prev) => ({
-                ...prev,
-                executionMode: mode,
-                // Leaving Host drops nothing; entering Direct clears a base ref
-                // so a stale ref can never be submitted with a Direct run.
-                workspaceBaseRef: mode === 'HOST' ? prev.workspaceBaseRef : '',
-              }))
-            }
-          />
+              <Field id="add-agent-core" label="Agent core">
+                {(control) => (
+                  <Select
+                    {...control}
+                    value={form.adkProvider}
+                    className={dialogControlClass}
+                    onChange={(e) => setForm({ ...form, adkProvider: e.target.value })}
+                  >
+                    {form.adkProvider === '' && (
+                      <option value="" disabled>Select an agent core…</option>
+                    )}
+                    {form.adkProvider !== '' && !selectedCoreInfo && (
+                      // A stored/removed core is shown as unsupported, never remapped.
+                      <option value={form.adkProvider}>{form.adkProvider} — unsupported core</option>
+                    )}
+                    {(adkProviders ?? []).map((p) => (
+                      <option key={p.id} value={p.id}>{p.displayName}</option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
 
-          {selectedCoreInfo && (
-            <div
-              className={`mt-2 text-[11.5px] ${
-                coreHealthError || coreHealth?.healthy === false
-                  ? 'text-warning'
-                  : 'text-muted-foreground'
-              }`}
-            >
-              {coreHealthLoading
-                ? `Probing ${selectedCoreInfo.displayName}…`
-                : coreHealth?.healthy
-                  ? `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core answered its health probe.`
-                  : `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core did not answer its health probe; launches may fail admission.`}
-            </div>
-          )}
-
-          {form.executionMode === 'HOST' && (
-            <>
-              <label htmlFor="add-agent-workspace-mode" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                Host workspace mode
-              </label>
-              <select
-                id="add-agent-workspace-mode"
-                className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-                value={form.workspaceMode}
-                onChange={(e) => {
-                  const workspaceMode = e.target.value as WorkspaceMode;
+              <ExecutionModePicker
+                id="add-agent-execution-mode"
+                value={form.executionMode}
+                modes={supportedModes}
+                disabled={!selectedCoreInfo}
+                onChange={(mode) =>
                   setForm((prev) => ({
                     ...prev,
-                    workspaceMode,
-                    // Base ref applies only to a worktree.
-                    workspaceBaseRef: workspaceMode === 'DIRECT' ? '' : prev.workspaceBaseRef,
-                  }));
-                }}
-              >
-                <option value="WORKTREE">Worktree (managed from the admitted repository)</option>
-                <option value="DIRECT">Direct (an explicitly selected trusted directory)</option>
-              </select>
+                    executionMode: mode,
+                    // Leaving Host drops nothing; entering Direct clears a base ref
+                    // so a stale ref can never be submitted with a Direct run.
+                    workspaceBaseRef: mode === 'HOST' ? prev.workspaceBaseRef : '',
+                  }))
+                }
+              />
 
-              {form.workspaceMode === 'WORKTREE' ? (
+              {selectedCoreInfo && (
+                <div
+                  className={`text-xs leading-[18px] ${
+                    coreHealthError || coreHealth?.healthy === false
+                      ? 'text-warning'
+                      : 'text-muted-foreground'
+                  }`}
+                >
+                  {coreHealthLoading
+                    ? `Probing ${selectedCoreInfo.displayName}…`
+                    : coreHealth?.healthy
+                      ? `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core answered its health probe.`
+                      : `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core did not answer its health probe; launches may fail admission.`}
+                </div>
+              )}
+
+              {form.executionMode === 'HOST' && (
                 <>
-                  <label htmlFor="add-agent-workspace-path" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                    Repository path
-                  </label>
-                  <input
-                    id="add-agent-workspace-path"
-                    type="text"
-                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-                    value={form.workspacePath}
-                    placeholder="e.g. /srv/repos/atlas"
-                    onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
-                  />
-                  <label htmlFor="add-agent-workspace-base-ref" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                    Base ref (optional)
-                  </label>
-                  <input
-                    id="add-agent-workspace-base-ref"
-                    type="text"
-                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-                    value={form.workspaceBaseRef}
-                    placeholder="e.g. main"
-                    onChange={(e) => setForm({ ...form, workspaceBaseRef: e.target.value })}
-                  />
-                </>
-              ) : (
-                <>
-                  <label htmlFor="add-agent-workspace-path" className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                    Direct directory
-                  </label>
-                  <input
-                    id="add-agent-workspace-path"
-                    type="text"
-                    className="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-                    value={form.workspacePath}
-                    placeholder="Trusted backend-local directory"
-                    onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
-                  />
-                  <div className="mt-1.5 text-[11px] text-muted-foreground">
-                    Direct is never inferred from the browser's location and never falls back to
-                    a worktree; it leases exactly the directory you name here.
-                  </div>
+                  <Field id="add-agent-workspace-mode" label="Host workspace mode">
+                    {(control) => (
+                      <Select
+                        {...control}
+                        value={form.workspaceMode}
+                        className={dialogControlClass}
+                        onChange={(e) => {
+                          const workspaceMode = e.target.value as WorkspaceMode;
+                          setForm((prev) => ({
+                            ...prev,
+                            workspaceMode,
+                            // Base ref applies only to a worktree.
+                            workspaceBaseRef: workspaceMode === 'DIRECT' ? '' : prev.workspaceBaseRef,
+                          }));
+                        }}
+                      >
+                        <option value="WORKTREE">Worktree (managed from the admitted repository)</option>
+                        <option value="DIRECT">Direct (an explicitly selected trusted directory)</option>
+                      </Select>
+                    )}
+                  </Field>
+
+                  {form.workspaceMode === 'WORKTREE' ? (
+                    <>
+                      <Field id="add-agent-workspace-path" label="Repository path">
+                        {(control) => (
+                          <Input
+                            {...control}
+                            value={form.workspacePath}
+                            placeholder="e.g. /srv/repos/atlas"
+                            className={dialogControlClass}
+                            onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <Field id="add-agent-workspace-base-ref" label="Base ref (optional)">
+                        {(control) => (
+                          <Input
+                            {...control}
+                            value={form.workspaceBaseRef}
+                            placeholder="e.g. main"
+                            className={dialogControlClass}
+                            onChange={(e) => setForm({ ...form, workspaceBaseRef: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                    </>
+                  ) : (
+                    <>
+                      <Field id="add-agent-workspace-path" label="Direct directory">
+                        {(control) => (
+                          <Input
+                            {...control}
+                            value={form.workspacePath}
+                            placeholder="Trusted backend-local directory"
+                            className={dialogControlClass}
+                            onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
+                          />
+                        )}
+                      </Field>
+                      <div className="text-xs leading-[18px] text-muted-foreground">
+                        Direct is never inferred from the browser's location and never falls back to
+                        a worktree; it leases exactly the directory you name here.
+                      </div>
+                    </>
+                  )}
                 </>
               )}
-            </>
-          )}
 
-          <div className="mt-2.5">
-            <label className="mt-2 mb-1 block text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-              Recommended skills <span className="font-normal tracking-normal text-muted-foreground normal-case">· {selectedSkills.size} selected</span>
-            </label>
-            <div className="max-h-[120px] overflow-y-auto rounded-lg border border-border p-1.5">
-              {(roleDefaults?.skills ?? []).length === 0 && (
-                <div className="text-xs text-muted-foreground">No default skills for this role yet.</div>
+              <fieldset className="flex flex-col gap-1.5">
+                <legend className="text-[13px] leading-5 font-medium text-foreground">
+                  Recommended skills{' '}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    · {selectedSkills.size} selected
+                  </span>
+                </legend>
+                <div className="max-h-[140px] overflow-y-auto rounded-sm border border-border p-1">
+                  {(roleDefaults?.skills ?? []).length === 0 && (
+                    <div className="px-1 py-2 text-xs leading-[18px] text-muted-foreground">
+                      No default skills for this role yet.
+                    </div>
+                  )}
+                  {(roleDefaults?.skills ?? []).map((s) => (
+                    <label
+                      key={s.id}
+                      className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-1 text-[13px] leading-5"
+                    >
+                      <ChoiceControl
+                        type="checkbox"
+                        checked={selectedSkills.has(s.id)}
+                        onChange={(e) => setSelectedSkills((p) => toggle(p, s.id, e.target.checked))}
+                      />
+                      <span className="min-w-0 break-words">{s.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              {selectionError && (
+                <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words wrap-anywhere">{selectionError}</span>
+                </div>
               )}
-              {(roleDefaults?.skills ?? []).map((s) => (
-                <label key={s.id} className="flex items-center gap-2 py-0.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={selectedSkills.has(s.id)}
-                    onChange={(e) => setSelectedSkills((p) => toggle(p, s.id, e.target.checked))}
-                  />
-                  <span>{s.name}</span>
-                </label>
-              ))}
-            </div>
-          </div>
+              {error && (
+                <div>
+                  <ErrorNotice presented={error} />
+                </div>
+              )}
 
-          {selectionError && (
-            <div className="mt-2.5 text-[11.5px] text-warning">{selectionError}</div>
-          )}
-          {error && (
-            <div className="mt-2.5">
-              <ErrorNotice presented={error} />
-            </div>
-          )}
-
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
-              onClick={closeDialog}
-              disabled={createMutation.isPending}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn primary inline-flex h-8 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
-              disabled={createMutation.isPending || submissionBlocked}
-            >
-              {createMutation.isPending ? 'Hiring…' : 'Hire Agent'}
-            </button>
+              <div className="mt-1 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={closeDialog}
+                  disabled={createMutation.isPending}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  busy={createMutation.isPending}
+                  busyLabel="Hiring…"
+                  disabled={submissionBlocked}
+                >
+                  Hire Agent
+                </Button>
+              </div>
+            </form>
           </div>
-        </form>
-      </div>
+        </>
+      )}
 
       {/* Bulk retire confirmation — shared destructive-action dialog (Task 10) */}
       <ConfirmDialog

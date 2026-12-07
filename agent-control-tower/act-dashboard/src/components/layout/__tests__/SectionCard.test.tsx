@@ -35,4 +35,23 @@ describe('SectionCard', () => {
 
     expect(screen.getByText('12+')).toBeInTheDocument();
   });
+
+  // C3.3: component heading 14/22; C3.4: 6px object surfaces, flat paint (no
+  // card shadow, no blur). Browser geometry is measured in the page matrix.
+  it('uses the C component-heading and object-surface geometry', () => {
+    render(
+      <SectionCard title="Fleet">
+        <p>Agent list</p>
+      </SectionCard>,
+    );
+
+    expect(screen.getByRole('heading', { name: 'Fleet' })).toHaveClass(
+      'text-sm',
+      'leading-[22px]',
+    );
+    const card = screen.getByText('Agent list').closest('[data-slot="card"]') as HTMLElement;
+    expect(card).toHaveClass('rounded-lg');
+    expect(card.className).not.toMatch(/shadow/);
+    expect(card.className).not.toMatch(/backdrop-blur/);
+  });
 });

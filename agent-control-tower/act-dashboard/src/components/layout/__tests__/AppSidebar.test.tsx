@@ -79,13 +79,42 @@ describe('AppSidebar', () => {
     expect(screen.getByRole('link', { name: /chat/i })).toHaveAttribute('aria-current', 'page');
   });
 
-  it('paints the active destination from tokens, over the legacy rail gradient', () => {
+  it('paints the active destination from the C accent role', () => {
     renderSidebar('/runs');
     const active = screen.getByRole('link', { name: /runs/i });
-    // `!` utilities beat the unlayered `.rail-btn.active` gradient/glow.
-    expect(active).toHaveClass('bg-primary/20!', 'text-foreground!', 'shadow-none!');
-    expect(active).toHaveClass('hover:bg-primary/25!');
-    expect(screen.getByRole('link', { name: /overview/i })).not.toHaveClass('bg-primary/20!');
+    // The legacy unlayered `.rail-btn.active` gradient is retired; selection is
+    // the C accent surface in both themes.
+    expect(active).toHaveClass('bg-accent', 'text-accent-foreground');
+    expect(active).not.toHaveClass('bg-primary/20!');
+    expect(screen.getByRole('link', { name: /overview/i })).not.toHaveClass('bg-accent');
+  });
+
+  // The sidebar primitive emits `data-active:bg-sidebar-accent`, whose data
+  // variant Tailwind wraps in `:where()` (so it lands at (0,1,0)) — the plain
+  // `bg-accent` would tie and lose on order. The active class set must carry the
+  // higher-specificity arbitrary variant (class + .rail-btn + [aria-current=page]
+  // = (0,3,0)) that deterministically wins and keeps the desktop rail aligned
+  // with the mobile strip when --color-accent changes (Task 23).
+  it('selects the active destination with the higher-specificity accent variant', () => {
+    renderSidebar('/runs');
+    const active = screen.getByRole('link', { name: /runs/i });
+    expect(active.className).toContain('[&.rail-btn[aria-current=page]]:bg-accent');
+    expect(active.className).toContain('[&.rail-btn[aria-current=page]]:text-accent-foreground');
+
+    // A non-active destination carries the hover guard but never the active one.
+    const idle = screen.getByRole('link', { name: /overview/i });
+    expect(idle.className).toContain('[&.rail-btn:hover]:bg-accent');
+    expect(idle.className).not.toContain('[&.rail-btn[aria-current=page]]');
+  });
+
+  it('carries the rail hook on the C sidebar container', () => {
+    renderSidebar();
+    const rail = document.querySelector('.rail');
+    expect(rail).not.toBeNull();
+    expect(rail).toHaveClass('bg-sidebar');
+    // Legacy `.rail` paint is gone, so the shell states geometry with utilities
+    // instead of out-ranking the stylesheet with `!` overrides.
+    expect(rail?.className ?? '').not.toContain('!');
   });
 
   it('keeps the existing rail classes and data-view hooks on the links', () => {

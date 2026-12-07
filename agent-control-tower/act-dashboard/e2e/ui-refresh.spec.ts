@@ -195,14 +195,14 @@ test.describe('UI refresh acceptance', () => {
 
   test('shell surfaces use solid token paint in both themes', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('.panel').first()).toBeVisible();
+    await expect(page.locator('[data-slot="card"]').first()).toBeVisible();
 
     for (const theme of ['dark', 'light'] as const) {
       if (theme === 'light') {
         await page.getByRole('button', { name: 'Toggle theme' }).click();
         await expect(page.locator('body')).toHaveClass(/light/);
       }
-      for (const selector of ['body', '.panel', '.rail', '.rail-btn.active']) {
+      for (const selector of ['body', '[data-slot="card"]', '.rail', '.rail-btn.active']) {
         const backgroundImage = await page.locator(selector).first().evaluate(
           (element) => getComputedStyle(element).backgroundImage,
         );

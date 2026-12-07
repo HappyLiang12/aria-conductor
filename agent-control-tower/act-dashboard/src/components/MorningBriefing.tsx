@@ -7,7 +7,9 @@ import { useWebSocketContext } from './Layout';
 import { formatTimestamp } from '../utils/formatTime';
 import { isKanbanEvent, isRunLifecycleEvent } from '../utils/wsEvents';
 import { reviewNeedsHuman } from '../utils/reviewState';
-import { SectionCard } from './layout/SectionCard';
+import { Card, CardContent } from './ui/card';
+import { StateNotice } from './StateNotice';
+import { queryPhase } from '../utils/queryState';
 
 function getTimeGreeting(): string {
   const hour = new Date().getHours();
@@ -39,18 +41,25 @@ export default function MorningBriefing() {
       queryClient.invalidateQueries({ queryKey: ['runs-all'] });
     }
   }, [lastMessage, queryClient]);
-  const { data: summary } = useQuery({
+  const summaryQuery = useQuery({
     queryKey: ['dashboard-summary'],
     queryFn: getSummary,
     refetchInterval: 30000,
   });
 
-  const { data: kanbanItems } = useQuery({
+  const kanbanQuery = useQuery({
     queryKey: ['kanban-items'],
     queryFn: () => listKanbanItems(),
     refetchInterval: 30000,
   });
 
+  const { data: summary } = summaryQuery;
+  const { data: kanbanItems } = kanbanQuery;
+  const summaryPhase = queryPhase(summaryQuery);
+  const kanbanPhase = queryPhase(kanbanQuery);
+  const briefingLoading = summaryPhase === 'loading' || kanbanPhase === 'loading';
+  const briefingFailed = summaryPhase === 'error' || kanbanPhase === 'error';
+  const briefingStale = summaryPhase === 'stale' || kanbanPhase === 'stale';
   // The board and the run list are separate sources: a run can fail without a
   // card moving, so "quiet" needs this count as well.
   const { data: runs } = useQuery({
@@ -83,10 +92,30 @@ export default function MorningBriefing() {
     failed === 0;
 
   return (
-    <section id="panel-briefing">
-      <SectionCard title={getTimeGreeting()} meta="auto-generated">
-        <div className="space-y-2 text-xs leading-relaxed text-muted-foreground">
-          <div className="text-sm font-semibold text-card-foreground">
+    <section className="flex flex-col gap-2" id="panel-briefing">
+      <h2 className="flex flex-wrap items-baseline gap-2 text-[18px] leading-[26px] font-semibold text-foreground">
+        <span>{getTimeGreeting()}</span>
+        <span className="text-[12px] leading-[18px] font-normal text-muted-foreground">· Auto-generated</span>
+      </h2>
+      <Card>
+        <CardContent className="space-y-2 text-[13px] leading-5 text-muted-foreground">
+          {briefingLoading && <StateNotice kind="loading" title="Loading briefing…" />}
+          {briefingFailed && (
+            <StateNotice
+              kind="error"
+              title="Briefing unavailable"
+              message="The briefing sources could not be loaded."
+            />
+          )}
+          {briefingStale && !briefingFailed && (
+            <StateNotice
+              kind="stale"
+              title="Refresh failed — showing last known briefing"
+            />
+          )}
+          {!briefingLoading && !briefingFailed && (
+          <>
+          <div className="text-sm leading-[22px] font-semibold text-card-foreground">
             Snapshot · {generatedAt}
           </div>
           {allZero ? (
@@ -108,16 +137,12 @@ export default function MorningBriefing() {
                 and run status — so each label names its own source; the wording must
                 not imply that "in progress" cards and "running" runs are one set. */}
             <li>
-              <b className={stats.done > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted-foreground'}>
-                {stats.done} cards done
-              </b>
+              <b className="text-success">{stats.done} cards done</b>
             </li>
             {/* Single HITL signal (D7): only the Review cards count; the
                 pendingApprovals item was removed to avoid a second signal. */}
             <li>
-              <b className={stats.review > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'}>
-                {stats.review} cards in review
-              </b>
+              <b className="text-warning">{stats.review} cards in review</b>
             </li>
             <li>
               <b className={running > 0 ? 'text-primary' : 'text-muted-foreground'}>
@@ -129,8 +154,13 @@ export default function MorningBriefing() {
             </li>
           </ul>
           )}
-        </div>
-      </SectionCard>
+          <div className="text-[12px] leading-[18px] text-muted-foreground">
+            Generated at {generatedAt}
+          </div>
+          </>
+          )}
+        </CardContent>
+      </Card>
     </section>
   );
 }

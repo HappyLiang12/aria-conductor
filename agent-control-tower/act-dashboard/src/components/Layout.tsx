@@ -60,15 +60,11 @@ export function ConnectionBanner() {
 
   if (!paused) return null;
   return (
+    // C07/C13: a disconnected feed is warning evidence, so it paints from the
+    // semantic warning role instead of fixed yellow literals.
     <div
       role="status"
-      style={{
-        background: 'rgba(245,158,11,.12)',
-        borderBottom: '1px solid rgba(245,158,11,.4)',
-        color: '#ffd884',
-        padding: '6px 14px',
-        fontSize: 12,
-      }}
+      className="border-b border-warning/40 bg-warning-surface px-3.5 py-1.5 text-xs text-warning"
     >
       Live updates paused — reconnecting…
     </div>

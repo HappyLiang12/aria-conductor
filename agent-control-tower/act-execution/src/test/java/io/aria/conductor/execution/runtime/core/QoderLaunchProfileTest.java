@@ -158,6 +158,24 @@ class QoderLaunchProfileTest {
         }
     }
 
+    @Test
+    void qoderHostLaunchesTheAcpBridgeAndNeverTheQwenLiveBridge() throws Exception {
+        Fixture fixture = fixture();
+        Path cli = executable(fixture.root().resolve("bin"), "qodercli.exe");
+        Path acpBridge = bridgeEntry(fixture.root().resolve("packages").resolve("qoder-acp-bridge"));
+        QoderCoreAdapter adapter = new QoderCoreAdapter(new QoderCoreAdapter.QoderProfile(
+                "node", acpBridge.toString(), cli.toString(), List.of(), Map.of(), Map.of(), "1.1.61", "efficient"),
+                wiring);
+
+        LaunchProfile profile = adapter.launchProfile(fixture.spec(), fixture.environment(),
+                new SecretBundle("qoder:operator", Map.of(CLI_VARIABLE, CREDENTIAL_VALUE)));
+
+        assertThat(profile.argv())
+                .as("qoder/HOST owns the ACP bridge process, whose result path is not the Qwen live guard")
+                .contains(acpBridge.toString())
+                .noneMatch(arg -> arg.contains("qwen-live-bridge"));
+    }
+
     /**
      * The restored platform-MCP wiring: only the Aria assistant's run carries
      * the bridge's worker-MCP flags, and the run-owned token file they name is

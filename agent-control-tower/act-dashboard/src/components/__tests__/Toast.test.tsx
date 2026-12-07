@@ -29,6 +29,19 @@ vi.mock('../Layout', () => ({
   useWebSocketContext: () => useContext(TestWsContext),
 }));
 
+// UX-01 separation: dismissing a local summary must never touch the persisted
+// read APIs the notification centre owns. Mocking the module (rather than only
+// asserting on rendered output) keeps that guard in place if the Toast ever
+// starts importing the client.
+vi.mock('../../api/ariaNotifications', () => ({
+  getUnreadCount: vi.fn(),
+  listNotifications: vi.fn(),
+  markRead: vi.fn(),
+  markAllRead: vi.fn(),
+}));
+
+import { markAllRead, markRead } from '../../api/ariaNotifications';
+
 // Set by the mounted stub; emitting mirrors one ws.onmessage frame.
 let pushEvent: (e: WsEvent) => void = () => {};
 
@@ -93,6 +106,7 @@ function LocationTracker({ paths }: { paths: string[] }) {
 describe('Toast', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
@@ -239,52 +253,17 @@ describe('Toast', () => {
       timestamp: 't2',
     });
     expect(screen.getAllByText('Once only')).toHaveLength(1);
+    // Grouping must not count a duplicate delivery as another notification.
+    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '1');
   });
 
-  it('dismisses a toast automatically after 5 seconds', () => {
+  it('requires manual dismissal instead of expiring a summary', () => {
     renderToast();
-    emit({ type: 'run.completed', payload: {}, timestamp: 't1' });
+    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
+    act(() => vi.advanceTimersByTime(60_000));
     expect(screen.getByText('Run Completed')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(4999);
-    });
-    expect(screen.getByText('Run Completed')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Run Completed' }));
     expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
-  });
-
-  // Regression: the dismiss timer of an older toast must survive the arrival
-  // of newer events (previously the effect cleanup cancelled it, freezing the
-  // whole toast stack on screen).
-  it('dismisses each toast on its own schedule even when newer events arrive', () => {
-    renderToast();
-
-    emit({ type: 'run.completed', payload: { status: 'FAILED', n: 1 }, timestamp: 't1' });
-    expect(screen.getByText('Run Failed')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(3000);
-    });
-
-    // A second noteworthy event arrives at t+3s; the first toast must still
-    // expire at t+5s.
-    emit({ type: 'approval.requested', payload: { n: 2 }, timestamp: 't2' });
-    expect(screen.getByText('Approval Needed')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(2000); // t+5s
-    });
-    expect(screen.queryByText('Run Failed')).not.toBeInTheDocument();
-    expect(screen.getByText('Approval Needed')).toBeInTheDocument();
-
-    act(() => {
-      vi.advanceTimersByTime(3000); // t+8s
-    });
-    expect(screen.queryByText('Approval Needed')).not.toBeInTheDocument();
   });
 
   // Review P2-1: failures arrive as run.completed with payload.status, so the
@@ -303,14 +282,6 @@ describe('Toast', () => {
 
     expect(screen.getByText('Housekeeping Executed')).toBeInTheDocument();
     expect(screen.queryByText('audit.HOUSEKEEPING_EXECUTED')).not.toBeInTheDocument();
-  });
-
-  it('keeps at most 5 toasts on screen', () => {
-    renderToast();
-    for (let i = 0; i < 7; i++) {
-      emit({ type: 'run.completed', payload: { i }, timestamp: `t${i}` });
-    }
-    expect(screen.getAllByText('Run Completed')).toHaveLength(5);
   });
 
   // The View button on aria.notification toasts must actually navigate to the
@@ -391,73 +362,188 @@ describe('Toast', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 8: the toast stack is a polite live region, hover/focus pauses the
-// expiry clock, and the cap evicts the oldest toast that does not hold focus.
+// UX-01: summaries are manual and bounded. No expiry timers and no countdown;
+// finite groups keyed by semantic kind + destination; focus-safe bursts; an
+// explicit "More notifications" disclosure; dismiss is local, not mark-read.
 // ---------------------------------------------------------------------------
 
-describe('Toast lifecycle (Task 8)', () => {
+describe('Toast summaries (UX-01)', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    vi.clearAllMocks();
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('is a polite live region and pauses expiry while the stack is hovered', () => {
-    renderToast();
-    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
-    const stack = screen.getByRole('status');
-    expect(stack).toHaveAttribute('aria-live', 'polite');
-    expect(screen.getByText('Run Completed')).toBeInTheDocument();
-
-    // React derives onMouseEnter/onMouseLeave from mouseover/mouseout.
-    fireEvent.mouseOver(stack);
-    act(() => { vi.advanceTimersByTime(6000); });
-    expect(screen.getByText('Run Completed')).toBeInTheDocument();
-
-    fireEvent.mouseOut(stack);
-    act(() => { vi.advanceTimersByTime(5000); });
-    expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
-  });
-
-  it('pauses expiry while a toast control holds focus and resumes on blur', () => {
+  it('is a polite live region and never expires a summary on its own', () => {
     renderToast();
     emit({ type: 'approval.requested', payload: { n: 1 }, timestamp: 't1' });
-    const view = screen.getByRole('button', { name: 'View' });
-
-    act(() => { view.focus(); });
-    act(() => { vi.advanceTimersByTime(6000); });
+    const stack = screen.getByRole('status');
+    expect(stack).toHaveAttribute('aria-live', 'polite');
     expect(screen.getByText('Approval Needed')).toBeInTheDocument();
 
-    act(() => { view.blur(); });
-    act(() => { vi.advanceTimersByTime(5000); });
-    expect(screen.queryByText('Approval Needed')).not.toBeInTheDocument();
-  });
-
-  it('keeps a focused View action when a sixth toast arrives', () => {
-    renderToast();
-    for (let i = 0; i < 5; i += 1) {
-      emit({
-        type: 'aria.notification',
-        payload: { id: `n-${i}`, title: `Notice ${i}`, type: 'run.completed' },
-        timestamp: `t${i}`,
-      });
-    }
-    const viewButtons = screen.getAllByRole('button', { name: 'View' });
-    expect(viewButtons).toHaveLength(5);
-    act(() => { viewButtons[4].focus(); });
-
-    emit({
-      type: 'aria.notification',
-      payload: { id: 'n-5', title: 'Notice 5', type: 'run.completed' },
-      timestamp: 't5',
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
     });
 
-    expect(screen.getAllByRole('button', { name: 'View' })).toHaveLength(5);
-    expect(screen.queryByText('Notice 0')).not.toBeInTheDocument();
-    expect(screen.getByText('Notice 5')).toBeInTheDocument();
-    expect(viewButtons[4]).toHaveFocus();
+    // No timer, no countdown: only the operator's Dismiss clears a summary.
+    expect(screen.getByText('Approval Needed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss Approval Needed' })).toBeInTheDocument();
+  });
+
+  it('aggregates a hundred same-kind events into one counted summary', () => {
+    renderToast();
+    emit(
+      ...Array.from({ length: 100 }, (_, i) => ({
+        type: 'run.completed',
+        payload: { status: 'COMPLETED', n: i },
+        timestamp: `t${i}`,
+      })),
+    );
+
+    expect(screen.getAllByText('Run Completed')).toHaveLength(1);
+    expect(screen.getByText('100')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(1);
+    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '100');
+  });
+
+  it('groups a hundred unknown fine-grained notifications into one Other summary', () => {
+    renderToast();
+    emit(
+      ...Array.from({ length: 100 }, (_, i) => ({
+        type: 'aria.notification',
+        payload: { id: `unknown-${i}`, title: `Note ${i}`, type: 'mystery.event' },
+        timestamp: `t${i}`,
+      })),
+    );
+
+    // One finite Other summary retaining the latest safe title and a count —
+    // never an unlimited group key minted from the unknown payload type.
+    expect(screen.getAllByText('Other notifications')).toHaveLength(1);
+    expect(screen.getByText('Note 99')).toBeInTheDocument();
+    expect(screen.getByText('100')).toBeInTheDocument();
+    expect(screen.queryByText('mystery.event')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument();
+  });
+
+  it('groups by the fine-grained payload type rather than the coarse resourceType', () => {
+    renderToast();
+    emit(
+      {
+        type: 'aria.notification',
+        payload: { id: 'coarse-1', title: 'Report ready', type: 'report.generated', resourceType: 'RUN' },
+        timestamp: 't1',
+      },
+      {
+        type: 'aria.notification',
+        payload: { id: 'coarse-2', title: 'Knowledge queued', type: 'knowledge.submitted', resourceType: 'RUN' },
+        timestamp: 't2',
+      },
+    );
+
+    // Same coarse resourceType, different fine-grained kinds => two summaries
+    // with their own destinations, not one coarse-category bucket.
+    expect(screen.getByText('Report Generated')).toBeInTheDocument();
+    expect(screen.getByText('Knowledge Submitted')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'View' })).toHaveLength(2);
+  });
+
+  it('keeps the focused summary text and View control stable during a burst', () => {
+    renderToast();
+    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
+    const view = screen.getByRole('button', { name: 'View' });
+    act(() => {
+      view.focus();
+    });
+
+    // The burst updates the same summary while its View control holds focus.
+    emit(
+      { type: 'run.completed', payload: { status: 'FAILED' }, timestamp: 't2' },
+      { type: 'run.completed', payload: { status: 'FAILED' }, timestamp: 't3' },
+    );
+
+    // Text and control are not replaced under the focused operator; the count
+    // may aggregate separately on the group.
+    expect(screen.getByText('Run Completed')).toBeInTheDocument();
+    expect(screen.queryByText('Run Failed')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View' })).toBe(view);
+    expect(view).toHaveFocus();
+    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '3');
+
+    // Focus leaves the group: the latest safe text is applied to the same card.
+    act(() => {
+      view.blur();
+    });
+    expect(screen.getByText('Run Failed')).toBeInTheDocument();
+    expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View' })).toBe(view);
+  });
+
+  it('shows at most five summary groups and reveals the rest through More notifications', () => {
+    renderToast();
+    emit(
+      { type: 'run.completed', payload: {}, timestamp: 't0' },
+      { type: 'approval.requested', payload: {}, timestamp: 't1' },
+      { type: 'approval.decided', payload: {}, timestamp: 't2' },
+      { type: 'approval.expired', payload: {}, timestamp: 't3' },
+      { type: 'knowledge.submitted', payload: {}, timestamp: 't4' },
+      { type: 'knowledge.approved', payload: {}, timestamp: 't5' },
+      { type: 'report.generated', payload: {}, timestamp: 't6' },
+    );
+
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(5);
+    expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
+    expect(screen.queryByText('Report Generated')).not.toBeInTheDocument();
+
+    const more = screen.getByRole('button', { name: 'More notifications' });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(more);
+
+    const fewer = screen.getByRole('button', { name: 'Fewer notifications' });
+    expect(fewer).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(7);
+    expect(screen.getByText('Knowledge Approved')).toBeInTheDocument();
+    expect(screen.getByText('Report Generated')).toBeInTheDocument();
+
+    fireEvent.click(fewer);
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(5);
+    expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
+  });
+
+  it('dismisses a local summary without marking persisted notifications read', () => {
+    renderToast();
+    emit({
+      type: 'aria.notification',
+      payload: { id: 'n-dismiss', title: 'Report ready', type: 'report.generated' },
+      timestamp: 't1',
+    });
+    expect(screen.getByText('Report ready')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Report Generated' }));
+
+    expect(screen.queryByText('Report ready')).not.toBeInTheDocument();
+    expect(screen.queryByText('Report Generated')).not.toBeInTheDocument();
+    // Dismiss is local: the authoritative read state belongs to the bell/API.
+    expect(markRead).not.toHaveBeenCalled();
+    expect(markAllRead).not.toHaveBeenCalled();
+  });
+
+  it('renders only safe text, never a raw payload structure', () => {
+    renderToast();
+    emit({
+      type: 'aria.notification',
+      payload: { id: 'n-obj', title: { nested: 'value' }, type: 'report.generated' },
+      timestamp: 't1',
+    });
+
+    // Non-string producer data falls back to the static default instead of
+    // being stringified into operator-facing copy.
+    expect(screen.getByText('Report Generated')).toBeInTheDocument();
+    expect(screen.getByText('Notification')).toBeInTheDocument();
+    expect(screen.queryByText(/nested/)).not.toBeInTheDocument();
   });
 
   it('renders no View action for an unmapped notification type', () => {
@@ -476,6 +562,8 @@ describe('Toast lifecycle (Task 8)', () => {
       timestamp: 't1',
     });
 
+    // Unknown fine-grained kinds share the Other summary, with no fake action.
+    expect(screen.getByText('Other notifications')).toBeInTheDocument();
     expect(screen.getByText('Daily brief')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument();
     expect(paths).toEqual(['/']);

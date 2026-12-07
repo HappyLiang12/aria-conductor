@@ -7,10 +7,14 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.agent.service.RunService;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalMode;
+import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
+import io.aria.conductor.execution.approval.ApprovalQueryService;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.adk.opencode.OpenCodeProperties;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanPriority;
@@ -31,6 +35,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
+import static io.aria.conductor.test.TestDataBuilder.anApproval;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
@@ -79,6 +84,8 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
     @Autowired AgentRepository agentRepository;
     @Autowired RunRepository runRepository;
     @Autowired KanbanRepository kanbanRepository;
+    @Autowired ApprovalRepository approvalRepository;
+    @Autowired ApprovalQueryService approvalQueryService;
     @Autowired OpenCodeProperties openCodeProperties;
 
     @MockBean CoreRunLauncher coreRunLauncher;
@@ -160,6 +167,34 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
         assertThat(runService.getRun(runId).getApprovalMode()).isEqualTo(ApprovalMode.AUTO);
 
         awaitStubbedAttemptsFinished(runId);
+    }
+
+    @Test
+    void policySettledApprovalIsReadableByRunWithoutAKanbanLink() {
+        Agent agent = saveHealthyAgent("mode-policy-label-");
+        RunResponse run = runService.createRun(CreateRunRequest.builder()
+                .agentId(agent.getId())
+                .promptSeed("policy settle before the review-card mirror")
+                .approvalMode(ApprovalMode.FULL)
+                .build());
+        String marker = "auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash";
+        Approval settled = anApproval()
+                .withRunId(run.getId())
+                .withStatus(ApprovalStatus.APPROVED)
+                .withReason(marker)
+                .build();
+        settled.setKanbanItemId(null);
+        approvalRepository.save(settled);
+
+        assertThat(approvalQueryService.listByRun(run.getId()))
+                .as("the card drawer reads a policy-settled ask by run when the mirror never linked a card")
+                .anySatisfy(detail -> {
+                    assertThat(detail.id()).isEqualTo(settled.getId());
+                    assertThat(detail.kanbanItemId()).isNull();
+                    assertThat(detail.reason()).isEqualTo(marker);
+                });
+
+        awaitStubbedAttemptsFinished(run.getId());
     }
 
     /**

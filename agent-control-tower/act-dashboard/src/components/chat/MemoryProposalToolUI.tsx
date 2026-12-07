@@ -53,24 +53,24 @@ export const MemoryProposalToolUI: ToolCallMessagePartComponent<MemoryProposalAr
 
   if (state === 'APPROVE' || state === 'REJECT') {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm leading-[22px] text-muted-foreground">
         {state === 'APPROVE' ? 'Remembered' : 'Rejected'} · {args.valueText ?? args.factKey ?? args.id}
       </p>
     );
   }
 
   return (
-    <div className="my-2 rounded-lg border border-border bg-card p-4">
+    <div className="my-2 rounded-lg border border-border bg-card p-4 text-sm leading-[22px]">
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant="secondary">MEMORY</Badge>
         <span className="font-medium">Remember this?</span>
         {args.subjectType && <Badge variant="outline">{args.subjectType}</Badge>}
         {args.sensitivity && <Badge variant="outline">{args.sensitivity}</Badge>}
       </div>
-      {args.factKey && <p className="mt-1 text-xs text-muted-foreground">{args.factKey}</p>}
-      {args.valueText && <p className="mt-1 text-sm whitespace-pre-wrap">{args.valueText}</p>}
+      {args.factKey && <p className="mt-1 text-xs leading-[18px] text-muted-foreground">{args.factKey}</p>}
+      {args.valueText && <p className="mt-1 text-sm leading-[22px] whitespace-pre-wrap">{args.valueText}</p>}
       {error && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
+        <p role="alert" className="mt-2 text-sm leading-[22px] text-destructive">
           {error}
         </p>
       )}

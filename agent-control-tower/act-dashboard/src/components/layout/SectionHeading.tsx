@@ -14,7 +14,7 @@ export function SectionHeading({ title, meta, action, className }: {
 }) {
   return (
     <div className={cn('flex flex-wrap items-baseline gap-2', className)}>
-      <h2 data-slot="section-heading" className="truncate text-sm font-semibold text-foreground">{title}</h2>
+      <h2 data-slot="section-heading" className="truncate text-sm leading-[22px] font-semibold text-foreground">{title}</h2>
       {meta && <span className="text-xs font-normal text-muted-foreground">· {meta}</span>}
       {action && <div className="ml-auto flex items-center gap-2">{action}</div>}
     </div>

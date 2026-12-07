@@ -10,7 +10,7 @@ test.describe('Runs page', () => {
   test('page renders header, filters and start-run affordance', async ({ page }) => {
     await page.goto('/runs');
     await page.waitForLoadState('networkidle');
-    await expect(page.locator('.page-header h2')).toHaveText('Runs');
+    await expect(page.locator('[data-slot="page-header"] h1')).toHaveText('Runs');
     await expect(page.getByRole('button', { name: '+ Start Run' })).toBeVisible();
     await expect(page.locator('.filter-bar select').first()).toBeVisible();
   });
@@ -40,10 +40,9 @@ test.describe('Runs page', () => {
     await expect(page.locator('.form-card')).toHaveCount(0, { timeout: 20_000 });
     const row = page.locator('.data-table tbody tr').filter({ hasText: agent.name }).first();
     await expect(row).toBeVisible({ timeout: 20_000 });
-    // The status cell is addressed by its stable hook, not a column index: the
-    // visible run-id column was removed, so positions are not a contract.
+    // The status cell is addressed by its stable hook, not a column index.
     await expect(row.getByTestId('run-status')).toContainText(
-      /PENDING|INITIALIZING|RUNNING|PAUSED|COMPLETED|FAILED|CANCELLED/,
+      /Pending|Initializing|Running|Paused|Completed|Failed|Cancelled|Aborted/,
     );
   });
 });

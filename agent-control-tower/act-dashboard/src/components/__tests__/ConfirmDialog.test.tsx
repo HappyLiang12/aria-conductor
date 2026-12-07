@@ -131,13 +131,50 @@ describe('ConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Confirm' })).toHaveFocus();
   });
 
-  it('styles the confirm control as destructive only when danger is set', () => {
+  // C11: the confirmation composes the shared 32px Button control; the shell
+  // stays the tested inline dialog (alerts-dialog wrapper remains HOLD).
+  it('renders both actions as shared Button controls', () => {
+    setup();
+
+    for (const name of ['Confirm', 'Cancel']) {
+      const control = screen.getByRole('button', { name });
+      expect(control).toHaveAttribute('data-slot', 'button');
+      expect(control).toHaveClass('h-8');
+    }
+  });
+
+  // C11: a destructive confirmation paints its confirm control with the shared
+  // destructive variant; a non-danger confirmation keeps the primary variant.
+  it('uses the shared destructive variant only when danger is set', () => {
     const { unmount } = setup({ danger: true });
-    expect(screen.getByRole('button', { name: 'Confirm' }).className).toContain('danger');
+    const dangerConfirm = screen.getByRole('button', { name: 'Confirm' });
+    expect(dangerConfirm).toHaveAttribute('data-slot', 'button');
+    expect(dangerConfirm).toHaveClass('text-destructive', 'bg-destructive/10');
+    expect(dangerConfirm).not.toHaveClass('bg-primary');
     unmount();
 
     setup();
-    expect(screen.getByRole('button', { name: 'Confirm' }).className).not.toContain('danger');
+    const confirm = screen.getByRole('button', { name: 'Confirm' });
+    expect(confirm).toHaveAttribute('data-slot', 'button');
+    expect(confirm).toHaveClass('bg-primary');
+    expect(confirm).not.toHaveClass('text-destructive');
+  });
+
+  // C3.3/C3.4: dialog title 18/26, body 14/22 on a 10px overlay surface with a
+  // flat scrim (no blur). Actual paint is measured in e2e/ui-c-overlays.spec.ts.
+  it('sets the C dialog title, body and overlay surface contract', () => {
+    const { container } = setup();
+    const dialog = screen.getByRole('dialog');
+
+    expect(dialog).toHaveClass('rounded-xl');
+    expect(screen.getByText('Cancel task — confirmation required')).toHaveClass(
+      'text-lg',
+      'leading-[26px]',
+    );
+    expect(
+      screen.getByText('This cancels the card and stops the work in progress on it.'),
+    ).toHaveClass('text-sm', 'leading-[22px]');
+    expect(container.querySelector('.modal-overlay')?.className).not.toMatch(/backdrop-blur/);
   });
 
   // Replaces a vacuous "never falls back to window.confirm" case: ConfirmDialog

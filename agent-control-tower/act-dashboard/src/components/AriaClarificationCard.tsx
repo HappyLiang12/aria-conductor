@@ -10,6 +10,8 @@ import {
 import type { PanelItem } from './ariaPanelState';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
+import { Button } from './ui/button';
+import { Card } from './ui/card';
 
 export type AriaClarificationItem = Extract<PanelItem, { kind: 'clarification' }>;
 /** The states an answer can produce; `pending` is the absence of one. */
@@ -82,14 +84,17 @@ export function AriaClarificationCard({
   }
 
   return (
-    <div className={`ai-decision-card ask-card ai-decision-clarification ai-decision-${item.state}`}>
-      <div className="ai-decision-head">
-        <span className="ask-q ai-decision-question">{item.question}</span>
-        <span className="ai-decision-tags">
-          <span className="pill dim">QUESTION</span>
+    <Card
+      className={`ai-decision-card ask-card ai-decision-clarification ai-decision-${item.state} gap-2 rounded-lg border border-solid border-border bg-card p-0! text-sm leading-[22px] text-card-foreground ring-0! shadow-none [--card-spacing:0px]`}
+    >
+      <div className="flex flex-col gap-2 px-3 py-2">
+      <div className="ai-decision-head flex items-start justify-between gap-2">
+        <span className="ask-q ai-decision-question min-w-0 break-words text-sm leading-[22px] font-semibold text-card-foreground">{item.question}</span>
+        <span className="ai-decision-tags flex flex-wrap gap-1">
+          <span className="pill dim rounded border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] text-muted-foreground">QUESTION</span>
         </span>
       </div>
-      <div className="ask-meta ai-decision-meta">
+      <div className="ask-meta ai-decision-meta text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
         Run · parked until you answer
         <CopyReferenceButton
           className="ml-2"
@@ -97,14 +102,14 @@ export function AriaClarificationCard({
         />
       </div>
       {settled ? (
-        <div className="ai-decision-settled">
+        <div className="ai-decision-settled text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
           {item.state === 'answered' ? 'Answered' : 'Expired before an answer'}
           {item.reason !== undefined && item.reason !== '' ? ` — ${item.reason}` : ''}
         </div>
       ) : (
-        <div className="ask-actions ai-decision-actions">
+        <div className="ask-actions ai-decision-actions flex flex-wrap items-center gap-2">
           <textarea
-            className="ai-clarify-input"
+            className="ai-clarify-input flex-1 min-w-0 resize-none rounded-md border border-input bg-background px-2.5 py-1.5 text-sm leading-[22px] text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             aria-label="Your answer"
             rows={2}
             value={answer}
@@ -112,18 +117,20 @@ export function AriaClarificationCard({
             disabled={submitting}
             placeholder="Answer Aria…"
           />
-          <button
+          <Button
             type="button"
-            className="btn btn-primary ai-decision-answer"
+            size="sm"
+            className="ai-decision-answer"
             onClick={() => { void submit(); }}
             disabled={text === '' || submitting}
           >
             {submitting ? 'Sending…' : 'Answer'}
-          </button>
+          </Button>
         </div>
       )}
-      {error !== null && <div role="alert" className="ai-decision-error error-text">{error}</div>}
-    </div>
+      {error !== null && <div role="alert" className="ai-decision-error error-text text-sm leading-[22px] text-destructive">{error}</div>}
+      </div>
+    </Card>
   );
 }
 

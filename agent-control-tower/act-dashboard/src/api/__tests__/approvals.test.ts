@@ -11,7 +11,14 @@ vi.mock('../client', () => ({
 }));
 
 import client from '../client';
-import { listApprovals, decideApproval, approveApproval, rejectApproval } from '../approvals';
+import {
+  listApprovals,
+  listAsksByKanbanItem,
+  listAsksByRun,
+  decideApproval,
+  approveApproval,
+  rejectApproval,
+} from '../approvals';
 
 const get = client.get as Mock;
 const post = client.post as Mock;
@@ -34,6 +41,26 @@ describe('approvals api', () => {
 
     await expect(listApprovals('PENDING')).resolves.toEqual(approvals);
     expect(get).toHaveBeenCalledWith('/api/v1/approvals', { params: { status: 'PENDING' } });
+  });
+
+  it('listAsksByKanbanItem scopes the list to the card', async () => {
+    get.mockResolvedValue({ data: [] });
+
+    await expect(listAsksByKanbanItem('card-1')).resolves.toEqual([]);
+    expect(get).toHaveBeenCalledWith('/api/v1/approvals', { params: { kanbanItemId: 'card-1' } });
+  });
+
+  it('listAsksByRun scopes the list to the run even without a kanban link', async () => {
+    const settled = [{
+      id: 'ap-run',
+      runId: 'run-1',
+      kanbanItemId: null,
+      reason: 'auto-approved by approvalMode=AUTO (policy=dashboard.approval-mode) tool=store_knowledge',
+    }];
+    get.mockResolvedValue({ data: settled });
+
+    await expect(listAsksByRun('run-1')).resolves.toEqual(settled);
+    expect(get).toHaveBeenCalledWith('/api/v1/approvals', { params: { runId: 'run-1' } });
   });
 
   it('decideApproval POSTs the decision body to /decide and returns the receipt', async () => {

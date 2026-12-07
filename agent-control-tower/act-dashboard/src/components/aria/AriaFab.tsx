@@ -10,14 +10,16 @@ export function AriaFab({ open, onToggle }: { open: boolean; onToggle: () => voi
   return (
     <button
       type="button"
-      className={`ai-fab ${open ? 'ai-fab-active' : ''} fixed right-6 bottom-6 z-[1100] flex size-14 items-center justify-center rounded-full border border-border bg-card text-card-foreground shadow-xl transition-transform hover:-translate-y-0.5`}
+      className={`ai-fab ${open ? 'ai-fab-active ring-2 ring-ring' : ''} fixed right-6 bottom-6 z-[1100] flex size-14 items-center justify-center rounded-full border border-border bg-card bg-none text-card-foreground shadow-xl transition-transform hover:-translate-y-0.5 max-[768px]:right-4 max-[768px]:bottom-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`}
       onClick={onToggle}
       aria-label={open ? 'Close Aria panel' : 'Open Aria panel'}
       aria-expanded={open}
     >
-      <span className="ai-fab-halo pointer-events-none absolute -inset-1.5 rounded-full border border-border" aria-hidden="true" />
-      <span className="ai-fab-glyph text-2xl leading-none text-primary" aria-hidden="true">✦</span>
-      <span className="ai-fab-dot absolute top-1.5 right-1.5 size-2.5 rounded-full bg-[var(--success)] ring-2 ring-card" aria-hidden="true" />
+      {/* The halo is decorative and its pulse is continuous motion; C keeps the
+          launcher a quiet solid target, so the hook stays hidden. */}
+      <span className="ai-fab-halo pointer-events-none absolute -inset-1.5 hidden rounded-full border border-border" aria-hidden="true" />
+      <span className="ai-fab-glyph bg-none text-2xl leading-none text-primary drop-shadow-none" aria-hidden="true">✦</span>
+      <span className="ai-fab-dot absolute top-1.5 right-1.5 size-2.5 rounded-full bg-success ring-2 ring-card" aria-hidden="true" />
     </button>
   );
 }

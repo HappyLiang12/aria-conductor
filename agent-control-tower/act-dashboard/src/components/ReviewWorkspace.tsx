@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Activity, ChevronLeft, ChevronRight, Minimize2 } from 'lucide-react';
 import { getKanbanItem } from '../api/kanban';
 import { listAsksByKanbanItem } from '../api/approvals';
 import { getRun } from '../api/runs';
@@ -140,7 +141,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
         aria-label="Review workspace"
       >
         <Card>
-          <div className="flex justify-end p-3">
+          <div className="flex justify-end p-4">
             <Button
               variant="outline"
               size="sm"
@@ -148,10 +149,11 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               aria-label="Collapse review"
               autoFocus
             >
-              ⤡ Collapse
+              <Minimize2 aria-hidden="true" />
+              Collapse
             </Button>
           </div>
-          <CardContent className="text-sm text-destructive">
+          <CardContent className="text-sm leading-[22px] text-destructive">
             Failed to load task. It may have been deleted.
           </CardContent>
         </Card>
@@ -177,16 +179,16 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
       data-testid="review-workspace"
       aria-label="Review workspace"
     >
-      <Card className="gap-0 p-0!">
-        <div className="flex flex-wrap items-start justify-between gap-3 border-b p-3">
+      <Card className="gap-0! p-0!">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border p-4">
           <div className="min-w-0">
-            <div className="font-mono text-[10.5px] tracking-wide text-muted-foreground">
+            <div className="font-mono text-[12px] leading-[18px] tracking-wide text-muted-foreground uppercase">
               TASK
             </div>
             <h3
               ref={headingRef}
               tabIndex={-1}
-              className="mt-0.5 truncate text-base font-semibold text-card-foreground outline-none"
+              className="mt-0.5 line-clamp-2 break-words text-[18px] leading-[26px] font-semibold text-card-foreground outline-none"
             >
               {item.title}
             </h3>
@@ -200,7 +202,8 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
                 aria-label="Open live activity"
                 onClick={() => dispatchOpenAgentDrawer(item.linkedAgentId as string)}
               >
-                ▶ Live activity
+                <Activity aria-hidden="true" />
+                Live activity
               </Button>
             )}
             <Button
@@ -210,7 +213,8 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               aria-label="Previous review card"
               onClick={() => prevSibling && openReviewMode(prevSibling.id)}
             >
-              ← prev
+              <ChevronLeft aria-hidden="true" />
+              prev
             </Button>
             <Button
               variant="outline"
@@ -219,7 +223,8 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               aria-label="Next review card"
               onClick={() => nextSibling && openReviewMode(nextSibling.id)}
             >
-              next →
+              next
+              <ChevronRight aria-hidden="true" />
             </Button>
             <Button
               variant="outline"
@@ -227,58 +232,59 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               onClick={closeReviewMode}
               aria-label="Collapse review"
             >
-              ⤡ Collapse
+              <Minimize2 aria-hidden="true" />
+              Collapse
             </Button>
           </div>
         </div>
-        <div className="grid gap-3 p-3 lg:grid-cols-[1.4fr_1fr]">
-          <div className="rf-spec max-h-[56vh] min-w-0 space-y-2 overflow-y-auto rounded-lg border! border-border! bg-muted/20! p-3!">
-            <div className="rf-meta flex flex-wrap items-center gap-2">
-              {/* D3: manual sign-off is gone; a finished REVIEW card reads as
-                  REVIEW. The run outcome chip still carries the result. */}
+        <div className="grid gap-4 p-4 lg:grid-cols-[1.4fr_1fr]">
+          <div className="rf-spec max-h-[56vh] min-w-0 space-y-3 overflow-y-auto rounded-md border border-border bg-muted/20 p-4">
+            <div className="rf-meta flex flex-wrap items-center gap-2 text-xs leading-[18px] text-muted-foreground">
+              {/* F24: REVIEW badges an open ask only; a finished card parked here
+                  is awaiting sign-off (the run outcome chip carries the result). */}
               <Badge variant={reviewNeedsHuman(item) ? 'secondary' : 'outline'}>
                 {item.status}
               </Badge>
               <Badge variant={item.priority === 'CRITICAL' || item.priority === 'HIGH' ? 'secondary' : 'outline'}>
                 {item.priority}
               </Badge>
-              <span className="text-xs text-muted-foreground">{item.assignee ? `@${item.assignee}` : 'unassigned'}</span>
+              <span>{item.assignee ? `@${item.assignee}` : 'unassigned'}</span>
               {item.linkedRunId && (
-                <span className="font-mono text-xs text-muted-foreground">
+                <span className="font-mono text-[12px] leading-[18px] text-muted-foreground">
                   run {runOutcome ? runOutcome.toLowerCase() : 'linked'}
                 </span>
               )}
-              <span className="text-xs text-muted-foreground">updated {formatTimestamp(item.updatedAt)}</span>
+              <span>updated {formatTimestamp(item.updatedAt)}</span>
             </div>
             <MarkdownViewer content={sanitizeTechnicalText(pendingAsks[0]?.content ?? item.description ?? '')} />
 
             {/* Linked run result (D4): reviewers need the run's actual output to
                 judge the card, not just the truncated run id in the meta row. */}
             {item.linkedRunId && (
-              <div className="run-result mt-3 grid gap-1.5">
-                <div className="text-[11px] tracking-wide text-muted-foreground uppercase">Run Result</div>
+              <div className="run-result mt-3 grid gap-2">
+                <div className="text-[12px] leading-[18px] tracking-wide text-muted-foreground uppercase">Run Result</div>
                 {runQuery.isLoading && (
-                  <div className="text-xs text-muted-foreground">Loading run…</div>
+                  <div className="text-xs leading-[18px] text-muted-foreground">Loading run…</div>
                 )}
                 {runQuery.isError && !runQuery.isLoading && (
-                  <div className="text-xs text-destructive">Failed to load the linked run.</div>
+                  <div className="text-sm leading-[22px] text-destructive">Failed to load the linked run.</div>
                 )}
                 {linkedRun && (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline">{linkedRun.status}</Badge>
-                      <span className="font-mono text-xs text-muted-foreground">Iter {linkedRun.iterationCount}</span>
-                      <span className="font-mono text-xs text-muted-foreground">
+                      <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">Iter {linkedRun.iterationCount}</span>
+                      <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                         {tokenUsageText(linkedRun.totalTokensUsed)}
                       </span>
-                      <span className="font-mono text-xs text-muted-foreground">
+                      <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                         {linkedRun.completedAt
                           ? formatTimestamp(linkedRun.completedAt)
                           : 'not finished'}
                       </span>
                     </div>
                     {linkedRun.errorMessage && (
-                      <div className="mt-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                      <div className="mt-2 rounded-md border border-destructive/30 bg-destructive/5 p-4">
                         <RunErrorNotice
                           message={linkedRun.errorMessage}
                           surface={linkedRun.errorSurface}
@@ -287,7 +293,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
                       </div>
                     )}
                     {linkedRun.finalOutput && (
-                      <div className="artifact-result rounded-lg border bg-background/40 p-3">
+                      <div className="rounded-md border border-success/20 bg-success/5 p-4">
                         <MarkdownViewer content={linkedRun.finalOutput} />
                       </div>
                     )}
@@ -296,7 +302,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               </div>
             )}
           </div>
-          <div className="rf-decisions max-h-[56vh] min-w-0! overflow-y-auto">
+          <div className="rf-decisions max-h-[56vh] min-w-0 overflow-y-auto">
             {pendingAsks.length > 0 ? (
               <DecisionPanel key={item.id} item={item} pendingAsks={pendingAsks} />
             ) : asksQuery.isSuccess ? (

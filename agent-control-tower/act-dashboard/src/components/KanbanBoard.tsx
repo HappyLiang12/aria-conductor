@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createKanbanItem, listKanbanItems, transitionKanbanItem } from '../api/kanban';
@@ -27,7 +27,12 @@ import { ApprovalModeControl } from './approval/ApprovalModeControl';
 import { BoardColumn } from './kanban/BoardColumn';
 import { KanbanCard } from './kanban/KanbanCard';
 import { Button } from './ui/button';
-import { SectionHeading } from './layout/SectionHeading';
+import { Field } from './ui/field';
+import { Input } from './ui/input';
+import { Select } from './ui/select';
+import { Textarea } from './ui/textarea';
+import { ChoiceControl } from './ui/choice-control';
+import { Eraser } from 'lucide-react';
 // Canonical dispatcher — DrawerContext reads detail.itemId; a local variant
 // that sent { id } silently swallowed every card click (TaskDrawer never opened).
 import { dispatchOpenTaskDrawer, useDrawerContext } from './DrawerContext';
@@ -153,6 +158,10 @@ export default function KanbanBoard() {
     null
   );
   const [batchRunning, setBatchRunning] = useState(false);
+  // C4.2: a moved/re-rendered card keeps focus on its replacement opener; a
+  // card that leaves the board returns focus to the board heading.
+  const boardHeadingRef = useRef<HTMLHeadingElement>(null);
+  const pendingFocusId = useRef<string | null>(null);
   // FULL is confirmation-gated on this surface too.
   const [pendingFullMode, setPendingFullMode] = useState(false);
   const { lastMessage } = useWebSocketContext();
@@ -277,14 +286,11 @@ export default function KanbanBoard() {
     mutationFn: ({ id, status, feedback }: { id: string; status: KanbanStatus; feedback?: string }) =>
       transitionKanbanItem(id, { status, feedback }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
-      queryClient.invalidateQueries({ queryKey: ['kanban'] });
       // Task 10: a confirmed cancel is done — drop the pending confirmation.
       setConfirmCancelId(null);
       setError(null);
     },
     onError: (err: unknown, variables: { id: string; status: KanbanStatus; feedback?: string }) => {
-      queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
       // Task 10: the confirmed action is over (it failed) — never leave the
       // confirmation stuck open on a rejection.
       setConfirmCancelId(null);
@@ -309,7 +315,28 @@ export default function KanbanBoard() {
         .join(' — ');
       setError(sanitizeTechnicalText(reason) || 'Move rejected — the card is back in its column.');
     },
+    onSettled: async () => {
+      // The authoritative refetch decides where the card finally sits (including
+      // a snap-back), so focus its replacement only after that read completes.
+      await queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
+      await queryClient.invalidateQueries({ queryKey: ['kanban'] });
+      const id = pendingFocusId.current;
+      pendingFocusId.current = null;
+      if (!id) return;
+      setTimeout(() => {
+        const opener = document.querySelector<HTMLElement>(
+          `[data-card="${id}"] [data-card-open]`,
+        );
+        if (opener) opener.focus();
+        else boardHeadingRef.current?.focus();
+      }, 0);
+    },
   });
+
+  const moveCard = (id: string, status: KanbanStatus, feedback?: string) => {
+    pendingFocusId.current = id;
+    transitionMutation.mutate({ id, status, feedback });
+  };
 
   const handleDrop = (target: KanbanStatus) => {
     const id = draggingId;
@@ -321,7 +348,7 @@ export default function KanbanBoard() {
     queryClient.setQueryData<KanbanItem[]>(['kanban-items'], (old) =>
       (old ?? []).map((i) => (i.id === item.id ? { ...i, status: target } : i))
     );
-    transitionMutation.mutate({ id: item.id, status: target });
+    moveCard(item.id, target);
   };
 
   const grouped = useMemo(() => {
@@ -415,41 +442,41 @@ export default function KanbanBoard() {
   };
 
   const handleSendRequestChanges = (id: string) => {
-    transitionMutation.mutate({
-      id,
-      status: 'TODO',
-      feedback: cardFeedback.trim() || undefined,
-    });
+    moveCard(id, 'TODO', cardFeedback.trim() || undefined);
     setFeedbackFor(null);
     setCardFeedback('');
   };
 
   return (
-    <section className={`panel relative flex flex-col gap-3${boardEmpty ? ' kanban-empty' : ''}`} data-testid="kanban-board">
-      <SectionHeading
-        title="Kanban Board"
-        meta="governed flow"
-        action={(
-          <>
-            {finishedCount > 0 && (
-              <Button variant="outline" size="sm" onClick={() => setClearConfirmOpen(true)}>
-                🧹 Clear Done &amp; Cancelled ({finishedCount})
-              </Button>
-            )}
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setShowCreate(true);
-                setError(null);
-                setCreateError(null);
-              }}
-            >
-              + New Item
+    <section className={`relative flex min-w-0 flex-col gap-3${boardEmpty ? ' kanban-empty' : ''}`} data-testid="kanban-board">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2
+          ref={boardHeadingRef}
+          tabIndex={-1}
+          className="min-w-0 text-[18px] leading-[26px] font-semibold break-words text-foreground outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        >
+          <span>Kanban Board</span>
+          <span className="text-[12px] leading-[18px] font-normal text-muted-foreground"> · Governed Flow</span>
+        </h2>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {finishedCount > 0 && (
+            <Button variant="outline" size="sm" onClick={() => setClearConfirmOpen(true)}>
+              <Eraser aria-hidden="true" /> Clear Done &amp; Cancelled ({finishedCount})
             </Button>
-          </>
-        )}
-      />
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setShowCreate(true);
+              setError(null);
+              setCreateError(null);
+            }}
+          >
+            + New Item
+          </Button>
+        </div>
+      </div>
       {boardEmpty && (
         <p className="px-3 text-xs text-muted-foreground">
           No cards yet — use + New Item to start the governed flow.
@@ -458,11 +485,7 @@ export default function KanbanBoard() {
 
       {/* Board-level transition feedback (snap-back message per spec 5.1):
           the same error slot the modal uses, but visible while it is closed. */}
-      {error && !showCreate && (
-        <div className="kanban-form-error" role="status" style={{ margin: '0 0 8px 4px' }}>
-          {error}
-        </div>
-      )}
+      {error && !showCreate && <ErrorNotice presented={{ text: error }} />}
 
       {clearError != null && (
         <ErrorNotice
@@ -496,25 +519,27 @@ export default function KanbanBoard() {
 
       {items !== undefined && (
         <div
-          className={narrow ? 'kanban-mobile' : 'kanban'}
+          className={narrow ? 'kanban-mobile flex min-w-0 flex-col gap-3' : 'kanban min-w-0 p-2.5'}
           role={narrow ? 'region' : undefined}
           aria-label={narrow ? 'Kanban board' : undefined}
         >
           {narrow && (
-            <label className="kanban-lane-select">
-              Lane
-              <select
-                aria-label="Select lane"
-                value={selectedLane}
-                onChange={(e) => setSelectedLane(e.target.value as KanbanStatus)}
-              >
-                {COLUMNS.map((col) => (
-                  <option key={col.key} value={col.key}>{col.label}</option>
-                ))}
-              </select>
-            </label>
+            <Field label="Lane">
+              {(control) => (
+                <Select
+                  {...control}
+                  aria-label="Select lane"
+                  value={selectedLane}
+                  onChange={(e) => setSelectedLane(e.target.value as KanbanStatus)}
+                >
+                  {COLUMNS.map((col) => (
+                    <option key={col.key} value={col.key}>{col.label}</option>
+                  ))}
+                </Select>
+              )}
+            </Field>
           )}
-          <div className={narrow ? 'kanban-mobile-list' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-5'}>
+          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-5'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
               // REVIEW is a decision lane: only cards with an open ask need a
@@ -560,7 +585,7 @@ export default function KanbanBoard() {
                     setCardFeedback('');
                   }}
                   onSendRequestChanges={handleSendRequestChanges}
-                  onQuickDeny={(id) => transitionMutation.mutate({ id, status: 'CANCELLED' })}
+                  onQuickDeny={(id) => moveCard(id, 'CANCELLED')}
                   onExpandReview={openReviewMode}
                   onRequestCancel={setConfirmCancelId}
                 />
@@ -598,83 +623,101 @@ export default function KanbanBoard() {
 
       {showCreate && (
         <div
-          className="modal-overlay"
+          className="modal-overlay bg-black/50 p-4"
           onClick={closeCreateModal}
         >
           <div
-            className="modal-dialog"
+            className="modal-dialog w-full max-w-[640px] max-h-[80vh] overflow-y-auto rounded-xl border border-border bg-card p-5 text-card-foreground shadow-lg"
             role="dialog"
             aria-modal="true"
             aria-label="New task"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3>New Task</h3>
-            <div className="kanban-form">
-              <label className="kanban-form-row">
-                <span>Title *</span>
-                <input
-                  autoFocus
-                  value={draft.title}
-                  onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                />
-              </label>
-              <label className="kanban-form-row">
-                <span>Description</span>
-                <textarea
-                  rows={7}
-                  placeholder="Background, goal, acceptance criteria — Aria reads this first."
-                  value={draft.description}
-                  onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                />
-              </label>
+            <h3 className="mb-3 text-[18px] leading-[26px] font-semibold text-foreground">New Task</h3>
+            <div className="flex flex-col gap-3">
               <div className="kanban-form-row">
-                <span>Priority</span>
-                <div className="priority-seg">
+                <Field label="Title *">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      autoFocus
+                      value={draft.title}
+                      onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </div>
+              <div className="kanban-form-row">
+                <Field label="Description">
+                  {(control) => (
+                    <Textarea
+                      {...control}
+                      rows={7}
+                      placeholder="Background, goal, acceptance criteria — Aria reads this first."
+                      value={draft.description}
+                      onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+                    />
+                  )}
+                </Field>
+              </div>
+              <fieldset role="radiogroup" aria-label="Priority" className="flex flex-col gap-1.5">
+                <legend className="text-[13px] leading-5 font-medium text-foreground">Priority</legend>
+                <div className="flex flex-wrap gap-1">
                   {(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as KanbanPriority[]).map((p) => (
-                    <button
+                    <label
                       key={p}
-                      className={draft.priority === p ? 'on' : ''}
-                      onClick={() => setDraft({ ...draft, priority: p })}
+                      className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-sm border border-input px-2.5 text-[13px] leading-5 font-medium text-foreground has-[:checked]:border-primary has-[:checked]:text-primary"
                     >
+                      <ChoiceControl
+                        type="radio"
+                        name="kanban-priority"
+                        value={p}
+                        checked={draft.priority === p}
+                        onChange={() => setDraft({ ...draft, priority: p })}
+                      />
                       {p}
-                    </button>
+                    </label>
                   ))}
                 </div>
+              </fieldset>
+              <div className="kanban-form-row">
+                <Field label="Assign to">
+                  {(control) => (
+                    <Select
+                      {...control}
+                      value={draft.agentTemplateId}
+                      onChange={(e) => setDraft({ ...draft, agentTemplateId: e.target.value })}
+                    >
+                      <option value="">Aria auto-assign</option>
+                      {/* UX-7: catalog roles and hired agents in distinguishable
+                          groups. An agent option's VALUE is the agent's NAME and it
+                          flows through the same agentTemplateId field — the
+                          dispatcher's picker resolves exact agent names first
+                          (AgentPickerService.pick). */}
+                      {(templates ?? []).length > 0 && (
+                        <optgroup label="Catalog roles">
+                          {(templates ?? []).map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {t.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {(agents ?? []).filter((a) => a.healthStatus !== 'RETIRED').length > 0 && (
+                        <optgroup label="Live agents">
+                          {(agents ?? [])
+                            .filter((a) => a.healthStatus !== 'RETIRED')
+                            .map((a) => (
+                              <option key={a.id} value={a.name}>
+                                {a.name}
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
+                    </Select>
+                  )}
+                </Field>
               </div>
-              <label className="kanban-form-row">
-                <span>Assign to</span>
-                <select
-                  value={draft.agentTemplateId}
-                  onChange={(e) => setDraft({ ...draft, agentTemplateId: e.target.value })}
-                >
-                  <option value="">Aria auto-assign</option>
-                  {/* UX-7: catalog roles and hired agents in distinguishable
-                      groups. An agent option's VALUE is the agent's NAME and it
-                      flows through the same agentTemplateId field — the
-                      dispatcher's picker resolves exact agent names first
-                      (AgentPickerService.pick). */}
-                  {(templates ?? []).length > 0 && (
-                    <optgroup label="Catalog roles">
-                      {(templates ?? []).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {(agents ?? []).filter((a) => a.healthStatus !== 'RETIRED').length > 0 && (
-                    <optgroup label="Live agents">
-                      {(agents ?? [])
-                        .filter((a) => a.healthStatus !== 'RETIRED')
-                        .map((a) => (
-                          <option key={a.id} value={a.name}>
-                            {a.name}
-                          </option>
-                        ))}
-                    </optgroup>
-                  )}
-                </select>
-              </label>
               <div className="kanban-form-row">
                 <span>Approval</span>
                 <ApprovalModeControl
@@ -684,20 +727,17 @@ export default function KanbanBoard() {
                 />
               </div>
               {createError && (
-                <div className="kanban-create-error">
-                  {/* kanban-form-error is the form-error contract the board's
-                      E2E spec (and the red styling) already depends on; the
-                      structured details below keep the served reasons. */}
+                <div className="flex flex-col gap-1.5">
                   <ErrorNotice className="kanban-form-error" presented={createError.presented} />
                   {!!createError.details?.reasons?.length && (
-                    <ul className="create-error-details">
+                    <ul className="m-0 list-disc space-y-1 pl-5 text-[12px] leading-[18px] text-muted-foreground">
                       {createError.details.reasons.map((reason) => (
                         <li key={reason}>{reason}</li>
                       ))}
                     </ul>
                   )}
                   {!!createError.details?.excluded?.length && (
-                    <ul className="create-error-details">
+                    <ul className="m-0 list-disc space-y-1 pl-5 text-[12px] leading-[18px] text-muted-foreground">
                       {createError.details.excluded.map((entry) => (
                         <li key={entry.name}>
                           <strong>{entry.name}</strong>
@@ -708,68 +748,57 @@ export default function KanbanBoard() {
                   )}
                 </div>
               )}
-              <div className="modal-actions">
-                <button
-                  className="btn primary"
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
                   disabled={createMutation.isPending}
                   onClick={() => handleCreate('TODO')}
                 >
                   {createMutation.isPending ? 'Creating…' : 'Create in Todo'}
-                </button>
-                <button
-                  className="btn"
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
                   disabled={createMutation.isPending}
                   onClick={() => handleCreate('BACKLOG')}
                 >
                   Backlog
-                </button>
-                <button
-                  className="btn"
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
                   onClick={closeCreateModal}
                 >
                   Close
-                </button>
+                </Button>
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {clearConfirmOpen && (
-        <div className="modal-overlay" onClick={() => setClearConfirmOpen(false)}>
-          <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <h3>⚠ Clear finished cards — approval required</h3>
-            <p>
-              This permanently deletes {finishedCount} DONE/CANCELLED cards via the
-              housekeeping batch. In-flight columns are never touched.
-            </p>
-            <div className="modal-actions">
-              <button
-                className="btn danger"
-                onClick={async () => {
-                  setClearConfirmOpen(false);
-                  setClearError(null);
-                  try {
-                    await executeHousekeeping({ categories: ['kanban'], confirm: true });
-                  } catch (err) {
-                    // Single-flight conflict, bad request, or an operator refusal:
-                    // say what happened — and, on a refusal, what to do about it —
-                    // then refresh anyway so the operator sees the current board.
-                    setClearError(err);
-                  } finally {
-                    queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
-                  }
-                }}
-              >
-                Approve &amp; execute
-              </button>
-              <button className="btn" onClick={() => setClearConfirmOpen(false)}>
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        title="Clear finished cards — approval required"
+        message={`This permanently deletes ${finishedCount} DONE/CANCELLED cards via the housekeeping batch. In-flight columns are never touched.`}
+        danger
+        confirmLabel="Approve & execute"
+        onConfirm={async () => {
+          setClearConfirmOpen(false);
+          setClearError(null);
+          try {
+            await executeHousekeeping({ categories: ['kanban'], confirm: true });
+          } catch (err) {
+            // Single-flight conflict, bad request, or an operator refusal: say
+            // what happened — and, on a refusal, what to do about it — then
+            // refresh anyway so the operator sees the current board.
+            setClearError(err);
+          } finally {
+            queryClient.invalidateQueries({ queryKey: ['kanban-items'] });
+          }
+        }}
+        onCancel={() => setClearConfirmOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmCancelId !== null}
@@ -788,7 +817,7 @@ export default function KanbanBoard() {
           // pending state again so a rejection can never strand the dialog.
           setConfirmCancelId(null);
           // The only place the cancel transition is fired (Task 10).
-          transitionMutation.mutate({ id, status: 'CANCELLED' });
+          moveCard(id, 'CANCELLED');
         }}
         onCancel={() => setConfirmCancelId(null)}
       />

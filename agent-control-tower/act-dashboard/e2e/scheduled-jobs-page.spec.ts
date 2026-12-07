@@ -20,7 +20,7 @@ const jobTitle = `e2e-job-${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
 test('1. a created job persists and can be paused and resumed', async ({ page }) => {
   await page.goto('/scheduled-jobs');
   await page.waitForLoadState('networkidle');
-  await expect(page.locator('.page-header h2')).toContainText('Scheduled Jobs');
+  await expect(page.locator('[data-slot="page-header"] h1')).toContainText('Scheduled Jobs');
 
   await page.locator('button:has-text("+ New Job")').click();
   const modal = page.locator('.modal-dialog');

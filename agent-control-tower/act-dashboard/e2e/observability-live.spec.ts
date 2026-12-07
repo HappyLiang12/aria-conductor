@@ -19,7 +19,7 @@ import {
  * Track A (gate, runs WITHOUT an LLM key): exercises the WS-driven live UI on
  * a fast-failing core run — drawer Live Activity Stream (idle empty state,
  * collapse toggle, WS lifecycle fold, retention), Runs live detail panel,
- * kanban transition final state, toast auto-dismiss.
+ * kanban transition final state, manual toast dismissal.
  *
  * Track B (opencode sandbox + LLM key): same chain plus run.progress frames
  * surfacing as 'Agent Progress' stream lines, the iteration display in the
@@ -76,7 +76,7 @@ async function openAgentDrawer(page: Page, agentId: string) {
 // Track A — gate (no LLM key required)
 // ─────────────────────────────────────────────────────────────────────
 test.describe('Track A — live observability gate (no LLM key)', () => {
-  test('drawer stream window: idle empty state, collapse toggle, WS lines, toast 5s', async ({ page, request }) => {
+  test('drawer stream window: idle empty state, collapse toggle, WS lines, manual toast dismissal', async ({ page, request }) => {
     const agent = await seedAgent(request);
     await openAgentDrawer(page, agent.id);
 
@@ -114,10 +114,33 @@ test.describe('Track A — live observability gate (no LLM key)', () => {
     // The idle empty-state hint is replaced once real lines exist.
     await expect(page.locator('.agent-drawer .stream .ln .tag').filter({ hasText: 'idle' })).toHaveCount(0);
 
-    // Failures surface as run.completed toasts ("Run Failed"); auto-dismiss 5s.
-    const toast = page.locator('.toast-container .toast-item').first();
+    // Failures surface as run summaries ("Run Failed"); UX-01 removed the
+    // timer, so the operator dismisses the summary explicitly. Timer-free
+    // survival is proven by Toast.test.tsx ("live region ... no expiry") and
+    // notification-toast.spec.ts ("survives a timer-free window"); here we only
+    // own the dismissal semantics.
+    //
+    // A failed run can legitimately deliver BOTH an ordinary run.completed
+    // status=FAILED summary and an aria.notification run.failed summary (same
+    // visible "Run Failed" title), and a further group may arrive between any
+    // up-front count and the click. So do not compare a raw live count: pin the
+    // clicked summary by its stable group key (unique per summary, survives
+    // same-kind merges) and assert that this exact group detaches. Other
+    // summaries, existing or arriving later, are never assumed away.
+    const container = page.locator('.toast-container');
+    const toast = container.locator('.toast-item').first();
     await expect(toast).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('.toast-container')).toBeHidden({ timeout: 8_000 });
+    const groupKey = await toast.getAttribute('data-toast-group');
+    expect(groupKey).toBeTruthy();
+    // Keys are produced from event/route names and can contain `:` or `/`
+    // (e.g. "run.failed::/runs"), which are legal inside a quoted attribute
+    // selector; they never contain quotes.
+    const clickedSummary = container.locator(`.toast-item[data-toast-group="${groupKey}"]`);
+    await expect(clickedSummary).toHaveCount(1);
+    await clickedSummary.getByRole('button', { name: /^Dismiss / }).click();
+    // The clicked summary is gone; unrelated summaries are not part of this
+    // assertion.
+    await expect(clickedSummary).toHaveCount(0);
   });
 
   test('Runs live detail: trajectory panel renders with collapse toggles', async ({ page, request }) => {

@@ -3,7 +3,15 @@ import { render, act, screen, fireEvent, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { RunsPage } from '../RunsPage';
-import { getRunTrajectory } from '../../api/runs';
+import {
+  createRun,
+  cancelRun,
+  pauseRun,
+  resumeRun,
+  getRunTrajectory,
+  getRunToolCalls,
+} from '../../api/runs';
+import { listAgents } from '../../api/agents';
 import type { WsEvent } from '../../types';
 
 let runsData: unknown[] = [];
@@ -164,7 +172,7 @@ describe('RunsPage live trajectory (S3)', () => {
       mockCtx = { lastMessage: { type: 'run.completed', payload: { runId: 'r-9', status: 'FAILED' }, timestamp: 't' }, isConnected: true };
       rerender(page(qc));
     });
-    await waitFor(() => expect(screen.getAllByText(/FAILED/).length).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.getAllByText('Failed').length).toBeGreaterThan(0));
     const after = (getRunTrajectory as ReturnType<typeof vi.fn>).mock.calls.length;
 
     await act(async () => { await new Promise((r) => setTimeout(r, 6000)); });
@@ -271,14 +279,18 @@ describe('RunsPage token surfaces (Wave 2 B3)', () => {
     runsData = [runningRun('r-1', 'RUNNING')];
   });
 
-  it('leads with the `.page-header h2` contract title', async () => {
+  it('leads with the C PageHeader level-one title', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = ui(qc);
     await waitFor(() => expect(screen.getAllByText('Details').length).toBe(1));
 
-    const title = container.querySelector('.page-header h2');
+    // Task 11: the legacy `.page-header h2` chrome is replaced by the shared
+    // PageHeader, whose title is the route's level-one heading (26/32).
+    const title = container.querySelector('h1');
     expect(title).not.toBeNull();
     expect(title).toHaveTextContent('Runs');
+    expect(title).toHaveClass('text-[26px]', 'leading-8');
+    expect(container.querySelector('.page-header')).toBeNull();
   });
 
   it('renders the runs table on a token card surface', async () => {
@@ -296,9 +308,295 @@ describe('RunsPage token surfaces (Wave 2 B3)', () => {
     ui(qc);
     await waitFor(() => expect(screen.getAllByText('Details').length).toBe(1));
 
-    const row = (await screen.findByText('RUNNING', { selector: 'td span' })).closest('tr') as HTMLElement;
-    const badge = within(row).getByText('RUNNING');
+    // C07 display-label sweep: the stored enum stays RUNNING; the badge reads
+    // the human state "Running" (the filter <option> keeps the raw enum).
+    const row = (await screen.findByText('Running', { selector: 'td span' })).closest('tr') as HTMLElement;
+    const badge = within(row).getByText('Running');
     expect(badge).toHaveAttribute('data-slot', 'badge');
     expect(badge.className).toContain('status-badge');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 11 (A3 Runs): PageHeader → FilterBar → table → per-record detail.
+// The presentation moves to C, identity becomes human ("Agent unavailable"
+// instead of a short uuid) and every handler keeps its existing authority.
+// ---------------------------------------------------------------------------
+
+const mockListAgents = vi.mocked(listAgents);
+const mockCreateRun = vi.mocked(createRun);
+const mockCancelRun = vi.mocked(cancelRun);
+const mockPauseRun = vi.mocked(pauseRun);
+const mockResumeRun = vi.mocked(resumeRun);
+const mockGetRunTrajectory = vi.mocked(getRunTrajectory);
+const mockGetRunToolCalls = vi.mocked(getRunToolCalls);
+
+const rowRun = (
+  id: string,
+  agentId: string,
+  status: string,
+  extra: Record<string, unknown> = {},
+) => ({ ...runningRun(id, status), agentId, ...extra });
+
+const agentRecord = (id: string, name: string, healthStatus = 'HEALTHY') => ({
+  id,
+  name,
+  description: '',
+  agentType: 'ADK',
+  role: 'dev',
+  model: 'test-model',
+  provider: 'opencode',
+  healthStatus,
+});
+
+describe('RunsPage C composition (Task 11)', () => {
+  beforeEach(() => {
+    mockCtx = { lastMessage: null, isConnected: false };
+    vi.clearAllMocks();
+    mockListAgents.mockResolvedValue([]);
+    mockCreateRun.mockResolvedValue({ id: 'r-new' } as never);
+    mockCancelRun.mockResolvedValue({} as never);
+    mockPauseRun.mockResolvedValue({} as never);
+    mockResumeRun.mockResolvedValue({} as never);
+    mockGetRunTrajectory.mockResolvedValue([]);
+    mockGetRunToolCalls.mockResolvedValue([]);
+    runsData = [];
+  });
+
+  it('composes the existing status and agent filters in the labelled FilterBar', async () => {
+    mockListAgents.mockResolvedValue([
+      agentRecord('a-1', 'Scribe'),
+      agentRecord('a-2', 'Beacon'),
+    ] as never);
+    runsData = [rowRun('r-1', 'a-1', 'RUNNING'), rowRun('r-2', 'a-2', 'COMPLETED')];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+
+    const region = await screen.findByRole('region', { name: 'Run filters' });
+    expect(region).toHaveAttribute('data-slot', 'filter-bar');
+    const status = within(region).getByLabelText('Status') as HTMLSelectElement;
+    const agent = within(region).getByLabelText('Agent') as HTMLSelectElement;
+    expect(await within(agent).findByRole('option', { name: 'Scribe' })).toBeInTheDocument();
+
+    // Both filters keep their existing behaviour: the stored enums stay the
+    // option values (only the displayed label is humanized in the table).
+    fireEvent.change(status, { target: { value: 'COMPLETED' } });
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+    expect(screen.getByTestId('run-row-r-2')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-row-r-1')).toBeNull();
+
+    fireEvent.change(agent, { target: { value: 'a-1' } });
+    await waitFor(() => expect(screen.queryAllByText('Details')).toHaveLength(0));
+
+    fireEvent.change(status, { target: { value: '' } });
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+    expect(screen.getByTestId('run-row-r-1')).toBeInTheDocument();
+  });
+
+  it('names an unavailable agent without exposing an internal fallback id', async () => {
+    mockListAgents.mockResolvedValue([]);
+    runsData = [rowRun('r-2', 'deadbeef-1234-5678-9abc-def012345678', 'FAILED')];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+
+    expect(await screen.findByRole('cell', { name: 'Agent unavailable' }))
+      .toBeInTheDocument();
+    expect(screen.queryByText('deadbeef', { exact: true })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+    const panel = document.querySelector('.run-detail-panel') as HTMLElement;
+    expect(await within(panel).findByText('Agent unavailable')).toBeInTheDocument();
+    expect(panel.textContent).not.toContain('deadbeef');
+  });
+
+  it('opens the evidence and task of the row that was selected', async () => {
+    mockListAgents.mockResolvedValue([
+      agentRecord('a-1', 'Scribe'),
+      agentRecord('a-2', 'Beacon'),
+    ] as never);
+    runsData = [
+      rowRun('r-1', 'a-1', 'RUNNING', { promptSeed: 'first task' }),
+      rowRun('r-2', 'a-2', 'RUNNING', { promptSeed: 'second task' }),
+    ];
+    mockGetRunTrajectory.mockImplementation((runId: string) =>
+      Promise.resolve([
+        {
+          id: `t-${runId}`,
+          runId,
+          turnNumber: 1,
+          role: 'assistant',
+          content: runId === 'r-2' ? 'second task happened' : 'first task happened',
+          toolCalls: null,
+          inputTokens: 1,
+          outputTokens: 2,
+          latencyMs: 3,
+          createdAt: '2026-08-29T06:00:01Z',
+        },
+      ]));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(2));
+    const secondRow = screen.getByTestId('run-row-r-2').closest('tr') as HTMLElement;
+    fireEvent.click(within(secondRow).getByRole('button', { name: 'Details' }));
+
+    const panel = document.querySelector('.run-detail-panel') as HTMLElement;
+    expect(panel).not.toBeNull();
+    // The detail names the selected record's agent and task, never the other row's.
+    expect(await within(panel).findByText('Beacon')).toBeInTheDocument();
+    expect(within(panel).getByText('second task')).toBeInTheDocument();
+    expect(within(panel).queryByText('first task')).toBeNull();
+    expect(within(panel).queryByText('Scribe')).toBeNull();
+    expect(await within(panel).findByText('second task happened')).toBeInTheDocument();
+    expect(mockGetRunTrajectory).toHaveBeenLastCalledWith('r-2');
+    // Only the selected row is expanded.
+    expect(screen.getAllByText('Hide')).toHaveLength(1);
+  });
+
+  it('renders the start form on the shared field anatomy with its hooks and validation', async () => {
+    mockListAgents.mockResolvedValue([agentRecord('a-1', 'Scribe')] as never);
+    runsData = [];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = ui(qc);
+
+    expect(await screen.findByText(/No runs yet/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+ Start Run' }));
+
+    const form = container.querySelector('form.form-card') as HTMLFormElement;
+    expect(form).not.toBeNull();
+    // E2E contract hooks stay: `.form-card h3`, `.form-card select/textarea`,
+    // `.error-text`, and a `button[type="submit"]` named exactly "Start Run".
+    expect(within(form).getByRole('heading', { level: 3, name: 'Start New Run' })).toBeInTheDocument();
+    const agentSelect = within(form).getByLabelText('Agent *');
+    expect(agentSelect).toHaveAttribute('data-slot', 'select');
+    const prompt = within(form).getByLabelText('Prompt Seed *');
+    expect(prompt).toHaveAttribute('data-slot', 'textarea');
+
+    fireEvent.click(within(form).getByRole('button', { name: 'Start Run' }));
+    expect(await within(form).findByText('Agent selection is required')).toBeInTheDocument();
+    expect(within(form).getByText('Prompt seed is required')).toBeInTheDocument();
+    expect(agentSelect).toHaveAttribute('aria-invalid', 'true');
+    expect(prompt).toHaveAttribute('aria-invalid', 'true');
+    const hook = container.querySelector('.error-text') as HTMLElement;
+    expect(hook).not.toBeNull();
+    expect(hook).toHaveTextContent('Agent selection is required');
+    expect(mockCreateRun).not.toHaveBeenCalled();
+
+    fireEvent.change(agentSelect, { target: { value: 'a-1' } });
+    fireEvent.change(prompt, { target: { value: 'summarise the backlog' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Start Run' }));
+    // react-query v5 passes (variables, context) to a mutationFn; the payload is
+    // the same request the page always sent.
+    await waitFor(() => expect(mockCreateRun).toHaveBeenCalled());
+    expect(mockCreateRun.mock.calls[0][0]).toEqual({
+      agentId: 'a-1',
+      promptSeed: 'summarise the backlog',
+      approvalMode: 'AUTO',
+    });
+  });
+
+  it('keeps pause/resume/cancel authority on the shared buttons', async () => {
+    mockListAgents.mockResolvedValue([agentRecord('a-1', 'Scribe')] as never);
+    runsData = [
+      rowRun('r-run', 'a-1', 'RUNNING'),
+      rowRun('r-pause', 'a-1', 'PAUSED'),
+      rowRun('r-pend', 'a-1', 'PENDING'),
+      rowRun('r-done', 'a-1', 'COMPLETED'),
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(4));
+
+    const rowOf = (id: string) => screen.getByTestId(`run-row-${id}`) as HTMLElement;
+
+    const pause = within(rowOf('r-run')).getByRole('button', { name: 'Pause' });
+    expect(pause).toHaveAttribute('data-slot', 'button');
+    fireEvent.click(pause);
+    await waitFor(() => expect(mockPauseRun).toHaveBeenCalled());
+    expect(mockPauseRun.mock.calls[0][0]).toBe('r-run');
+
+    const resume = within(rowOf('r-pause')).getByRole('button', { name: 'Resume' });
+    expect(resume).toHaveAttribute('data-slot', 'button');
+    fireEvent.click(resume);
+    await waitFor(() => expect(mockResumeRun).toHaveBeenCalled());
+    expect(mockResumeRun.mock.calls[0][0]).toBe('r-pause');
+
+    const cancel = within(rowOf('r-pend')).getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveAttribute('data-slot', 'button');
+    fireEvent.click(cancel);
+    await waitFor(() => expect(mockCancelRun).toHaveBeenCalled());
+    expect(mockCancelRun.mock.calls[0][0]).toBe('r-pend');
+
+    // Terminal records expose no mutation, and each state keeps its one action.
+    expect(within(rowOf('r-done')).queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(within(rowOf('r-done')).queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(within(rowOf('r-run')).queryByRole('button', { name: 'Resume' })).toBeNull();
+  });
+
+  it('surfaces a refused row action without escaping the run', async () => {
+    mockListAgents.mockResolvedValue([agentRecord('a-1', 'Scribe')] as never);
+    mockCancelRun.mockRejectedValue({
+      response: { status: 500, data: { message: 'cancel refused by the coordinator' } },
+    });
+    runsData = [rowRun('r-run', 'a-1', 'RUNNING')];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('cancel refused by the coordinator')).toBeInTheDocument();
+    // The row is still there: a refused cancel does not optimistically remove it.
+    expect(screen.getByTestId('run-row-r-run')).toBeInTheDocument();
+  });
+
+  it('keeps the selected run evidence hooks, honest usage and collapse toggles', async () => {
+    mockListAgents.mockResolvedValue([agentRecord('a-1', 'Scribe')] as never);
+    runsData = [rowRun('r-9', 'a-1', 'RUNNING', { totalTokensUsed: null })];
+    mockGetRunTrajectory.mockResolvedValue([
+      {
+        id: 't-1',
+        runId: 'r-9',
+        turnNumber: 1,
+        role: 'assistant',
+        content: 'trajectory line one',
+        toolCalls: null,
+        inputTokens: 2,
+        outputTokens: 3,
+        latencyMs: 4,
+        createdAt: '2026-08-29T06:00:01Z',
+      },
+    ] as never);
+    mockGetRunToolCalls.mockResolvedValue([
+      {
+        id: 'tc-1',
+        runId: 'r-9',
+        toolName: 'read_file',
+        arguments: '{}',
+        result: null,
+        status: 'COMPLETED',
+        latencyMs: 12,
+        createdAt: '2026-08-29T06:00:02Z',
+      },
+    ] as never);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
+
+    const panel = document.querySelector('.run-detail-panel') as HTMLElement;
+    expect(await within(panel).findByRole('heading', { name: /Session Trajectory/ })).toBeInTheDocument();
+    expect(within(panel).getByRole('heading', { name: /Tool Calls/ })).toBeInTheDocument();
+    expect(await within(panel).findByText('usage not reported')).toBeInTheDocument();
+    expect(await within(panel).findByText('trajectory line one')).toBeInTheDocument();
+    expect(await within(panel).findByText('read_file')).toBeInTheDocument();
+    expect(mockGetRunTrajectory).toHaveBeenCalledWith('r-9');
+    expect(mockGetRunToolCalls).toHaveBeenCalledWith('r-9');
+
+    const toggles = panel.querySelectorAll('.tgl');
+    expect(toggles.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(toggles[0]);
+    await waitFor(() => expect(within(panel).queryByText('trajectory line one')).toBeNull());
+    fireEvent.click(toggles[0]);
+    expect(await within(panel).findByText('trajectory line one')).toBeInTheDocument();
   });
 });

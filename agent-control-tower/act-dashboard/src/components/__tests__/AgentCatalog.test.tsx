@@ -65,4 +65,35 @@ describe('AgentCatalog (Wave 2 B1)', () => {
 
     await waitFor(() => expect(createFromTemplate).toHaveBeenCalledWith('t-dev'));
   });
+
+  it('renders the deploy action as the shared control on the C card radius', async () => {
+    const { container } = ui();
+    await screen.findByText('Dev Agent');
+
+    const deploy = screen.getByRole('button', { name: '+ Deploy' });
+    expect(deploy).toHaveAttribute('data-slot', 'button');
+    // The frozen E2E selector (journey-crew-deploy-run / template-api) still
+    // resolves to this shared control.
+    expect(deploy.className).toContain('add-btn');
+    expect(deploy.querySelector('svg')).not.toBeNull();
+
+    const tile = container.querySelector('[data-template="t-dev"]') as HTMLElement;
+    expect(tile.className).toContain('bg-card');
+    expect(tile.className).toContain('rounded-lg');
+    expect(tile.className).not.toContain('rounded-xl');
+  });
+
+  it('wraps a long template description instead of clipping it', async () => {
+    const { getTemplates } = await import('../../api/agents');
+    const longDescription =
+      'Prepares the release notes, checks the changelog against the merged pull requests, and reports every unreleased change before the steward signs off.';
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { ...TEMPLATES[0], description: longDescription },
+    ]);
+    ui();
+
+    const description = await screen.findByText(longDescription);
+    expect(description.className).toContain('break-words');
+    expect(description.textContent).toBe(longDescription);
+  });
 });

@@ -19,11 +19,12 @@ export function PageHeader({ title, description, actions }: {
       className="mb-5 flex flex-wrap items-start justify-between gap-3"
     >
       <div className="min-w-0 space-y-1">
-        <h1 className="text-2xl leading-8 font-semibold tracking-tight text-foreground">
+        {/* C3.3: page title 26/32; reading body 14/22. */}
+        <h1 className="text-[26px] leading-8 font-semibold tracking-tight text-foreground">
           {title}
         </h1>
         {description && (
-          <p className="max-w-2xl text-sm text-muted-foreground">{description}</p>
+          <p className="max-w-2xl text-sm leading-[22px] text-muted-foreground">{description}</p>
         )}
       </div>
       {actions && (

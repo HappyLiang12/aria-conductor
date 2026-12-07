@@ -15,23 +15,40 @@ function looksLikeHtmlDocument(content: string): boolean {
   return /<!doctype\s+html|<\s*html[\s>]|<\s*body[\s>]/i.test(content);
 }
 
+/**
+ * The report body is a read-only result surface (C17): it renders the persisted
+ * artifact and never owns generate/amend/regenerate/archive. The named region
+ * keeps that boundary explicit in the accessibility tree and lets the page keep
+ * its mutation controls outside the reader.
+ *
+ * C17 containment: the markdown column scrolls horizontally (`min-w-0` +
+ * `overflow-auto`) and the frame is bounded to its container (`max-w-full`), so
+ * wide report content cannot widen the page. Painted overflow is browser
+ * evidence (`e2e/ui-c-report-boundary.spec.ts`); the unit tests pin structure
+ * only.
+ */
 export function ReportContentViewer({ content, title }: Props) {
   const body = content ?? '';
 
-  if (looksLikeHtmlDocument(body)) {
-    return (
-      <iframe
-        className="report-frame block h-[560px] w-full rounded-lg border-0 bg-background"
-        title={title}
-        sandbox=""
-        srcDoc={body}
-      />
-    );
-  }
-
   return (
-    <div className="report-markdown-body h-[560px] overflow-auto rounded-lg bg-card p-6 text-sm leading-relaxed text-card-foreground">
-      <MarkdownViewer content={body || '_Loading report…_'} />
+    <div
+      className="report-body-reader min-w-0 max-w-full"
+      data-readonly="true"
+      role="region"
+      aria-label="Report body (read-only)"
+    >
+      {looksLikeHtmlDocument(body) ? (
+        <iframe
+          className="report-frame block h-[560px] w-full max-w-full rounded-lg border-0 bg-background"
+          title={title}
+          sandbox=""
+          srcDoc={body}
+        />
+      ) : (
+        <div className="report-markdown-body h-[560px] max-w-full min-w-0 overflow-auto rounded-lg bg-card p-6 text-sm leading-relaxed text-card-foreground">
+          <MarkdownViewer content={body || '_Loading report…_'} />
+        </div>
+      )}
     </div>
   );
 }

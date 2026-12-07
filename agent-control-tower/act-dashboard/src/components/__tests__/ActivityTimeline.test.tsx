@@ -66,6 +66,33 @@ describe('ActivityTimeline', () => {
     getActivity.mockRejectedValue(new Error('500'));
     renderTimeline();
     expect(await screen.findByText('Failed to load activity.')).toBeInTheDocument();
+    // A failed first load is not a quiet system: the empty copy would be a
+    // false success claim beside the error.
+    expect(screen.queryByText('No events yet — system is quiet.')).not.toBeInTheDocument();
+  });
+
+  it('keeps the last known events and adds a stale notice after a failed refetch', async () => {
+    getActivity
+      .mockResolvedValueOnce([makeEvent({ action: 'last_known_marker' })])
+      .mockRejectedValueOnce(new Error('refetch down'));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ActivityTimeline />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText(/last known marker/i)).toBeInTheDocument();
+    await qc.refetchQueries({ queryKey: ['dashboard-activity'] });
+
+    expect(await screen.findByTestId('state-notice-stale')).toHaveTextContent(
+      /showing last known activity/i,
+    );
+    // Last-known rows survive the failed refresh…
+    expect(screen.getByText(/last known marker/i)).toBeInTheDocument();
+    // …and no first-load error or quiet "empty" copy replaces them.
+    expect(screen.queryByText('Failed to load activity.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No events yet — system is quiet.')).not.toBeInTheDocument();
   });
 
   it('describes events with capitalized resource and humanized action, never the id', async () => {
@@ -95,7 +122,7 @@ describe('ActivityTimeline', () => {
     expect(await screen.findByText('—')).toBeInTheDocument();
   });
 
-  it('applies variant classes for approval and failed-run events', async () => {
+  it('applies a data variant for approval and failed-run events', async () => {
     getActivity.mockResolvedValue([
       makeEvent({ resourceType: 'approval', action: 'approve_requested', resourceId: 'ap111111' }),
       makeEvent({ resourceType: 'run', action: 'failed', resourceId: 'rn222222' }),
@@ -104,12 +131,28 @@ describe('ActivityTimeline', () => {
     const { container } = renderTimeline();
 
     await screen.findByText(/Approval · approve requested/);
-    expect(container.querySelector('.ev.app')).not.toBeNull();
-    expect(container.querySelector('.ev.blk')).not.toBeNull();
-    expect(container.querySelector('.ev.qa')).not.toBeNull();
+    expect(container.querySelector('[data-variant="app"]')).not.toBeNull();
+    expect(container.querySelector('[data-variant="blk"]')).not.toBeNull();
+    expect(container.querySelector('[data-variant="qa"]')).not.toBeNull();
+    // Main's sanitization contract: short correlation ids never print.
     expect(screen.queryByText(/ap111111/)).not.toBeInTheDocument();
     expect(screen.queryByText(/rn222222/)).not.toBeInTheDocument();
     expect(screen.queryByText(/kn333333/)).not.toBeInTheDocument();
+  });
+
+  it('renders the C reading hierarchy on a shared card', async () => {
+    getActivity.mockResolvedValue([makeEvent()]);
+    const { container } = renderTimeline();
+
+    const heading = await screen.findByRole('heading', { level: 2, name: /activity timeline/i });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+    expect(container.querySelector('[data-slot="card"]')).not.toBeNull();
+
+    const event = await screen.findByTestId('activity-event');
+    expect(event.querySelector('[data-activity-message]')).toHaveClass('break-words');
+    expect(event.querySelector('[data-activity-time]')).toHaveClass(
+      'text-[12px]', 'leading-[18px]', 'tabular-nums',
+    );
   });
 
   it('caps the timeline at the 10 most recent events', async () => {
@@ -119,7 +162,7 @@ describe('ActivityTimeline', () => {
     const { container } = renderTimeline();
 
     await screen.findAllByText(/Run · started/);
-    expect(container.querySelectorAll('.ev')).toHaveLength(10);
+    expect(container.querySelectorAll('[data-testid="activity-event"]')).toHaveLength(10);
   });
 });
 

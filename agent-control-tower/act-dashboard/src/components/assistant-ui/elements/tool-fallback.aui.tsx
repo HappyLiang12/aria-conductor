@@ -352,7 +352,7 @@ function ToolFallbackDuration({
     <span
       data-slot="tool-fallback-duration"
       className={cn(
-        "aui-tool-fallback-duration text-muted-foreground text-xs tabular-nums",
+        "aui-tool-fallback-duration text-muted-foreground text-xs leading-[18px] tabular-nums",
         className,
       )}
       {...props}
@@ -385,6 +385,16 @@ function ToolFallbackTrigger({
     status?.type === "incomplete" && status.reason === "cancelled";
 
   const Icon = statusIconMap[statusType];
+  // One tone per truthful terminal state; the label and icon never disagree.
+  const iconTone = isCancelled
+    ? "text-muted-foreground"
+    : statusType === "running"
+      ? "text-primary"
+      : statusType === "complete"
+        ? "text-success"
+        : statusType === "requires-action"
+          ? "text-warning"
+          : "text-destructive";
   const label =
     responseDeliveryStatus === "queued"
       ? "Reply queued, not sent yet"
@@ -403,7 +413,7 @@ function ToolFallbackTrigger({
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-2 py-1.5 text-[13px] leading-5 transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
@@ -412,14 +422,14 @@ function ToolFallbackTrigger({
         data-slot="tool-fallback-trigger-icon"
         className={cn(
           "aui-tool-fallback-trigger-icon size-4 shrink-0",
-          isCancelled && "text-muted-foreground",
-          isRunning && "animate-spin [animation-duration:0.6s]",
+          iconTone,
+          isRunning && "animate-spin [animation-duration:0.6s] motion-reduce:animate-none",
         )}
       />
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 text-start leading-none wrap-anywhere",
+          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 text-start leading-5 wrap-anywhere",
           isCancelled && "text-muted-foreground line-through",
           isRunning && "shimmer motion-reduce:animate-none",
         )}
@@ -458,7 +468,7 @@ function ToolFallbackContent({
     <CollapsibleContent
       data-slot="tool-fallback-content"
       className={cn(
-        "aui-tool-fallback-content relative overflow-hidden text-sm outline-none",
+        "aui-tool-fallback-content relative overflow-hidden text-sm leading-[22px] outline-none",
         "group/collapsible-content ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
         "data-closed:animate-collapsible-up",
         "data-open:animate-collapsible-down",
@@ -498,7 +508,7 @@ function ToolFallbackArgs({
       className={cn("aui-tool-fallback-args", className)}
       {...props}
     >
-      <pre className="aui-tool-fallback-args-value bg-muted/50 text-foreground/90 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+      <pre className="aui-tool-fallback-args-value bg-muted text-foreground max-h-64 overflow-auto rounded-sm p-2.5 text-xs leading-[18px] break-words whitespace-pre-wrap">
         {argsText}
       </pre>
     </div>
@@ -674,10 +684,10 @@ function ToolFallbackResult({
       className={cn("aui-tool-fallback-result", className)}
       {...props}
     >
-      <p className="aui-tool-fallback-result-header text-muted-foreground text-xs font-medium">
+      <p className="aui-tool-fallback-result-header text-muted-foreground text-xs leading-[18px] font-medium">
         Result:
       </p>
-      <pre className="aui-tool-fallback-result-content bg-muted/50 text-foreground/90 mt-1 max-h-64 overflow-auto rounded-md p-2.5 text-xs break-words whitespace-pre-wrap">
+      <pre className="aui-tool-fallback-result-content bg-muted text-foreground mt-1 max-h-64 overflow-auto rounded-sm p-2.5 text-xs leading-[18px] break-words whitespace-pre-wrap">
         {formatUnknownValue(result, 2)}
       </pre>
     </div>
@@ -793,6 +803,12 @@ const receiptIcons = {
   closed: CircleMinusIcon,
 } satisfies Record<ApprovalReceipt["outcome"], React.ElementType>;
 
+const receiptTones: Record<ApprovalReceipt["outcome"], string> = {
+  allowed: "text-success",
+  refused: "text-destructive",
+  closed: "text-muted-foreground",
+};
+
 function ToolFallbackApprovalReceipt({
   approval,
   className,
@@ -838,7 +854,7 @@ function ToolFallbackApprovalReceipt({
         </p>
       ) : null}
       <p className="aui-tool-fallback-approval-receipt-label flex items-center gap-1.5">
-        <Icon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+        <Icon aria-hidden className={cn("size-3.5 shrink-0", receiptTones[receipt.outcome])} />
         <span className="font-medium">{receipt.label}</span>
         {receipt.option !== undefined ? (
           <span className="text-muted-foreground">· {receipt.option}</span>
@@ -950,7 +966,7 @@ function ToolFallbackApprovalQuestions({
           >
             <p className="aui-tool-fallback-approval-question-prompt text-foreground whitespace-pre-line">
               {question.header ? (
-                <span className="text-muted-foreground me-1.5 text-xs font-medium uppercase">
+                <span className="text-muted-foreground me-1.5 text-xs leading-[18px] font-medium uppercase">
                   {question.header}
                 </span>
               ) : null}
@@ -983,7 +999,7 @@ function ToolFallbackApprovalQuestions({
                     >
                       <span>{option.label}</span>
                       {option.description ? (
-                        <span className="text-xs font-normal opacity-80">
+                        <span className="text-xs leading-[18px] font-normal opacity-80">
                           {option.description}
                         </span>
                       ) : null}
@@ -1310,7 +1326,7 @@ function ToolFallbackApprovalImpl({
   const errorText = error ? (
     <p
       role="alert"
-      className="aui-tool-fallback-approval-error text-destructive text-xs whitespace-pre-line"
+      className="aui-tool-fallback-approval-error text-destructive text-xs leading-[18px] whitespace-pre-line"
     >
       {error}
     </p>
@@ -1396,7 +1412,7 @@ function ToolFallbackApprovalImpl({
           <ul className="aui-tool-fallback-approval-confirm-grants flex flex-col gap-1">
             {confirming.grants.map((grant) => (
               <li key={grant}>
-                <code className="aui-tool-fallback-approval-confirm-grant bg-muted rounded px-1.5 py-0.5 text-xs">
+                <code className="aui-tool-fallback-approval-confirm-grant bg-muted rounded-sm px-1.5 py-0.5 text-xs leading-[18px]">
                   {grant}
                 </code>
               </li>

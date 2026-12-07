@@ -8,6 +8,7 @@ import {
   isOperatorRejection,
 } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
+import { Button } from './ui/button';
 import { Card } from './ui/card';
 
 /** Task 4's in-panel proposal item; this card adds no contract of its own. */
@@ -331,7 +332,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
 
   return (
     <Card
-      className="ask-card gap-2 rounded-xl border border-border bg-card p-0 text-sm text-card-foreground [--card-spacing:0px]"
+      className="ask-card gap-2 rounded-lg border border-solid border-border bg-card p-0! text-sm leading-[22px] text-card-foreground ring-0! [--card-spacing:0px]"
       data-testid="aria-proposal-card"
       data-subject-type={item.subjectType}
       data-state={state}
@@ -340,7 +341,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
       <div className="flex flex-col gap-2 px-3 py-2">
       <div className="ask-q flex items-center gap-2 text-sm font-semibold text-card-foreground">
         {titleOf(item.subjectType)}{' '}
-        <span className="pill inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground">
+        <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground">
           {item.factKey ?? '—'}
         </span>
       </div>
@@ -348,7 +349,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
           the value too; printing it again here would say the same thing twice. */}
       {item.valueText && item.valueText !== item.factKey && (
         <div className="ask-ctx text-sm text-muted-foreground">
-          <span data-testid="proposal-value">{item.valueText}</span>
+          <span data-testid="proposal-value" className="break-words">{item.valueText}</span>
         </div>
       )}
       {item.subjectType === 'ENTITY' && state === 'pending' && (
@@ -409,7 +410,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
       )}
       <div className="ask-meta flex items-center gap-2">
         <span
-          className={`pill inline-flex items-center rounded-full border px-2 py-0.5 text-xs ${
+          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs ${
             state === 'pending'
               ? 'warn border-warning/30 bg-warning/10 text-warning'
               : state === 'approved'
@@ -420,30 +421,31 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
           {stateLabel(state)}
         </span>
         {item.sensitivity && (
-          <span className="pill dim inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
             {item.sensitivity}
           </span>
         )}
       </div>
 
       {state === 'pending' ? (
-        <div className="ask-actions flex gap-2">
-          <button
+        <div className="ask-actions flex flex-wrap gap-2">
+          <Button
             type="button"
-            className="btn primary inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
+            size="sm"
             disabled={decideDisabled}
             onClick={() => void decide('APPROVE')}
           >
             {inFlight === 'APPROVE' ? 'Approving…' : 'Approve'}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="btn inline-flex h-8 items-center rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+            size="sm"
+            variant="outline"
             disabled={decideDisabled}
             onClick={() => void decide('REJECT')}
           >
             {inFlight === 'REJECT' ? 'Rejecting…' : 'Reject'}
-          </button>
+          </Button>
         </div>
       ) : state === 'blocked-on-entity' ? (
         // The server refused the APPROVAL because the proposal's parent entity
@@ -457,22 +459,23 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
           <div className="ask-ctx text-sm text-warning" role="status" data-testid="aria-proposal-blocked-on-entity">
             {blockedEntityId
               ? <>Approving this fact on its own was refused: its entity{' '}
-                <span className="cell-mono font-mono">{blockedEntityId}</span> is still pending. Decide the
+                <span className="font-mono text-xs text-muted-foreground">{blockedEntityId}</span> is still pending. Decide the
                 entity proposal {blockedEntityId} to promote or retire its whole batch. Rejecting
                 this fact alone still works — it retires only this fact.</>
               : <>Approving this fact on its own was refused: its entity is still pending. Decide
                 the entity proposal to promote or retire its whole batch. Rejecting this fact alone
                 still works — it retires only this fact.</>}
           </div>
-          <div className="ask-actions flex gap-2">
-            <button
+          <div className="ask-actions flex flex-wrap gap-2">
+            <Button
               type="button"
-              className="btn inline-flex h-8 items-center rounded-lg border border-border bg-background px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+              size="sm"
+              variant="outline"
               disabled={decideDisabled}
               onClick={() => void decide('REJECT')}
             >
               {inFlight === 'REJECT' ? 'Rejecting…' : 'Reject'}
-            </button>
+            </Button>
           </div>
         </>
       ) : state === 'decided-elsewhere' ? (

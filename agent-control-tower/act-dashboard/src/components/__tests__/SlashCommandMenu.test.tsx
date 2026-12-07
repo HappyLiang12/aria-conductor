@@ -53,4 +53,17 @@ describe('SlashCommandMenu', () => {
     render(<SlashCommandMenu items={items} activeIndex={0} onHover={vi.fn()} onSelect={vi.fn()} />);
     expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
+
+  // C popover surface: the menu is one token popover, bounded and scrollable,
+  // and a long command/description truncates instead of widening the panel.
+  it('renders as a bounded token popover with truncated rows', () => {
+    render(<SlashCommandMenu items={items} activeIndex={0} onHover={vi.fn()} onSelect={vi.fn()} />);
+
+    expect(screen.getByRole('listbox')).toHaveClass(
+      'ai-slash', 'rounded-lg', 'border-border', 'bg-popover', 'shadow-lg',
+      'max-h-[280px]', 'overflow-y-auto',
+    );
+    expect(screen.getByText('/workflow')).toHaveClass('text-primary');
+    expect(screen.getByText('Run SDD loop')).toHaveClass('truncate');
+  });
 });

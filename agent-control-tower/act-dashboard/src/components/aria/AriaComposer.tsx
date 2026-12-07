@@ -4,6 +4,7 @@ import type { SlashCommandState } from '../../hooks/useSlashCommands';
 import type { SlashCommandItem } from '../../utils/slashCommands';
 import type { PendingImage } from '../ariaAttachments';
 import SlashCommandMenu from '../SlashCommandMenu';
+import { Button } from '../ui/button';
 
 /** Hard cap on one draft, mirrored by the visible count under the composer. */
 export const ARIA_COMPOSER_MAX_CHARS = 8000;
@@ -85,7 +86,7 @@ export function AriaComposer({
 
   return (
     <div
-      className="ai-compose relative flex flex-col gap-2 border-t border-border p-3"
+      className="ai-compose relative flex flex-col flex-nowrap items-stretch gap-2 border-t border-border bg-card p-3"
       onDragOver={(event: DragEvent<HTMLDivElement>) => event.preventDefault()}
       onDrop={(event: DragEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -97,13 +98,13 @@ export function AriaComposer({
           {pendingImages.map((image) => (
             <span
               key={image.id}
-              className="ai-attachment-chip inline-flex items-center gap-1.5 rounded-lg border border-border bg-muted px-2 py-1 text-xs text-muted-foreground"
+              className="ai-attachment-chip inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-xs leading-[18px] text-muted-foreground"
             >
               <img src={image.previewUrl} alt={image.filename} className="ai-attachment-thumb size-8 rounded object-cover" />
               <span className="ai-attachment-name max-w-24 truncate">{image.filename}</span>
               <button
                 type="button"
-                className="text-muted-foreground hover:text-foreground"
+                className="text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 onClick={() => onRemoveImage(image.id)}
                 aria-label={`Remove ${image.filename}`}
               >
@@ -114,7 +115,7 @@ export function AriaComposer({
         </div>
       )}
       {attachmentError && (
-        <div className="ai-attachment-error text-xs text-destructive" role="alert">{attachmentError}</div>
+        <div className="ai-attachment-error text-xs leading-[18px] text-destructive" role="alert">{attachmentError}</div>
       )}
       <input
         ref={fileInputRef}
@@ -137,9 +138,16 @@ export function AriaComposer({
         />
       )}
       {slash.pendingSkill && !slash.open && (
-        <div className="ai-skill-chip inline-flex w-fit items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-1 text-xs text-muted-foreground">
+        <div className="ai-skill-chip inline-flex w-fit items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-1 text-xs leading-[18px] text-muted-foreground">
           <span>/{slash.pendingSkill.name}</span>
-          <button type="button" onClick={slash.clearSkill} aria-label="Remove skill">✕</button>
+          <button
+            type="button"
+            className="text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            onClick={slash.clearSkill}
+            aria-label="Remove skill"
+          >
+            ✕
+          </button>
         </div>
       )}
       {/* Scope before the input: readable body copy, not all-caps fine print. */}
@@ -150,7 +158,7 @@ export function AriaComposer({
       </p>
       <textarea
         ref={textareaRef}
-        className="ai-compose-input w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
+        className="ai-compose-input w-full min-h-10 max-h-[200px] flex-none resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm leading-[22px] text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         value={input}
         onChange={(event) => onInputChange(event.target.value, event.target.selectionStart ?? event.target.value.length)}
         onKeyDown={onKeyDown}
@@ -168,7 +176,7 @@ export function AriaComposer({
       <div className="flex w-full items-center gap-2">
         <button
           type="button"
-          className="ai-attach-btn inline-flex size-8 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+          className="ai-attach-btn inline-flex size-8 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
           onClick={() => fileInputRef.current?.click()}
           disabled={busy || gated || clearing || loading}
           aria-label="Attach images"
@@ -181,25 +189,28 @@ export function AriaComposer({
             <span
               id="ai-compose-count"
               data-testid="aria-compose-count"
-              className="ai-compose-count text-[11px] tabular-nums text-muted-foreground"
+              className="ai-compose-count text-[11px] leading-[18px] tabular-nums text-muted-foreground"
             >
               {input.length} / {ARIA_COMPOSER_MAX_CHARS}
             </span>
           )}
           {busy ? (
-            <button
+            <Button
               type="button"
-              className="ai-cancel-btn inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
+              size="sm"
+              variant="destructive"
+              className="ai-cancel-btn"
               onClick={onCancel}
               aria-label="Cancel request"
             >
               <span aria-hidden="true">✕</span>
               <span>Cancel</span>
-            </button>
+            </Button>
           ) : (
-            <button
+            <Button
               type="button"
-              className="ai-action-btn inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
+              size="sm"
+              className="ai-action-btn"
               onClick={onSend}
               disabled={!input.trim() || gated || clearing || loading}
               aria-label="Send message"
@@ -215,7 +226,7 @@ export function AriaComposer({
             >
               <span className="ai-action-glyph" aria-hidden="true">↗</span>
               <span className="ai-action-label">Send</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>

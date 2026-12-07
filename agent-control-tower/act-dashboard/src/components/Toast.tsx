@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FocusEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useWebSocketContext } from './Layout';
@@ -7,21 +7,35 @@ import { routeForNotificationType } from '../utils/notificationRoutes';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 
-interface ToastItem {
-  id: number;
-  message: string;
-  type: string;
-  action?: { label: string; onClick: () => void };
+/** One bounded notification summary: a semantic kind + destination, never a log. */
+interface ToastGroup {
+  /** Semantic kind plus resolved destination; unrouted kinds keep their own bucket. */
+  key: string;
+  /** Operator-facing primary line: the latest safe message for this kind. */
+  title: string;
+  /** Latest safe secondary line (an aria.notification title). */
+  detail?: string;
+  /** Deliveries folded into this summary; duplicates and noise are not counted. */
+  count: number;
+  /** Known destination opened by the View action, when one exists. */
+  route: string | null;
+  /** Latest text that arrived while the group held focus; applied on blur. */
+  pending?: { title?: string; detail?: string };
 }
 
-let toastId = 0;
+interface GroupMeta {
+  key: string;
+  title: string;
+  route: string | null;
+}
 
-/** How long a toast stays before it dismisses itself. */
-const TOAST_TTL_MS = 5000;
-/** Visible stack size; a sixth toast evicts the oldest one that lacks focus. */
-const TOAST_CAP = 5;
+/** Visible summary groups; the rest stay behind an explicit disclosure. */
+const MAX_VISIBLE_GROUPS = 5;
+/** Unknown fine-grained notification kinds share one finite summary. */
+const OTHER_NOTIFICATIONS_KEY = 'other::';
+const OTHER_NOTIFICATIONS_TITLE = 'Other notifications';
 
-// Only user-relevant events surface as toasts; internal lifecycle noise
+// Only user-relevant events surface as summaries; internal lifecycle noise
 // (run.started, kanban.*, run.iteration, ...) updates data silently.
 // Mirrors the event types actually broadcast by EventBroadcastListener.
 const TOAST_WORTHY = new Set([
@@ -40,245 +54,277 @@ const TOAST_WORTHY = new Set([
 
 // Failures arrive as run.completed with payload.status — derive a truthful label.
 function toastMessage(type: string, payload: Record<string, unknown> | undefined): string {
-  const status = payload?.status as string | undefined;
+  const status = typeof payload?.status === 'string' ? payload.status : undefined;
   if (type === 'run.completed' && status && status !== 'COMPLETED') {
     return `Run ${status.charAt(0)}${status.slice(1).toLowerCase()}`;
   }
   return eventLabel(type);
 }
 
-/** The toast id owning a focused/blurred descendant, or null. */
-function toastIdFromTarget(target: EventTarget | null): number | null {
-  const el = target instanceof Element ? target.closest('[data-toast-id]') : null;
-  const raw = el?.getAttribute('data-toast-id');
-  if (raw == null) return null;
-  const id = Number(raw);
-  return Number.isNaN(id) ? null : id;
+/**
+ * A fine-grained notification kind is known only when it has an operator-facing
+ * label (or a route). Everything else folds into one "Other notifications"
+ * summary instead of minting an unlimited group key from producer data.
+ */
+function isKnownNotificationKind(kind: string): boolean {
+  return eventLabel(kind) !== kind || routeForNotificationType(kind) !== null;
 }
 
 /**
- * Transient notice stack (Task 8).
+ * UX-01 grouping: ordinary events group by `event.type`; `aria.notification`
+ * groups by its fine-grained `payload.type` — never the coarse `resourceType`
+ * (RUN/APPROVAL/... has no route and would merge unrelated kinds). The group
+ * key is the semantic kind plus the resolved destination, so it stays finite.
+ */
+function groupForEvent(
+  type: string,
+  payload: Record<string, unknown> | undefined,
+): { meta: GroupMeta; detail?: string } {
+  if (type === 'aria.notification') {
+    const fineType = typeof payload?.type === 'string' ? payload.type : '';
+    const title = typeof payload?.title === 'string' && payload.title ? payload.title : 'Notification';
+    if (fineType && isKnownNotificationKind(fineType)) {
+      const route = routeForNotificationType(fineType);
+      return {
+        meta: { key: `${fineType}::${route ?? ''}`, title: eventLabel(fineType), route },
+        detail: title,
+      };
+    }
+    return {
+      meta: { key: OTHER_NOTIFICATIONS_KEY, title: OTHER_NOTIFICATIONS_TITLE, route: null },
+      detail: title,
+    };
+  }
+  const route = routeForNotificationType(type);
+  return { meta: { key: `${type}::${route ?? ''}`, title: toastMessage(type, payload), route } };
+}
+
+/** The summary key owning a focused/blurred descendant, or null. */
+function groupKeyFromTarget(target: EventTarget | null): string | null {
+  const el = target instanceof Element ? target.closest('[data-toast-group]') : null;
+  return el?.getAttribute('data-toast-group') ?? null;
+}
+
+/**
+ * Notification summaries (UX-01).
  *
  * Lifecycle contract:
- * - one armed `setTimeout` per visible toast; a new event never clears another
- *   toast's timer;
- * - hovering the stack or focusing a control inside it pauses that toast's
- *   remaining time (per-toast remainder, not a global clock);
- * - at the cap the oldest toast that does not contain focus is evicted, so a
- *   keyboard user's focused View action is never yanked out from under them;
+ * - browser-only, no OS notification and no countdown: summaries never expire;
+ *   the operator dismisses one explicitly and that clears the local summary
+ *   only — persisted notifications stay read/unread in the notification centre;
+ * - one bounded summary per semantic kind + known destination: ordinary events
+ *   key on `event.type`, `aria.notification` keys on the fine-grained
+ *   `payload.type` (never `resourceType`), unknown fine-grained kinds share one
+ *   "Other notifications" summary, and non-allowlisted outer events stay out;
+ * - each summary keeps the latest safe text and a delivery count only;
+ * - at most five groups are visible; "More notifications" discloses the rest;
+ * - a burst never reorders groups, and the focused group keeps its controls and
+ *   text until focus leaves; count updates may aggregate while focused and the
+ *   latest text is applied on blur;
  * - `role="status" aria-live="polite"`: announcements are polite and focus is
  *   never moved by the component;
- * - `aria.notification` toasts only offer View when the fine-grained type
+ * - `aria.notification` summaries only offer View when the fine-grained type
  *   resolves to a route — never an action whose click can be a no-op.
- *
- * Wave 2 F2: each toast is a shadcn `Card` token surface. The stack, item,
- * message and `data-toast-id` hooks, the polite live region and the lifecycle
- * timers are unchanged.
  */
 export function Toast() {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  // Synchronous mirror: timers and eviction read the current stack without
-  // waiting for a render (bursts of frames arrive in one tick).
-  const toastsRef = useRef<ToastItem[]>([]);
+  const [groups, setGroups] = useState<ToastGroup[]>([]);
+  const [expanded, setExpanded] = useState(false);
+  // Synchronous mirror: bursts deliver several frames in one tick before React
+  // renders, so grouping must read the current summaries without waiting.
+  const groupsRef = useRef<ToastGroup[]>([]);
+  const focusedKeyRef = useRef<string | null>(null);
   const { subscribe } = useWebSocketContext();
   const shownIds = useRef(new Set<string>());
-  const timersRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
-  const deadlinesRef = useRef(new Map<number, number>());
-  const remainingRef = useRef(new Map<number, number>());
-  const hoverPausedRef = useRef(false);
-  const focusedToastRef = useRef<number | null>(null);
+  const moreId = useId();
   const navigate = useNavigate();
 
-  const clearToastTimer = useCallback((id: number) => {
-    const timer = timersRef.current.get(id);
-    if (timer !== undefined) clearTimeout(timer);
-    timersRef.current.delete(id);
-    deadlinesRef.current.delete(id);
-  }, []);
+  const mergeGroup = useCallback((meta: GroupMeta, detail?: string) => {
+    const current = groupsRef.current;
+    const idx = current.findIndex((g) => g.key === meta.key);
+    let next: ToastGroup[];
 
-  const dismiss = useCallback(
-    (id: number) => {
-      clearToastTimer(id);
-      remainingRef.current.delete(id);
-      const next = toastsRef.current.filter((t) => t.id !== id);
-      toastsRef.current = next;
-      setToasts(next);
-    },
-    [clearToastTimer],
-  );
-
-  const arm = useCallback(
-    (id: number) => {
-      // Already armed (or paused then re-armed in this tick): leave it alone.
-      if (timersRef.current.has(id)) return;
-      const ms = remainingRef.current.get(id) ?? TOAST_TTL_MS;
-      if (ms <= 0) {
-        dismiss(id);
-        return;
+    if (idx === -1) {
+      next = [...current, { ...meta, detail, count: 1 }];
+    } else {
+      const existing = current[idx];
+      const focused = focusedKeyRef.current === existing.key;
+      next = current.slice();
+      if (focused) {
+        // Keep the focused group's text and controls stable; aggregate the
+        // count now and hold the latest text until focus leaves this group.
+        next[idx] = {
+          ...existing,
+          count: existing.count + 1,
+          pending:
+            detail !== undefined
+              ? { ...existing.pending, detail }
+              : { ...existing.pending, title: meta.title },
+        };
+      } else if (detail !== undefined) {
+        // aria.notification updates the latest safe secondary line only; an
+        // ordinary event of the same kind owns the primary event message.
+        next[idx] = { ...existing, count: existing.count + 1, detail };
+      } else {
+        next[idx] = { ...existing, count: existing.count + 1, title: meta.title };
       }
-      deadlinesRef.current.set(id, Date.now() + ms);
-      timersRef.current.set(id, setTimeout(() => dismiss(id), ms));
-    },
-    [dismiss],
-  );
-
-  const pauseOne = useCallback((id: number) => {
-    const timer = timersRef.current.get(id);
-    if (timer === undefined) return; // not armed: nothing to pause
-    clearTimeout(timer);
-    timersRef.current.delete(id);
-    const deadline = deadlinesRef.current.get(id);
-    deadlinesRef.current.delete(id);
-    if (deadline !== undefined) {
-      remainingRef.current.set(id, Math.max(0, deadline - Date.now()));
     }
+
+    groupsRef.current = next;
+    setGroups(next);
   }, []);
 
-  const pauseAll = useCallback(() => {
-    hoverPausedRef.current = true;
-    toastsRef.current.forEach((t) => pauseOne(t.id));
-  }, [pauseOne]);
+  const dismissGroup = useCallback((key: string) => {
+    if (focusedKeyRef.current === key) focusedKeyRef.current = null;
+    const next = groupsRef.current.filter((g) => g.key !== key);
+    groupsRef.current = next;
+    setGroups(next);
+  }, []);
 
-  const resumeAll = useCallback(() => {
-    hoverPausedRef.current = false;
-    toastsRef.current.forEach((t) => {
-      if (t.id !== focusedToastRef.current) arm(t.id);
-    });
-  }, [arm]);
+  /** Apply the latest text that arrived while a group held focus. */
+  const applyPending = useCallback((key: string) => {
+    const current = groupsRef.current;
+    const idx = current.findIndex((g) => g.key === key);
+    if (idx === -1) return;
+    const existing = current[idx];
+    if (!existing.pending) return;
+    const next = current.slice();
+    next[idx] = {
+      ...existing,
+      title: existing.pending.title ?? existing.title,
+      detail: existing.pending.detail ?? existing.detail,
+      pending: undefined,
+    };
+    groupsRef.current = next;
+    setGroups(next);
+  }, []);
 
   const onFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
-    const id = toastIdFromTarget(e.target);
-    if (id === null) return;
-    focusedToastRef.current = id;
-    pauseOne(id);
+    const key = groupKeyFromTarget(e.target);
+    if (key !== null) focusedKeyRef.current = key;
   };
 
   const onBlurCapture = (e: FocusEvent<HTMLDivElement>) => {
-    const id = toastIdFromTarget(e.target);
-    if (id === null || focusedToastRef.current !== id) return;
-    focusedToastRef.current = null;
-    // Moving focus to another control inside the same toast keeps it paused.
-    const toastEl = e.target instanceof Element ? e.target.closest('[data-toast-id]') : null;
-    const next = e.relatedTarget;
-    if (next instanceof Node && toastEl?.contains(next)) return;
-    if (!hoverPausedRef.current) arm(id);
+    const key = groupKeyFromTarget(e.target);
+    if (key === null || focusedKeyRef.current !== key) return;
+    // Moving focus to another control inside the same summary keeps it focused.
+    const groupEl = e.target instanceof Element ? e.target.closest('[data-toast-group]') : null;
+    const nextTarget = e.relatedTarget;
+    if (nextTarget instanceof Node && groupEl?.contains(nextTarget)) return;
+    focusedKeyRef.current = null;
+    applyPending(key);
   };
-
-  // Clear every pending dismiss timer on unmount only. Timers must NOT be
-  // cleared when a new event arrives — cancelling them froze the toast stack
-  // on screen (regression test: "dismisses each toast on its own schedule").
-  useEffect(() => {
-    const timers = timersRef.current;
-    return () => {
-      timers.forEach((t) => clearTimeout(t));
-      timers.clear();
-    };
-  }, []);
 
   // Consume every frame via subscribe: run lifecycle frames arrive in bursts
   // (run.started / kanban.* / run.completed within milliseconds) and reading
   // only `lastMessage` loses the toast-worthy frame whenever React coalesces
   // the burst into one render (regression test: "run lifecycle arrives as one
-  // burst").
+  // burst"). Grouping never drops an accepted delivery: it folds into counts.
   useEffect(() => {
     const sub = subscribe((event) => {
       if (!TOAST_WORTHY.has(event.type)) return;
       try {
-        const id = ++toastId;
-        let item: ToastItem;
-
         if (event.type === 'aria.notification') {
-          const notifId = event.payload?.id as string | undefined;
-          if (notifId && shownIds.current.has(notifId)) return;
-          if (notifId) shownIds.current.add(notifId);
-
-          const title = (event.payload?.title as string) || 'Notification';
-          // The fine-grained notification type (run.completed, report.generated,
-          // ...) lives in the payload; payload.resourceType is only a coarse
-          // category (RUN/APPROVAL/KNOWLEDGE/REPORT) and has no route mapping.
-          const notifType = event.payload?.type as string | undefined;
-          const route = routeForNotificationType(notifType);
-          item = {
-            id,
-            message: title,
-            type: 'aria.notification',
-            // No View at all when there is nowhere to go: a visible control
-            // whose click does nothing is worse than no control.
-            action: route ? { label: 'View', onClick: () => navigate(route) } : undefined,
-          };
-        } else {
-          // Human-readable label only — never expose the raw event type.
-          const route = routeForNotificationType(event.type);
-          item = {
-            id,
-            message: toastMessage(event.type, event.payload),
-            type: event.type,
-            action: route ? { label: 'View', onClick: () => navigate(route) } : undefined,
-          };
+          const notifId = typeof event.payload?.id === 'string' ? event.payload.id : '';
+          if (notifId) {
+            if (shownIds.current.has(notifId)) return;
+            shownIds.current.add(notifId);
+          }
         }
-
-        const next = [...toastsRef.current, item];
-        const evicted: number[] = [];
-        while (next.length > TOAST_CAP) {
-          const idx = next.findIndex((t) => {
-            const el = document.querySelector(`[data-toast-id="${t.id}"]`);
-            // A toast that is not rendered yet cannot hold focus.
-            return !el || !el.contains(document.activeElement);
-          });
-          if (idx === -1) break;
-          const [removed] = next.splice(idx, 1);
-          evicted.push(removed.id);
-        }
-        toastsRef.current = next;
-        setToasts(next);
-        evicted.forEach((evictedId) => {
-          clearToastTimer(evictedId);
-          remainingRef.current.delete(evictedId);
-        });
-
-        remainingRef.current.set(id, TOAST_TTL_MS);
-        if (!hoverPausedRef.current) arm(id);
+        const { meta, detail } = groupForEvent(event.type, event.payload);
+        mergeGroup(meta, detail);
       } catch {
-        // Silently ignore malformed events
+        // Silently ignore malformed events.
       }
     });
     return () => sub.unsubscribe();
-  }, [subscribe, navigate, arm, clearToastTimer]);
+  }, [subscribe, mergeGroup]);
 
-  if (toasts.length === 0) return null;
+  if (groups.length === 0) return null;
+
+  const visibleGroups = groups.slice(0, MAX_VISIBLE_GROUPS);
+  const hiddenGroups = groups.slice(MAX_VISIBLE_GROUPS);
+
+  const renderGroup = (group: ToastGroup) => (
+    <Card
+      key={group.key}
+      size="sm"
+      className="toast-item min-w-[300px] shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
+      data-toast-id={group.key}
+      data-toast-group={group.key}
+      data-toast-count={group.count}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="toast-message text-sm text-card-foreground">{group.title}</span>
+            {group.count > 1 && (
+              <span
+                className="toast-count shrink-0 rounded-sm bg-muted px-1 text-xs leading-5 text-muted-foreground"
+                aria-label={`${group.count} notifications`}
+              >
+                {group.count}
+              </span>
+            )}
+          </div>
+          {group.detail !== undefined && group.detail !== group.title && (
+            <div className="toast-detail mt-0.5 truncate text-xs text-muted-foreground">
+              {group.detail}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {group.route && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => navigate(group.route as string)}
+            >
+              View
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="toast-dismiss"
+            aria-label={`Dismiss ${group.title}`}
+            onClick={() => dismissGroup(group.key)}
+          >
+            <span aria-hidden="true">×</span>
+          </Button>
+        </div>
+      </div>
+    </Card>
+  );
 
   return (
     <div
       className="toast-container fixed top-16 right-4 z-[9999] flex flex-col gap-2"
       role="status"
       aria-live="polite"
-      onMouseEnter={pauseAll}
-      onMouseLeave={resumeAll}
       onFocusCapture={onFocusCapture}
       onBlurCapture={onBlurCapture}
     >
-      {toasts.map((toast) => (
-        <Card
-          key={toast.id}
+      {visibleGroups.map(renderGroup)}
+      {hiddenGroups.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
           size="sm"
-          className="toast-item min-w-[300px] shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
-          data-toast-id={toast.id}
+          className="toast-more"
+          aria-expanded={expanded}
+          aria-controls={expanded ? moreId : undefined}
+          onClick={() => setExpanded((value) => !value)}
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="toast-message text-sm text-card-foreground">{toast.message}</span>
-            {toast.action && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={toast.action.onClick}
-              >
-                {toast.action.label}
-              </Button>
-            )}
-          </div>
-        </Card>
-      ))}
+          {expanded ? 'Fewer notifications' : 'More notifications'}
+        </Button>
+      )}
+      {expanded && hiddenGroups.length > 0 && (
+        <div id={moreId} className="flex flex-col gap-2">
+          {hiddenGroups.map(renderGroup)}
+        </div>
+      )}
     </div>
   );
 }

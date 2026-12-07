@@ -33,7 +33,7 @@ test.describe('Overview dashboard', () => {
 
     await page.locator('.rail-btn[data-view="runs"]').click();
     await expect(page).toHaveURL(/\/runs$/);
-    await expect(page.locator('.page-header h2')).toHaveText('Runs');
+    await expect(page.locator('[data-slot="page-header"] h1')).toHaveText('Runs');
 
     await page.locator('.rail-btn[data-view="overview"]').click();
     await expect(page).toHaveURL(/\/$/);

@@ -10,8 +10,11 @@ import {
 } from '../api/runtimeCredentials';
 import { apiErrorMessage } from '../api/operatorSession';
 import { ConfirmDialog } from './ConfirmDialog';
+import { StateNotice } from './StateNotice';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { Field } from './ui/field';
 import { Input } from './ui/input';
 import { formatTimestamp } from '../utils/formatTime';
 
@@ -174,11 +177,14 @@ export function RuntimeCredentialsCard() {
   const testUnavailable = metadata ? testUnavailableReason(metadata) : null;
 
   return (
-    <Card className="card mt-6" data-testid="runtime-credentials-card">
-      <h3 className="form-title mb-4 text-sm font-semibold text-foreground">
+    <Card
+      className="card mt-6 gap-3! p-4"
+      data-testid="runtime-credentials-card"
+    >
+      <h3 className="text-sm leading-[22px] font-semibold text-foreground">
         Qoder runtime credential
       </h3>
-      <p className="text-xs text-muted-foreground">
+      <p className="text-sm leading-[22px] text-muted-foreground">
         Stored by the platform and injected only into Qoder runs. Reads are masked — the stored
         secret is never returned to the dashboard.
       </p>
@@ -191,9 +197,10 @@ export function RuntimeCredentialsCard() {
       )}
 
       {metadataQuery.isError && (
-        <div className="error-state rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-          <div>{apiErrorMessage(metadataQuery.error, 'Failed to load the Qoder runtime credential.')}</div>
-        </div>
+        <StateNotice
+          kind="error"
+          title={apiErrorMessage(metadataQuery.error, 'Failed to load the Qoder runtime credential.')}
+        />
       )}
 
       {/* A failed read keeps the last known metadata and the controls: the
@@ -204,24 +211,34 @@ export function RuntimeCredentialsCard() {
           <div className="rf-meta mb-2.5 flex flex-wrap items-center gap-2">
             {metadata.configured ? (
               <>
-                <span className="pill ok">Configured</span>
-                <span className="owner cell-mono text-[13px] tracking-widest">
+                <Badge
+                  variant="outline"
+                  className="rounded-sm border-success/40 bg-success/10 px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-success"
+                >
+                  Configured
+                </Badge>
+                <span className="font-mono text-[13px] tracking-widest text-foreground">
                   {MASKED_CREDENTIAL_DISPLAY}
                 </span>
-                <span className="owner text-xs text-muted-foreground">
+                <span className="text-xs leading-[18px] text-muted-foreground">
                   injected as{' '}
-                  <code className="rounded bg-muted px-1 py-0.5 text-foreground">
+                  <code className="rounded bg-muted px-1 py-0.5 text-xs text-foreground">
                     {metadata.environmentVariable}
                   </code>
                 </span>
-                <span className="owner text-xs text-muted-foreground">
+                <span className="text-xs leading-[18px] text-muted-foreground">
                   updated {formatTimestamp(metadata.updatedAt)}
                 </span>
               </>
             ) : (
               <>
-                <span className="pill warn">Not configured</span>
-                <span className="owner text-xs text-muted-foreground">
+                <Badge
+                  variant="outline"
+                  className="rounded-sm border-warning/40 bg-warning/10 px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-warning"
+                >
+                  Not configured
+                </Badge>
+                <span className="text-xs leading-[18px] text-muted-foreground">
                   Qoder runs fail admission until an operator stores the runtime credential.
                 </span>
               </>
@@ -229,20 +246,18 @@ export function RuntimeCredentialsCard() {
           </div>
 
           <form onSubmit={submit}>
-            <label
-              htmlFor="runtime-credential-value"
-              className="mt-2 mb-1 block text-[10.5px] tracking-wider text-muted-foreground uppercase"
-            >
-              Runtime credential
-            </label>
-            <Input
-              id="runtime-credential-value"
-              type="password"
-              autoComplete="off"
-              value={secret}
-              placeholder="Paste the Qoder runtime credential"
-              onChange={(e) => setSecret(e.target.value)}
-            />
+            <Field id="runtime-credential-value" label="Runtime credential">
+              {(control) => (
+                <Input
+                  {...control}
+                  type="password"
+                  autoComplete="off"
+                  value={secret}
+                  placeholder="Paste the Qoder runtime credential"
+                  onChange={(e) => setSecret(e.target.value)}
+                />
+              )}
+            </Field>
             {/* T54 F3: stated BEFORE the controls, because it is what the
                 operator needs to know before pressing Save: this build cannot
                 pre-validate the token. The backend serves the wording. */}
@@ -256,13 +271,12 @@ export function RuntimeCredentialsCard() {
               </div>
             )}
             <div className="actions mt-2.5 flex flex-wrap gap-2">
-              <Button type="submit" className="btn primary" disabled={save.isPending}>
+              <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? 'Storing…' : 'Save credential'}
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                className="btn"
                 disabled={test.isPending || testUnavailable !== null}
                 aria-describedby={testUnavailable ? TEST_UNAVAILABLE_NOTE_ID : undefined}
                 title={
@@ -285,7 +299,6 @@ export function RuntimeCredentialsCard() {
               <Button
                 type="button"
                 variant="destructive"
-                className="btn danger"
                 disabled={remove.isPending || !metadata.configured}
                 onClick={() => setConfirmingRemove(true)}
               >
@@ -305,8 +318,11 @@ export function RuntimeCredentialsCard() {
 
           {test.data && <TestOutcomeBlock outcome={test.data} />}
           {test.isError && (
-            <div className="error-state mt-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              {apiErrorMessage(test.error, 'The credential test could not be run.')}
+            <div className="mt-2.5">
+              <StateNotice
+                kind="error"
+                title={apiErrorMessage(test.error, 'The credential test could not be run.')}
+              />
             </div>
           )}
         </>
@@ -336,20 +352,28 @@ export function RuntimeCredentialsCard() {
 function TestOutcomeBlock({ outcome }: { outcome: CredentialTestOutcome }) {
   if (!outcome.tested) {
     return (
-      <div className="error-state mt-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-        {outcome.reason ?? 'The credential test was refused; no model call was made.'}
+      <div className="mt-2.5">
+        <StateNotice
+          kind="error"
+          title={outcome.reason ?? 'The credential test was refused; no model call was made.'}
+        />
       </div>
     );
   }
   return (
-    <div className="mt-2.5 text-xs">
-      <div
-        className={`${outcome.authenticated ? 'pill ok' : 'pill risk'} mb-1.5`}
+    <div className="mt-2.5 space-y-1 text-xs leading-[18px]">
+      <Badge
+        variant="outline"
+        className={`rounded-sm ${
+          outcome.authenticated
+            ? 'border-success/40! bg-success/10! text-success!'
+            : 'border-destructive/40! bg-destructive/10! text-destructive!'
+        }`}
       >
         {outcome.authenticated
           ? `Credential test passed — authenticated with model ${outcome.model ?? 'unknown'}`
           : 'Credential test failed — the provider rejected the credential'}
-      </div>
+      </Badge>
       {outcome.detail && <div>{outcome.detail}</div>}
       <div>{usageLine(outcome)}</div>
       {outcome.costDisclosure && (

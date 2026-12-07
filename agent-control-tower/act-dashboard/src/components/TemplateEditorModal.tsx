@@ -2,6 +2,12 @@ import { useState, useEffect } from 'react';
 import { createKnowledge, getKnowledgeYaml, updateKnowledgeContent } from '../api/knowledge';
 import { apiErrorMessage } from '../api/operatorSession';
 import { extractTemplateParams } from '../utils/workflowTemplateParams';
+import { Alert, AlertDescription } from './ui/alert';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { Field } from './ui/field';
+import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
 import type { KnowledgeItem } from '../types';
 
 interface Props {
@@ -18,6 +24,7 @@ export default function TemplateEditorModal({ item, onClose, onSaved }: Props) {
   const [loading, setLoading] = useState(!isEdit ? false : true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [attemptedSave, setAttemptedSave] = useState(false);
 
   useEffect(() => {
     if (item) {
@@ -34,9 +41,14 @@ export default function TemplateEditorModal({ item, onClose, onSaved }: Props) {
   }, [item]);
 
   const detectedParams = extractTemplateParams(yaml);
+  // The save rule is unchanged (a name and YAML are required); the failure now
+  // lives on the affected field instead of a detached line.
+  const nameError = attemptedSave && !name.trim() ? 'Name is required.' : undefined;
+  const yamlError = attemptedSave && !yaml.trim() ? 'YAML is required.' : undefined;
 
   const handleSave = async () => {
-    if (!name.trim() || !yaml.trim()) { setError('Name and YAML are required'); return; }
+    setAttemptedSave(true);
+    if (!name.trim() || !yaml.trim()) { return; }
     setSaving(true);
     setError('');
     try {
@@ -60,54 +72,87 @@ export default function TemplateEditorModal({ item, onClose, onSaved }: Props) {
   };
 
   return (
-    <>
-      <div className="modal-scrim open" onClick={onClose} />
-      <div className="modal open" role="dialog" aria-modal="true" aria-labelledby="tpl-editor-title"
-        style={{ width: 'min(640px, 94vw)', height: 'auto', maxHeight: '85vh', overflow: 'auto' }}>
-        <header>
-          <h2 id="tpl-editor-title"><b>{isEdit ? 'Edit' : 'Create'}</b> Workflow Template</h2>
-          <span className="x" role="button" tabIndex={0} aria-label="Close" onClick={onClose}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') onClose(); }}>✕</span>
-        </header>
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {loading ? (
-            <div style={{ color: 'var(--muted, #94a3b8)' }}>Loading YAML...</div>
-          ) : (
-            <>
-              {!isEdit && (
-                <label style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  Name
-                  <input value={name} onChange={(e) => setName(e.target.value)} placeholder="my-workflow"
-                    style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line, #334155)', background: 'var(--surface, #0f172a)', color: 'var(--text, #e2e8f0)' }} />
-                </label>
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent
+        className="z-50! gap-4 rounded-[10px]! border-border! bg-card! p-4 shadow-lg!"
+        aria-modal="true"
+        aria-labelledby="tpl-editor-title"
+        style={{
+          width: 'min(640px, 94vw)',
+          height: 'auto',
+          maxWidth: 'calc(100vw - 2rem)',
+          maxHeight: '85vh',
+          overflow: 'auto',
+        }}
+      >
+        <DialogTitle id="tpl-editor-title" className="pr-10">
+          {isEdit ? 'Edit' : 'Create'} Workflow Template
+        </DialogTitle>
+
+        {loading ? (
+          <p role="status" className="text-sm leading-[22px] text-muted-foreground">
+            Loading YAML...
+          </p>
+        ) : (
+          <>
+            {!isEdit && (
+              <Field id="template-name" label="Name" error={nameError}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="my-workflow"
+                  />
+                )}
+              </Field>
+            )}
+            <Field id="template-description" label="Description">
+              {(control) => (
+                <Input
+                  {...control}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="What this workflow does"
+                />
               )}
-              <label style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                Description
-                <input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What this workflow does"
-                  style={{ padding: '7px 10px', borderRadius: 8, border: '1px solid var(--line, #334155)', background: 'var(--surface, #0f172a)', color: 'var(--text, #e2e8f0)' }} />
-              </label>
-              <label style={{ fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                YAML Template
-                <textarea value={yaml} onChange={(e) => setYaml(e.target.value)} rows={14}
+            </Field>
+            <Field id="template-yaml" label="YAML template" error={yamlError}>
+              {(control) => (
+                <Textarea
+                  {...control}
+                  value={yaml}
+                  onChange={(e) => setYaml(e.target.value)}
+                  rows={14}
                   placeholder={'steps:\n  - kind: ba\n    agent_role: ba\n    prompt_template: "Analyze issue {issueRef}..."\n    max_iterations: 15'}
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--line, #334155)', background: 'var(--surface, #0f172a)', color: 'var(--text, #e2e8f0)', fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }} />
-              </label>
-              {detectedParams.length > 0 && (
-                <div style={{ fontSize: 12, color: 'var(--muted, #94a3b8)' }}>
-                  Detected parameters: <code>{detectedParams.join(', ')}</code>
-                </div>
+                  className="min-h-56 font-mono text-xs"
+                />
               )}
-              {error && <div style={{ fontSize: 12, color: 'var(--err, #ef4444)' }}>{error}</div>}
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <button className="btn" onClick={onClose}>Cancel</button>
-                <button className="btn primary" onClick={handleSave} disabled={saving || loading}>
-                  {saving ? 'Saving...' : 'Save'}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-    </>
+            </Field>
+            {detectedParams.length > 0 && (
+              <p className="text-xs leading-[18px] text-muted-foreground">
+                Detected parameters: <code className="font-mono text-foreground">{detectedParams.join(', ')}</code>
+              </p>
+            )}
+            {error && (
+              <Alert variant="destructive">
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={onClose}>Cancel</Button>
+              <Button
+                onClick={handleSave}
+                disabled={loading}
+                busy={saving}
+                busyLabel="Saving..."
+              >
+                Save
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

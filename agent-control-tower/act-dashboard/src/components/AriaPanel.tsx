@@ -1599,10 +1599,14 @@ export function AriaPanel() {
       <AriaFab open={open} onToggle={togglePanel} />
 
       {open && (
-        <section className="ai-panel" role="dialog" aria-label="Aria assistant">
+        <section
+          className="ai-panel bottom-24 right-6 max-[768px]:bottom-[88px] max-[768px]:right-3 bg-card border border-border rounded-xl shadow-xl text-card-foreground"
+          role="dialog"
+          aria-label="Aria assistant"
+        >
           {/* The token surface. `.ai-panel` stays the dialog root for the aria
               E2E selectors; the card carries the surface the tokens own. */}
-          <Card className="flex h-full w-full flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-card p-0 text-sm text-card-foreground shadow-xl [--card-spacing:0px]">
+          <Card className="flex h-full w-full flex-col gap-0 overflow-hidden rounded-lg border border-border bg-card p-0 text-sm text-card-foreground shadow-none [--card-spacing:0px]">
             <AriaPanelHeader
               conversationId={conversationId}
               copied={copied}
@@ -1638,7 +1642,7 @@ export function AriaPanel() {
 
             {gated && (
               <div
-                className="ai-gate-hint border-t border-warning/40 bg-warning/10 px-4 py-2 text-xs text-warning"
+                className="ai-gate-hint border-t border-warning/40 bg-warning/10 px-4 py-2 font-sans text-[13px] leading-5 tracking-normal normal-case text-warning"
                 role="status"
               >
                 {/* Name only what the cards actually offer: Allow/Deny on an

@@ -53,17 +53,17 @@ export const ClarificationToolUI: ToolCallMessagePartComponent<ClarificationArgs
   };
 
   if (state === 'answered') {
-    return <p className="text-sm text-muted-foreground">Answered · {answer.trim()}</p>;
+    return <p className="text-sm leading-[22px] text-muted-foreground">Answered · {answer.trim()}</p>;
   }
 
   return (
-    <div className="my-2 rounded-lg border border-border bg-card p-4">
+    <div className="my-2 rounded-lg border border-border bg-card p-4 text-sm leading-[22px]">
       <p className="font-medium">{args.question ?? 'The run needs an answer to continue.'}</p>
       {args.contextMd && (
-        <p className="mt-1 text-xs whitespace-pre-wrap text-muted-foreground">{args.contextMd}</p>
+        <p className="mt-1 text-xs leading-[18px] whitespace-pre-wrap text-muted-foreground">{args.contextMd}</p>
       )}
       {error && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
+        <p role="alert" className="mt-2 text-sm leading-[22px] text-destructive">
           {error}
         </p>
       )}

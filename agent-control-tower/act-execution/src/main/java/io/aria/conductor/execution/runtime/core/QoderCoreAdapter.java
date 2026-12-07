@@ -61,6 +61,13 @@ import java.util.TreeMap;
  *
  * <p>Session methods allocate nothing: {@link #open} connects to the endpoint
  * the launch produced and {@link #launchProfile} only describes the launch.
+ *
+ * <p>Issue #166's fabricated-completion/dispatch-claim guard lives only in the
+ * Qwen live voice bridge ({@code packages/qwen-live-bridge/src/session.ts}).
+ * This adapter launches {@code packages/qoder-acp-bridge}; a qoder/HOST run
+ * never enters that guard, so its absence there is a boundary, not a dead
+ * branch. Qoder turn truthfulness is enforced by the ACP bridge/core result
+ * itself.
  */
 public final class QoderCoreAdapter implements CoreAdapter {
 

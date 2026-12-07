@@ -76,14 +76,14 @@ export function AriaThread({
       aria-relevant="additions"
     >
       {isEmpty && (
-        <Card size="sm" className="ai-card ai-empty gap-1.5 rounded-xl bg-muted/40 p-4 [--card-spacing:0px]">
-          <div className="ai-empty-eyebrow font-mono text-[10px] tracking-[0.28em] text-primary uppercase">
+        <Card size="sm" className="ai-card ai-empty gap-1.5 rounded-lg bg-muted/40! p-4! [--card-spacing:0px]">
+          <div className="ai-empty-eyebrow font-mono text-[11px] leading-4 tracking-[0.28em] text-primary uppercase">
             — operator copilot
           </div>
-          <div className="ai-empty-title text-lg leading-tight font-medium text-card-foreground">
-            Good to see you. <em className="not-italic font-semibold text-primary">How can I help?</em>
+          <div className="ai-empty-title font-sans text-lg leading-7 font-semibold not-italic text-card-foreground">
+            Good to see you. <em className="not-italic bg-none font-semibold text-primary">How can I help?</em>
           </div>
-          <div className="ai-empty-sub text-sm leading-relaxed text-muted-foreground">
+          <div className="ai-empty-sub text-sm leading-[22px] font-sans text-muted-foreground">
             I can brief you on agents, runs, approvals, and the knowledge
             base — and I can act on what you ask.
           </div>
@@ -91,7 +91,7 @@ export function AriaThread({
       )}
 
       {historyError && (
-        <div role="alert" className="mx-3 my-2 text-xs text-destructive">
+        <div role="alert" className="mx-3 my-2 text-sm leading-[22px] text-destructive">
           {historyError}
         </div>
       )}
@@ -100,7 +100,7 @@ export function AriaThread({
           remedy, so it reads as the shared notice (naming the read that was
           refused); a fault keeps the server's own text. */}
       {reconcileFailure.some((failure) => !failure.operatorRejected) && (
-        <div role="alert" className="mx-3 my-2 text-xs text-destructive">
+        <div role="alert" className="mx-3 my-2 text-sm leading-[22px] text-destructive">
           {reconcileFaultText}
         </div>
       )}
@@ -135,7 +135,7 @@ export function AriaThread({
         if (item.kind === 'queued') {
           return (
             <div key={item.id} className="ai-queued-pill flex">
-              <span className="pill dim inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center rounded-full border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] text-muted-foreground">
                 Queued · {item.runIds.length} run{item.runIds.length === 1 ? '' : 's'}
               </span>
             </div>
@@ -170,7 +170,7 @@ export function AriaThread({
       {busy && (
         <div className="ai-msg ai-msg-assistant flex items-start gap-2">
           <div
-            className="ai-msg-avatar mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-[10px] text-muted-foreground"
+            className="ai-msg-avatar mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-none bg-muted text-[10px] text-muted-foreground font-sans not-italic"
             aria-hidden="true"
           >
             A
@@ -193,7 +193,7 @@ export function AriaThread({
             <button
               key={suggestion}
               type="button"
-              className="ai-sg inline-flex items-center rounded-full border border-border bg-muted px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="ai-sg inline-flex items-center rounded-full border border-border bg-muted px-3 py-1.5 text-xs leading-[18px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
               onClick={() => onSuggestion(suggestion)}
               disabled={sendDisabled}
             >

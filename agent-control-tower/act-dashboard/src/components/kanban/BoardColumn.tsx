@@ -37,10 +37,12 @@ export interface BoardColumnProps {
 }
 
 /**
- * One board lane on a token Card. The visible column is the drop target, so
- * the legacy `.col-k[data-col]` hook, the `lane-<key>` test id and the
- * `drop-legal`/`drop-illegal` state classes all live on the same element the
- * E2E and unit suites already select.
+ * One board lane on a C Card. The visible column is the native drop target:
+ * `data-col`, the `lane-<key>` test id and the `drop-legal`/`drop-illegal`
+ * hooks stay on the same element the unit/E2E suites select, while the legal
+ * affordance is painted with C outline/opacity utilities. The `col-k` class is
+ * retained only as the E2E hook; its stylesheet block is reported for
+ * retirement with this packet.
  */
 export function BoardColumn({
   column,
@@ -56,28 +58,32 @@ export function BoardColumn({
 }: BoardColumnProps): ReactElement {
   const legal = draggingId !== null && legalTargets.includes(column.key);
   const illegal = draggingId !== null && !legalTargets.includes(column.key);
-  const gateClass = column.isGate ? ' gate' : '';
-  const dropClass = `${legal ? ' drop-legal' : ''}${illegal ? ' drop-illegal' : ''}`;
+  const dropClass = `${legal ? ' drop-legal outline-2 outline-dashed outline-primary' : ''}${
+    illegal ? ' drop-illegal opacity-50' : ''
+  }`;
   const resultCards = renderResultCard ?? renderCard;
 
   return (
-    <div
-      className={`col-k${gateClass}${dropClass} flex min-h-0! flex-col rounded-none! border-0! bg-transparent! p-0!`}
+    <Card
+      className={`col-k ${dropClass} flex h-full min-h-[460px] min-w-0 flex-col gap-0 p-0 ${
+        column.isGate ? 'outline-1 outline-warning/50' : ''
+      }`}
       data-col={column.key}
       data-testid={`lane-${column.key}`}
+      data-drop={legal ? 'legal' : illegal ? 'illegal' : undefined}
       onDragOver={(event) => onDragOver(event, column.key)}
       onDrop={() => onDrop(column.key)}
     >
-      <Card className="flex h-full flex-1 flex-col gap-0 p-0!">
-        <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
-          <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-            {column.label}
-          </span>
-          <Badge variant="secondary" className="tabular-nums">
-            {column.isGate ? `${items.length} decision${items.length === 1 ? '' : 's'}` : items.length}
-          </Badge>
-        </header>
-        {column.isGate && items.length + results.length > 0 && batch && (
+      <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        {/* C3.3: lane eyebrow is a short section label (12/18). */}
+        <h3 className="min-w-0 text-[12px] leading-[18px] font-semibold tracking-wide break-words text-muted-foreground uppercase">
+          {column.label}
+        </h3>
+        <Badge variant="secondary" className="tabular-nums">
+          {column.isGate ? `${items.length} decision${items.length === 1 ? '' : 's'}` : items.length}
+        </Badge>
+      </header>
+      {column.isGate && items.length + results.length > 0 && batch && (
         <div
           className="flex flex-col gap-1 border-b p-2"
           title={batch.heldByAsk > 0
@@ -113,23 +119,22 @@ export function BoardColumn({
           </Button>
         </div>
       )}
-        <div className="flex min-h-[60px] flex-1 flex-col gap-2 p-2">
-          {items.map((item) => renderCard(item))}
-          {column.isGate && results.length > 0 && (
-            // Finished cards with no open ask are results, not decisions: they
-            // stay reachable but never offer approve/deny.
-            <details className="review-results border-t border-border/60 pt-2" data-testid="review-results">
-              <summary className="cursor-pointer px-1 py-1 text-xs font-medium text-muted-foreground">
-                {results.length} result{results.length === 1 ? '' : 's'}
-              </summary>
-              <div className="mt-2 flex flex-col gap-2">
-                {results.map((item) => resultCards(item))}
-              </div>
-            </details>
-          )}
-        </div>
-      </Card>
-    </div>
+      <div className="flex min-h-[60px] min-w-0 flex-1 flex-col gap-2 p-2">
+        {items.map((item) => renderCard(item))}
+        {column.isGate && results.length > 0 && (
+          // Finished cards with no open ask are results, not decisions: they
+          // stay reachable but never offer approve/deny.
+          <details className="review-results border-t border-border/60 pt-2" data-testid="review-results">
+            <summary className="cursor-pointer px-1 py-1 text-xs font-medium text-muted-foreground">
+              {results.length} result{results.length === 1 ? '' : 's'}
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              {results.map((item) => resultCards(item))}
+            </div>
+          </details>
+        )}
+      </div>
+    </Card>
   );
 }
 

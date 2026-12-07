@@ -108,13 +108,13 @@ describe('RunsPage agent display names', () => {
     expect(await screen.findByRole('cell', { name: 'Scribe' })).toBeInTheDocument();
   });
 
-  it('names a missing agent Unknown agent instead of printing its id slice', async () => {
+  it('names unavailable agent context without exposing an internal fallback id', async () => {
     mockListAgents.mockResolvedValue([]);
     mockListRuns.mockResolvedValue([run('r-2', 'deadbeef-1234-5678-9abc-def012345678', 'FAILED')]);
-
     renderPage(<RunsPage />);
 
-    expect(await screen.findByRole('cell', { name: 'Unknown agent' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(screen.queryByText('deadbeef', { exact: true })).not.toBeInTheDocument();
     expect(screen.queryByText('deadbeef')).not.toBeInTheDocument();
   });
 });
@@ -137,6 +137,16 @@ describe('WorkflowsPage stale step status', () => {
     // Two matches: the workflow status badge plus the derived step status.
     expect((await screen.findAllByText('COMPLETED')).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText('RUNNING')).not.toBeInTheDocument();
+  });
+
+  it('names an unavailable workflow agent without exposing the internal id', async () => {
+    mockListAgents.mockResolvedValue([]);
+    mockListWorkflows.mockResolvedValue([chain([step('RUNNING', null)])]);
+
+    renderPage(<WorkflowsPage />);
+
+    expect(await screen.findByText(/Agent unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText('a-1')).not.toBeInTheDocument();
   });
 
   it('keeps RUNNING when the run is not terminal yet', async () => {

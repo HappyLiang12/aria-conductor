@@ -92,6 +92,20 @@ describe('ConnectionBanner', () => {
     setConnected(true);
     expect(screen.queryByRole('status')).toBeNull();
   });
+
+  // C: status paint comes from the semantic warning role; the banner previously
+  // carried fixed yellow literals inline, which no theme could retune.
+  it('paints the offline warning from the C warning tokens, not fixed yellow', () => {
+    renderBanner(false);
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+
+    const banner = screen.getByRole('status');
+    expect(banner).toHaveClass('bg-warning-surface', 'border-warning/40', 'text-warning');
+    expect(banner.getAttribute('style')).toBeNull();
+  });
 });
 
 function renderShell(subscribe = vi.fn(() => ({ unsubscribe: vi.fn() }))) {

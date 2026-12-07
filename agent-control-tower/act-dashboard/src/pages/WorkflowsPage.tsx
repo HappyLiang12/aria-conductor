@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Workflow } from 'lucide-react';
+import {
+  CheckCircle2, Circle, LoaderCircle, SkipForward, Workflow, XCircle,
+} from 'lucide-react';
 import { listWorkflows, cancelWorkflow, retryWorkflow, deleteWorkflow, mergeWorkflows, executeYaml, resubmitApproval } from '../api/workflows';
 import { listRuns } from '../api/runs';
 import { listAgents } from '../api/agents';
@@ -18,7 +20,11 @@ import EmptyState from '../components/layout/EmptyState';
 import { Badge } from '../components/ui/badge';
 import { Button, buttonVariants } from '../components/ui/button';
 import { Card } from '../components/ui/card';
+import { ChoiceControl } from '../components/ui/choice-control';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Textarea } from '../components/ui/textarea';
 import type { WorkflowChain, WorkflowStepInfo, WorkflowStatus, WorkflowStepStatus } from '../types';
 
@@ -35,15 +41,19 @@ const statusDot = (s: WorkflowStatus): string => {
   }
 };
 
-const stepStatusIcon = (s: WorkflowStepStatus): string => {
-  switch (s) {
-    case 'COMPLETED': return '✅';
-    case 'RUNNING': return '⏳';
-    case 'FAILED': return '❌';
-    case 'SKIPPED': return '⏭️';
-    default: return '⬜';
+// C3.3/C20: status is raised by a 16px Lucide mark and its text label, never by
+// an emoji glyph. The icon is decorative — the adjacent status word carries the
+// meaning for assistive technology.
+function StepStatusIcon({ status }: { status: WorkflowStepStatus }) {
+  const shared = 'size-4 shrink-0';
+  switch (status) {
+    case 'COMPLETED': return <CheckCircle2 aria-hidden="true" className={`${shared} text-success`} />;
+    case 'RUNNING': return <LoaderCircle aria-hidden="true" className={`${shared} text-warning`} />;
+    case 'FAILED': return <XCircle aria-hidden="true" className={`${shared} text-destructive`} />;
+    case 'SKIPPED': return <SkipForward aria-hidden="true" className={`${shared} text-muted-foreground`} />;
+    default: return <Circle aria-hidden="true" className={`${shared} text-muted-foreground`} />;
   }
-};
+}
 
 // Run statuses that mean the step's run will never advance again. A step still
 // labelled RUNNING whose run reached one of these is stale — display the run's
@@ -60,29 +70,48 @@ function displayedStepStatus(step: WorkflowStepInfo, runStatusById: Map<string, 
 
 function StepCard({ step, agentName }: { step: WorkflowStepInfo; agentName: string }) {
   const [expanded, setExpanded] = useState(false);
-  return (
-    <div
-      className={`rounded-lg border px-3.5 py-2.5 ${
-        step.status === 'RUNNING'
-          ? 'border-warning/50 bg-warning/5'
-          : 'border-border bg-muted/30'
-      } ${step.outputPreview ? 'cursor-pointer' : 'cursor-default'}`}
-      onClick={() => step.outputPreview && setExpanded(!expanded)}
-    >
+  const interactive = Boolean(step.outputPreview);
+  const shellClass = `w-full rounded-md border px-3.5 py-2.5 text-left ${
+    step.status === 'RUNNING'
+      ? 'border-warning/40 bg-warning-surface'
+      : 'border-border bg-muted/30'
+  } ${interactive ? 'cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background' : ''}`;
+
+  const content = (
+    <>
       <div className="mb-1 flex items-center gap-2">
-        <span className="text-base leading-none">{stepStatusIcon(step.status)}</span>
-        <span className="flex-1 text-sm font-semibold text-foreground">Step {step.index + 1}: {agentName}</span>
-        <span className="text-[11px] text-muted-foreground">{step.status}</span>
+        <StepStatusIcon status={step.status} />
+        <span className="min-w-0 flex-1 truncate text-sm leading-[22px] font-semibold text-foreground">
+          Step {step.index + 1}: {agentName}
+        </span>
+        <span className="text-xs leading-[18px] text-muted-foreground">{step.status}</span>
       </div>
-      <div className="truncate text-xs text-muted-foreground">
+      <div className="truncate text-xs leading-[18px] text-muted-foreground">
         {step.promptTemplate}
       </div>
       {expanded && step.outputPreview && (
-        <div className="mt-2 max-h-[300px] overflow-auto rounded-md bg-background p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
+        <div className="mt-2 max-h-[300px] overflow-auto rounded-sm border border-border bg-background p-2.5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground">
           {step.outputPreview}
         </div>
       )}
-    </div>
+    </>
+  );
+
+  if (!interactive) {
+    return <div className={shellClass}>{content}</div>;
+  }
+
+  // C20: expandable evidence is a real control — keyboard-reachable and not a
+  // clickable div pretending to be a button.
+  return (
+    <button
+      type="button"
+      className={shellClass}
+      aria-expanded={expanded}
+      onClick={() => setExpanded((open) => !open)}
+    >
+      {content}
+    </button>
   );
 }
 
@@ -108,28 +137,37 @@ function WorkflowCard({ wf, agentMap, runStatusById, isSelected, onToggleSelect,
     >
       {/* Header: the name stays a bare <span> (E2E selects the card by its exact text). */}
       <div className="flex flex-wrap items-center gap-2.5 px-(--card-spacing)">
-        <input
-          type="checkbox"
-          checked={isSelected}
-          onChange={() => onToggleSelect(wf.id)}
-          className="size-4 accent-primary"
-          title="Select for merge"
-        />
+        {/* C04: the native 16px box stays a box; the label row is the target. */}
+        <label className="inline-flex min-h-11 cursor-pointer items-center pr-1" title="Select for merge">
+          <ChoiceControl
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => onToggleSelect(wf.id)}
+            aria-label={`Select ${wf.name} for merge`}
+          />
+        </label>
         <Badge
           variant="outline"
-          className="gap-1.5 px-2 py-0.5 text-[11px] font-bold tracking-wide uppercase"
+          className="gap-1.5 px-2 py-0.5 text-xs font-medium"
         >
           <span className={`size-1.5 rounded-full ${statusDot(wf.status)}`} aria-hidden="true" />
           {wf.status}
         </Badge>
-        <span className="min-w-0 flex-1 truncate text-base font-bold text-card-foreground">{wf.name}</span>
-        <span className="text-xs text-muted-foreground">
+        <span className="min-w-0 flex-1 truncate text-sm leading-[22px] font-semibold text-card-foreground">{wf.name}</span>
+        <span className="text-xs leading-[18px] text-muted-foreground tabular-nums">
           {completedSteps}/{wf.totalSteps} steps
         </span>
       </div>
 
-      {/* Progress bar */}
-      <div className="h-1 overflow-hidden rounded-full bg-muted">
+      {/* Progress bar — a real producer (completed/total steps) backs the value. */}
+      <div
+        className="mx-(--card-spacing) h-1 overflow-hidden rounded-full bg-muted"
+        role="progressbar"
+        aria-label={`${completedSteps} of ${wf.totalSteps} steps completed`}
+        aria-valuemin={0}
+        aria-valuemax={wf.totalSteps}
+        aria-valuenow={completedSteps}
+      >
         <div
           className={`h-full rounded-full transition-[width] duration-500 ${
             wf.status === 'FAILED' ? 'bg-destructive' : 'bg-success'
@@ -139,29 +177,29 @@ function WorkflowCard({ wf, agentMap, runStatusById, isSelected, onToggleSelect,
       </div>
 
       {/* Steps */}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 px-(--card-spacing)">
         {wf.steps.map(step => (
           <StepCard
             key={step.index}
             step={{ ...step, status: displayedStepStatus(step, runStatusById) }}
-            agentName={agentMap.get(step.agentId) || 'Unknown agent'}
+            agentName={agentMap.get(step.agentId) || 'Agent unavailable'}
           />
         ))}
       </div>
 
       {/* Footer */}
-      <div className="flex flex-wrap gap-4 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap gap-4 px-(--card-spacing) text-xs leading-[18px] text-muted-foreground">
         <span>Created: {formatTimestamp(wf.createdAt)}</span>
         {wf.completedAt && <span>Completed: {formatTimestamp(wf.completedAt)}</span>}
         {wf.completedAt && (
-          <span>
+          <span className="tabular-nums">
             Duration: {Math.round((new Date(wf.completedAt).getTime() - new Date(wf.createdAt).getTime()) / 1000)}s
           </span>
         )}
       </div>
 
       {/* Action buttons */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 px-(--card-spacing)">
         {['RUNNING', 'PENDING', 'WAITING_APPROVAL'].includes(wf.status) && (
           <Button variant="destructive" size="sm" onClick={() => onCancel(wf.id)}>
             Cancel
@@ -320,18 +358,6 @@ export function WorkflowsPage() {
     setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
   };
 
-  // M2: close the merge/YAML modals on Escape.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMergeModalOpen(false);
-        setYamlModalOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, []);
-
   return (
     <PageFrame className="space-y-3">
       <PageHeader
@@ -365,171 +391,147 @@ export function WorkflowsPage() {
         ) : undefined}
       />
 
-      {/* Segmented tab track: one bordered container, the active segment is
-          filled. role=tab and the accessible names stay for the E2E contract. */}
-      <div
-        className="inline-flex w-fit items-center gap-0.5 rounded-lg border border-border bg-muted/50 p-0.5"
-        role="tablist"
+      <Tabs
+        value={activeTab}
+        onValueChange={(next) => setActiveTab(String(next) as 'chains' | 'templates')}
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'chains'}
-          onClick={() => setActiveTab('chains')}
-          className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
-            activeTab === 'chains'
-              ? 'bg-background text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          Chains
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'templates'}
-          onClick={() => setActiveTab('templates')}
-          className={`rounded-md px-3 py-1 text-sm font-medium transition-colors ${
-            activeTab === 'templates'
-              ? 'bg-background text-foreground shadow-sm'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          Templates
-        </button>
-      </div>
+        <TabsList aria-label="Workflow view">
+          <TabsTrigger value="chains">Chains</TabsTrigger>
+          <TabsTrigger value="templates">Templates</TabsTrigger>
+        </TabsList>
 
-      {activeTab === 'templates' && <TemplatesPanel onInstantiate={() => setActiveTab('chains')} />}
+        <TabsContent value="templates">
+          <TemplatesPanel onInstantiate={() => setActiveTab('chains')} />
+        </TabsContent>
 
-      {activeTab === 'chains' && (<>
-      {isLoading && <p className="text-sm text-muted-foreground">Loading workflows...</p>}
-      {error && (
-        <div className="mb-3">
-          <ErrorNotice presented={presentError(error, 'Failed to load workflows.')} />
-        </div>
-      )}
-      {deleteError && (
-        <div role="alert" className="text-sm text-destructive">{deleteError}</div>
-      )}
+        <TabsContent value="chains" className="space-y-3">
+          {isLoading && (
+            <p role="status" className="text-sm leading-[22px] text-muted-foreground">
+              Loading workflows...
+            </p>
+          )}
+          {error && <ErrorNotice presented={presentError(error, 'Failed to load workflows.')} />}
+          {deleteError && (
+            <div role="alert" className="text-sm leading-[22px] text-destructive">{deleteError}</div>
+          )}
 
-      {!error && sorted.length === 0 && !isLoading && (
-        <div className="flex min-h-[calc(100vh-240px)] items-center justify-center">
-          <EmptyState
-            className="w-full max-w-md"
-            icon={Workflow}
-            title="No workflow chains yet"
-            description="Ask Aria to design a multi-step chain, or switch to Templates for a reusable definition."
-            action={(
-              <Link to="/aria" className={buttonVariants()}>
-                Ask Aria to create a workflow
-              </Link>
-            )}
-          />
-        </div>
-      )}
+          {!error && sorted.length === 0 && !isLoading && (
+            <div className="flex min-h-[calc(100vh-240px)] items-center justify-center">
+              <EmptyState
+                className="w-full max-w-md"
+                icon={Workflow}
+                title="No workflow chains yet"
+                description="Ask Aria to design a multi-step chain, or switch to Templates for a reusable definition."
+                action={(
+                  <Link to="/aria" className={buttonVariants()}>
+                    Ask Aria to create a workflow
+                  </Link>
+                )}
+              />
+            </div>
+          )}
 
-      <div>
-        {sorted.map(wf => (
-          <WorkflowCard
-            key={wf.id}
-            wf={wf}
-            agentMap={agentMap}
-            runStatusById={runStatusById}
-            isSelected={selectedIds.includes(wf.id)}
-            onToggleSelect={toggleSelect}
-            onCancel={(id) => cancelMutation.mutate(id)}
-            onRetry={(id, stepIndex) => retryMutation.mutate({ id, stepIndex })}
-            onResubmit={(id) => resubmitMutation.mutate(id)}
-            onDelete={(id) => setDeletingId(id)}
-          />
-        ))}
-      </div>
+          <div>
+            {sorted.map(wf => (
+              <WorkflowCard
+                key={wf.id}
+                wf={wf}
+                agentMap={agentMap}
+                runStatusById={runStatusById}
+                isSelected={selectedIds.includes(wf.id)}
+                onToggleSelect={toggleSelect}
+                onCancel={(id) => cancelMutation.mutate(id)}
+                onRetry={(id, stepIndex) => retryMutation.mutate({ id, stepIndex })}
+                onResubmit={(id) => resubmitMutation.mutate(id)}
+                onDelete={(id) => setDeletingId(id)}
+              />
+            ))}
+          </div>
+        </TabsContent>
+      </Tabs>
 
-      {/* M2: Merge workflow modal (replaces window.prompt). Conditionally rendered so a closed
-          modal is unmounted — no autoFocus steal, no Tab into hidden controls — and uses
-          height:auto instead of the .modal class's fixed 720px (code-review warnings 1 & 2). */}
+      {/* Merge workflow dialog. Conditionally mounted, so a closed dialog is
+          absent from the DOM — no hidden autoFocus/Tab targets. The shared
+          Dialog owns focus trap, Escape and opener restore; the legacy
+          `.modal`/title id are retained because workflow E2E addresses them. */}
       {mergeModalOpen && (
-        <>
-          <div className="modal-scrim open" onClick={() => setMergeModalOpen(false)} />
-          <div
-            className="modal open"
-            role="dialog"
+        <Dialog open onOpenChange={(next) => { if (!next) setMergeModalOpen(false); }}>
+          <DialogContent
+            className="modal open z-50! max-h-[85vh]! [translate:none]! gap-4 overflow-auto! rounded-[10px]! border-border! bg-card! bg-none! p-4 shadow-lg!"
             aria-modal="true"
             aria-labelledby="merge-modal-title"
-            style={{ width: 'min(480px, 94vw)', height: 'auto' }}
+            style={{ width: 'min(480px, 94vw)', height: 'auto', maxWidth: 'calc(100vw - 2rem)' }}
           >
-            <header className="mb-3 flex items-center justify-between gap-2">
-              <h2 id="merge-modal-title" className="text-base font-semibold"><b>Merge</b> {selectedIds.length} Workflows</h2>
-              <span className="x cursor-pointer text-muted-foreground hover:text-foreground" role="button" tabIndex={0} aria-label="Close merge dialog" onClick={() => setMergeModalOpen(false)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setMergeModalOpen(false); }}>✕</span>
-            </header>
-            <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-                Name for merged workflow
+            <DialogTitle id="merge-modal-title" className="pr-10">
+              Merge {selectedIds.length} workflows
+            </DialogTitle>
+            <DialogDescription>
+              The merged chain keeps the selected steps in this page&apos;s order.
+            </DialogDescription>
+            <Field id="merge-name" label="Name for merged workflow">
+              {(control) => (
                 <Input
-                  className="gate-row-input"
+                  {...control}
                   value={mergeName}
                   onChange={(e) => setMergeName(e.target.value)}
                   placeholder="e.g. Combined onboarding flow"
-                  autoFocus
                 />
-              </label>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setMergeModalOpen(false)}>Cancel</Button>
-                <Button
-                  size="sm"
-                  disabled={!mergeName.trim()}
-                  onClick={() => { mergeMutation.mutate({ sourceIds: selectedIds, name: mergeName.trim() }); setMergeModalOpen(false); }}
-                >
-                  Confirm
-                </Button>
-              </div>
+              )}
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setMergeModalOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={!mergeName.trim()}
+                onClick={() => { mergeMutation.mutate({ sourceIds: selectedIds, name: mergeName.trim() }); setMergeModalOpen(false); }}
+              >
+                Confirm
+              </Button>
             </div>
-          </div>
-        </>
+          </DialogContent>
+        </Dialog>
       )}
 
-      {/* M2: Execute YAML modal (replaces window.prompt). Conditionally rendered (see merge modal note). */}
+      {/* Execute YAML dialog (same conditional-mount and hook contract). */}
       {yamlModalOpen && (
-        <>
-          <div className="modal-scrim open" onClick={() => setYamlModalOpen(false)} />
-          <div
-            className="modal open"
-            role="dialog"
+        <Dialog open onOpenChange={(next) => { if (!next) setYamlModalOpen(false); }}>
+          <DialogContent
+            className="modal open z-50! max-h-[85vh]! [translate:none]! gap-4 overflow-auto! rounded-[10px]! border-border! bg-card! bg-none! p-4 shadow-lg!"
             aria-modal="true"
             aria-labelledby="yaml-modal-title"
-            style={{ width: 'min(560px, 94vw)', height: 'auto' }}
+            style={{ width: 'min(560px, 94vw)', height: 'auto', maxWidth: 'calc(100vw - 2rem)' }}
           >
-            <header className="mb-3 flex items-center justify-between gap-2">
-              <h2 id="yaml-modal-title" className="text-base font-semibold"><b>Execute</b> YAML Workflow</h2>
-              <span className="x cursor-pointer text-muted-foreground hover:text-foreground" role="button" tabIndex={0} aria-label="Close YAML dialog" onClick={() => setYamlModalOpen(false)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setYamlModalOpen(false); }}>✕</span>
-            </header>
-            <div className="flex flex-col gap-3">
-              <label className="flex flex-col gap-1.5 text-sm text-muted-foreground">
-                YAML workflow template
+            <DialogTitle id="yaml-modal-title" className="pr-10">
+              Execute YAML workflow
+            </DialogTitle>
+            <DialogDescription>
+              The server parses and validates this YAML before starting the chain.
+            </DialogDescription>
+            <Field id="yaml-template" label="YAML workflow template">
+              {(control) => (
                 <Textarea
+                  {...control}
                   value={yamlContent}
                   onChange={(e) => setYamlContent(e.target.value)}
                   placeholder={'name: my-workflow\nsteps:\n  - agent: dev\n    promptTemplate: implement the feature'}
                   rows={10}
-                  autoFocus
-                  className="font-mono text-xs"
+                  className="min-h-56 font-mono text-xs"
                 />
-              </label>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" size="sm" onClick={() => setYamlModalOpen(false)}>Cancel</Button>
-                <Button
-                  size="sm"
-                  disabled={!yamlContent.trim()}
-                  onClick={() => { executeYamlMutation.mutate(yamlContent); setYamlModalOpen(false); }}
-                >
-                  Execute
-                </Button>
-              </div>
+              )}
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" size="sm" onClick={() => setYamlModalOpen(false)}>Cancel</Button>
+              <Button
+                size="sm"
+                disabled={!yamlContent.trim()}
+                onClick={() => { executeYamlMutation.mutate(yamlContent); setYamlModalOpen(false); }}
+              >
+                Execute
+              </Button>
             </div>
-          </div>
-        </>
+          </DialogContent>
+        </Dialog>
       )}
-      </>)}
 
       {/* Shared destructive-action confirmation (Task 10): the card's Delete
           control only opens this dialog, and the delete fires from onConfirm. */}

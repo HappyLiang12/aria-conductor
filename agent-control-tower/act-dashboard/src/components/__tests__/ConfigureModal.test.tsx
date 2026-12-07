@@ -498,6 +498,91 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Task 22: the tabs are the shared Base UI Tabs, so the section strip is a real
+// roving tablist. Before conversion the bare `div role="tab"` controls carried
+// no `tabindex`: a keyboard operator could not focus a tab, and ArrowRight went
+// nowhere. The pane lifecycle stays the same: switching tabs unmounts the
+// previous pane (and its drafts), while closing the modal keeps the current
+// pane mounted (its draft survives until the tab changes).
+// ---------------------------------------------------------------------------
+describe('ConfigureModal keyboard contract (Task 22)', () => {
+  beforeEach(() => {
+    mockedAgents.mockResolvedValue([]);
+    mockedSkills.mockResolvedValue([
+      { id: 's-1', name: 'browser-use', category: 'Web', description: 'Drive a browser' },
+    ] as never);
+  });
+
+  it('moves tab focus with the arrow keys and selects the pane with Enter', async () => {
+    await renderTab('skills');
+
+    const skills = screen.getByRole('tab', { name: 'Skills' });
+    const llm = screen.getByRole('tab', { name: 'LLM Providers' });
+    // Roving tabindex: exactly the selected tab is in the Tab order.
+    expect(skills).toHaveAttribute('tabindex', '0');
+    expect(llm).toHaveAttribute('tabindex', '-1');
+
+    skills.focus();
+    await userEvent.keyboard('[ArrowRight]');
+    expect(llm).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(llm).toHaveAttribute('aria-selected', 'true');
+    expect(skills).toHaveAttribute('aria-selected', 'false');
+    // The embedded settings view names itself for the pane it now owns.
+    expect(await screen.findByRole('heading', { name: 'Model providers', level: 2 })).toBeVisible();
+  });
+
+  it('moves focus into the dialog on open and returns it to the opener on close', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConfigureModal />
+      </QueryClientProvider>,
+    );
+
+    const opener = document.createElement('button');
+    opener.type = 'button';
+    opener.textContent = 'Open configuration fixture';
+    document.body.appendChild(opener);
+    opener.focus();
+
+    window.dispatchEvent(new Event('act:open-configure'));
+    const dialog = await screen.findByRole('dialog', { name: /configure/i });
+    // A closed modal that becomes open must own focus, not leave it behind.
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /^Done$/ }));
+    expect(opener).toHaveFocus();
+    opener.remove();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 22: the Runtime confirmation and the credential confirmation are nested
+// dialogs. Escape belongs to the topmost layer only: the first press dismisses
+// the confirmation and leaves Configure open (the same contract TaskDrawer and
+// the memory/knowledge dialogs already pin).
+// ---------------------------------------------------------------------------
+describe('ConfigureModal nested Escape priority (Task 22)', () => {
+  it('dismisses only the confirmation on Escape and keeps Configure open', async () => {
+    mockedAgents.mockResolvedValue([agent({ id: 'a1', adkProvider: 'qoder', executionMode: 'HOST' })]);
+    await renderOpenedModal();
+    await userEvent.selectOptions(screen.getByLabelText('Core'), 'qoder');
+    await userEvent.selectOptions(screen.getByLabelText('Execution mode'), 'HOST');
+    await userEvent.click(screen.getByRole('button', { name: /Apply to all agents/i }));
+    expect(screen.getByRole('dialog', { name: /apply runtime/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog', { name: /apply runtime/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: /configure/i })).toBeVisible();
+    // Escape is a dismissal, never an apply.
+    expect(mockedApply).not.toHaveBeenCalled();
+  });
+});
+
 // Wave 2 D5: the modal chrome is a token dialog surface while the `.modal` /
 // `.tabs` hooks, the tab roles and the reference note stay.
 describe('ConfigureModal token shell (Wave 2 D5)', () => {
@@ -522,5 +607,6 @@ describe('ConfigureModal token shell (Wave 2 D5)', () => {
     // The reference note paints before the skills query resolves; wait for the
     // category badge itself so this cannot race under a loaded test run.
     expect(await within(dialog).findByText('Web')).toHaveAttribute('data-slot', 'badge');
+    expect(dialog.querySelector('[data-slot="badge"]')).not.toBeNull();
   });
 });

@@ -1,9 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { DecisionPanel, ReviewResultView } from '../ReviewPanels';
+import { DecisionPanel, ReviewResultView, ShortApprovalView } from '../ReviewPanels';
 import { formatTimestamp } from '../../utils/formatTime';
 import type { Approval, KanbanItem } from '../../types';
 
@@ -485,5 +485,134 @@ describe('DecisionPanel CLARIFICATION asks (waiting input)', () => {
     // Neither the bare server marker nor the generic retry line survives.
     expect(screen.queryByText(/Cross-origin operator mutation rejected/)).not.toBeInTheDocument();
     expect(screen.queryByText('Finalize rejected — please retry.')).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 07 (C migration): the decision zone body at the C reading scale, with
+// draft-safe mutations. Geometry is asserted as emitted class names because
+// vitest runs jsdom without the global stylesheet; the computed paint is a
+// browser/coordinator gate.
+// ---------------------------------------------------------------------------
+
+describe('DecisionPanel C decision scale (Task 07)', () => {
+  it('renders the major decision title at 18/26 and the ask body at 14/22', () => {
+    renderPanel(<DecisionPanel item={item} pendingAsks={[gateAsk()]} />);
+    const zone = screen.getByRole('region', { name: 'Decision panel' });
+
+    const title = zone.querySelector('.dz-title') as HTMLElement;
+    expect(title).toHaveClass('text-[18px]!', 'leading-[26px]!');
+
+    const question = zone.querySelector('.ask-q') as HTMLElement;
+    expect(question).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+    expect(question).not.toHaveClass('truncate');
+
+    const surface = zone.querySelector('.ask-card') as HTMLElement;
+    expect(surface).toHaveClass('rounded-md', 'p-3');
+  });
+
+  it('keeps every decision control a native button so the 44px touch rule applies', () => {
+    renderPanel(
+      <DecisionPanel item={item} pendingAsks={[gateAsk(), clarificationAsk()]} />,
+    );
+    const zone = screen.getByRole('region', { name: 'Decision panel' });
+    const native = zone.querySelectorAll('button');
+    const anyRole = zone.querySelectorAll('button, [role="button"]');
+    expect(native.length).toBeGreaterThan(0);
+    expect(anyRole).toHaveLength(native.length);
+  });
+
+  it('wraps long ask text instead of clipping it', () => {
+    const long = `Investigate the ${'x'.repeat(100)} tail marker`;
+    renderPanel(
+      <DecisionPanel
+        item={item}
+        pendingAsks={[{ ...gateAsk(), content: long, reason: long } as Approval]}
+      />,
+    );
+    const question = document.querySelector('.ask-card .ask-q') as HTMLElement;
+    expect(question.textContent).toContain('tail marker');
+    expect(question).toHaveClass('break-words');
+    expect(question).not.toHaveClass('truncate');
+  });
+
+  it('disables the batch entirely when only native asks remain', () => {
+    renderPanel(<DecisionPanel item={item} pendingAsks={[nativeAsk()]} />);
+    expect(screen.getByRole('button', { name: '✓ Approve all (0)' })).toBeDisabled();
+  });
+});
+
+describe('DecisionPanel declined mutations (Task 07)', () => {
+  it('dispatches the request-changes move but keeps the reason and re-enables it when refused', async () => {
+    mockedTransition.mockRejectedValue(new Error('boom'));
+    renderPanel(<DecisionPanel item={item} pendingAsks={[gateAsk()]} />);
+
+    const box = screen.getByLabelText('Request-changes feedback') as HTMLTextAreaElement;
+    await userEvent.type(box, 'redo the export');
+    await userEvent.click(screen.getByRole('button', { name: /request changes/i }));
+
+    expect(
+      await screen.findByText('Request changes failed — the card is unchanged.'),
+    ).toBeInTheDocument();
+    // The move was genuinely attempted (the action transition fired, so a
+    // success path is reachable) but the refusal kept the draft and the error;
+    // the draft is the observable success/decline discriminator — it survives a
+    // refusal and only clears in onSuccess.
+    expect(mockedTransition).toHaveBeenCalledWith('k-1', {
+      status: 'TODO',
+      feedback: 'redo the export',
+    });
+    expect(box).toHaveValue('redo the export');
+    // The action is retryable rather than stuck pending.
+    expect(screen.getByRole('button', { name: /request changes/i })).toBeEnabled();
+  });
+});
+
+describe('ShortApprovalView declined mutations (Task 07)', () => {
+  it('keeps the reason after a declined move and clears it only after success', async () => {
+    mockedTransition
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValue({ ...item, status: 'TODO' });
+    renderPanel(<ShortApprovalView item={item} />);
+
+    const box = screen.getByLabelText('Request-changes feedback') as HTMLTextAreaElement;
+    await userEvent.type(box, 'use streaming');
+    await userEvent.click(screen.getByRole('button', { name: /request changes/i }));
+
+    expect(await screen.findByText('Move failed — the card is unchanged.')).toBeInTheDocument();
+    expect(box).toHaveValue('use streaming');
+
+    await userEvent.click(screen.getByRole('button', { name: /request changes/i }));
+    await waitFor(() => expect(box).toHaveValue(''));
+    expect(mockedTransition).toHaveBeenLastCalledWith('k-1', {
+      status: 'TODO',
+      feedback: 'use streaming',
+    });
+  });
+
+  it('does not offer a second move while one is pending', async () => {
+    let resolveMove!: (value: KanbanItem) => void;
+    mockedTransition.mockReturnValue(
+      new Promise<KanbanItem>((resolve) => {
+        resolveMove = resolve;
+      }),
+    );
+    renderPanel(<ShortApprovalView item={item} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /request changes/i })).toBeDisabled();
+
+    await act(async () => {
+      resolveMove(item);
+    });
+  });
+
+  it('renders the quick-decision title at 18/26', () => {
+    renderPanel(<ShortApprovalView item={item} />);
+    const title = document.querySelector('.short-view .dz-title') as HTMLElement;
+    expect(title).toHaveClass('text-[18px]!', 'leading-[26px]!');
   });
 });

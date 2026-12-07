@@ -39,16 +39,16 @@ export function AriaMessage({
     : null;
 
   return (
-    <div className={`ai-msg ai-msg-${item.kind} flex items-start gap-2`}>
+    <div className={`ai-msg ai-msg-${item.kind} flex min-w-0 items-start gap-2`}>
       <div
-        className="ai-msg-avatar mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-[10px] text-muted-foreground"
+        className="ai-msg-avatar mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-none bg-muted text-[10px] text-muted-foreground font-sans not-italic"
         aria-hidden="true"
       >
         {item.kind === 'user' ? 'You' : 'A'}
       </div>
       <div className="ai-msg-body flex min-w-0 flex-1 flex-col gap-1">
         <div
-          className={`ai-msg-bubble max-w-[88%] rounded-2xl border border-border bg-muted px-3 py-2 text-sm leading-relaxed text-card-foreground ${item.kind === 'assistant' && item.error ? 'ai-msg-bubble-error border-destructive/45 bg-destructive/10' : ''}`}
+          className={`ai-msg-bubble max-w-[88%] min-w-0 rounded-2xl border px-3 py-2 text-sm leading-[22px] break-words text-card-foreground ${item.kind === 'assistant' && item.error ? 'ai-msg-bubble-error border-destructive/45 bg-destructive/10' : 'border-border bg-none bg-muted'}`}
         >
           {item.kind === 'user' && item.attachments && item.attachments.length > 0 && (
             // The turn's images, drawn from the client's own object URLs: nothing
@@ -69,11 +69,11 @@ export function AriaMessage({
             // T54 F3: a failure whose server text names no fix leads with the
             // cause and the action, then keeps the original wording below it as
             // the record the operator can quote.
-            <div className="ai-msg-remedy mb-2 rounded-md border border-border bg-background/60 p-2" data-testid="credential-remedy">
-              <p className="ai-msg-remedy-text m-0 text-sm text-card-foreground">{remedy}</p>
+            <div className="ai-msg-remedy mb-2 rounded-md border border-border bg-background p-2" data-testid="credential-remedy">
+              <p className="ai-msg-remedy-text m-0 text-sm leading-[22px] text-card-foreground">{remedy}</p>
               <button
                 type="button"
-                className="btn mt-1.5 inline-flex h-7 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                className="btn mt-1.5 inline-flex h-7 cursor-pointer items-center rounded-md border border-border bg-background px-2.5 text-xs leading-[18px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 onClick={onOpenConfigure}
               >
                 Open Configure → LLM Providers
@@ -82,20 +82,20 @@ export function AriaMessage({
           )}
           {item.kind === 'assistant' ? (
             <div
-              className="ai-msg-md markdown-content"
+              className="ai-msg-md markdown-content text-sm leading-[22px] break-words"
               dangerouslySetInnerHTML={{ __html: html }}
             />
           ) : (
-            <div className="ai-msg-text whitespace-pre-wrap">{item.content}</div>
+            <div className="ai-msg-text whitespace-pre-wrap break-words">{item.content}</div>
           )}
         </div>
-        <div className="ai-msg-meta flex items-center gap-2 text-[10px] tracking-wider text-muted-foreground uppercase">
+        <div className="ai-msg-meta flex items-center gap-2 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
           {item.kind === 'user' ? 'You' : 'Aria'} ·{' '}
           {formatTimestamp(item.timestamp)}
           {item.kind === 'assistant' && item.error === true && canRetry && isTail && (
             <button
               type="button"
-              className="ai-retry ml-1 inline-flex h-6 items-center rounded-full border border-border px-2 text-[10px] tracking-wider text-primary uppercase transition-colors hover:bg-muted disabled:opacity-40"
+              className="ai-retry ml-1 inline-flex h-6 cursor-pointer items-center rounded-full border border-border px-2 text-xs leading-[18px] tracking-normal normal-case text-primary transition-colors hover:bg-muted disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               onClick={onRetry}
               disabled={busy}
             >

@@ -240,6 +240,30 @@ class ApprovalControllerTest extends WebMvcTestBase {
         verify(approvalRepository, never()).findAll(any(Pageable.class));
     }
 
+    @Test
+    void listApprovals_runIdParam_routesToRunFinder() throws Exception {
+        UUID runId = UUID.randomUUID();
+        Approval settled = anApproval()
+                .withRunId(runId)
+                .withStatus(ApprovalStatus.APPROVED)
+                .withReason("auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash")
+                .build();
+        when(approvalRepository.findByRunId(runId)).thenReturn(List.of(settled));
+
+        mvc.perform(get("/api/v1/approvals").param("runId", runId.toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].runId").value(runId.toString()))
+                .andExpect(jsonPath("$[0].kanbanItemId").isEmpty())
+                .andExpect(jsonPath("$[0].reason").value(
+                        "auto-approved by approvalMode=FULL (policy=dashboard.approval-mode) tool=bash"));
+
+        verify(approvalRepository).findByRunId(runId);
+        verify(approvalRepository, never()).findByKanbanItemId(any());
+        verify(approvalRepository, never()).findByStatus(any());
+        verify(approvalRepository, never()).findAll(any(Pageable.class));
+    }
+
     /**
      * HITL asks round-trip their ask fields through {@code toDetail}: the Review
      * panel renders the QUESTION prompt, options and recorded answer from the

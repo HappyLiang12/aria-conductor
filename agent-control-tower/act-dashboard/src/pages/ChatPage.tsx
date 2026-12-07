@@ -7,9 +7,13 @@ import DelegationTree from '../components/DelegationTree';
 import ReviewQueue from '../components/ReviewQueue';
 import { useWebSocketContext } from '../components/Layout';
 import { PageHeader } from '../components/layout/PageHeader';
+import { StateNotice } from '../components/StateNotice';
+import { StatusBadge } from '../components/StatusBadge';
+import { Alert, AlertAction, AlertTitle } from '../components/ui/alert';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardHeader } from '../components/ui/card';
+import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { apiErrorMessage } from '../api/operatorSession';
@@ -87,7 +91,7 @@ function nowIso(): string {
 }
 
 function buildThreadTitle(run: Run, agent: Agent | undefined): string {
-  const name = agent?.name ?? 'Unknown agent';
+  const name = agent?.name ?? 'Agent unavailable';
   const seed = (run.promptSeed || '').replace(/\s+/g, ' ').trim();
   const seedSnippet = seed.length > 64 ? `${seed.slice(0, 64)}…` : seed;
   return seedSnippet ? `${name} · ${seedSnippet}` : `${name} · Untitled run`;
@@ -180,7 +184,7 @@ export default function ChatPage() {
     return runs.map((run): ChatThread => {
       const agent = agentMap.get(run.agentId);
       const operatorName = 'Operator';
-      const agentName = agent?.name ?? 'Unknown agent';
+      const agentName = agent?.name ?? 'Agent unavailable';
       const agentRole = agent?.role ?? 'agent';
       return {
         id: run.id,
@@ -335,46 +339,58 @@ export default function ChatPage() {
           description="Operator and agent transcript for each run"
         />
 
-        {/* Wave 2 D2: the pane switch is driven by token breakpoint utilities
-            instead of chat-flow.css. `group-data-[mobile-pane=…]` mirrors the
-            data attribute the mobile E2E asserts, and the important marker is
-            needed until E1 removes the legacy `.chat-shell` block from
-            index.css (unlayered CSS outranks layered utilities). */}
+        {/* Wave 2 D2: the pane switch is driven by token breakpoint utilities.
+            `group-data-[mobile-pane=…]` mirrors the data attribute the mobile
+            E2E asserts; `.chat-shell` itself now owns geometry only. The mobile
+            overrides stay `!` because `.chat-shell` is unlayered CSS and would
+            otherwise outrank the layered utilities at ≤900px. */}
         <div
           className="chat-shell group/chat grid gap-3.5 max-[900px]:h-auto! max-[900px]:min-h-0! max-[900px]:grid-cols-1! max-[900px]:gap-0!"
           data-testid="chat-shell"
           data-mobile-pane={mobilePane}
         >
           {/* ---------- Thread list ---------- */}
-          <Card className="chat-list-panel min-h-0 min-w-0 gap-0 max-[900px]:h-[calc(100dvh-190px)]! max-[900px]:group-data-[mobile-pane=thread]/chat:hidden!">
-            <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border">
-              <h2 className="text-sm font-semibold text-card-foreground">Threads</h2>
+          <Card className="chat-list-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-[calc(100dvh-190px)] max-[900px]:group-data-[mobile-pane=thread]/chat:hidden">
+            <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border px-4 py-3">
+              <h2 className="text-sm leading-[22px] font-semibold text-card-foreground">Threads</h2>
             </CardHeader>
-            <div className="px-3 py-2">
-              <Input
-                className="ch-search"
-                placeholder="Search threads…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                aria-label="Search threads"
-              />
+            <div className="border-b border-border px-3 py-2">
+              <Field id="chat-thread-search" label="Search threads">
+                {(props) => (
+                  <Input
+                    {...props}
+                    className="ch-search"
+                    placeholder="Filter by title, participant or message…"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                )}
+              </Field>
             </div>
             <div className="chat-list-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
               {runsLoading && (
-                <div className="px-3 py-3 text-xs text-muted-foreground">
-                  Loading conversations…
+                <div className="px-1 py-2">
+                  <StateNotice kind="loading" title="Loading conversations…" />
                 </div>
               )}
               {runsError && (
-                <div className="px-3 py-3 text-xs text-destructive">
-                  Failed to load threads.
+                <div className="px-1 py-2">
+                  <StateNotice kind="error" title="Failed to load threads." />
                 </div>
               )}
               {!runsLoading && !runsError && filteredThreads.length === 0 && (
-                <div className="px-3 py-3 text-xs text-muted-foreground">
-                  {threads.length === 0
-                    ? 'No conversations yet. Start a run to begin a thread.'
-                    : 'No threads match your search.'}
+                <div className="px-1 py-2">
+                  <StateNotice
+                    kind="empty"
+                    title={
+                      threads.length === 0 ? 'No conversations yet' : 'No threads match your search'
+                    }
+                    message={
+                      threads.length === 0
+                        ? 'Start a run to begin a thread.'
+                        : 'Clear the search to see every conversation.'
+                    }
+                  />
                 </div>
               )}
               {filteredThreads.map((t) => (
@@ -389,27 +405,34 @@ export default function ChatPage() {
           </Card>
 
           {/* ---------- Transcript ---------- */}
-          <Card className="chat-thread-panel min-h-0 min-w-0 gap-0 max-[900px]:h-[calc(100dvh-170px)]! max-[900px]:group-data-[mobile-pane=list]/chat:hidden!">
-            <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-3 py-2 max-[900px]:row-gap-1.5">
+          <Card className="chat-thread-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-[calc(100dvh-170px)] max-[900px]:group-data-[mobile-pane=list]/chat:hidden">
+            <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-3 py-2 tracking-normal normal-case max-[900px]:row-gap-1.5">
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="chat-back hidden max-[900px]:inline-flex"
+                className="chat-back hidden text-foreground max-[900px]:inline-flex"
+                aria-label="Back to conversations"
                 onClick={() => setMobilePane('list')}
               >
-                ← Back to conversations
+                <span aria-hidden>←</span> Back to conversations
               </Button>
-              <div className="min-w-0">
-                <div className="h-ttl truncate text-sm font-semibold text-foreground">
+              <div className="min-w-0 flex-1">
+                <div
+                  className="h-ttl line-clamp-2 break-words text-sm leading-[22px] font-semibold text-foreground"
+                  title={activeThread?.title}
+                >
                   {activeThread ? activeThread.title : 'Select a thread'}
                 </div>
-                <div className="h-parts mt-0.5 text-[11px] text-muted-foreground">
+                <div className="h-parts mt-0.5 break-words text-xs leading-[18px] text-muted-foreground">
                   {activeThread ? activeThread.participants.join(' · ') : '—'}
                 </div>
               </div>
-              <Badge variant="outline" className="badge governed ml-auto">
-                <span className="dot" /> audited
+              <Badge
+                variant="outline"
+                className="ml-auto shrink-0 border-success/40 bg-success-surface text-success"
+              >
+                <span className="size-1.5 rounded-full bg-current" aria-hidden /> Audited
               </Badge>
             </header>
 
@@ -425,38 +448,40 @@ export default function ChatPage() {
 
             <div className="chat-stack min-w-0 flex-1 overflow-y-auto px-4 py-3.5" ref={stackRef}>
               {!activeThread && (
-                <div className="p-2 text-xs text-muted-foreground">
-                  Pick a thread on the left to read the audited transcript.
-                </div>
+                <StateNotice
+                  kind="empty"
+                  title="No conversation selected"
+                  message="Pick a thread on the left to read the audited transcript."
+                />
               )}
               {activeThread && trajLoading && messages.length === 0 && (
-                <div className="p-2 text-xs text-muted-foreground">
-                  Loading transcript…
-                </div>
+                <StateNotice kind="loading" title="Loading transcript…" />
               )}
               {activeThread && trajError && (
-                <div
-                  role="alert"
-                  className="error-state mb-2 flex items-center gap-2"
-                >
-                  Failed to load this transcript.
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="btn"
-                    onClick={() => {
-                      void refetchTrajectory();
-                    }}
-                  >
-                    Retry
-                  </Button>
-                </div>
+                <Alert variant="destructive" className="error-state mb-2">
+                  <AlertTitle className="text-sm leading-[22px] font-medium">
+                    Failed to load this transcript.
+                  </AlertTitle>
+                  <AlertAction>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        void refetchTrajectory();
+                      }}
+                    >
+                      Retry
+                    </Button>
+                  </AlertAction>
+                </Alert>
               )}
               {activeThread && !trajLoading && !trajError && messages.length === 0 && (
-                <div className="p-2 text-xs text-muted-foreground">
-                  No messages recorded yet. Inject a message below to bootstrap the thread.
-                </div>
+                <StateNotice
+                  kind="empty"
+                  title="No messages recorded yet"
+                  message="Inject a message below to bootstrap the thread."
+                />
               )}
               {messages.map((m, idx) => {
                 const prev = idx > 0 ? messages[idx - 1] : undefined;
@@ -474,15 +499,17 @@ export default function ChatPage() {
             </div>
 
             {injectError && (
-              <div role="alert" className="error-state mx-3 mb-2">
-                {injectError}
-              </div>
+              <Alert variant="destructive" className="error-state mx-3 mb-2">
+                <AlertTitle className="text-sm leading-[22px] font-medium">
+                  {injectError}
+                </AlertTitle>
+              </Alert>
             )}
-            <div className="chat-compose min-w-0">
-              <div className="mb-1.5 text-[10.5px] tracking-wider text-muted-foreground uppercase">
+            <div className="chat-compose min-w-0 border-t border-border bg-muted/20 p-3 pr-24">
+              <div className="mb-1.5 text-xs leading-[18px] text-muted-foreground">
                 Inject message as Human Operator
               </div>
-              <div className="row">
+              <div className="row flex items-end gap-2 rounded-lg border border-input bg-background p-2">
                 <Textarea
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -494,9 +521,10 @@ export default function ChatPage() {
                   }
                   aria-label="Inject message"
                   disabled={!activeThread}
+                  className="min-h-10 max-h-[100px] flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-sm focus-visible:ring-0 focus-visible:ring-offset-0"
                 />
                 <Button
-                  className="send"
+                  className="h-9 shrink-0"
                   onClick={handleSend}
                   disabled={!activeThread || !draft.trim()}
                   type="button"
@@ -523,74 +551,80 @@ function ThreadRow({
   onClick: () => void;
 }) {
   return (
-    <div
+    <button
+      type="button"
       data-thread-id={thread.id}
       data-testid={`thread-${thread.id}`}
-      className={`chat-ch cursor-pointer rounded-lg border border-transparent px-2.5 py-2 transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none${active ? ' active border-border bg-muted/60' : ''}`}
+      className={`chat-ch group/thread flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-md border-b border-border border-x-0 border-t-0 px-3 py-2 text-left transition-colors duration-[180ms] ease-out hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none${active ? ' active bg-muted/60' : ''}`}
       onClick={onClick}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onClick();
-        }
-      }}
+      aria-current={active ? 'true' : undefined}
     >
-      <div className="mb-1 flex items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         {thread.participantRoles.slice(0, 3).map((r, i) => (
           <span
             key={i}
-            className={`av ${r} inline-block size-[18px] rounded-full border border-border ${r === 'human' ? 'bg-foreground/90' : 'bg-primary'} ${i === 0 ? '' : '-ml-1.5'}`}
+            className={`inline-block size-4 shrink-0 rounded-full border border-border ${r === 'human' ? 'bg-primary/70' : 'bg-muted-foreground/50'} ${i === 0 ? '' : '-ml-1.5'}`}
             aria-hidden
           />
         ))}
-        <div className="ttl ml-1 truncate text-xs font-semibold text-foreground">
+        <div
+          className="ttl ml-1 line-clamp-2 min-w-0 break-words text-[13px] leading-5 font-semibold text-foreground"
+          title={thread.title}
+        >
           {thread.title}
         </div>
       </div>
-      <div className="preview line-clamp-2 text-[11px] text-muted-foreground">
+      <div className="preview line-clamp-2 min-w-0 break-words whitespace-normal text-xs leading-[18px] text-muted-foreground">
         {thread.lastMessage}
       </div>
-      <div className="meta mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-        <span>{thread.participants.length} participants</span>
-        <span>·</span>
+      <div className="meta mt-0 flex flex-wrap items-center gap-1.5 text-xs leading-[18px] text-muted-foreground">
+        <span>
+          {thread.participants.length}{' '}
+          {thread.participants.length === 1 ? 'participant' : 'participants'}
+        </span>
+        <span aria-hidden>·</span>
         <span>{formatTime(thread.lastTimestamp)}</span>
-        <span>·</span>
-        <span className="lowercase">{thread.status.toLowerCase()}</span>
+        <StatusBadge status={thread.status} size="sm" />
         {thread.unreadCount > 0 && (
           <Badge variant="default" className="un ml-auto tabular-nums">
             {thread.unreadCount}
           </Badge>
         )}
       </div>
-    </div>
+    </button>
   );
 }
 
 function MessageBubble({ msg }: { msg: ChatMessage }) {
+  const kind = msg.isHuman ? 'human' : msg.isSystem ? 'system' : 'agent';
   const cls = [
     'msg flex gap-2.5 rounded-lg border border-border bg-muted/20 px-3 py-2',
     msg.isHandoff ? 'handoff' : '',
-    msg.isSystem ? 'system' : '',
-    msg.isHuman ? 'human bg-primary/10' : '',
-    msg.isFresh ? 'new' : '',
+    msg.isSystem ? 'system bg-muted/40' : '',
+    msg.isHuman ? 'human border-primary/30 bg-primary/10' : '',
+    msg.isFresh ? 'fresh ring-1 ring-primary/20' : '',
   ]
     .filter(Boolean)
     .join(' ');
   return (
-    <div className={cls}>
-      <div className={`av ${msg.senderRole || 'dev'} flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground`}>
+    <div className={cls} data-msg-kind={kind}>
+      <div
+        className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-[11px] font-semibold text-foreground"
+        data-sender-role={msg.senderRole}
+        aria-hidden
+      >
         {avatarInitials(msg.sender)}
       </div>
-      <div className="min-w-0">
-        <div className="head mb-1 flex items-baseline gap-2">
-          <span className="who text-xs font-semibold text-foreground">{msg.sender}</span>
-          <span className="when text-[10.5px] text-muted-foreground">
+      <div className="min-w-0 flex-1">
+        <div className="head mb-1 flex flex-wrap items-baseline gap-2">
+          <span className="who text-[13px] leading-5 font-semibold text-foreground">
+            {msg.sender}
+          </span>
+          <span className="when text-xs leading-[18px] text-muted-foreground">
             {formatTime(msg.timestamp)}
           </span>
         </div>
-        <div className="text break-words whitespace-pre-wrap text-foreground">
+        <div className="msg-body min-w-0 break-words whitespace-pre-wrap text-sm leading-[22px] text-foreground">
           {msg.content || <em>(empty)</em>}
         </div>
       </div>
@@ -601,12 +635,16 @@ function MessageBubble({ msg }: { msg: ChatMessage }) {
 function HandoffMarker({ from, to }: { from: string; to: string }) {
   return (
     <div
-      className="my-2.5 flex items-center gap-2 text-[10px] tracking-wider text-muted-foreground uppercase"
+      className="my-2.5 flex items-center gap-2 text-xs leading-[18px] text-muted-foreground"
       aria-label={`Handoff from ${from} to ${to}`}
     >
-      <span className="h-px flex-1 bg-border" />
-      <span className="text-warning">↪ handoff · {from} → {to}</span>
-      <span className="h-px flex-1 bg-border" />
+      <span className="h-px flex-1 bg-border" aria-hidden />
+      <span>
+        Handoff · <span className="font-medium text-foreground">{from}</span>
+        {' → '}
+        <span className="font-medium text-foreground">{to}</span>
+      </span>
+      <span className="h-px flex-1 bg-border" aria-hidden />
     </div>
   );
 }

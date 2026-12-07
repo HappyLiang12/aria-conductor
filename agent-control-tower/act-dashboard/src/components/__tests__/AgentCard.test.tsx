@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { AgentCard } from '../AgentCard';
 import { formatTimestamp } from '../../utils/formatTime';
-import type { Agent } from '../../types';
+import type { Agent, AgentHealthStatus } from '../../types';
 
 const baseAgent: Agent = {
   id: 'a-1',
@@ -122,7 +122,7 @@ describe('AgentCard header anatomy (UI polish)', () => {
     const pillRow = noPickup.parentElement as HTMLElement;
     expect(pillRow.getAttribute('data-slot')).toBe('agent-card-badges');
     expect(pillRow.className).toContain('flex-wrap');
-    expect(screen.getByText('Registered').closest('[data-slot="agent-card-badges"]')).toBe(pillRow);
+    expect(screen.getByText('Active').closest('[data-slot="agent-card-badges"]')).toBe(pillRow);
   });
 
   it('derives avatar initials from the name, not from the trailing word', () => {
@@ -186,9 +186,9 @@ describe('AgentCard day stats', () => {
       />,
     );
 
-    expect(screen.getByText('Runs today')).toBeInTheDocument();
+    expect(screen.getByText('Runs · today')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText('Tokens today')).toBeInTheDocument();
+    expect(screen.getByText('Tokens · today')).toBeInTheDocument();
     expect(screen.getByText('1.5K')).toBeInTheDocument();
     expect(screen.queryByText(/spend/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/\$/)).not.toBeInTheDocument();
@@ -205,10 +205,10 @@ describe('AgentCard day stats', () => {
       />,
     );
 
-    const tokens = screen.getByText('Tokens today').parentElement as HTMLElement;
+    const tokens = screen.getByText('Tokens · today').parentElement as HTMLElement;
     expect(tokens).toHaveTextContent('Not reported');
     // The run count is still a measurement and stays a number.
-    expect(screen.getByText('Runs today').parentElement).toHaveTextContent('3');
+    expect(screen.getByText('Runs · today').parentElement).toHaveTextContent('3');
     expect(tokens).not.toHaveTextContent(/^0$/);
   });
 
@@ -222,7 +222,7 @@ describe('AgentCard day stats', () => {
     );
 
     // A quiet day stays quiet; no token stat is drawn at all.
-    expect(screen.queryByText('Tokens today')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tokens · today')).not.toBeInTheDocument();
     expect(screen.getByText('Quiet today')).toBeInTheDocument();
   });
 });
@@ -268,7 +268,7 @@ describe('AgentCard identity facts (L6)', () => {
     expect(screen.getByText(/last probed/i)).toHaveTextContent('never probed');
   });
 
-  it('keeps Registered a lifecycle label and dates it in the title', () => {
+  it('keeps Active a lifecycle label and dates it in the title', () => {
     render(
       <AgentCard
         agent={{ ...baseAgent, createdAt: '2026-01-02T12:00:00Z' }}
@@ -276,7 +276,7 @@ describe('AgentCard identity facts (L6)', () => {
       />,
     );
 
-    const pill = screen.getByText('Registered');
+    const pill = screen.getByText('Active');
     const title = pill.closest('[title]')?.getAttribute('title') ?? '';
     expect(title).toMatch(/lifecycle/i);
     expect(title).toContain(formatTimestamp('2026-01-02T12:00:00Z'));
@@ -290,12 +290,11 @@ describe('AgentCard identity facts (L6)', () => {
  * underlying LiveStatus values stay as CSS class hooks.
  */
 describe('AgentCard lifecycle status labels (UX-3)', () => {
-  it('labels a HEALTHY agent "Registered" instead of a probed-sounding "Online"', () => {
+  it('labels a HEALTHY agent "Active" instead of a probed-sounding "Online"', () => {
     render(<AgentCard agent={baseAgent} {...cardProps} />);
 
-    expect(screen.getByText('Registered')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
     expect(screen.queryByText('Online')).not.toBeInTheDocument();
-    expect(screen.queryByText('Active')).not.toBeInTheDocument();
   });
 
   it('labels a DEGRADED agent "Degraded" instead of "Idle"', () => {
@@ -310,5 +309,103 @@ describe('AgentCard lifecycle status labels (UX-3)', () => {
 
     expect(screen.getByText('Retired')).toBeInTheDocument();
     expect(screen.queryByText('Offline')).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Task 09: the card states what it knows. Missing health is Unknown (not
+ * Active), an unhealthy agent is not the same as a retired one, a silent token
+ * total is not a measured zero, and long identity wraps instead of clipping.
+ */
+describe('AgentCard C identity and honest states (Task 09)', () => {
+  it('wraps a long name and role on two lines instead of truncating them', () => {
+    const longName =
+      'Release Steward for the Atlas programme with an unusually long descriptive name';
+    const longRole =
+      'AI operator assistant for the Aria Conductor. Helps manage AI agents, execute commands, and answer system questions.';
+    render(<AgentCard agent={{ ...baseAgent, name: longName, role: longRole }} {...cardProps} />);
+
+    const name = screen.getByText(longName);
+    expect(name.className).toContain('line-clamp-2');
+    expect(name.className).toContain('break-words');
+    expect(name.className).not.toContain('truncate');
+    expect(name.getAttribute('title')).toBe(longName);
+
+    const role = screen.getByText(longRole);
+    expect(role.className).toContain('role-tag');
+    expect(role.className).toContain('line-clamp-2');
+    expect(role.className).not.toContain('truncate');
+    expect(role.getAttribute('title')).toBe(longRole);
+  });
+
+  it('renders unreported health as Unknown instead of claiming the agent is Active', () => {
+    render(
+      <AgentCard
+        agent={{ ...baseAgent, healthStatus: undefined as unknown as AgentHealthStatus }}
+        {...cardProps}
+      />,
+    );
+
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+  });
+
+  it('keeps an unhealthy agent distinct from a retired one', () => {
+    render(<AgentCard agent={{ ...baseAgent, healthStatus: 'UNHEALTHY' }} {...cardProps} />);
+
+    expect(screen.getByText('Unhealthy')).toBeInTheDocument();
+    expect(screen.queryByText('Retired')).not.toBeInTheDocument();
+  });
+
+  it('does not turn a silent token total into a measured zero', () => {
+    render(
+      <AgentCard
+        agent={baseAgent}
+        telemetry={{ agentId: 'a-1', totalTokensToday: 0, runCountToday: 4 }}
+        {...cardProps}
+      />,
+    );
+
+    expect(screen.getByText('Not reported')).toBeInTheDocument();
+    expect(screen.getByText('4')).toBeInTheDocument();
+    expect(screen.getByText('Not reported').getAttribute('title')).toMatch(/no token total/i);
+  });
+
+  it('reports a missing telemetry row as unreported, not as zero tokens', () => {
+    render(<AgentCard agent={baseAgent} {...cardProps} />);
+
+    // A run count of zero is observable; a token total with no telemetry row is not.
+    expect(screen.getByText('0')).toBeInTheDocument();
+    expect(screen.getByTitle('No telemetry row was recorded for this agent today.')).toHaveTextContent('—');
+  });
+
+  it('gives the bulk-select control its own 44px label row', () => {
+    render(<AgentCard agent={baseAgent} selected={false} onSelect={() => {}} {...cardProps} />);
+
+    const box = screen.getByLabelText('select Test Agent');
+    const row = box.closest('label');
+    expect(row).not.toBeNull();
+    expect(row!.className).toContain('min-h-11');
+    expect(box).toHaveAttribute('data-slot', 'choice-control');
+  });
+
+  it('keeps health, runtime and pickup capability as separate readable signals', () => {
+    render(
+      <AgentCard
+        agent={{
+          ...baseAgent,
+          adkProvider: 'opencode',
+          executionMode: 'SANDBOX',
+          pickupEligible: false,
+          pickupIneligibleReasons: ['PICKUP_DISABLED'],
+        }}
+        {...cardProps}
+      />,
+    );
+
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText(/opencode/)).toBeInTheDocument();
+    expect(screen.getByText('Pickup off')).toBeInTheDocument();
+    expect(screen.queryByText(/Active.*opencode/)).not.toBeInTheDocument();
   });
 });

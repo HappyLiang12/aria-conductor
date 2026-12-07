@@ -162,19 +162,20 @@ export default function OverviewPage() {
           description="Decisions first — what waits on you, then the board."
         />
         <div
-        className={
-          reviewId
-            ? 'layout overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0!'
-            : 'layout overview-grid grid grid-cols-1! items-start gap-4 p-0! min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
-        }
-      >
-        <div className="col overview-main min-w-0">
+          data-testid="overview-grid"
+          className={
+            reviewId
+              ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0!'
+              : 'overview-grid grid grid-cols-1! items-start gap-4 p-0! min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
+          }
+        >
+        <div className="overview-main flex min-w-0 flex-col gap-4" data-overview-column>
           {reviewId ? (
             <ReviewWorkspace itemId={reviewId} />
           ) : (
             <>
               <div
-                className="overview-queues flex flex-col gap-4"
+                className="overview-queues flex min-w-0 flex-col gap-4"
                 onMouseEnter={() => setQueueHover(true)}
                 onMouseLeave={() => setQueueHover(false)}
                 onFocusCapture={() => setQueueFocus(true)}
@@ -221,7 +222,7 @@ export default function OverviewPage() {
           )}
         </div>
         {!reviewId && (
-          <div className="col overview-support min-w-0">
+          <div className="overview-support flex min-w-0 flex-col gap-4" data-overview-column>
             <AgentTeam />
             <ActivityTimeline />
             <MorningBriefing />
@@ -229,7 +230,7 @@ export default function OverviewPage() {
         )}
       </div>
       {reviewId && (
-        <div className="expanded-strip overview-strip layout grid grid-cols-1! gap-4 sm:grid-cols-2! xl:grid-cols-4!">
+        <div className="expanded-strip overview-strip grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <AgentTeam />
           <ActivityTimeline />
           <MorningBriefing />

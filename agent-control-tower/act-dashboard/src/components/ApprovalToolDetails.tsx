@@ -13,6 +13,11 @@ import type { Approval } from '../types';
  *
  * `includeToolName` is false on surfaces that already name the tool (the Review
  * queue's row title, the native-permission facts); arguments still render.
+ *
+ * Task 07 (C): the block declares its own 12/18 metadata scale and a contained,
+ * wrapping argument surface instead of the retired `.ask-tool`/`.ask-args` paint;
+ * `.ask-args` stays in the stylesheet for the Aria decision cards that still
+ * consume it.
  */
 export function ApprovalToolDetails({
   ask,
@@ -26,14 +31,21 @@ export function ApprovalToolDetails({
   if (!args && (!includeToolName || !toolName)) return null;
 
   return (
-    <div className="ask-tool" data-testid="approval-tool-details">
+    <div className="grid gap-1.5" data-testid="approval-tool-details">
       {includeToolName && toolName && (
-        <div className="owner cell-mono">tool {toolName}</div>
+        <div className="font-mono text-[12px] leading-[18px] break-words text-muted-foreground">
+          tool {toolName}
+        </div>
       )}
       {args && (
         <>
-          <div className="col-label">Arguments (redacted)</div>
-          <pre className="cell-mono ask-args" data-testid="approval-arguments">
+          <div className="text-[12px] leading-[18px] font-medium tracking-wide text-muted-foreground uppercase">
+            Arguments (redacted)
+          </div>
+          <pre
+            className="m-0 max-h-45 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-[12px] leading-[18px] break-words whitespace-pre-wrap text-muted-foreground"
+            data-testid="approval-arguments"
+          >
             {args}
           </pre>
         </>

@@ -18,12 +18,21 @@ vi.mock('../../components/Layout', () => ({
   useWebSocketContext: () => ({ lastMessage: null, isConnected: true }),
 }));
 
-import { listReports, archiveReport, getReportHtml, regenerateReport } from '../../api/reports';
+import {
+  amendReport,
+  archiveReport,
+  generateReport,
+  getReportHtml,
+  listReports,
+  regenerateReport,
+} from '../../api/reports';
 
 const mockListReports = listReports as Mock;
 const mockArchiveReport = archiveReport as Mock;
 const mockGetReportHtml = getReportHtml as Mock;
 const mockRegenerateReport = regenerateReport as Mock;
+const mockAmendReport = amendReport as Mock;
+const mockGenerateReport = generateReport as Mock;
 
 const REPORT: ReportArtifact = {
   id: 'r-1',
@@ -234,6 +243,151 @@ describe('ReportsPage token surfaces (Wave 2 C3)', () => {
   });
 });
 
+const OTHER_REPORT: ReportArtifact = {
+  ...REPORT,
+  id: 'r-3',
+  title: 'Ops Weekly Brief',
+  owner: 'bob',
+  version: 2,
+  status: 'AMENDED',
+};
+
+describe('ReportsPage C migration (Task 15)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListReports.mockResolvedValue([REPORT, OTHER_REPORT]);
+    mockGetReportHtml.mockResolvedValue('<html><body>brief</body></html>');
+    mockRegenerateReport.mockResolvedValue(REPORT);
+    mockArchiveReport.mockResolvedValue(undefined);
+    mockAmendReport.mockResolvedValue(REPORT);
+    mockGenerateReport.mockResolvedValue({ ...REPORT, id: 'r-9', title: 'New Brief' });
+  });
+
+  // RED: the decorative prefix changed the h1 accessible name and broke the C
+  // page-matrix title contract. The exact text must survive without the emoji.
+  it('keeps the exact C report workspace title without a decorative prefix', async () => {
+    ui();
+
+    const heading = screen.getByRole('heading', {
+      level: 1,
+      name: 'Generative UI · Agent Report Workspace',
+    });
+    expect(heading.textContent).toBe('Generative UI · Agent Report Workspace');
+    // C3.3 page title 26/32 — characterization of the frozen PageHeader.
+    expect(heading).toHaveClass('text-[26px]', 'leading-8');
+  });
+
+  it('selects the report the operator picks and renders only its body', async () => {
+    mockGetReportHtml.mockImplementation(async (id: string) =>
+      id === OTHER_REPORT.id
+        ? '<html><body>ops body</body></html>'
+        : '<html><body>q1 body</body></html>',
+    );
+    ui();
+
+    await userEvent.click(await screen.findByRole('button', { name: /Ops Weekly Brief/ }));
+    await waitFor(() => expect(toolbarTitle('Ops Weekly Brief')).toBeInTheDocument());
+    await waitFor(() => expect(mockGetReportHtml).toHaveBeenCalledWith('r-3'));
+
+    const frame = document.querySelector('.report-preview iframe.report-frame') as HTMLIFrameElement;
+    expect(frame.getAttribute('srcdoc')).toContain('ops body');
+    expect(frame.getAttribute('srcdoc')).not.toContain('q1 body');
+    expect(screen.getByRole('region', { name: 'Report body (read-only)' })).toBeInTheDocument();
+  });
+
+  // C07: the list presents readable status labels, never the stored enum.
+  it('migrates the report list to readable C status labels and selection state', async () => {
+    ui();
+
+    const q1 = await screen.findByRole('button', { name: /Q1 Agent Performance Brief/ });
+    expect(within(q1).getByText('Generated')).toBeInTheDocument();
+    expect(within(q1).queryByText('GENERATED')).not.toBeInTheDocument();
+    expect(q1).toHaveAttribute('aria-pressed', 'true');
+
+    const ops = screen.getByRole('button', { name: /Ops Weekly Brief/ });
+    expect(within(ops).getByText('Amended')).toBeInTheDocument();
+    expect(ops).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  // View-only result body: the reader owns the content; every mutation control
+  // stays on the page around it.
+  it('keeps the read-only report body distinct from the page mutation controls', async () => {
+    ui();
+
+    await waitFor(() =>
+      expect(document.querySelector('[data-readonly="true"] iframe.report-frame')).not.toBeNull(),
+    );
+    const region = await screen.findByRole('region', { name: 'Report body (read-only)' });
+    expect(region.querySelector('iframe.report-frame')).not.toBeNull();
+    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Delete' }));
+    expect(region).not.toContainElement(screen.getByRole('button', { name: /Regenerate/ }));
+    expect(region).not.toContainElement(screen.getByRole('button', { name: 'Copy Link' }));
+    expect(region).not.toContainElement(
+      screen.getByRole('button', { name: '+ Generate Report' }),
+    );
+  });
+
+  // K pin: a failed amendment keeps the operator's draft; the typed instruction
+  // is only cleared by a successful new version.
+  it('retains the amend instruction after a failed amendment', async () => {
+    mockAmendReport.mockRejectedValue({
+      response: { status: 500, data: { message: 'amend engine unavailable' } },
+    });
+    ui();
+
+    const box = await screen.findByLabelText('Ask the agent to amend this report');
+    await userEvent.type(box, 'add a risk section');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask Agent' }));
+
+    expect(await screen.findByText(/amend engine unavailable/)).toBeInTheDocument();
+    expect(box).toHaveValue('add a risk section');
+    expect(mockAmendReport).toHaveBeenCalledWith('r-1', { instruction: 'add a risk section' });
+  });
+
+  // RED: the pre-migration overlay was a bare uppercase div with a ⚠ glyph.
+  // The C surface is the shared destructive Alert with a readable title.
+  it('paints the incomplete-report overlay as a C alert surface', async () => {
+    mockListReports.mockResolvedValue([{ ...REPORT, status: 'INCOMPLETE' }]);
+    ui();
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveAttribute('data-slot', 'alert');
+    expect(within(alert).getByText('Report incomplete')).toBeInTheDocument();
+    expect(alert.textContent).not.toContain('⚠');
+    expect(within(alert).getByRole('button', { name: /Regenerate/ })).toBeInTheDocument();
+    expect(alert.closest('.report-preview')).not.toBeNull();
+  });
+
+  // The generated report still becomes the selected dossier, with the typed
+  // request body unchanged by the editor migration.
+  it('still generates a report and selects the created dossier', async () => {
+    const created: ReportArtifact = { ...REPORT, id: 'r-9', title: 'New Brief' };
+    // First read: the existing archive. The mutation invalidates the list, so
+    // the refetch carries the created dossier and selection can land on it.
+    mockListReports.mockResolvedValueOnce([REPORT]).mockResolvedValue([REPORT, created]);
+    mockGenerateReport.mockResolvedValue(created);
+    ui();
+
+    await screen.findByRole('button', { name: /Q1 Agent Performance Brief/ });
+    await userEvent.click(screen.getByRole('button', { name: '+ Generate Report' }));
+    await userEvent.type(screen.getByLabelText('Title *'), 'New Brief');
+    await userEvent.type(screen.getByLabelText('Topic / Prompt *'), 'Summarise the quarter');
+    await userEvent.type(screen.getByLabelText('Data scope'), 'runs:Q4');
+    await userEvent.click(screen.getByRole('button', { name: '✦ Generate' }));
+
+    await waitFor(() =>
+      expect(mockGenerateReport).toHaveBeenCalledWith({
+        title: 'New Brief',
+        description: 'Summarise the quarter',
+        dataScope: 'runs:Q4',
+        owner: undefined,
+        sensitivity: 'internal',
+      }),
+    );
+    await waitFor(() => expect(toolbarTitle('New Brief')).toBeInTheDocument());
+  });
+});
+
 const ARCHIVED_REPORT: ReportArtifact = {
   ...REPORT,
   id: 'r-2',
@@ -283,9 +437,9 @@ describe('ReportsPage archived visibility (Delete soft-archive)', () => {
     await userEvent.click(toggle);
     expect(toggle).toBeChecked();
 
-    // The archived row now renders and keeps its ARCHIVED status chip.
+    // The archived row now renders and keeps its readable Archived status chip.
     const archivedTab = await screen.findByRole('button', { name: /Legacy Q4 Brief/ });
-    expect(within(archivedTab).getByText('ARCHIVED')).toBeInTheDocument();
+    expect(within(archivedTab).getByText('Archived')).toBeInTheDocument();
 
     await userEvent.click(toggle);
     await waitFor(() => expect(screen.queryByText('Legacy Q4 Brief')).not.toBeInTheDocument());

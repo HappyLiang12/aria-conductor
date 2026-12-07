@@ -31,7 +31,7 @@ export function SectionCard({ title, meta, count, actions, children }: {
         />
         {actions && <CardAction>{actions}</CardAction>}
       </CardHeader>
-      <CardContent className="text-sm">{children}</CardContent>
+      <CardContent className="text-sm leading-[22px]">{children}</CardContent>
     </Card>
   );
 }

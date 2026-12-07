@@ -248,14 +248,14 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
 
   if (state === 'allowed' || state === 'denied') {
     return (
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm leading-[22px] text-muted-foreground">
         {state === 'allowed' ? 'Allowed' : 'Denied'} · {toolName}
       </p>
     );
   }
   if (state === 'expired') {
     return (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-sm leading-[22px] text-muted-foreground">
         Expired or decided elsewhere · {toolName}
         {settleReason ? ` — ${settleReason}` : ''}
       </p>
@@ -263,7 +263,7 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
   }
 
   return (
-    <div className="my-2 rounded-lg border border-border bg-card p-4">
+    <div className="my-2 rounded-lg border border-border bg-card p-4 text-sm leading-[22px]">
       <div className="flex flex-wrap items-center gap-2">
         {/* An absent tier is unclassified — never the invented REVIEW default. */}
         <Badge variant={riskTier === 'DESTRUCTIVE' ? 'destructive' : 'secondary'}>
@@ -277,23 +277,23 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
         <ApprovalPolicyLabel reason={approval?.reason} />
       </div>
       {expiresAt && (
-        <p className="mt-1 text-xs text-muted-foreground">
+        <p className="mt-1 text-xs leading-[18px] text-muted-foreground">
           Expires {new Date(expiresAt).toLocaleTimeString()}
         </p>
       )}
       {argsText !== '' ? (
-        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted/40 p-2 text-xs whitespace-pre-wrap text-foreground">
+        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-muted/40 p-2 text-xs leading-[18px] whitespace-pre-wrap text-foreground">
           {argsText}
         </pre>
       ) : detailState === 'loading' ? (
-        <p className="mt-2 text-xs text-muted-foreground">Reading the arguments…</p>
+        <p className="mt-2 text-xs leading-[18px] text-muted-foreground">Reading the arguments…</p>
       ) : detailState === 'unavailable' ? (
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
           The arguments could not be read, so this ask is shown by tool name only.
         </p>
       ) : null}
       {error && (
-        <p role="alert" className="mt-2 text-sm text-destructive">
+        <p role="alert" className="mt-2 text-sm leading-[22px] text-destructive">
           {error}
         </p>
       )}

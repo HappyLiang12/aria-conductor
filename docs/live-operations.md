@@ -198,6 +198,32 @@ echo $! > ~/.aria-conductor/prod-backend-live.pid
 # health 200 on 127.0.0.1:8080 and 192.168.0.112:8080, then the smoke again
 ```
 
+## Platform MCP from a Kanban-dispatched card
+
+The platform MCP (`store_knowledge`, `remember_fact`, `recall_memory`, ...) is
+deliberately **Aria-only**. A Kanban card assigned to any other agent starts a
+worker run with an empty `mcpServers` list, so `mcp_list` legitimately returns
+zero tools; this is a gate, not a registration failure.
+
+To reproduce the gate:
+
+1. Enable the endpoint: `ARIA_MCP_ENABLED=true`,
+   `ARIA_MCP_AUTH_MODE=actor`, and a reachable `ARIA_MCP_PORT` (the backend
+   port for HOST, e.g. `18081`).
+2. Build the Qoder ACP bridge so the launch consumes the worker-MCP flags:
+   `pnpm --dir packages/qoder-acp-bridge build`.
+3. Start a run for the **Aria assistant** agent directly
+   (`POST /api/v1/runs` with agent
+   `00000000-0000-0000-0000-000000000001`) in Qoder HOST mode. `mcp_list`
+   returns the platform tools.
+
+The Kanban-card path does **not** reach this gate: Aria is the reserved
+operator agent, so assigning the card to it and dispatching is refused with
+`409 AGENT_NOT_ELIGIBLE / RESERVED_OPERATOR_AGENT` (verified 2026-12-07). A
+card assigned to any other agent stays unwired and returns zero tools by
+design. Do not relax `RunMcpWiring` or the pickup eligibility rule to make a
+worker card see platform tools.
+
 ## Logs and secrets
 
 - Backend log: `~/.aria-conductor/prod-backend-live.log` (Hibernate SQL is verbose there; the live

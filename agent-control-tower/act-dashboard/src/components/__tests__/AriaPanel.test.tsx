@@ -164,6 +164,31 @@ function conversationIdOf(container: HTMLElement): string {
   return (container.querySelector('.ai-conversation-id') as HTMLElement | null)?.dataset.conversationId ?? '';
 }
 
+/**
+ * A Tailwind spacing token as pixels, for the FAB/panel clearance pin. The v4
+ * scale step is 4px and an `![…]` arbitrary value is read literally, so the
+ * assertion can compute real geometry without a layout engine (jsdom paints
+ * nothing and owns no bounding boxes).
+ */
+function spacingPx(token: string): number {
+  const arbitrary = /\[(\d+)px\]/.exec(token);
+  if (arbitrary) return Number(arbitrary[1]);
+  return Number(/(\d+)/.exec(token)?.[1] ?? '0') * 4;
+}
+
+/**
+ * The pixel value of the first token on `el` whose class matches `re`, read off
+ * the real rendered class list. A geometry change on the element (e.g. moving
+ * `bottom-24` to `bottom-28`) then fails the clearance pin instead of being
+ * masked by a token the test hardcoded. Variant prefixes (`max-[768px]:`) are
+ * stripped before parsing so their breakpoint bracket is not read as spacing.
+ */
+function renderedPx(el: HTMLElement, re: RegExp): number {
+  const token = Array.from(el.classList).find((c) => re.test(c));
+  if (!token) throw new Error(`no class matching ${re} on "${el.className}"`);
+  return spacingPx(token.split(':').pop()!);
+}
+
 async function openPanel() {
   await userEvent.click(screen.getByRole('button', { name: 'Open Aria panel' }));
   return textarea();
@@ -602,6 +627,27 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
+  // Failure keyboard case (C 4.2): a failed turn stays completable without a
+  // pointer. Retry is a native button, keeps its `.ai-retry` hook, and carries
+  // the C focus ring so keyboard focus is visible on the token surface.
+  it('keeps the failed-turn Retry keyboard-operable on a visible focus ring', async () => {
+    mockStream.mockImplementationOnce(async (...args: StreamArgs) => {
+      args[3]?.onError?.({ turnFailed: true, reason: 'relay dead' });
+    });
+    renderPanel();
+    await openPanelForTest();
+    fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
+
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(retry).toHaveAttribute('type', 'button');
+    expect(retry).toHaveClass('ai-retry', 'focus-visible:ring-2');
+
+    retry.focus();
+    expect(retry).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
+  });
+
   // -------------------------------------------------------------------------
   // T54 F3, against the T53 backend contract: run 961868f4 failed because the
   // Qoder core rejected the stored credential at session/new. The message now
@@ -911,8 +957,14 @@ describe('AriaPanel in-flow decisions', () => {
     expect(await screen.findByText(TOOL)).toBeInTheDocument();
     expect(screen.getByText('WRITE_LOCAL')).toBeInTheDocument();
     expect(screen.getByText('WORKER_WRITE')).toBeInTheDocument();
-    // A decision is pending: the composer is gated with an explicit reason.
-    expect(screen.getByText('Answer the pending decision first.')).toBeInTheDocument();
+    // A decision is pending: the composer is gated with an explicit reason,
+    // painted on tokens (sans/13px and a warning border token over the legacy
+    // `.ai-gate-hint` mono/translucent rule).
+    const gateHint = screen.getByText('Answer the pending decision first.');
+    expect(gateHint).toBeInTheDocument();
+    expect(gateHint).toHaveClass(
+      'ai-gate-hint', 'font-sans', 'text-[13px]', 'border-warning/40', 'tracking-normal',
+    );
     expect(textarea()).toBeDisabled();
   });
 
@@ -1533,6 +1585,12 @@ describe('AriaPanel settle-on-reconcile for asks the snapshot no longer lists', 
     fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
     expect(await screen.findByText(TOOL)).toBeInTheDocument();
     expect(textarea()).toBeDisabled();
+
+    // While busy the Cancel action is the shared destructive Button, not the
+    // retired translucent `.ai-cancel-btn` paint.
+    const cancel = screen.getByRole('button', { name: 'Cancel request' });
+    expect(cancel).toHaveAttribute('data-slot', 'button');
+    expect(cancel).toHaveClass('ai-cancel-btn');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
     await act(async () => {});
@@ -2834,6 +2892,38 @@ describe('AriaPanel image attachments', () => {
     expect(screen.getByAltText('p.png')).toBeInTheDocument();
   });
 
+  // Readonly/draft restore (C 4.1): a pre-stream refusal makes the turn
+  // read-only-after-the-fact — nothing was sent — and the composer must come
+  // back with the exact draft (mixed-script, multi-line) and image, on a token
+  // Send control with a truncating chip.
+  it('restores a long draft and its image after a pre-stream refusal, on token controls', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const input = await openPanel();
+    const draft = 'release notes for 版本 二 — keep every line\nand the middle spacing';
+    fireEvent.change(input, { target: { value: draft } });
+    const filename = 'a-very-long-attachment-name-for-the-chip.png';
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
+    await user.upload(fileInput as HTMLInputElement, new File([new Uint8Array([1, 2, 3])], filename, { type: 'image/png' }));
+    await screen.findByText(filename);
+
+    mockStream.mockImplementation(async (_c, _m, _h, callbacks) => {
+      callbacks.onRejected?.(415, 'Attachments must be image/jpeg, image/png or image/webp');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await screen.findByText('Attachments must be image/jpeg, image/png or image/webp');
+
+    // The draft and the image come back exactly as they were.
+    expect((input as HTMLTextAreaElement).value).toBe(draft);
+    expect(screen.getByAltText(filename)).toBeInTheDocument();
+    // The Send control is the token action, not the legacy gradient button:
+    // sans/13px and a transparent token border re-asserted over `.ai-action-btn`.
+    const send = screen.getByRole('button', { name: 'Send message' });
+    expect(send).toHaveAttribute('data-slot', 'button');
+    expect(send).toHaveClass('ai-action-btn', 'focus-visible:ring-2');
+    expect(document.querySelector('.ai-attachment-name')).toHaveClass('truncate');
+  });
+
   // A refusal answers before any stream opens, so the turn is over: the client
   // timer that reports an unverifiable run must not stay armed behind it. Ten
   // minutes later it would abort whatever controller the ref holds then and
@@ -2954,5 +3044,90 @@ describe('AriaPanel token surface', () => {
     expect(within(dialog).getByRole('button', { name: 'Close Aria' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Copy conversation ID' })).toBeInTheDocument();
     expect(within(dialog).getByText(/How can I help/)).toBeInTheDocument();
+  });
+
+  // FAB/send overlap, pinned before the appearance moves: the launcher is a
+  // fixed 56px target 24px from the edge, so its top edge sits at 80px. The
+  // panel body starts at 96px, which both clears the launcher and keeps the
+  // composer's Send control (the panel's bottom-most action) above it. The
+  // offsets are read off the rendered class lists, and the <=768px narrow pair
+  // is pinned too (launcher 16px+56px=72px; panel 88px => a 16px gap).
+  it('pins the launcher clear of the panel body and its Send control', async () => {
+    renderPanel();
+    await openPanel();
+
+    const dialog = screen.getByRole('dialog', { name: 'Aria assistant' });
+    const fab = screen.getByRole('button', { name: 'Close Aria panel' });
+
+    expect(fab).toHaveClass('fixed', 'right-6', 'bottom-6', 'size-14');
+    expect(dialog).toHaveClass('right-6', 'bottom-24');
+
+    const fabTop = renderedPx(fab, /^bottom-/) + renderedPx(fab, /^size-/);
+    const panelBottom = renderedPx(dialog, /^bottom-/);
+    expect(panelBottom - fabTop).toBeGreaterThanOrEqual(16);
+
+    // Narrow (<=768px) offsets: both sides move, the 16px gap must survive.
+    const fabTopNarrow = renderedPx(fab, /^max-\[768px\]:bottom-/) + renderedPx(fab, /^size-/);
+    const panelBottomNarrow = renderedPx(dialog, /^max-\[768px\]:bottom-/);
+    expect(panelBottomNarrow - fabTopNarrow).toBeGreaterThanOrEqual(16);
+
+    // The Send control is inside the cleared panel, never under the launcher.
+    expect(within(dialog).getByRole('button', { name: 'Send message' })).toBeInTheDocument();
+  });
+
+  // FAB paint: the solid `bg-card` token paints the launcher (`bg-none` keeps
+  // any inherited background image off) and an explicit token ring marks the
+  // open state.
+  it('paints the launcher solid and shows an open-state token ring', async () => {
+    renderPanel();
+
+    const closed = screen.getByRole('button', { name: 'Open Aria panel' });
+    expect(closed).toHaveClass('ai-fab', 'bg-card', 'bg-none');
+    // Closed: no persistent ring; only the keyboard focus ring utility is present.
+    expect(closed).not.toHaveClass('ring-2');
+
+    await openPanel();
+
+    const open = screen.getByRole('button', { name: 'Close Aria panel' });
+    expect(open).toHaveClass('ai-fab', 'ai-fab-active', 'bg-none');
+    expect(open).toHaveClass('ring-2', 'ring-ring');
+  });
+
+  // The header and its left stripe carried legacy gradients (`.ai-header`,
+  // `.ai-header-stripe`); C neutralizes the background image and paints tokens.
+  it('neutralizes the legacy header gradient and aurora stripe on tokens', async () => {
+    renderPanel();
+    await openPanel();
+
+    const header = document.querySelector('.ai-header') as HTMLElement;
+    expect(header).toHaveClass('bg-card', 'bg-none');
+    const stripe = document.querySelector('.ai-header-stripe') as HTMLElement;
+    expect(stripe).toHaveClass('bg-primary', 'bg-none');
+  });
+
+  // C 3.3/4.1: reading copy is 14/22, metadata 12/18, and a long unbroken token
+  // wraps inside its column instead of widening (or escaping) the surface.
+  it('renders 14/22 reading copy that wraps long content and 12/18 metadata', async () => {
+    const long = 'supercalifragilisticexpialidocious'.repeat(12);
+    mockStream.mockImplementation(async (...args: StreamArgs) => {
+      args[3]?.onMessage?.(long);
+      args[3]?.onDone?.({ runId: 'r1', conversationId: 'conv-x', intent: '' });
+    });
+    renderPanel();
+    const ta = await openPanel();
+    fireEvent.change(ta, { target: { value: 'summarise' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await act(async () => {});
+
+    const bubble = (await screen.findByText(long)).closest('.ai-msg-bubble') as HTMLElement;
+    expect(bubble).toHaveClass('text-sm', 'leading-[22px]', 'break-words');
+    const meta = bubble.closest('.ai-msg-body')?.querySelector('.ai-msg-meta') as HTMLElement;
+    expect(meta).toHaveClass('text-xs', 'leading-[18px]', 'normal-case');
+
+    expect(ta).toHaveClass('text-sm', 'leading-[22px]', 'min-h-10');
+    // Target sizes: the composer field is the 40px large control and the icon
+    // control keeps a 32px desktop target (the global coarse rule raises it).
+    expect(screen.getByRole('button', { name: 'Attach images' })).toHaveClass('size-8');
+    expect(document.querySelector('.ai-header-title')).toHaveClass('text-lg', 'leading-[26px]');
   });
 });

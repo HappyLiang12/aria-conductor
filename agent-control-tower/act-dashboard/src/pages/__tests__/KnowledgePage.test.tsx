@@ -26,7 +26,13 @@ vi.mock('../../components/Layout', () => ({
   }),
 }));
 
-import { listKnowledge, createKnowledge, updateKnowledge, batchReviewKnowledge } from '../../api/knowledge';
+import {
+  listKnowledge,
+  updateKnowledge,
+  batchReviewKnowledge,
+  createKnowledge,
+  getKnowledgeYaml,
+} from '../../api/knowledge';
 import { listAgents } from '../../api/agents';
 import { getVaultStatus } from '../../api/vault';
 
@@ -85,7 +91,7 @@ describe('KnowledgePage submission', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Submit New Knowledge' });
     expect(dialog).toHaveClass('bg-card');
-    expect(dialog).not.toHaveClass('knowledge-pop');
+    expect(dialog).toHaveClass('knowledge-pop');
 
     await user.type(screen.getByLabelText('Title'), 'New Skill');
     await user.type(screen.getByLabelText('Description'), 'Summary');
@@ -402,6 +408,293 @@ describe('KnowledgePage truthful ownership (Task 11)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Task 13: C knowledge governance. The page keeps every branch (promotion
+// path, agent spaces, submitted review, unified library, submit form and the
+// view/review/promote dialogs) while associating real form controls, exposing
+// the workflow view modes as tabs, wrapping long ownership labels and keeping
+// partial ownership truthful instead of filling it with a raw id.
+// ---------------------------------------------------------------------------
+
+describe('KnowledgePage C governance (Task 13)', () => {
+  const LONG_AGENT =
+    'Agent With An Extremely Long Operator Assigned Display Name For Ownership';
+  const LONG_ITEM =
+    'Playbook With An Extremely Long Governance Title That Must Never Be Truncated In The Queue';
+
+  it('keeps the page header and every governance branch on one page', async () => {
+    ui();
+
+    const heading = await screen.findByRole('heading', {
+      level: 1,
+      name: 'Knowledge Governance',
+    });
+    expect(heading.closest('[data-slot="page-header"]')).not.toBeNull();
+    expect(document.querySelectorAll('.kstep')).toHaveLength(4);
+    expect(screen.getByText('Stage 01')).toBeInTheDocument();
+    expect(screen.getByText('Stage 04')).toBeInTheDocument();
+    for (const title of [
+      'Promotion Path / governance flow',
+      'Per-Agent Spaces',
+      'Submitted For Review',
+      'Unified Knowledge Space',
+    ]) {
+      expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
+    }
+  });
+
+  it('associates the library search and review note through Field', async () => {
+    ui();
+
+    const search = await screen.findByLabelText('Search library');
+    expect(search).toHaveAttribute('id', 'knowledge-search');
+    expect(search.closest('[data-slot="field"]')).not.toBeNull();
+
+    const note = await screen.findByLabelText('Review note (optional)');
+    expect(note).toHaveAttribute('id', 'knowledge-review-reason');
+    expect(note.closest('[data-slot="field"]')).not.toBeNull();
+  });
+
+  it('gives each review checkbox an item-specific name', async () => {
+    ui();
+
+    expect(
+      await screen.findByRole('checkbox', { name: 'Select all visible' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByRole('checkbox', { name: 'Select Review Skill' }),
+    ).toBeInTheDocument();
+  });
+
+  it('composes the submit form from shared Field controls', async () => {
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Submit New Knowledge' });
+    for (const label of ['Title', 'Type', 'Sensitivity', 'Description', 'Content']) {
+      expect(screen.getByLabelText(label)).toBeInTheDocument();
+    }
+    expect(dialog.querySelectorAll('[data-slot="field"]')).toHaveLength(5);
+    // The WORKFLOW type option stays available for the governance E2E contract.
+    const type = screen.getByLabelText('Type') as HTMLSelectElement;
+    expect(type.querySelector('option[value="WORKFLOW"]')).not.toBeNull();
+  });
+
+  it('exposes the workflow view modes as tabs with arrow-key navigation', async () => {
+    const user = userEvent.setup();
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-flow', name: 'Flow Playbook', status: 'APPROVED', type: 'WORKFLOW' }),
+    ]);
+    vi.mocked(getKnowledgeYaml).mockResolvedValue('steps:\n  - name: first');
+    ui();
+
+    fireEvent.click(await screen.findByText('Flow Playbook'));
+
+    const markdown = await screen.findByRole('tab', { name: 'Markdown' });
+    const yaml = screen.getByRole('tab', { name: 'YAML' });
+    expect(markdown).toHaveAttribute('aria-selected', 'true');
+    expect(yaml).toHaveAttribute('aria-selected', 'false');
+
+    markdown.focus();
+    await user.keyboard('[ArrowRight]');
+    expect(yaml).toHaveFocus();
+
+    await user.click(yaml);
+    expect(yaml).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText(/steps:/)).toBeInTheDocument();
+  });
+
+  it('dismisses the review dialog with Escape without mutating', async () => {
+    ui();
+    fireEvent.click(await screen.findByTitle('Approve'));
+    expect(screen.getByText('Confirm Review')).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() =>
+      expect(screen.queryByText('Confirm Review')).not.toBeInTheDocument(),
+    );
+    expect(updateKnowledge).not.toHaveBeenCalled();
+  });
+
+  it('dismisses the submit dialog with Escape without losing the draft', async () => {
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+    fireEvent.change(screen.getByLabelText('Title'), {
+      target: { value: 'Escaped draft' },
+    });
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Submit New Knowledge' }),
+      ).not.toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: '+ Submit New' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('Escaped draft');
+  });
+
+  it('wraps long ownership names instead of truncating them', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      { ...(agentA as Record<string, unknown>), name: LONG_AGENT } as never,
+    ]);
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-owned', name: 'Owned pending', agentId: 'agent-a' } as never),
+    ]);
+    ui();
+
+    const space = await screen.findByRole('button', { name: new RegExp(LONG_AGENT.slice(0, 24)) });
+    const name = space.querySelector('.name') as HTMLElement;
+    expect(name).toHaveAttribute('title', LONG_AGENT);
+    expect(name).toHaveClass('break-words', 'wrap-anywhere');
+    expect(name).not.toHaveClass('truncate');
+  });
+
+  it('wraps long item titles in the queue and the library instead of truncating', async () => {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-long-pending', name: LONG_ITEM, status: 'PENDING' }),
+      mkItem({ id: 'k-long-live', name: `${LONG_ITEM} approved`, status: 'APPROVED' }),
+    ]);
+    ui();
+
+    const pendingTitle = await screen.findByText(LONG_ITEM);
+    expect(pendingTitle).toHaveAttribute('title', LONG_ITEM);
+    expect(pendingTitle).toHaveClass('break-words', 'wrap-anywhere');
+    expect(pendingTitle).not.toHaveClass('truncate');
+
+    const liveTitle = screen.getByText(`${LONG_ITEM} approved`);
+    expect(liveTitle).toHaveAttribute('title', `${LONG_ITEM} approved`);
+    expect(liveTitle).toHaveClass('break-words', 'wrap-anywhere');
+    expect(liveTitle).not.toHaveClass('truncate');
+  });
+
+  it('labels partial ownership instead of leaving it blank or showing a raw id', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      { ...(agentA as Record<string, unknown>), id: 'agent-blank', name: '   ' } as never,
+    ]);
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-owned', name: 'Owned pending', agentId: 'agent-blank' } as never),
+      mkItem({ id: 'k-lost', name: 'Unowned pending', agentId: 'agent-missing' } as never),
+    ]);
+    ui();
+
+    const space = await screen.findByRole('button', { name: /Agent name unavailable/ });
+    expect(space).toHaveClass('kspace');
+
+    const owned = screen.getByText('Owned pending').closest('.kitem') as HTMLElement;
+    expect(owned.textContent).toContain('Agent name unavailable');
+    expect(owned.textContent).not.toContain('agent-blank');
+
+    const lost = screen.getByText('Unowned pending').closest('.kitem') as HTMLElement;
+    expect(lost.textContent).toContain('Unattributed');
+    expect(lost.textContent).not.toContain('agent-missing');
+  });
+
+  it('labels the detail date as created rather than approved', async () => {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-live', name: 'Live Playbook', status: 'APPROVED' }),
+    ]);
+    ui();
+
+    fireEvent.click(await screen.findByText('Live Playbook'));
+
+    const meta = document.querySelector('.kb-detail .meta') as HTMLElement;
+    expect(meta.textContent).toContain('created');
+    expect(meta.textContent).not.toContain('approved');
+  });
+
+  it('renders item copy as text and never as executable markup', async () => {
+    const payload = '<img src=x onerror="window.__pwned=1">';
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({
+        id: 'k-live',
+        name: 'Unsafe Playbook',
+        status: 'APPROVED',
+        description: payload,
+      }),
+    ]);
+    ui();
+
+    fireEvent.click(await screen.findByText('Unsafe Playbook'));
+
+    const content = document.querySelector('.kb-detail .content') as HTMLElement;
+    expect(content.textContent).toContain(payload);
+    expect(content.querySelector('img')).toBeNull();
+    expect(content.querySelector('script')).toBeNull();
+    expect(document.querySelector('.kb-detail script')).toBeNull();
+  });
+
+  it('keeps the submit draft on dismiss and resets it only after success', async () => {
+    vi.mocked(createKnowledge).mockResolvedValue(mkItem());
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+    fireEvent.change(screen.getByLabelText('Title'), {
+      target: { value: 'Draft title' },
+    });
+    fireEvent.change(screen.getByLabelText('Description'), {
+      target: { value: 'Draft description' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Submit New' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('Draft title');
+    expect(screen.getByLabelText('Description')).toHaveValue('Draft description');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }));
+    await waitFor(() => expect(createKnowledge).toHaveBeenCalled());
+    expect(vi.mocked(createKnowledge).mock.calls[0][0]).toEqual(
+      expect.objectContaining({ name: 'Draft title', description: 'Draft description' }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Submit New Knowledge' }),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Submit New' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('');
+  });
+
+  it('surfaces a refused submission and keeps the draft for correction', async () => {
+    vi.mocked(createKnowledge).mockRejectedValueOnce({
+      response: { data: { message: 'Submission denied: operator review required.' } },
+    });
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+    fireEvent.change(screen.getByLabelText('Title'), {
+      target: { value: 'Refused title' },
+    });
+    fireEvent.change(screen.getByLabelText('Description'), {
+      target: { value: 'Refused description' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Submission denied: operator review required.',
+    );
+    expect(
+      screen.getByRole('dialog', { name: 'Submit New Knowledge' }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Refused title');
+  });
+
+  it('reports a refused review decision and keeps the dialog open', async () => {
+    vi.mocked(updateKnowledge).mockRejectedValueOnce({
+      response: { data: { message: 'Decision denied: operator session required.' } },
+    });
+    ui();
+
+    fireEvent.click(await screen.findByTitle('Approve'));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Approve/i }));
+
+    expect(
+      await screen.findByText('Decision denied: operator session required.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Confirm Review')).toBeInTheDocument();
+  });
+});
+
 // QA M2: vault degradation (qmd-error / qmd-disabled) existed only in raw tool
 // JSON. The knowledge surface states each read path's real state.
 // ---------------------------------------------------------------------------
@@ -451,6 +744,228 @@ describe('KnowledgePage vault health (M2)', () => {
 
     expect(await screen.findByTestId('vault-health-unavailable')).toBeInTheDocument();
     expect(screen.queryByText(/vault available/i)).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 13 fix round: the moved surfaces must actually paint and behave as an
+// aria-modal dialog. The `.knowledge-pop` hook and open state are retained and
+// `.modal-dialog`, so the open state and the C typography are asserted as
+// important overrides; focus containment, opener restore and stacked Escape
+// are asserted behaviourally in jsdom (browser paint remains NOT RUN).
+// ---------------------------------------------------------------------------
+
+describe('KnowledgePage Task 13 fixes: dialog visibility', () => {
+  it('renders the submit dialog with the legacy hook and an explicit open state', async () => {
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Submit New Knowledge' });
+    // `.knowledge-pop` is the E2E/unit hook and must survive the migration.
+    expect(dialog).toHaveClass('knowledge-pop');
+    // `open` keeps the state hook; the token utilities own opacity/pointer
+    // events, and `transform-none` keeps Tailwind's translate as the single
+    // centring transform.
+    expect(dialog).toHaveClass('open', 'opacity-100', 'pointer-events-auto', 'transform-none');
+    expect(dialog).toHaveClass('-translate-x-1/2', '-translate-y-1/2');
+    expect(document.querySelector('.knowledge-pop-scrim')).toHaveClass('open', 'opacity-100');
+  });
+
+  it('keeps the C 18/26 and 14/22 scale on the review dialog heading and body', async () => {
+    ui();
+    fireEvent.click(await screen.findByTitle('Approve'));
+
+    const dialog = screen.getByRole('dialog', { name: 'Confirm Review' });
+    const heading = dialog.querySelector('h3') as HTMLElement;
+    const body = dialog.querySelector('p') as HTMLElement;
+    expect(heading).toHaveClass('text-lg', 'leading-[26px]');
+    expect(body).toHaveClass('text-sm', 'leading-[22px]');
+  });
+});
+
+describe('KnowledgePage Task 13 fixes: aria-modal containment', () => {
+  it('focuses the first submit control on open', async () => {
+    ui();
+    const opener = await screen.findByRole('button', { name: '+ Submit New' });
+    opener.focus();
+    fireEvent.click(opener);
+
+    expect(screen.getByLabelText('Title')).toHaveFocus();
+  });
+
+  it('focuses the safe exit, not the destructive control, of the review dialog on open', async () => {
+    ui();
+    fireEvent.click(await screen.findByTitle('Approve'));
+
+    // C11: a destructive confirmation must open on the non-mutating exit.
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /Confirm Approve/i })).not.toHaveFocus();
+  });
+
+  it('traps Tab and Shift+Tab inside the submit dialog', async () => {
+    const user = userEvent.setup();
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+
+    const close = screen.getByRole('button', { name: 'Close submit form' });
+    const submit = screen.getByRole('button', { name: 'Submit for Review' });
+
+    submit.focus();
+    await user.tab();
+    expect(close).toHaveFocus();
+
+    close.focus();
+    await user.tab({ shift: true });
+    expect(submit).toHaveFocus();
+  });
+
+  it('restores the opener when the dialog closes', async () => {
+    ui();
+    const opener = await screen.findByRole('button', { name: '+ Submit New' });
+    opener.focus();
+    fireEvent.click(opener);
+    // Focus really moved inside first — otherwise "restored" would be a no-op.
+    expect(screen.getByLabelText('Title')).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Submit New Knowledge' }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes only the topmost dialog on stacked Escape', async () => {
+    ui();
+    fireEvent.click(await screen.findByTitle('Approve'));
+    expect(screen.getByRole('dialog', { name: 'Confirm Review' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Submit New' }));
+    expect(screen.getByRole('dialog', { name: 'Submit New Knowledge' })).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Submit New Knowledge' }),
+      ).not.toBeInTheDocument(),
+    );
+    // The review decision is still pending; the first Escape must not reach it.
+    expect(screen.getByRole('dialog', { name: 'Confirm Review' })).toBeInTheDocument();
+    expect(updateKnowledge).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Confirm Review' })).not.toBeInTheDocument(),
+    );
+    expect(updateKnowledge).not.toHaveBeenCalled();
+  });
+});
+
+describe('KnowledgePage Task 13 fixes: field error announcement', () => {
+  it('announces a required field once through role=alert and links the field message', async () => {
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }));
+
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('Name is required');
+
+    const title = screen.getByLabelText('Title');
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    expect(title).toHaveAttribute('aria-describedby', 'knowledge-title-message');
+    // The linked message is plain text, so it is not announced a second time.
+    const describedBy = document.getElementById('knowledge-title-message') as HTMLElement;
+    expect(describedBy).toHaveTextContent('Name is required');
+    expect(describedBy).not.toHaveAttribute('role');
+    expect(screen.queryAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('replaces the announcement when a different field is refused', async () => {
+    ui();
+    fireEvent.click(await screen.findByRole('button', { name: '+ Submit New' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Named item' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for Review' }));
+
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('Description is required');
+    expect(createKnowledge).not.toHaveBeenCalled();
+  });
+});
+
+describe('KnowledgePage Task 13 fixes: inspect rows', () => {
+  function mockLibrary() {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-alpha', name: 'Alpha Playbook', status: 'APPROVED', currentVersion: 2 }),
+      mkItem({ id: 'k-beta', name: 'Beta Playbook', status: 'APPROVED', type: 'WORKFLOW', currentVersion: 'v1.0.0' }),
+    ]);
+  }
+
+  it('names the non-toggling row with content, type and version and drops aria-pressed', async () => {
+    mockLibrary();
+    ui();
+
+    const alpha = await screen.findByRole('button', {
+      name: 'Inspect Alpha Playbook (SKILL, v2)',
+    });
+    const beta = screen.getByRole('button', {
+      name: 'Inspect Beta Playbook (WORKFLOW, v1.0.0)',
+    });
+    for (const row of [alpha, beta]) {
+      // Selecting only reveals the item in the detail pane; it never toggles
+      // back off, so a pressed state would be a false claim.
+      expect(row).not.toHaveAttribute('aria-pressed');
+      expect(row).toHaveClass('kitem');
+    }
+  });
+
+  it('activates the row from the keyboard with Enter and Space', async () => {
+    const user = userEvent.setup();
+    mockLibrary();
+    ui();
+
+    const alpha = await screen.findByRole('button', {
+      name: 'Inspect Alpha Playbook (SKILL, v2)',
+    });
+    alpha.focus();
+    await user.keyboard('{Enter}');
+    expect(document.querySelector('.kb-detail .ttl')).toHaveTextContent('Alpha Playbook');
+
+    const beta = screen.getByRole('button', {
+      name: 'Inspect Beta Playbook (WORKFLOW, v1.0.0)',
+    });
+    beta.focus();
+    await user.keyboard(' ');
+    expect(document.querySelector('.kb-detail .ttl')).toHaveTextContent('Beta Playbook');
+  });
+});
+
+describe('KnowledgePage Task 13 fixes: identity and provenance copy', () => {
+  it('draws a placeholder glyph for a blank name and never an id character', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      { ...(agentA as Record<string, unknown>), id: 'agent-blank', name: '   ' } as never,
+    ]);
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({ id: 'k-owned', name: 'Owned pending', agentId: 'agent-blank' } as never),
+    ]);
+    ui();
+
+    const space = await screen.findByRole('button', { name: /Agent name unavailable/ });
+    const avatar = space.querySelector('.top > div') as HTMLElement;
+    expect(avatar.textContent).toBe('?');
+    expect(avatar.textContent).not.toContain('a');
+    expect(avatar.textContent).not.toContain('agent-blank');
+  });
+
+  it('labels the review queue date as created rather than submitted', async () => {
+    ui();
+
+    const row = (await screen.findByText('Review Skill')).closest('.kitem') as HTMLElement;
+    expect(row.textContent).toContain('created');
+    expect(row.textContent).not.toContain('submitted');
   });
 });
 

@@ -19,9 +19,9 @@ function stepDotClass(state: 'running' | 'done' | 'failed'): string {
 
 function StepRow({ name, state, detail }: { name: string; state: 'running' | 'done' | 'failed'; detail: string }) {
   return (
-    <div className="mc-step flex items-baseline gap-2 text-xs text-muted-foreground" data-state={state}>
+    <div className="mc-step flex items-baseline gap-2 text-xs leading-[18px] text-muted-foreground" data-state={state}>
       <span className={stepDotClass(state)} aria-hidden="true" />
-      <code className="mc-step-name font-mono text-[11.5px] text-foreground">{name}</code>
+      <code className="mc-step-name font-mono text-xs leading-[18px] text-foreground">{name}</code>
       {detail && (
         <span className="mc-step-detail overflow-hidden text-ellipsis whitespace-nowrap text-muted-foreground">
           {clip(detail)}
@@ -41,7 +41,7 @@ export function ProgressTimeline({ items }: { items: ProgressItem[] }) {
   if (items.length === 0) return null;
   return (
     <Card
-      className="mc-progress flex w-full max-w-[88%] flex-col gap-1.5 rounded-2xl border border-dashed border-border bg-card p-2.5 [--card-spacing:0px]"
+      className="mc-progress flex w-full max-w-[88%] flex-col gap-1.5 rounded-lg border border-dashed border-border bg-card p-2.5 [--card-spacing:0px]"
       data-testid="mc-progress"
     >
       {items.map((item) => {
@@ -49,7 +49,7 @@ export function ProgressTimeline({ items }: { items: ProgressItem[] }) {
           return (
             <div
               key={item.key}
-              className="ai-msg-md markdown-content mc-live-answer max-w-full text-sm text-card-foreground"
+              className="ai-msg-md markdown-content mc-live-answer max-w-full text-sm leading-[22px] text-card-foreground"
               dangerouslySetInnerHTML={{ __html: renderMarkdown(item.text) }}
             />
           );
@@ -66,7 +66,7 @@ export function ProgressTimeline({ items }: { items: ProgressItem[] }) {
         }
         if (item.kind === 'thinking') {
           return (
-            <details key={item.key} className="mc-thinking text-xs text-muted-foreground">
+            <details key={item.key} className="mc-thinking text-xs leading-[18px] text-muted-foreground">
               <summary className="cursor-pointer">Thinking</summary>
               <div className="mt-1 whitespace-pre-wrap">{item.text}</div>
             </details>
@@ -75,7 +75,7 @@ export function ProgressTimeline({ items }: { items: ProgressItem[] }) {
         return (
           <div
             key={item.key}
-            className={`mc-status text-xs text-muted-foreground${item.kind === 'error' ? ' mc-status-error text-destructive' : ''}`}
+            className={`mc-status text-xs leading-[18px] text-muted-foreground${item.kind === 'error' ? ' mc-status-error text-destructive' : ''}`}
           >
             {clip(item.text, 240)}
           </div>

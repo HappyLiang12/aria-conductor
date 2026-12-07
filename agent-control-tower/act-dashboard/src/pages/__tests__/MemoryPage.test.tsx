@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { MemoryPage } from '../MemoryPage';
@@ -294,7 +295,7 @@ describe('MemoryPage — entity list', () => {
     });
     ui();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Pending entities' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Pending entities' }));
 
     expect(await screen.findByText('Newfriend')).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/v1/memory/entities', { params: { status: 'PENDING' } });
@@ -316,6 +317,9 @@ describe('MemoryPage — entity list', () => {
     // fact-level retire would leave the proposal itself dangling.
     expect(screen.getByText('proposed_nickname')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /retire fact/i })).not.toBeInTheDocument();
+    // A review read is read-only: opening it must not fire a mutation.
+    expect(post).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 });
 
@@ -499,7 +503,7 @@ describe('MemoryPage — proposal inbox', () => {
     });
     ui();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Retired' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Retired proposals' }));
 
     expect(await screen.findByText(/Retired friend/)).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith('/api/v1/memory/proposals', { params: { status: 'RETIRED' } });
@@ -608,7 +612,7 @@ describe('MemoryPage — entity detail and retirement', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
     expect(await screen.findByText('preferred_editor')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pending entities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Pending entities' }));
     expect(await screen.findByText('Newfriend')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
 
@@ -691,13 +695,13 @@ describe('MemoryPage — entity detail and retirement', () => {
     });
     ui();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Pending entities' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Pending entities' }));
     expect(await screen.findByText('Newfriend')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Open' }));
     expect(await screen.findByText('proposed_nickname')).toBeInTheDocument();
 
     // The PENDING row is absent from the Active list the operator now sees.
-    fireEvent.click(screen.getByRole('button', { name: 'Active entities' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Active entities' }));
     expect(await screen.findByText('Happy')).toBeInTheDocument();
 
     // The open detail survives: entity, proposed fact and no fail-closed panel.
@@ -826,6 +830,155 @@ describe('MemoryPage — the create refusal is inside the dialog (Task 33)', () 
     expect(await screen.findByText(/entity created/i)).toBeInTheDocument();
     expect(createDialog()).not.toBeInTheDocument();
     expect(screen.queryByTestId('operator-session-notice')).not.toBeInTheDocument();
+  });
+});
+
+// Task 14 / C migration: labels come from the shared Field surface, the status
+// filters are a real tablist (roving focus, aria-selected), the create dialog is
+// a keyboard-operable aria-modal, provenance never becomes a raw id, a refused
+// detail read is the operator-session notice, and an open review detail still
+// sends no mutation. The first five are real RED against the pre-migration page.
+describe('MemoryPage — C labels, tabs, keyboard and provenance (Task 14)', () => {
+  it('associates every create-form control with its label through the shared Field surface', async () => {
+    routeGets({});
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: /new entity/i }));
+    const dialog = screen.getByRole('dialog', { name: /create memory entity/i });
+
+    for (const name of ['Kind', 'Canonical key', 'Display name', 'Sensitivity']) {
+      const control = within(dialog).getByLabelText(name);
+      const field = control.closest('[data-slot="field"]');
+      expect(field).not.toBeNull();
+      expect(field!.querySelector('label')?.textContent).toBe(name);
+    }
+
+    // The sensitivity control stays a native <select> (the shared Select wraps
+    // one), so its keyboard semantics are the platform's, not a hand-rolled box.
+    const sensitivity = within(dialog).getByLabelText('Sensitivity');
+    expect(sensitivity.tagName).toBe('SELECT');
+    expect(sensitivity).toHaveAttribute('data-slot', 'select');
+  });
+
+  it('exposes the entity status filter as a tablist with roving keyboard selection', async () => {
+    const user = userEvent.setup();
+    routeGets({ entities: () => [entity()] });
+    ui();
+
+    const active = await screen.findByRole('tab', { name: 'Active entities' });
+    const pending = screen.getByRole('tab', { name: 'Pending entities' });
+    expect(active).toHaveAttribute('aria-selected', 'true');
+    expect(pending).toHaveAttribute('aria-selected', 'false');
+    // Narrow/coarse pointer keeps a ≥44px hit target for the label row.
+    expect(active).toHaveClass('min-h-11');
+
+    active.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(pending).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(pending).toHaveAttribute('aria-selected', 'true');
+    expect(get).toHaveBeenCalledWith('/api/v1/memory/entities', { params: { status: 'PENDING' } });
+  });
+
+  it('exposes the proposal status filter as a tablist', async () => {
+    const user = userEvent.setup();
+    routeGets({
+      proposals: (status) =>
+        status === 'RETIRED'
+          ? [proposal({ status: 'RETIRED', valueText: 'Retired friend' })]
+          : [],
+    });
+    ui();
+
+    const retired = await screen.findByRole('tab', { name: 'Retired proposals' });
+    expect(retired).toHaveAttribute('aria-selected', 'false');
+    await user.click(retired);
+    expect(retired).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText(/Retired friend/)).toBeInTheDocument();
+  });
+
+  it('dismisses the create dialog with Escape without submitting', async () => {
+    const user = userEvent.setup();
+    routeGets({});
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: /new entity/i }));
+    expect(screen.getByRole('dialog', { name: /create memory entity/i })).toBeInTheDocument();
+    // The first control owns focus inside the aria-modal, so the Escape reaches
+    // the dialog's own window handler rather than a detached node.
+    await waitFor(() => expect(screen.getByLabelText('Kind')).toHaveFocus());
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: /create memory entity/i })).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it('labels a proposal with no recorded key instead of falling back to its id', async () => {
+    routeGets({
+      proposals: (status) =>
+        status === 'PENDING'
+          ? [proposal({ id: 'uuid-raw-proposal', factKey: null, predicate: null })]
+          : [],
+    });
+    ui();
+
+    expect(await screen.findByText('Unknown key')).toBeInTheDocument();
+    expect(screen.queryByText('uuid-raw-proposal')).not.toBeInTheDocument();
+  });
+
+  it('never prints the proposal id in the decision confirmation', async () => {
+    routeGets({
+      proposals: (status) =>
+        status === 'PENDING'
+          ? [
+              proposal({
+                id: 'uuid-raw-proposal',
+                factKey: null,
+                predicate: null,
+                valueText: 'A new friend',
+              }),
+            ]
+          : [],
+    });
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const dialog = screen.getByRole('dialog', { name: /confirm memory decision/i });
+    expect(within(dialog).queryByText(/uuid-raw-proposal/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/A new friend/)).toBeInTheDocument();
+  });
+
+  it('shows the entity origin as provenance and names an unknown origin honestly', async () => {
+    routeGets({
+      entities: () => [entity({ origin: null })],
+      detail: detail({ entity: entity({ origin: null }) }),
+    });
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    expect(await screen.findByText('preferred_editor')).toBeInTheDocument();
+    expect(screen.getByText(/origin unknown/i)).toBeInTheDocument();
+  });
+
+  it('renders the operator-session notice when the detail read is refused', async () => {
+    get.mockImplementation((url: string) => {
+      if (url === '/api/v1/memory/entities') return ok([entity()]);
+      if (url === '/api/v1/memory/proposals') return ok([]);
+      if (url.startsWith('/api/v1/memory/entities/')) {
+        return Promise.reject({ response: { status: 403, data: {} } });
+      }
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+
+    const notice = await screen.findByTestId('operator-session-notice');
+    expect(notice).toHaveTextContent(/reading this entity is operator-only/i);
+    // A refusal points at authority, not at a retry the operator cannot fix.
+    expect(screen.queryByText(/failed to load this entity/i)).not.toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
   });
 });
 

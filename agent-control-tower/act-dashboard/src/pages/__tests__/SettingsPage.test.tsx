@@ -246,3 +246,40 @@ describe('SettingsPage token surfaces (Wave 2 C6)', () => {
     expect(screen.getByText(/llama3 @ http:\/\/127\.0\.0\.1:11434/)).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 22: the embedded settings view names itself with a level-two heading
+// (the Configure dialog's major section role) and the provider form's labels
+// are programmatically associated. The suite still fills the form by field
+// order inside `.form-card`, so that hook and the control count stay pinned.
+// ---------------------------------------------------------------------------
+describe('SettingsPage embedded configuration anatomy (Task 22)', () => {
+  it('names the section and associates every provider form label', async () => {
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: /add provider/i }));
+
+    expect(screen.getByRole('heading', { name: 'Settings', level: 2 })).toBeInTheDocument();
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.getByLabelText('Type')).toBeInTheDocument();
+    expect(screen.getByLabelText('Base URL')).toBeInTheDocument();
+    expect(screen.getByLabelText('API Key')).toBeInTheDocument();
+    expect(screen.getByLabelText('Default Model')).toBeInTheDocument();
+    expect(screen.getByLabelText(/max tokens/i)).toBeInTheDocument();
+  });
+
+  // The delete confirmation is the topmost overlay while it is open. Escape
+  // must dismiss it without deleting, so the Configure dialog that embeds this
+  // view keeps the priority rule (one press, one layer).
+  it('dismisses the Confirm Delete dialog on Escape without deleting', async () => {
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    expect(screen.getByRole('dialog', { name: /confirm delete/i })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog', { name: /confirm delete/i })).not.toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
+  });
+});

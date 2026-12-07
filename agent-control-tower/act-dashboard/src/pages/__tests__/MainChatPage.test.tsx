@@ -144,6 +144,20 @@ beforeEach(() => {
 });
 
 describe('MainChatPage', () => {
+  // Task 17: the page matrix requires `/aria` to lead with its own level-one
+  // heading. The conversation title is context under it, never the page name.
+  it('leads the header with the stable Aria heading and keeps the conversation title as context', async () => {
+    renderPage();
+    await screen.findByRole('button', { name: 'Deploy the crew' });
+
+    const heading = screen.getByRole('heading', { level: 1, name: 'Aria Assistant' });
+    expect(heading).toBeVisible();
+    // The active conversation stays readable context beneath the page heading.
+    expect(screen.getByText('Deploy the crew', { selector: '.mc-header-title' })).toBeTruthy();
+    // The collapse control remains part of the same header.
+    expect(screen.getByRole('button', { name: /Hide conversations/i })).toBeTruthy();
+  });
+
   it('lists conversations, marks the latest as active and loads its timeline into the thread', async () => {
     renderPage();
 
@@ -212,6 +226,30 @@ describe('MainChatPage', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' });
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(2));
     expect(held.options?.isCancelled?.()).toBe(false);
+  });
+
+  it('backs the pending Stop control with the shared button and reports a failed cancel as unconfirmed', async () => {
+    // A pending turn offers one action — Stop — on the shared token control. If
+    // the server-side cancel is refused, the page must say the stop was not
+    // confirmed; it must never present the turn as stopped.
+    holdStream();
+    mockCancel.mockRejectedValueOnce(new Error('cancel refused'));
+    renderPage();
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+
+    await sendText('Long job');
+    const callbacks = mockStream.mock.calls[0][3] as StreamCallbacks;
+    act(() => callbacks.onThinking?.('run-7'));
+
+    const stop = await screen.findByRole('button', { name: /Stop the turn/i });
+    expect(stop).toHaveAttribute('data-slot', 'button');
+    fireEvent.click(stop);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Stop not confirmed');
+    expect(alert).not.toHaveTextContent(/stopped/i);
+    // The refused stop still has a real recovery: the composer returns to Send.
+    expect(await screen.findByRole('button', { name: 'Send message' })).toBeTruthy();
   });
 
   it('renders the live progress frames in the thread indicator', async () => {
@@ -329,6 +367,36 @@ describe('MainChatPage', () => {
     });
     await screen.findByText('thread');
 
+    const after = screen.getByPlaceholderText(/Message Aria/);
+    expect(after).toBe(composer);
+    expect(after).toHaveValue('Draft the release notes');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+  });
+
+  it('keeps the Aria heading and the draft outside the keyed runtime while its history remounts', async () => {
+    // The runtime remounts when the selected conversation's persisted history
+    // lands. The page heading and the composer must not ride along: the heading
+    // is page chrome and the draft is the operator's in-progress text.
+    holdStream();
+    let releaseTimeline!: (entries: unknown[]) => void;
+    mockTimeline.mockReturnValue(new Promise((resolve) => { releaseTimeline = resolve; }));
+    renderPage();
+
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+    await act(async () => {});
+
+    const heading = screen.getByRole('heading', { level: 1, name: 'Aria Assistant' });
+    const composer = screen.getByPlaceholderText(/Message Aria/);
+    fireEvent.change(composer, { target: { value: 'Draft the release notes' } });
+
+    await act(async () => {
+      releaseTimeline([
+        { role: 'user', content: 'Deploy the crew', timestamp: '2026-11-20T09:59:00Z', runId: 'run-0' },
+      ]);
+    });
+    await screen.findByText('thread');
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Aria Assistant' })).toBe(heading);
     const after = screen.getByPlaceholderText(/Message Aria/);
     expect(after).toBe(composer);
     expect(after).toHaveValue('Draft the release notes');

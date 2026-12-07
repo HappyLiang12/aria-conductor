@@ -233,3 +233,27 @@ describe('NotificationBell approval.expired rendering', () => {
     expect(screen.getByText('⌛')).toBeInTheDocument();
   });
 });
+
+// UX-01 separation: the toast stack dismisses local summaries only. The bell
+// keeps owning the persisted read state, and only explicit operator actions
+// (row click / Mark all read) may call the mark-read APIs.
+describe('NotificationBell persisted read semantics (UX-01)', () => {
+  it('marks a row read through the persisted API and opens its destination', async () => {
+    const paths = await openDropdown([notification({ id: 'n-read', type: 'run.completed' })]);
+
+    fireEvent.click(screen.getByRole('button', { name: /Run completed/ }));
+
+    await waitFor(() => expect(mockMarkRead).toHaveBeenCalledWith('n-read'));
+    expect(mockMarkRead).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(paths[paths.length - 1]).toBe('/runs'));
+  });
+
+  it('does not mark anything read just by opening or closing the dropdown', async () => {
+    await openDropdown([notification()]);
+    fireEvent.mouseDown(document.body);
+    await act(async () => {});
+
+    expect(mockMarkRead).not.toHaveBeenCalled();
+    expect(mockMarkAllRead).not.toHaveBeenCalled();
+  });
+});

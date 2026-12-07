@@ -257,7 +257,7 @@ test('rl-02 OpenCode agent: create via UI → real-LLM run → result displayed'
   await page.waitForTimeout(3_000);
   const runRow = page.getByTestId(`run-row-${run.id}`);
   await expect(runRow).toBeVisible({ timeout: 15_000 });
-  await expect(runRow).toContainText('COMPLETED');
+  await expect(runRow).toContainText('Completed');
   await page.screenshot({ path: 'e2e/screenshots/rl-08-run-row-ui.png' });
 
   // ── Cleanup: retire the test agent ──

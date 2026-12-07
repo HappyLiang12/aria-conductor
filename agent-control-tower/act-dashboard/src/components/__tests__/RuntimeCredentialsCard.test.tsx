@@ -431,3 +431,23 @@ describe('RuntimeCredentialsCard token surface (Wave 2 D5)', () => {
     expect(card.querySelector('[data-slot="input"]')).not.toBeNull();
   });
 });
+
+// Task 22: the configuration card keeps a named component heading and a
+// label-associated masked field after the shared Field composition.
+describe('RuntimeCredentialsCard configuration anatomy (Task 22)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedGet.mockResolvedValue(CONFIGURED);
+  });
+
+  it('names the credential section and associates its masked field', async () => {
+    ui();
+
+    expect(
+      screen.getByRole('heading', { name: 'Qoder runtime credential', level: 3 }),
+    ).toBeInTheDocument();
+    const input = await screen.findByLabelText('Runtime credential');
+    expect(input).toHaveAttribute('type', 'password');
+    expect(input).toHaveAttribute('autocomplete', 'off');
+  });
+});

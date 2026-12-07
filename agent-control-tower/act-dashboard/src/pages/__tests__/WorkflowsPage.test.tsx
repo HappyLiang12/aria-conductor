@@ -262,3 +262,59 @@ describe('WorkflowsPage token surfaces (Wave 2 C4)', () => {
     expect(screen.getByText('1 template')).toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 20: the merge and YAML overlays keep their keyboard contract when they
+// move onto the shared dialog anatomy — Escape closes the layer without
+// running the operation, and focus returns to the durable opener.
+// ---------------------------------------------------------------------------
+describe('WorkflowsPage dialog keyboard contract', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListWorkflows.mockResolvedValue([
+      { ...chain(), id: 'wf-1', name: 'First chain' },
+      { ...chain(), id: 'wf-2', name: 'Second chain' },
+    ]);
+    mockListRuns.mockResolvedValue([]);
+    mockListAgents.mockResolvedValue([]);
+  });
+
+  it('closes the YAML dialog on Escape without executing and restores focus', async () => {
+    renderPage(<WorkflowsPage />);
+
+    const opener = await screen.findByRole('button', { name: 'Execute YAML' });
+    await userEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: /Execute YAML/ });
+    // The workflow E2E addresses this layer by `.modal[aria-labelledby=…]`;
+    // the shared dialog must keep both hooks while owning focus.
+    expect(dialog).toHaveClass('modal', 'open');
+    expect(dialog).toHaveAttribute('aria-labelledby', 'yaml-modal-title');
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // Escape is a dismissal: no YAML was submitted.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus(), { timeout: 1000 });
+  });
+
+  it('closes the merge dialog on Escape without merging and restores focus', async () => {
+    renderPage(<WorkflowsPage />);
+
+    const checkboxes = await screen.findAllByRole('checkbox');
+    await userEvent.click(checkboxes[0]);
+    await userEvent.click(checkboxes[1]);
+
+    const opener = await screen.findByRole('button', { name: /Merge 2 workflows/i });
+    await userEvent.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: /Merge 2 workflows/i });
+    expect(dialog).toHaveClass('modal', 'open');
+    expect(dialog).toHaveAttribute('aria-labelledby', 'merge-modal-title');
+
+    await userEvent.keyboard('{Escape}');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus(), { timeout: 1000 });
+  });
+});

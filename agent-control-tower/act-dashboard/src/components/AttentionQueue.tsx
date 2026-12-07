@@ -80,9 +80,10 @@ function rowCard(row: AttentionRow, props: {
   const { busyId, actionError, onOpenTask, onRetryPickup, onOpenConfigure } = props;
   return (
     <li
-      className="attention-row list-none border-0! bg-transparent! p-0!"
+      className="attention-row list-none min-w-0 border-0! bg-transparent! p-0!"
       key={row.id}
       data-testid={`attention-row-${row.id}`}
+      aria-busy={busyId === row.id || undefined}
     >
       <Card size="sm">
         <CardContent className="space-y-2">
@@ -198,7 +199,7 @@ export function AttentionQueue({
   return (
     <QueueSection
       className="attention-queue"
-      countClassName="attention-queue__count text-sm! font-semibold! text-muted-foreground!"
+      countClassName="attention-queue__count"
       countAriaLabel={`${count ?? 'unknown'} issues need attention`}
       title="Needs attention"
       accent="recovery"

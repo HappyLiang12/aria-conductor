@@ -151,6 +151,24 @@ describe('ShellTopBar health signals', () => {
     expect(badge.getAttribute('title') ?? '').toMatch(/agent cores/i);
     expect(badge.getAttribute('title') ?? '').toMatch(/model provider/i);
   });
+
+  // C07: absent evidence is not a verdict. A failed catalog read and an empty
+  // catalog both stay readable unknowns instead of "unavailable" or a success.
+  it('names a failed catalog read as unknown provider health', async () => {
+    mockedListAdkProviders.mockRejectedValue(new Error('catalog down'));
+    mockedGetAdkProviderHealth.mockReturnValue(pendingProbe());
+    renderShellTopBar();
+    await waitFor(() => expect(document.body.textContent).toContain('Provider health unknown'));
+    expect(document.body.textContent).not.toContain('Providers Unavailable');
+    expect(document.body.textContent).not.toContain('Providers Healthy');
+  });
+
+  it('does not call an empty provider catalog unavailable', async () => {
+    mockedListAdkProviders.mockResolvedValue([]);
+    renderShellTopBar();
+    await waitFor(() => expect(document.body.textContent).toContain('No provider probes'));
+    expect(document.body.textContent).not.toContain('Providers Unavailable');
+  });
 });
 
 describe('ShellTopBar KPI honesty', () => {
@@ -306,11 +324,37 @@ describe('ShellTopBar live and runtime signals', () => {
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
     mockedListAdkProviders.mockReturnValue(new Promise<AdkProviderInfo[]>(() => {}));
     renderShellTopBar();
-    expect(screen.getByTestId('runtime-badge')).toHaveTextContent('runtime unknown');
+    const badge = screen.getByTestId('runtime-badge');
+    expect(badge).toHaveTextContent('runtime unknown');
+    // While the catalog is still loading there is no evidence to claim that
+    // nothing declares a core/mode — only that it is not established yet.
+    expect(badge.getAttribute('title')).toMatch(/runtime not established/i);
+    expect(badge.getAttribute('title')).not.toMatch(/no agent or provider/i);
+  });
+
+  it('keeps the evidence-based copy once every source has settled with nothing', async () => {
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    mockedListAdkProviders.mockResolvedValue([]);
+    mockedListAgents.mockResolvedValue([]);
+    renderShellTopBar();
+    const badge = screen.getByTestId('runtime-badge');
+    await waitFor(() => expect(badge).toHaveTextContent('runtime unknown'));
+    // Loaded-but-empty is a real verdict: no source declares a core/mode.
+    await waitFor(() =>
+      expect(badge.getAttribute('title')).toMatch(/no agent or provider/i),
+    );
   });
 });
 
 describe('ShellTopBar theme toggle', () => {
+  it('renders the theme control on the shared C button surface', () => {
+    renderShellTopBar();
+    const toggle = screen.getByRole('button', { name: 'Toggle theme' });
+    expect(toggle).toHaveAttribute('data-slot', 'button');
+    expect(toggle).toHaveClass('size-8');
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('keeps the persisted light choice readable and writes it back', async () => {
     const user = userEvent.setup();
     localStorage.setItem('aria-theme', 'light');

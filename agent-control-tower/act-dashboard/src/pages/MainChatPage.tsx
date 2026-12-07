@@ -18,6 +18,7 @@ import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
+import { Button } from '../components/ui/button';
 import type { ApprovalMode } from '../types';
 import { useWebSocketContext } from '../components/Layout';
 import { ConversationSidebar } from '../components/main-chat/ConversationSidebar';
@@ -939,7 +940,7 @@ export default function MainChatPage() {
         <header className="mc-header flex items-center gap-3 border-b border-border px-4 py-1.5">
           <button
             type="button"
-            className="mc-sidebar-toggle flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="mc-sidebar-toggle flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => setSidebarCollapsed((value) => !value)}
             aria-label={sidebarCollapsed ? 'Show conversations' : 'Hide conversations'}
             aria-expanded={!sidebarCollapsed}
@@ -947,13 +948,13 @@ export default function MainChatPage() {
           >
             <span aria-hidden="true">☰</span>
           </button>
-          <div className="mc-header-text flex min-w-0 flex-1 items-baseline gap-3">
-            {/* A real level-one heading: the header is the page title, the
-                conversation name stays its compact subtitle. */}
-            <h1 className="mc-header-heading shrink-0 truncate text-2xl! leading-8! font-semibold tracking-tight text-foreground">
+          <div className="mc-header-text flex min-w-0 flex-1 flex-col">
+            {/* The route's one level-one heading (C09). The active conversation
+                stays readable context beneath it, never the page name. */}
+            <h1 className="mc-header-heading text-[26px] leading-8 font-semibold tracking-tight text-foreground">
               Aria Assistant
             </h1>
-            <div className="mc-header-sub flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <div className="mc-header-sub mt-0.5 flex min-w-0 items-center gap-2 text-xs leading-[18px] text-muted-foreground">
               <span className="mc-header-title truncate">{activeTitle}</span>
               {busy && (
                 <span className="flex shrink-0 items-center gap-1.5">
@@ -977,8 +978,14 @@ export default function MainChatPage() {
             onApprovalIds={setThreadApprovalIds}
           />
 
-          {historyError && <div className="mc-history-error px-4 py-2 text-xs text-destructive" role="alert">{historyError}</div>}
-          {notice && <StateNotice kind="error" title={notice.title} message={notice.message} />}
+          {(historyError || notice) && (
+            <div className="mc-notices flex flex-col gap-2 px-4 pt-2">
+              {historyError && (
+                <StateNotice kind="error" title="Could not load this conversation" message={historyError} />
+              )}
+              {notice && <StateNotice kind="error" title={notice.title} message={notice.message} />}
+            </div>
+          )}
 
           {historyLoading ? (
             <div className="mc-stack" aria-live="polite" aria-relevant="additions">
@@ -991,9 +998,9 @@ export default function MainChatPage() {
             <div className="mc-stack" aria-live="polite" aria-relevant="additions">
               <div className="mc-empty mx-auto flex w-full max-w-[760px] flex-1 flex-col py-6">
                 <div className="my-auto w-full self-center rounded-2xl border border-border bg-card p-6 sm:p-8">
-                  <div className="font-mono text-xs text-muted-foreground">Operator copilot</div>
-                  <h2 className="ai-empty-title font-sans! text-lg leading-tight font-medium text-foreground">Ask Aria anything.</h2>
-                  <p className="ai-empty-sub max-w-[620px] text-sm leading-relaxed text-muted-foreground">
+                  <div className="ai-empty-eyebrow font-mono text-xs leading-4 tracking-[0.28em] text-primary uppercase">— operator copilot</div>
+                  <h2 className="ai-empty-title mt-2 font-sans text-lg leading-7 font-semibold text-foreground">Ask Aria anything.</h2>
+                  <p className="ai-empty-sub mt-1 max-w-[620px] text-sm leading-[22px] text-muted-foreground">
                     I can brief you on agents, runs, approvals and the knowledge base — and I can act on what you ask.
                   </p>
                   <div className="mt-5 flex flex-wrap gap-2" role="group" aria-label="Starter prompts">
@@ -1026,8 +1033,10 @@ export default function MainChatPage() {
             textarea that remounts under the operator's first keystrokes drops
             them, leaving Send disabled over an empty box. The page owns the
             draft and sends through `auiRef`, so it needs no provider scope. */}
-        <div className="mc-compose-wrap mx-auto w-full max-w-[760px]">
-          <div className="ai-compose mc-compose relative flex flex-col gap-2 rounded-t-xl border border-border bg-card p-3">
+        <div className="mc-compose-wrap mx-auto w-full max-w-[860px]">
+          {/* The `.ai-compose*` hooks are kept for the chat E2E and the panel
+              parity; the token utilities are the only paint. */}
+          <div className="ai-compose mc-compose relative z-auto flex flex-col flex-nowrap items-stretch gap-2 rounded-t-xl border border-border bg-card p-3">
             {slash.open && (
               <SlashCommandMenu
                 items={slash.items}
@@ -1041,9 +1050,16 @@ export default function MainChatPage() {
               />
             )}
             {slash.pendingSkill && !slash.open && (
-              <div className="ai-skill-chip inline-flex w-fit items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-1 text-xs text-muted-foreground">
+              <div className="mc-skill-chip inline-flex w-fit items-center gap-1.5 rounded-full border border-border bg-muted px-2 py-1 text-xs leading-5 text-muted-foreground">
                 <span>/{slash.pendingSkill.name}</span>
-                <button type="button" onClick={slash.clearSkill} aria-label="Remove skill">✕</button>
+                <button
+                  type="button"
+                  className="text-xs leading-none text-muted-foreground transition-colors hover:text-foreground"
+                  onClick={slash.clearSkill}
+                  aria-label="Remove skill"
+                >
+                  ✕
+                </button>
               </div>
             )}
             {/* The scope is stated where it is read — before the operator types
@@ -1053,7 +1069,7 @@ export default function MainChatPage() {
             <ScopeNote mode={approvalMode} />
             <textarea
               ref={textareaRef}
-              className="ai-compose-input w-full resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
+              className="ai-compose-input w-full min-h-10 max-h-[200px] flex-none resize-none rounded-lg border border-input bg-background px-3 py-2 text-sm leading-[22px] text-foreground placeholder:text-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               value={input}
               onChange={(event) => {
                 setInput(event.target.value);
@@ -1103,19 +1119,22 @@ export default function MainChatPage() {
               </div>
               <div className="ml-auto flex items-center gap-2">
                 {busy ? (
-                  <button
+                  <Button
                     type="button"
-                    className="ai-cancel-btn inline-flex h-8 items-center gap-1.5 rounded-lg border border-destructive/50 bg-destructive/10 px-3 text-xs font-semibold tracking-wide text-destructive uppercase transition-colors hover:bg-destructive/20"
+                    size="sm"
+                    variant="destructive"
+                    className="ai-cancel-btn"
                     onClick={stop}
                     aria-label="Stop the turn"
                   >
                     <span aria-hidden="true">■</span>
                     <span>Stop</span>
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <Button
                     type="button"
-                    className="ai-action-btn inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/80 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
+                    size="sm"
+                    className="ai-action-btn"
                     onClick={() => send(input)}
                     disabled={!input.trim()}
                     aria-label="Send message"
@@ -1123,7 +1142,7 @@ export default function MainChatPage() {
                   >
                     <span className="ai-action-glyph" aria-hidden="true">↗</span>
                     <span className="ai-action-label">Send</span>
-                  </button>
+                  </Button>
                 )}
               </div>
             </div>

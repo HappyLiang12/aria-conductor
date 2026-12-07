@@ -1042,6 +1042,10 @@ export function startSession(options: SessionOptions): LiveSession {
    * Issue #166: a final answer that claims it executed/completed something while the turn
    * called no tool is a fabricated completion. The bridge cannot undo the sentence the
    * user already heard, so it tells the model the truth and lets it correct itself once.
+   *
+   * Ownership is this live Qwen bridge only: Qoder/OpenCode run through their own
+   * ACP/core adapters and never enter this function. The Qoder boundary is pinned by
+   * QoderLaunchProfileTest#qoderHostLaunchesTheAcpBridgeAndNeverTheQwenLiveBridge.
    */
   const EXECUTION_CLAIM = /(已經?執行|幫你執行|執行咗|已經?完成|完成咗|搞掂|辦妥|已處理|已經?叫咗|已經?叫了|叫咗\s*Aria|已經?派咗|已經?啟動咗|啟動咗\s*Aria)/i;
   const maybeCorrectExecutionClaim = () => {

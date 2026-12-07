@@ -50,13 +50,13 @@ const FollowupSuggestionsRow: FC = () => {
         {suggestions.map((suggestion, idx) => (
           <ThreadPrimitive.Suggestion
             key={idx}
-            className="aui-thread-followup-suggestion border-foreground/10 hover:bg-foreground/[0.03] hover:border-foreground/25 rounded-md border px-2.5 py-1 text-sm whitespace-nowrap transition-colors ease-in motion-reduce:transition-none"
+            className="aui-thread-followup-suggestion border-border bg-background hover:bg-muted hover:border-input focus-visible:ring-ring/50 rounded-sm border px-3 py-1.5 text-[13px] leading-5 whitespace-nowrap transition-colors outline-none focus-visible:ring-2 motion-reduce:transition-none"
             prompt={suggestion.prompt}
             send
           >
             {suggestion.title ?? suggestion.prompt}
             {suggestion.label && (
-              <span className="aui-thread-followup-suggestion-label text-muted-foreground ms-1">
+              <span className="aui-thread-followup-suggestion-label text-muted-foreground ms-1 text-xs leading-[18px]">
                 {suggestion.label}
               </span>
             )}

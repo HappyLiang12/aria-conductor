@@ -112,6 +112,64 @@ describe('MorningBriefing briefing signals (single HITL signal, D7)', () => {
   });
 });
 
+describe('MorningBriefing honest source states', () => {
+  beforeEach(() => {
+    mockCtx = { lastMessage: null, isConnected: false };
+    kanbanData = [];
+  });
+
+  it('shows a loading notice instead of claiming zero counts', async () => {
+    const { getSummary } = await import('../../api/dashboard');
+    vi.mocked(getSummary).mockReturnValue(new Promise(() => {}) as never);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>);
+
+    expect(await screen.findByText('Loading briefing…')).toBeInTheDocument();
+    expect(screen.queryByText(/0 cards done/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 runs running/)).not.toBeInTheDocument();
+  });
+
+  it('shows an unavailable notice instead of a false snapshot when a source fails', async () => {
+    const { getSummary } = await import('../../api/dashboard');
+    vi.mocked(getSummary).mockRejectedValue(new Error('summary down'));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>);
+
+    expect(await screen.findByText('Briefing unavailable')).toBeInTheDocument();
+    expect(screen.queryByText(/Snapshot ·/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/0 cards done/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the last known snapshot and marks it stale after a failed refetch', async () => {
+    const { getSummary } = await import('../../api/dashboard');
+    vi.mocked(getSummary)
+      .mockResolvedValueOnce({
+        totalTokensBurned: 0, runsWithoutUsage: 0, activeAgents: 0, healthyAgents: 0,
+        degradedAgents: 0, pendingDecisions: 0, pendingReviews: 0,
+        runsWithoutUsageToday: 0, runningRuns: 3,
+      })
+      .mockRejectedValueOnce(new Error('refetch down'));
+    kanbanData = [
+      { id: 'k-done', title: 'finished', priority: 'MEDIUM', status: 'DONE' },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>);
+
+    expect(await screen.findByText(/1 cards done/)).toBeInTheDocument();
+    expect(screen.getByText(/3 runs running/)).toBeInTheDocument();
+
+    await qc.refetchQueries({ queryKey: ['dashboard-summary'] });
+
+    expect(await screen.findByText('Refresh failed — showing last known briefing')).toBeInTheDocument();
+    // The cached counts remain visible, explicitly framed as last-known data…
+    expect(screen.getByText(/Snapshot ·/)).toBeInTheDocument();
+    expect(screen.getByText(/1 cards done/)).toBeInTheDocument();
+    expect(screen.getByText(/3 runs running/)).toBeInTheDocument();
+    // …never as a fresh success or as the hard-failure notice.
+    expect(screen.queryByText('Briefing unavailable')).not.toBeInTheDocument();
+  });
+});
+
 describe('MorningBriefing briefing wording (each count names its source)', () => {
   beforeEach(async () => {
     mockCtx = { lastMessage: null, isConnected: false };
@@ -129,7 +187,7 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
 
   it('names each count source instead of implying runs and cards are the same thing', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const { container } = render(
       <QueryClientProvider client={qc}><MorningBriefing /></QueryClientProvider>,
     );
 
@@ -141,6 +199,11 @@ describe('MorningBriefing briefing wording (each count names its source)', () =>
     expect(screen.getByText(/cards in review/i)).toBeVisible();
     expect(screen.getByText(/cards done/i)).toBeVisible();
     expect(screen.queryByText(/in flight/i)).toBeNull();
+
+    const heading = screen.getByRole('heading', { level: 2, name: /briefing/i });
+    expect(heading).toHaveClass('text-[18px]', 'leading-[26px]');
+    expect(container.querySelector('[data-slot="card"]')).not.toBeNull();
+    expect(screen.getByText(/^Generated at /)).toHaveClass('text-[12px]', 'leading-[18px]');
   });
 
   it('collapses an all-zero snapshot into one sentence', async () => {

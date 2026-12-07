@@ -30,4 +30,59 @@ describe('ReportContentViewer', () => {
     expect(frame).not.toBeNull();
     expect(frame?.getAttribute('srcDoc')).toContain('Weekly Report');
   });
+
+  // Task 15 characterization, NOT RED: `sandbox=""` already existed. This pins
+  // the structural boundary only. Actual iframe execution isolation belongs to
+  // the browser case in e2e/ui-c-report-boundary.spec.ts; jsdom cannot claim it.
+  it('retains a fully sandboxed HTML report boundary', () => {
+    const { container } = render(
+      <ReportContentViewer content="<!doctype html><html><body>Report</body></html>" title="Report" />,
+    );
+    const frame = container.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    expect(frame).toHaveAttribute('sandbox', '');
+  });
+
+  // Task 15 RED: the reader must declare itself as the read-only report body,
+  // so page mutation controls (generate/amend/regenerate/archive) stay outside
+  // the content boundary the operator is reading.
+  it('exposes the report body as a declared read-only region', () => {
+    const { container } = render(<ReportContentViewer content="## Summary" title="Report" />);
+
+    const region = container.querySelector('[data-readonly="true"]');
+    expect(region).not.toBeNull();
+    expect(region).toHaveAttribute('aria-label', 'Report body (read-only)');
+    expect(region).toContainElement(container.querySelector('.report-markdown-body'));
+  });
+
+  // Task 15 RED (structure only): C17 containment. jsdom has no layout engine,
+  // so this pins the classes the browser applies; the painted wide-content
+  // overflow is asserted in e2e/ui-c-report-boundary.spec.ts.
+  it('declares contained reading for wide markdown and HTML report bodies', () => {
+    const markdown = '| Token | Risk |\n| --- | --- |\n| ' + 'x'.repeat(240) + ' | High |';
+    const markdownRender = render(<ReportContentViewer content={markdown} title="Wide" />);
+    const body = markdownRender.container.querySelector('.report-markdown-body') as HTMLElement;
+    expect(body).toHaveClass('min-w-0', 'max-w-full', 'overflow-auto');
+    expect(body.querySelector('table')).not.toBeNull();
+    markdownRender.unmount();
+
+    const htmlRender = render(
+      <ReportContentViewer content="<!doctype html><html><body>Report</body></html>" title="Wide" />,
+    );
+    const frame = htmlRender.container.querySelector('iframe');
+    expect(frame).toHaveClass('w-full', 'max-w-full');
+  });
+
+  // Task 15 K pin: Markdown report bodies keep the sanitised path. Unsafe tags
+  // remain inert text; nothing is promoted to a live element.
+  it('sanitises unsafe markdown report content', () => {
+    const markdown =
+      '# Safe\n\n<script>window.__reportX = 1</script>\n\n' +
+      '<img src=x onerror="window.__reportX = 1">';
+    const { container } = render(<ReportContentViewer content={markdown} title="Safe" />);
+
+    expect(container.querySelector('script')).toBeNull();
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('<script>');
+  });
 });

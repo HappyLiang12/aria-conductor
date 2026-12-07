@@ -52,4 +52,20 @@ describe('MobileNav', () => {
     expect(chat).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current');
   });
+
+  // C3.4/C22: the strip is a touch surface, so every destination keeps a 44px
+  // target, and selection is the C accent role rather than the legacy gradient.
+  it('keeps C touch targets and accent selection on the narrow strip', async () => {
+    matchMobile();
+    render(
+      <MemoryRouter initialEntries={['/chat']}>
+        <MobileNav />
+      </MemoryRouter>,
+    );
+
+    const chat = await screen.findByRole('link', { name: /chat/i });
+    expect(chat).toHaveClass('rail-btn', 'active', 'min-h-11', 'bg-accent', 'text-accent-foreground');
+    expect(chat).not.toHaveClass('text-xs!');
+    expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toHaveClass('rail-nav');
+  });
 });

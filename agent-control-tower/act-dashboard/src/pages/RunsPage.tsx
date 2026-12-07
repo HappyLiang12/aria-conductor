@@ -10,7 +10,15 @@ import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { StatusBadge } from '../components/StatusBadge';
 import { RuntimeBadge } from '../components/RuntimeBadge';
 import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
+import { StateNotice } from '../components/StateNotice';
+import { PageHeader } from '../components/layout/PageHeader';
+import { FilterBar } from '../components/layout/FilterBar';
 import { SectionCard } from '../components/layout/SectionCard';
+import { Button, buttonVariants } from '../components/ui/button';
+import { Card } from '../components/ui/card';
+import { Field } from '../components/ui/field';
+import { Select } from '../components/ui/select';
+import { Textarea } from '../components/ui/textarea';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { ApprovalModeBadge } from '../components/approval/ApprovalModeBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
@@ -18,15 +26,15 @@ import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
 import { runRef, sanitizeTechnicalText } from '../utils/reference';
 import { CopyReferenceButton } from '../components/TechnicalReference';
-import type { ApprovalMode, CreateRunRequest, Run, RunStatus, SessionTrajectory, ToolCall } from '../types';
+import type { ApprovalMode, CreateRunRequest, Run, RunStatus } from '../types';
 
+// C table anatomy. `.data-table` remains a stable E2E hook with no paint; the
+// header/border/typography now live in these token utilities.
 const TH_CLASS =
-  'border-b border-border bg-muted/50 px-3 py-2 text-left text-[10px] font-semibold tracking-[1.2px] text-muted-foreground uppercase';
-const TD_CLASS = 'border-b border-border px-3 py-2 align-middle';
-const BTN_CLASS =
-  'inline-flex h-7 items-center justify-center rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50';
-const INPUT_CLASS =
-  'w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40';
+  'border-b border-border bg-muted/40 px-3.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const TD_CLASS = 'border-b border-border px-3.5 py-2.5 text-sm align-middle';
+
+const FILTER_CONTROL = 'w-auto! min-w-[9.5rem]';
 
 /**
  * H2: how a turn's context was assembled (`GET /memory/runs/{id}/context-manifest`)
@@ -85,6 +93,13 @@ function humanContextLabel(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/**
+ * A3 Runs (Task 11): PageHeader → FilterBar → run table → the selected run's
+ * evidence. Filters, start/pause/resume/cancel and the per-record detail keep
+ * their existing handlers, query keys and payload shapes; only the presentation
+ * moves to C, and an agent the roster cannot name reads "Agent unavailable"
+ * instead of a short uuid or a guessed name (UX-03).
+ */
 export function RunsPage() {
   const queryClient = useQueryClient();
   const { lastMessage } = useWebSocketContext();
@@ -224,6 +239,11 @@ export function RunsPage() {
   const healthyAgents = agents?.filter((a) => a.healthStatus === 'HEALTHY' || a.healthStatus === 'DEGRADED') ?? [];
   const agentMap = new Map(agents?.map((a) => [a.id, a]) ?? []);
 
+  // Truthful identity: a run keeps only its agentId, so an agent the roster
+  // cannot name is unavailable — never a short uuid or an invented producer.
+  const agentNameOf = (agentId: string): string =>
+    agentMap.get(agentId)?.name ?? 'Agent unavailable';
+
   const filteredRuns = runs?.filter((run) => {
     if (filterStatus && run.status !== filterStatus) return false;
     if (filterAgent && run.agentId !== filterAgent) return false;
@@ -241,22 +261,15 @@ export function RunsPage() {
 
   return (
     <div className="mx-auto w-full max-w-[1400px] p-4 sm:p-6">
-      {/* E2E/CSS contract: the page leads with `.page-header h2` (the legacy runs
-          chrome styles that selector directly), so the token type scale is set on
-          an inner span it cannot override. */}
-      <div className="page-header mb-5 flex flex-wrap items-start justify-between gap-3">
-        <h2 className="min-w-0">
-          <span className="text-2xl leading-8 font-semibold tracking-tight text-foreground normal-case">Runs</span>
-        </h2>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button
-            className="btn btn-primary inline-flex h-8 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80"
-            onClick={() => (showForm ? closeStartForm() : setShowForm(true))}
-          >
+      <PageHeader
+        title="Runs"
+        description="Every run this workspace started: the frozen core it was admitted against, the usage it reported, and the evidence behind each status."
+        actions={
+          <Button onClick={() => (showForm ? closeStartForm() : setShowForm(true))}>
             {showForm ? 'Cancel' : '+ Start Run'}
-          </button>
-        </div>
-      </div>
+          </Button>
+        }
+      />
 
       {actionError && (
         <div className="mb-3">
@@ -264,67 +277,87 @@ export function RunsPage() {
         </div>
       )}
 
-      {/* Filters */}
-      <div className="filter-bar mb-4 flex flex-wrap items-center gap-2">
-        <select
-          className={INPUT_CLASS}
-          value={filterStatus}
-          onChange={(e) => setFilterStatus(e.target.value as RunStatus | '')}
-        >
-          <option value="">All Statuses</option>
-          <option value="PENDING">PENDING</option>
-          <option value="RUNNING">RUNNING</option>
-          <option value="PAUSED">PAUSED</option>
-          <option value="COMPLETED">COMPLETED</option>
-          <option value="FAILED">FAILED</option>
-          <option value="CANCELLED">CANCELLED</option>
-          <option value="ABORTED">ABORTED</option>
-        </select>
-        <select
-          className={INPUT_CLASS}
-          value={filterAgent}
-          onChange={(e) => setFilterAgent(e.target.value)}
-        >
-          <option value="">All Agents</option>
-          {agents?.map((a) => (
-            <option key={a.id} value={a.id}>{a.name}</option>
-          ))}
-        </select>
+      {/* Filters — the existing status/agent filters on the shared FilterBar. */}
+      <div className="filter-bar mb-4">
+        <FilterBar label="Run filters">
+          <Field id="run-filter-status" label="Status">
+            {(props) => (
+              <Select
+                {...props}
+                className={FILTER_CONTROL}
+                value={filterStatus}
+                onChange={(e) => setFilterStatus(e.target.value as RunStatus | '')}
+              >
+                <option value="">All Statuses</option>
+                <option value="PENDING">PENDING</option>
+                <option value="RUNNING">RUNNING</option>
+                <option value="PAUSED">PAUSED</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="FAILED">FAILED</option>
+                <option value="CANCELLED">CANCELLED</option>
+                <option value="ABORTED">ABORTED</option>
+              </Select>
+            )}
+          </Field>
+          <Field id="run-filter-agent" label="Agent">
+            {(props) => (
+              <Select
+                {...props}
+                className={FILTER_CONTROL}
+                value={filterAgent}
+                onChange={(e) => setFilterAgent(e.target.value)}
+              >
+                <option value="">All Agents</option>
+                {agents?.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </FilterBar>
       </div>
 
-      {/* Start Run Form */}
+      {/* Start Run form — shared Field/Select/Textarea anatomy, legacy hooks kept
+          for the `runs-page`/journey E2E contracts (`.form-card`, `.error-text`,
+          `button[type="submit"]`). */}
       {showForm && (
-        <form className="card form-card mb-4 rounded-xl border border-border bg-card p-4 text-card-foreground" onSubmit={handleSubmit}>
-          <h3 className="form-title mb-4 text-sm font-bold text-foreground">Start New Run</h3>
-          <div className="form-grid grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-            <div className={`form-field flex flex-col gap-1.5 ${formErrors.agentId ? 'field-error' : ''}`}>
-              <label className="text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                Agent *
-              </label>
-              <select
-                className={`${INPUT_CLASS} ${formErrors.agentId ? 'border-destructive' : ''}`}
-                value={form.agentId}
-                onChange={(e) => setForm({ ...form, agentId: e.target.value })}
-              >
-                <option value="">Select healthy agent...</option>
-                {healthyAgents.map((a) => (
-                  <option key={a.id} value={a.id}>{a.name} ({a.healthStatus})</option>
-                ))}
-              </select>
-              {formErrors.agentId && <span className="error-text text-xs text-destructive">{formErrors.agentId}</span>}
+        <form
+          className="card form-card mb-4 rounded-lg border border-border bg-card p-4 sm:p-5"
+          onSubmit={handleSubmit}
+          noValidate
+        >
+          <h3 className="mb-4 text-sm leading-[22px] font-semibold text-foreground">Start New Run</h3>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+            <div className={formErrors.agentId ? 'error-text text-destructive' : undefined}>
+              <Field id="run-form-agent" label="Agent *" error={formErrors.agentId}>
+                {(props) => (
+                  <Select
+                    {...props}
+                    className="bg-background"
+                    value={form.agentId}
+                    onChange={(e) => setForm({ ...form, agentId: e.target.value })}
+                  >
+                    <option value="">Select healthy agent...</option>
+                    {healthyAgents.map((a) => (
+                      <option key={a.id} value={a.id}>{a.name} ({a.healthStatus})</option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
             </div>
-            <div className={`form-field full-width flex flex-col gap-1.5 sm:col-span-2 ${formErrors.promptSeed ? 'field-error' : ''}`}>
-              <label className="text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
-                Prompt Seed *
-              </label>
-              <textarea
-                className={`${INPUT_CLASS} min-h-20 resize-y ${formErrors.promptSeed ? 'border-destructive' : ''}`}
-                value={form.promptSeed}
-                onChange={(e) => setForm({ ...form, promptSeed: e.target.value })}
-                rows={4}
-                placeholder="Describe what the agent should do..."
-              />
-              {formErrors.promptSeed && <span className="error-text text-xs text-destructive">{formErrors.promptSeed}</span>}
+            <div className={`sm:col-span-2 ${formErrors.promptSeed ? 'error-text text-destructive' : ''}`}>
+              <Field id="run-form-prompt" label="Prompt Seed *" error={formErrors.promptSeed}>
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    className="min-h-20 resize-y bg-background"
+                    value={form.promptSeed}
+                    onChange={(e) => setForm({ ...form, promptSeed: e.target.value })}
+                    rows={4}
+                    placeholder="Describe what the agent should do..."
+                  />
+                )}
+              </Field>
             </div>
             <div className="form-field full-width flex flex-col gap-1.5 sm:col-span-2">
               <span className="text-[10.5px] font-semibold tracking-[.8px] text-muted-foreground uppercase">
@@ -337,21 +370,13 @@ export function RunsPage() {
               />
             </div>
           </div>
-          <div className="form-actions mt-4 flex gap-2.5">
-            <button
-              className="btn btn-primary inline-flex h-8 items-center justify-center rounded-lg border border-transparent bg-primary px-2.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/80 disabled:opacity-50"
-              type="submit"
-              disabled={createMutation.isPending}
-            >
-              {createMutation.isPending ? 'Starting...' : 'Start Run'}
-            </button>
-            <button
-              className="btn inline-flex h-8 items-center justify-center rounded-lg border border-border bg-background px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-              type="button"
-              onClick={closeStartForm}
-            >
+          <div className="mt-4 flex gap-2">
+            <Button type="submit" busy={createMutation.isPending} busyLabel="Starting...">
+              Start Run
+            </Button>
+            <Button type="button" variant="outline" onClick={closeStartForm}>
               Cancel
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -370,24 +395,25 @@ export function RunsPage() {
         onCancel={() => setPendingFullMode(false)}
       />
 
-      {isLoading && (
-        <div className="loading-spinner flex items-center gap-2 py-6 text-sm text-muted-foreground">
-          <div className="spinner size-4 animate-spin rounded-full border-2 border-muted border-t-primary" />
-          <span>Loading runs...</span>
-        </div>
-      )}
+      {isLoading && <StateNotice kind="loading" title="Loading runs…" />}
       {error && <ErrorNotice presented={presentError(error, 'Failed to load runs.')} />}
 
-      {!error && filteredRuns.length === 0 && !isLoading && (
-        <div className="empty-state rounded-lg border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">
-          {runs?.length === 0 ? 'No runs yet. Start one above.' : 'No runs match your filter criteria.'}
-        </div>
+      {!error && !isLoading && filteredRuns.length === 0 && (
+        <StateNotice
+          kind="empty"
+          title={runs?.length === 0 ? 'No runs yet' : 'No runs match your filters'}
+          message={
+            runs?.length === 0
+              ? 'Start one above with a healthy agent and a prompt seed.'
+              : 'Clear one of the status or agent filters to see the rest of the history.'
+          }
+        />
       )}
 
       {filteredRuns.length > 0 && (
         <SectionCard title="Run History" count={filteredRuns.length}>
-          <div className="table-wrapper overflow-x-auto rounded-xl border border-border">
-            <table className="data-table w-full border-collapse text-sm">
+          <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+            <table className="data-table w-full border-collapse text-sm" aria-label="Run history">
               <thead>
                 <tr>
                   <th className={TH_CLASS}>Agent</th>
@@ -408,47 +434,47 @@ export function RunsPage() {
                       data-testid={`run-row-${run.id}`}
                       className={expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}
                     >
-                      <td className={TD_CLASS}>{agentMap.get(run.agentId)?.name ?? 'Unknown agent'}</td>
+                      <td className={`${TD_CLASS} font-medium text-foreground`}>{agentNameOf(run.agentId)}</td>
                       <td className={TD_CLASS}><RuntimeBadge core={run.coreId} mode={run.executionMode} /></td>
                       <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
-                      <td className={`${TD_CLASS} tabular-nums`}>{run.iterationCount}</td>
-                      <td className={`${TD_CLASS} tabular-nums`}>{tokenUsageCell(reportedTokenCount(run))}</td>
+                      <td className={`${TD_CLASS} tabular-nums text-foreground`}>{run.iterationCount}</td>
+                      <td className={`${TD_CLASS} tabular-nums text-foreground`}>{tokenUsageCell(reportedTokenCount(run))}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
-                        <div className="flex flex-wrap gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <CopyReferenceButton
                             variant="outline"
                             size="xs"
                             reference={runRef(run.id, 'run')}
-                            className={BTN_CLASS}
                           />
                           {/* H2: a real permalink — the id travels in the href
                               only, so an operator can reopen or share this run. */}
                           <Link
                             to={`/runs?run=${encodeURIComponent(run.id)}`}
-                            className={`btn btn-sm ${BTN_CLASS}`}
+                            className={buttonVariants({ variant: 'outline', size: 'xs' })}
                             title="Open this run's permalink"
-                            aria-label={`Open run for ${agentMap.get(run.agentId)?.name ?? 'this agent'}`}
+                            aria-label={`Open run for ${agentNameOf(run.agentId)}`}
                           >
                             Open run
                           </Link>
-                          <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => toggleRun(run.id)}>
+                          <Button variant="outline" size="sm" onClick={() => toggleRun(run.id)}>
                             {expandedRun === run.id ? 'Hide' : 'Details'}
-                          </button>
+                          </Button>
                           {run.status === 'RUNNING' && (
-                            <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => pauseMutation.mutate(run.id)}>Pause</button>
+                            <Button variant="outline" size="sm" onClick={() => pauseMutation.mutate(run.id)}>
+                              Pause
+                            </Button>
                           )}
                           {run.status === 'PAUSED' && (
-                            <button className={`btn btn-sm ${BTN_CLASS}`} onClick={() => resumeMutation.mutate(run.id)}>Resume</button>
+                            <Button variant="outline" size="sm" onClick={() => resumeMutation.mutate(run.id)}>
+                              Resume
+                            </Button>
                           )}
                           {['RUNNING', 'PAUSED', 'PENDING', 'INITIALIZING'].includes(run.status) && (
-                            <button
-                              className="btn btn-sm btn-danger inline-flex h-7 items-center justify-center rounded-lg border border-destructive/40 bg-background px-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/10"
-                              onClick={() => cancelMutation.mutate(run.id)}
-                            >
+                            <Button variant="destructive" size="sm" onClick={() => cancelMutation.mutate(run.id)}>
                               Cancel
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </td>
@@ -456,7 +482,7 @@ export function RunsPage() {
                     {expandedRun === run.id && (
                       <tr key={`${run.id}-detail`}>
                         <td colSpan={8} className="expanded-detail">
-                          <RunDetailView runId={run.id} run={run} agentName={agentMap.get(run.agentId)?.name ?? 'Unknown'} />
+                          <RunDetailView runId={run.id} run={run} agentName={agentNameOf(run.agentId)} />
                         </td>
                       </tr>
                     )}
@@ -471,7 +497,7 @@ export function RunsPage() {
   );
 }
 
-function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode' | 'approvalMode'>; agentName: string }) {
+function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode' | 'approvalMode' | 'promptSeed'>; agentName: string }) {
   // S3: live while RUNNING (5s), stops at terminal status.
   const live = run.status === 'RUNNING';
   const [trajCollapsed, setTrajCollapsed] = useState(false);
@@ -504,17 +530,26 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
   return (
     <div className="run-detail-panel space-y-4 p-3">
       <div className="detail-columns grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
-        {/* Status timeline */}
-        <div className="detail-col rounded-xl border border-border bg-muted/30 p-3">
-          <h4 className="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Status &amp; Info</h4>
-          <div className="detail-info-list space-y-1.5 text-sm">
+        {/* Status, identity and usage — the fields this record actually serves. */}
+        <Card className="detail-col gap-0 bg-muted/30 p-3">
+          <h4 className="mb-2 text-xs leading-[18px] font-semibold text-muted-foreground">Status &amp; Info</h4>
+          <div className="detail-info-list space-y-1.5 text-sm leading-[22px]">
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Agent</span>
-              <strong className="font-semibold text-foreground">{agentName}</strong>
+              <strong className="min-w-0 truncate font-medium text-foreground">{agentName}</strong>
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Status</span>
               <StatusBadge status={run.status} />
+            </div>
+            <div className="detail-info-item flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Task</span>
+              <strong
+                className="min-w-0 truncate font-medium text-foreground"
+                title={run.promptSeed || undefined}
+              >
+                {run.promptSeed?.trim() ? run.promptSeed : 'No prompt recorded'}
+              </strong>
             </div>
             {/* The mode the run was dispatched with — recorded, so it never
                 follows a later change to the start-form selector. A legacy run
@@ -525,7 +560,7 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Tokens Used</span>
-              <strong className="font-semibold text-foreground">{tokenUsageText(reportedTokenCount(run))}</strong>
+              <strong className="font-medium text-foreground">{tokenUsageText(reportedTokenCount(run))}</strong>
             </div>
             {run.errorMessage && (
               <div className="detail-info-item error-detail block space-y-1">
@@ -538,11 +573,11 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
               </div>
             )}
           </div>
-        </div>
+        </Card>
 
         {/* Trajectory */}
-        <div className="detail-col detail-col-wide rounded-xl border border-border bg-muted/30 p-3">
-          <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        <Card className="detail-col detail-col-wide gap-0 bg-muted/30 p-3">
+          <h4 className="mb-2 flex items-center gap-2 text-xs leading-[18px] font-semibold text-muted-foreground">
             Session Trajectory
             {live && (
               <span className="winbadge rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary normal-case">
@@ -567,9 +602,9 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
           {trajectory && trajectory.length > 0 && (
             <div className="trajectory-list space-y-2">
               {trajectory.map((turn) => (
-                <div key={turn.id} className={`trajectory-turn turn-${turn.role} rounded-lg border border-border bg-card p-2.5 text-sm`}>
-                  <div className="turn-header flex items-center gap-2 text-[10.5px] text-muted-foreground">
-                    <span className="turn-role font-semibold tracking-wide uppercase">{turn.role}</span>
+                <div key={turn.id} className={`trajectory-turn turn-${turn.role} rounded-lg border border-border bg-card p-2.5 text-sm leading-[22px]`}>
+                  <div className="turn-header flex items-center gap-2 text-xs leading-[18px] text-muted-foreground">
+                    <span className="turn-role font-semibold uppercase">{turn.role}</span>
                     <span className="turn-number tabular-nums">#{turn.turnNumber}</span>
                     <span className="turn-tokens ml-auto tabular-nums">
                       {reportedTokenCount(run) === null
@@ -578,17 +613,17 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                     </span>
                   </div>
                   <div className="turn-content mt-1 text-foreground">{turn.content.slice(0, 200)}{turn.content.length > 200 ? '...' : ''}</div>
-                  {turn.toolCalls && <div className="turn-tools cell-mono mt-1 font-mono text-[11px] text-muted-foreground">{turn.toolCalls.slice(0, 150)}...</div>}
+                  {turn.toolCalls && <div className="turn-tools mt-1 font-mono text-[11px] text-muted-foreground">{turn.toolCalls.slice(0, 150)}...</div>}
                 </div>
               ))}
             </div>
           )}
           </>)}
-        </div>
+        </Card>
 
         {/* Tool Calls */}
-        <div className="detail-col rounded-xl border border-border bg-muted/30 p-3">
-          <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        <Card className="detail-col gap-0 bg-muted/30 p-3">
+          <h4 className="mb-2 flex items-center gap-2 text-xs leading-[18px] font-semibold text-muted-foreground">
             Tool Calls
             <span className="flex-1" />
             <button
@@ -613,19 +648,19 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                     <span className="toolcall-name font-mono text-foreground">{tc.toolName}</span>
                     <StatusBadge status={tc.status} size="sm" />
                   </div>
-                  <div className="toolcall-meta mt-0.5 text-[10.5px] text-muted-foreground">{tc.latencyMs}ms</div>
+                  <div className="toolcall-meta mt-0.5 text-xs text-muted-foreground">{tc.latencyMs}ms</div>
                 </div>
               ))}
             </div>
           )}
           </>)}
-        </div>
+        </Card>
       </div>
 
       {/* H2: how each turn's context was assembled — the traceability view QA
           could only reach through raw tool JSON before. */}
-      <div className="detail-manifest rounded-xl border border-border bg-muted/30 p-3">
-        <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+      <Card className="detail-manifest gap-0 bg-muted/30 p-3">
+        <h4 className="mb-2 flex items-center gap-2 text-xs leading-[18px] font-semibold text-muted-foreground">
           Context Manifest
           <span className="flex-1" />
           <button
@@ -652,7 +687,7 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             </div>
           )}
         </>)}
-      </div>
+      </Card>
     </div>
   );
 }

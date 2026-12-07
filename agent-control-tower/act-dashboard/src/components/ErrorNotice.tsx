@@ -72,8 +72,9 @@ export function ErrorNotice({ presented, className, operatorSession, actionLabel
       </AlertTitle>
       {presented.remedy !== undefined && (
         // The cause and the fix, when the server text names neither (T54 F3).
+        // C3.3: the remedy is supporting metadata (12/18), not body copy.
         <AlertDescription
-          className="error-remedy text-xs text-muted-foreground"
+          className="error-remedy text-xs leading-[18px] text-muted-foreground"
           data-testid="error-remedy"
         >
           {presented.remedy}

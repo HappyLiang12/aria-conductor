@@ -15,4 +15,29 @@ describe('NotFoundPage', () => {
     const link = screen.getByRole('link', { name: /back to overview/i });
     expect(link).toHaveAttribute('href', '/');
   });
+
+  // C3.3: the fallback is a route, so its title is the page's one level-one
+  // heading; the old `.panel h2` styled it as a card.
+  it('leads with the page-level heading, not a card subheading', () => {
+    render(
+      <MemoryRouter>
+        <NotFoundPage />
+      </MemoryRouter>,
+    );
+    const heading = screen.getByRole('heading', { level: 1, name: /page not found/i });
+    expect(heading).toHaveClass('text-[26px]', 'leading-8');
+    expect(screen.queryByRole('heading', { level: 2 })).not.toBeInTheDocument();
+  });
+
+  it('keeps the return link a link on the shared control surface', () => {
+    render(
+      <MemoryRouter>
+        <NotFoundPage />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole('link', { name: /back to overview/i });
+    expect(link).toHaveAttribute('href', '/');
+    expect(link).toHaveAttribute('data-slot', 'button');
+    expect(link).toHaveClass('min-h-11');
+  });
 });

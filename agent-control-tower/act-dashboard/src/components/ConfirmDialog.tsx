@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { Button } from './ui/button';
 
 /**
  * The single confirmation surface for destructive actions (Task 10).
@@ -17,13 +18,12 @@ import type { ReactNode } from 'react';
  * The opener is captured before the programmatic focus and restored on close,
  * including the unmount path where the dialog mounted already open.
  *
- * Wave 2 F1: the shell is restyled on the shadcn alert-dialog surface tokens
- * (`data-slot="alert-dialog-*"`). The DOM stays inline — the page suites target
- * `container.querySelector('.modal-overlay')` — and the role stays `dialog`,
- * because the app and its E2E specs pin that role. The focus trap, Escape and
- * opener restore are the component's own contract, so the Base UI popup is not
- * used; the design's revisit clause allows keeping the legacy shell for a
- * contract shadcn cannot preserve.
+ * C (Task 03): the shell keeps the tested inline DOM — the page suites target
+ * `container.querySelector('.modal-overlay')` and the app/E2E specs pin
+ * role=dialog — while the actions compose the shared 32px `Button` controls
+ * (C11) and the shell declares the C overlay geometry (10px radius, flat
+ * scrim, 18/26 title, 14/22 body). The Base UI alert-dialog wrapper stays HOLD:
+ * a portal/`alertdialog` replacement is not needed for this migration.
  */
 export interface ConfirmDialogProps {
   open: boolean;
@@ -31,6 +31,8 @@ export interface ConfirmDialogProps {
   message: ReactNode;
   /** Styles the confirm control as destructive (cancel / retire / reject). */
   danger?: boolean;
+  /** Names the confirm control after the action it performs. */
+  confirmLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -40,6 +42,7 @@ export function ConfirmDialog({
   title,
   message,
   danger = false,
+  confirmLabel = 'Confirm',
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -118,13 +121,13 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
       data-slot="alert-dialog-overlay"
       onClick={onCancel}
     >
       <div
         ref={dialogRef}
-        className="modal-dialog w-full max-w-md rounded-xl bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
+        className="modal-dialog w-full max-w-md max-h-[85vh] overflow-y-auto rounded-xl border border-border bg-card p-4 text-card-foreground ring-1 ring-foreground/10"
         data-slot="alert-dialog-content"
         role="dialog"
         aria-modal="true"
@@ -132,50 +135,30 @@ export function ConfirmDialog({
         // A click inside the dialog body must not reach the backdrop handler.
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 id={titleId} className="mb-2 text-base font-semibold text-foreground">
+        <h3 id={titleId} className="mb-2 text-lg leading-[26px] font-semibold text-foreground">
           {title}
         </h3>
-        <p className="mb-3 text-sm text-muted-foreground">{message}</p>
+        <p className="mb-3 text-sm leading-[22px] text-muted-foreground">{message}</p>
         <div className="modal-actions flex justify-end gap-2">
           {danger ? (
             <>
               {/* Danger: the safe exit is first in DOM and focus order, so a
                   stray Enter dismisses instead of confirming. */}
-              <button
-                ref={cancelRef}
-                type="button"
-                className="btn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={onCancel}
-              >
+              <Button ref={cancelRef} type="button" variant="outline" onClick={onCancel}>
                 Cancel
-              </button>
-              <button
-                ref={confirmRef}
-                type="button"
-                className="btn danger text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={onConfirm}
-              >
-                Confirm
-              </button>
+              </Button>
+              <Button ref={confirmRef} type="button" variant="destructive" onClick={onConfirm}>
+                {confirmLabel}
+              </Button>
             </>
           ) : (
             <>
-              <button
-                ref={confirmRef}
-                type="button"
-                className="btn primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={onConfirm}
-              >
-                Confirm
-              </button>
-              <button
-                ref={cancelRef}
-                type="button"
-                className="btn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={onCancel}
-              >
+              <Button ref={confirmRef} type="button" onClick={onConfirm}>
+                {confirmLabel}
+              </Button>
+              <Button ref={cancelRef} type="button" variant="outline" onClick={onCancel}>
                 Cancel
-              </button>
+              </Button>
             </>
           )}
         </div>

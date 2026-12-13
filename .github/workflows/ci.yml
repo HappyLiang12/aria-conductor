@@ -339,7 +339,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build backend image
-        run: docker build -t aria-backend ./agent-control-tower
+        run: docker build -f agent-control-tower/Dockerfile -t aria-backend .
       - name: Verify backend image ships the agent CLIs (git/curl/gh) - #65
         run: |
           docker run --rm --entrypoint /bin/sh aria-backend -c '

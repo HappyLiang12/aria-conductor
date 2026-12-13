@@ -35,9 +35,15 @@ const STATUS_CLASSES: Readonly<Record<AriaLiveStatus, string>> = {
 export interface WebLiveBarProps {
   conversationId: string;
   approvalMode: ApprovalMode;
+  /**
+   * A text turn is running. Starting Live mid-turn would interleave two
+   * operators' audio with one assistant thread, so the control is disabled
+   * until the reply settles or is stopped.
+   */
+  chatBusy?: boolean;
 }
 
-export function WebLiveBar({ conversationId, approvalMode }: WebLiveBarProps) {
+export function WebLiveBar({ conversationId, approvalMode, chatBusy = false }: WebLiveBarProps) {
   const live = useAriaLive({ conversationId, approvalMode });
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -65,7 +71,17 @@ export function WebLiveBar({ conversationId, approvalMode }: WebLiveBarProps) {
       </Badge>
 
       {goLive ? (
-        <Button type="button" size="sm" onClick={live.connect}>
+        <Button
+          type="button"
+          size="sm"
+          onClick={live.connect}
+          disabled={chatBusy}
+          title={
+            chatBusy
+              ? 'Finish or stop the current reply before starting Live'
+              : undefined
+          }
+        >
           Go live
         </Button>
       ) : (

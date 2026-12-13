@@ -16,6 +16,30 @@ function looksLikeHtmlDocument(content: string): boolean {
 }
 
 /**
+ * Defensive extraction for reports saved before the backend learned to strip a
+ * model's prose preamble: a fenced block wins wherever it sits, then an HTML
+ * document that starts after an introduction, and only then the trimmed text.
+ * Without this, an old artifact would render its "Here is the report…" line as
+ * body (or as raw markdown) instead of the document it embeds.
+ */
+export function extractCleanHtml(content: string): string {
+  const raw = content ?? '';
+  const fenced = /```(?:html)?\s*([\s\S]*?)```/i.exec(raw);
+  if (fenced) return fenced[1].trim();
+
+  const open = /<!doctype\s+html|<html[\s>]/i.exec(raw);
+  if (open) {
+    const start = open.index;
+    const close = raw.toLowerCase().lastIndexOf('</html>');
+    const slice =
+      close >= start ? raw.slice(start, close + '</html>'.length) : raw.slice(start);
+    return slice.trim();
+  }
+
+  return raw.trim();
+}
+
+/**
  * The report body is a read-only result surface (C17): it renders the persisted
  * artifact and never owns generate/amend/regenerate/archive. The named region
  * keeps that boundary explicit in the accessibility tree and lets the page keep
@@ -28,7 +52,7 @@ function looksLikeHtmlDocument(content: string): boolean {
  * only.
  */
 export function ReportContentViewer({ content, title }: Props) {
-  const body = content ?? '';
+  const body = extractCleanHtml(content ?? '');
 
   return (
     <div

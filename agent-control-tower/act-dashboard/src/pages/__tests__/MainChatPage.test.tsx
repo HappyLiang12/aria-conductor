@@ -25,6 +25,10 @@ vi.mock('../../api/runs', () => ({
   getRunToolCalls: vi.fn().mockResolvedValue([]),
 }));
 vi.mock('../../api/skills', () => ({ listSkills: vi.fn().mockResolvedValue([]) }));
+vi.mock('../../api/memory', () => ({
+  listMemoryProposals: vi.fn().mockResolvedValue([]),
+  decideMemoryProposal: vi.fn(),
+}));
 
 // The generated assistant-ui thread owns the transcript DOM (it has its own
 // test surface); the page owns the shell, the switcher, the composer, the stop

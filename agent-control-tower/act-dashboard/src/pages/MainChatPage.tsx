@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAui, useAuiState, type AssistantClient, type MessageState, type ThreadMessageLike } from '@assistant-ui/react';
 import { streamMessage } from '../api/aria';
 import {
@@ -13,10 +14,13 @@ import {
   type TimelineEntry,
 } from '../api/ariaConversations';
 import { cancelRun } from '../api/runs';
+import { listMemoryProposals, type MemoryProposalView } from '../api/memory';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { WebLiveBar } from '../components/aria/WebLiveBar';
+import { AriaProposalCard } from '../components/AriaProposalCard';
+import type { PanelItem } from '../components/ariaPanelState';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
 import { Button } from '../components/ui/button';
@@ -394,6 +398,75 @@ function ScopeNote({ mode }: { mode: ApprovalMode }) {
         </>
       )}
     </p>
+  );
+}
+
+/**
+ * One PENDING proposal row as the in-chat card's item shape. The card owns the
+ * decision and its onSettled; the mapping only carries display fields.
+ */
+function proposalItem(row: MemoryProposalView): Extract<PanelItem, { kind: 'proposal' }> {
+  const subjectType =
+    row.subjectType === 'ENTITY' || row.subjectType === 'RELATION' ? row.subjectType : 'FACT';
+  return {
+    kind: 'proposal',
+    id: `proposal:${row.id}`,
+    proposalId: row.id,
+    subjectType,
+    ...(row.entityId ? { entityId: row.entityId } : {}),
+    ...(row.factKey ? { factKey: row.factKey } : {}),
+    ...(row.valueText ? { valueText: row.valueText } : {}),
+    ...(row.sensitivity ? { sensitivity: row.sensitivity } : {}),
+    state: 'pending',
+  };
+}
+
+/**
+ * Extracted preferences Aria proposed during the conversation, decided in
+ * place. It stays out of the chat entirely until there is something to decide:
+ * no rows (or an unread inbox) render nothing, so the composer keeps its space.
+ */
+function PendingMemoryStrip() {
+  const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(false);
+  const proposalsQuery = useQuery({
+    queryKey: ['memory-proposals', 'PENDING'],
+    queryFn: () => listMemoryProposals('PENDING'),
+  });
+
+  const proposals = proposalsQuery.data ?? [];
+  if (proposalsQuery.isPending || proposalsQuery.isError || proposals.length === 0) {
+    return null;
+  }
+
+  const count = proposals.length;
+  return (
+    <div className="mc-memory-proposals mb-2 w-full" data-testid="pending-memory-strip">
+      <button
+        type="button"
+        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/40 px-3 py-1 text-xs leading-5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        <span>
+          {count} pending memory proposal{count === 1 ? '' : 's'}
+        </span>
+        <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+      </button>
+      {expanded && (
+        <div className="mt-2 grid gap-2">
+          {proposals.map((row) => (
+            <AriaProposalCard
+              key={row.id}
+              item={proposalItem(row)}
+              onSettled={() => {
+                void queryClient.invalidateQueries({ queryKey: ['memory-proposals'] });
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1035,6 +1108,7 @@ export default function MainChatPage() {
             them, leaving Send disabled over an empty box. The page owns the
             draft and sends through `auiRef`, so it needs no provider scope. */}
         <div className="mc-compose-wrap mx-auto w-full max-w-[860px]">
+          <PendingMemoryStrip />
           {/* The `.ai-compose*` hooks are kept for the chat E2E and the panel
               parity; the token utilities are the only paint. */}
           <div className="ai-compose mc-compose relative z-auto flex flex-col flex-nowrap items-stretch gap-2 rounded-t-xl border border-border bg-card p-3">
@@ -1123,6 +1197,7 @@ export default function MainChatPage() {
               <WebLiveBar
                 conversationId={conversationId ?? draftId}
                 approvalMode={approvalMode}
+                chatBusy={busy}
               />
               <div className="ml-auto flex items-center gap-2">
                 {busy ? (

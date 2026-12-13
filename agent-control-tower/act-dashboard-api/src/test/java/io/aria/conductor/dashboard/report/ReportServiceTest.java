@@ -85,6 +85,45 @@ class ReportServiceTest {
     }
 
     @Test
+    void generateHtmlViaLlm_extractsFencedHtmlBetweenPreambleAndTrailingProse() {
+        String reply = "Sure — here is the report you asked for:\n\n```html\n"
+                + "<!DOCTYPE html><html><body><h1>Weekly</h1>"
+                + "<p>This weekly report describes every completed run and its verified outcome in detail.</p>"
+                + "</body></html>\n```\n\nLet me know if you would like any changes.";
+        when(llmClient.complete(any(LlmRequest.class)))
+                .thenReturn(new LlmResponse(reply, 1, 1, "stop", null));
+
+        ReportService.GeneratedHtml generated = service.generateHtmlViaLlm("prompt", "Weekly", 16384);
+
+        assertThat(generated.llmProduced()).isTrue();
+        assertThat(generated.html())
+                .startsWith("<!DOCTYPE html>")
+                .endsWith("</html>")
+                .doesNotContain("```")
+                .doesNotContain("Sure — here is the report")
+                .doesNotContain("Let me know");
+    }
+
+    @Test
+    void generateHtmlViaLlm_extractsRawHtmlDocumentAfterPreambleWithoutFence() {
+        String reply = "Here you go:\n\n"
+                + "<!doctype html><html><body><h1>Summary</h1>"
+                + "<p>This summary covers the overnight runs and the decisions the operator still owes.</p>"
+                + "</body></html>\n\nHope that helps.";
+        when(llmClient.complete(any(LlmRequest.class)))
+                .thenReturn(new LlmResponse(reply, 1, 1, "stop", null));
+
+        ReportService.GeneratedHtml generated = service.generateHtmlViaLlm("prompt", "Summary", 16384);
+
+        assertThat(generated.llmProduced()).isTrue();
+        assertThat(generated.html())
+                .startsWith("<!doctype html>")
+                .endsWith("</html>")
+                .doesNotContain("Here you go")
+                .doesNotContain("Hope that helps");
+    }
+
+    @Test
     void capture_storesContentVerbatimAndPublishesEvent() throws Exception {
         ReportArtifact result = service.capture("SDD QA Report", "owner-1", "# QA Report\n\nAll checks passed.");
 

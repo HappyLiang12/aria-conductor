@@ -168,7 +168,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
           <TabsList
             variant="line"
             aria-label="Configure sections"
-            className="tabs h-auto w-full shrink-0 flex-wrap justify-start gap-1 rounded-none bg-transparent px-3.5 pt-2.5"
+            className="tabs group-data-horizontal/tabs:h-auto min-h-8 w-full shrink-0 flex-wrap justify-start gap-1 rounded-none bg-transparent px-3.5 pt-2.5"
           >
             <TabsTrigger value="skills" className={CONFIGURE_TAB_CLASS}>
               Skills

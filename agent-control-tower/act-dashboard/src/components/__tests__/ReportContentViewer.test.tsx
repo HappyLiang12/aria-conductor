@@ -31,6 +31,35 @@ describe('ReportContentViewer', () => {
     expect(frame?.getAttribute('srcDoc')).toContain('Weekly Report');
   });
 
+  it('strips a prose preamble and fence, rendering only the embedded HTML document', () => {
+    const content =
+      'Sure, here is the report you asked for:\n\n```html\n' +
+      '<!DOCTYPE html><html><body><h1>Weekly Report</h1><p>hello world</p></body></html>\n' +
+      '```\n\nLet me know if you would like any changes.';
+    const { container } = render(<ReportContentViewer content={content} title="Weekly" />);
+
+    const frame = container.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    const srcDoc = frame?.getAttribute('srcDoc') ?? '';
+    expect(srcDoc).toContain('Weekly Report');
+    expect(srcDoc).not.toContain('Sure, here is the report');
+    expect(srcDoc).not.toContain('Let me know');
+    expect(srcDoc).not.toContain('```');
+  });
+
+  it('renders a raw HTML document that follows a prose preamble', () => {
+    const content =
+      'Here you go:\n\n<!doctype html><html><body><h1>Summary</h1></body></html>\n\nHope that helps.';
+    const { container } = render(<ReportContentViewer content={content} title="Summary" />);
+
+    const frame = container.querySelector('iframe');
+    expect(frame).not.toBeNull();
+    const srcDoc = frame?.getAttribute('srcDoc') ?? '';
+    expect(srcDoc).toContain('Summary');
+    expect(srcDoc).not.toContain('Here you go');
+    expect(srcDoc).not.toContain('Hope that helps');
+  });
+
   // Task 15 characterization, NOT RED: `sandbox=""` already existed. This pins
   // the structural boundary only. Actual iframe execution isolation belongs to
   // the browser case in e2e/ui-c-report-boundary.spec.ts; jsdom cannot claim it.

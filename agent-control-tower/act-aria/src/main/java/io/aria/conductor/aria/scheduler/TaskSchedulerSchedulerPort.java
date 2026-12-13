@@ -128,5 +128,26 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
         if (callback != null) {
             callback.accept(job.getId());
         }
+        refreshNextFireAt(job);
+    }
+
+    /**
+     * The CronTrigger has already armed the next recurring fire; this refreshes
+     * the displayed {@code nextFireAt} from the same expression. A read/write
+     * failure must not fail a fire that already reached the operator.
+     */
+    private void refreshNextFireAt(ScheduledJob job) {
+        if ("ONE_SHOT".equals(job.getScheduleType())) return;
+        try {
+            jobRepository.findById(job.getId()).ifPresent(entity -> {
+                Instant now = Instant.now();
+                entity.setNextFireAt(ScheduledJobService.computeNextFireAt(
+                        entity.getScheduleType(), entity.getScheduleExpression(), now));
+                entity.setUpdatedAt(now);
+                jobRepository.save(entity);
+            });
+        } catch (RuntimeException e) {
+            log.warn("Failed to refresh nextFireAt for job [{}]: {}", job.getId(), e.getMessage());
+        }
     }
 }

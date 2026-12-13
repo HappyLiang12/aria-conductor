@@ -34,12 +34,21 @@ function formatTime(iso: string): string {
   return formatTimestamp(iso);
 }
 
+/**
+ * The audit row's runtime epoch is harness vocabulary: the legacy listener
+ * writes "Agent 'X' of type ADK created". Display it as "created" without
+ * touching the backend contract those rows are pinned to.
+ */
+function humanizeDetails(details: string): string {
+  return sanitizeTechnicalText(details).replace(/ of type ADK created/gi, ' created');
+}
+
 function describe(ev: ActivityEvent): string {
   const subject = ev.resourceType
     ? ev.resourceType.charAt(0).toUpperCase() + ev.resourceType.slice(1)
     : 'Event';
   const action = ev.action ? ev.action.replace(/_/g, ' ') : 'updated';
-  const extra = ev.details ? ` — ${sanitizeTechnicalText(ev.details).slice(0, 60)}` : '';
+  const extra = ev.details ? ` — ${humanizeDetails(ev.details).slice(0, 60)}` : '';
   return `${subject} · ${action}${extra}`;
 }
 

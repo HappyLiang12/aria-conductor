@@ -86,6 +86,8 @@ jobs:
             '  opensandbox-server:' \
             '    ports:' \
             '      - "127.0.0.1:8090:8080"' \
+            '    networks:' \
+            '      - default' \
             > "${{ runner.temp }}/opensandbox-host-ci.yml"
           docker compose -f docker-compose.yml -f "${{ runner.temp }}/opensandbox-host-ci.yml" up -d --wait opensandbox-server
       - name: Wait for the OpenSandbox server health

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ApprovalMode } from '../../types';
 import { useAriaLive, type AriaLiveStatus } from '../../hooks/useAriaLive';
+import { openConfigure } from '../../api/errorPresentation';
 import { LiveVideoOverlay } from './LiveVideoOverlay';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
@@ -158,8 +159,21 @@ export function WebLiveBar({ conversationId, approvalMode }: WebLiveBarProps) {
       )}
 
       {live.error && (
-        <div className="w-full">
+        <div className="w-full space-y-2">
           <StateNotice kind="error" title="Live session" message={live.error} />
+          {/* The backend keeps the terse "live bridge unavailable" wire message
+              (contract tests pin it); the fix an operator needs is credentials,
+              so it is stated here beside a direct route to the provider config. */}
+          {/live bridge unavailable/i.test(live.error) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs leading-[18px] text-muted-foreground">
+              <span>
+                DashScope Live credentials are not configured. Add them in Configure → LLM Providers.
+              </span>
+              <Button type="button" size="sm" variant="outline" onClick={() => openConfigure('llm')}>
+                Open Configure
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -5,6 +5,7 @@ import { listAgents } from '../api/agents';
 import type { Agent, AgentHealthStatus } from '../types';
 import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
+import { displayAgentRole } from '../utils/agentRole';
 import { agentRef, referencePayload } from '../utils/reference';
 import { dispatchOpenAgentDrawer } from './DrawerContext';
 import { RuntimeBadge } from './RuntimeBadge';
@@ -59,7 +60,7 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
  */
 function AgentRow({ agent }: { agent: Agent }) {
   const displayName = (agent.name ?? '').trim() || 'Unknown agent';
-  const role = agent.role?.trim() || agent.agentType || 'agent';
+  const role = displayAgentRole(agent, 'Agent');
   const health = healthPresentation(agent.healthStatus);
   const taskLine = `${role} · ${agent.model?.trim() || 'no model selected'}`;
 

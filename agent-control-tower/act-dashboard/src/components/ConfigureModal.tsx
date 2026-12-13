@@ -168,7 +168,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
           <TabsList
             variant="line"
             aria-label="Configure sections"
-            className="tabs h-auto w-full shrink-0 justify-start gap-1 overflow-x-auto rounded-none bg-transparent px-3.5 pt-2.5"
+            className="tabs h-auto w-full shrink-0 flex-wrap justify-start gap-1 rounded-none bg-transparent px-3.5 pt-2.5"
           >
             <TabsTrigger value="skills" className={CONFIGURE_TAB_CLASS}>
               Skills
@@ -251,7 +251,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
 // C tabs keep the 44px touch target on a narrow/coarse pointer and the 32px
 // desktop control height; the label is the accessible name (no glyph prefix).
 const CONFIGURE_TAB_CLASS =
-  'h-auto min-h-11 flex-none rounded-t-md px-3.5 py-2 text-[13px] leading-5 font-medium sm:min-h-8';
+  'h-auto min-h-11 flex-none rounded-t-md px-3.5 py-2 text-[13px] leading-5 font-medium whitespace-nowrap sm:min-h-8';
 
 interface SkillsPaneProps {
   skills: SkillRow[];

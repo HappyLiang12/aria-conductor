@@ -412,6 +412,9 @@ export function RunsPage() {
 
       {filteredRuns.length > 0 && (
         <SectionCard title="Run History" count={filteredRuns.length}>
+          <p className="mb-2 text-xs leading-[18px] text-muted-foreground sm:hidden">
+            Swipe table horizontally for actions →
+          </p>
           <div className="table-wrapper overflow-x-auto rounded-md border border-border">
             <table className="data-table w-full border-collapse text-sm" aria-label="Run history">
               <thead>

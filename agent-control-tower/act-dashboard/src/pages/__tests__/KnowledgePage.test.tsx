@@ -559,13 +559,13 @@ describe('KnowledgePage C governance (Task 13)', () => {
 
     const pendingTitle = await screen.findByText(LONG_ITEM);
     expect(pendingTitle).toHaveAttribute('title', LONG_ITEM);
-    expect(pendingTitle).toHaveClass('break-words', 'wrap-anywhere');
-    expect(pendingTitle).not.toHaveClass('truncate');
+    expect(pendingTitle).toHaveClass('break-words');
+    expect(pendingTitle).not.toHaveClass('wrap-anywhere', 'truncate');
 
     const liveTitle = screen.getByText(`${LONG_ITEM} approved`);
     expect(liveTitle).toHaveAttribute('title', `${LONG_ITEM} approved`);
-    expect(liveTitle).toHaveClass('break-words', 'wrap-anywhere');
-    expect(liveTitle).not.toHaveClass('truncate');
+    expect(liveTitle).toHaveClass('break-words');
+    expect(liveTitle).not.toHaveClass('wrap-anywhere', 'truncate');
   });
 
   it('labels partial ownership instead of leaving it blank or showing a raw id', async () => {

@@ -27,6 +27,7 @@ import { useDrawerContext } from './DrawerContext';
 import { apiErrorMessage } from '../api/operatorSession';
 import { useWebSocketContext } from './Layout';
 import { eventLabel } from '../utils/eventLabels';
+import { displayAgentRole } from '../utils/agentRole';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { sanitizeTechnicalText } from '../utils/reference';
@@ -750,7 +751,7 @@ export function AgentDrawer() {
           <div className="min-w-0 flex-1">
             <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
               {agent
-                ? `${agent.role || agent.agentType} · ${agent.model || '—'}`
+                ? `${displayAgentRole(agent, 'Agent')} · ${agent.model || '—'}`
                 : agentQuery.isLoading
                 ? 'Loading…'
                 : 'Select an agent'}

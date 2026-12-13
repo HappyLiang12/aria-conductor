@@ -514,6 +514,7 @@ export default function MainChatPage() {
 
   const { progress, replay } = useLiveProgress(activeRunId);
   const { subscribe } = useWebSocketContext();
+  const queryClient = useQueryClient();
 
   /**
    * Working state for both an open turn and a re-adopted run. Keeping it derived
@@ -606,9 +607,12 @@ export default function MainChatPage() {
     setActiveRunId(null);
     setActiveRun(null);
     setActiveRunMode(null);
+    // The turn may have proposed memories; refresh the strip so they appear
+    // without a page reload.
+    void queryClient.invalidateQueries({ queryKey: ['memory-proposals'] });
     void refreshConversations();
     void reloadConversation();
-  }, [refreshConversations, reloadConversation]);
+  }, [queryClient, refreshConversations, reloadConversation]);
 
   const openConversation = useCallback(async (id: string) => {
     const token = ++loadTokenRef.current;
@@ -831,8 +835,11 @@ export default function MainChatPage() {
     activeRunIdRef.current = null;
     setActiveRunId(null);
     if (runId) void replay(runId);
+    // The turn may have proposed memories; refresh the strip so they appear
+    // without a page reload.
+    void queryClient.invalidateQueries({ queryKey: ['memory-proposals'] });
     void refreshConversations();
-  }, [refreshConversations, replay]);
+  }, [queryClient, refreshConversations, replay]);
 
   /**
    * The re-adopted run's own end signal. Its SSE stream belonged to the page

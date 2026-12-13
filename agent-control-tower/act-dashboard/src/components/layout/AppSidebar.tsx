@@ -1,3 +1,4 @@
+import { useCallback, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen,
@@ -22,6 +23,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
+  useSidebar,
 } from '@/components/ui/sidebar';
 
 export const NAV_GROUPS = [
@@ -59,7 +61,7 @@ export const NAV_GROUPS = [
   },
 ];
 
-function openConfigure() {
+function dispatchConfigure() {
   window.dispatchEvent(new CustomEvent('act:open-configure'));
   document.body.classList.add('configure-open');
 }
@@ -94,12 +96,37 @@ const RAIL_ACTIVE =
 export function AppSidebar() {
   const { pathname } = useLocation();
   const active = (path: string) => (path === '/' ? pathname === '/' : pathname.startsWith(path));
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const pendingConfigureRef = useRef(false);
+
+  // Below md the sidebar is a modal Sheet. While it is mounted, Base UI marks
+  // every sibling of the Sheet portal (including the Configure dialog) with
+  // aria-hidden, so the dialog would be missing from the ARIA tree. Close the
+  // Sheet first and open Configure once it has released that lock.
+  const openConfigure = useCallback(() => {
+    if (isMobile && openMobile) {
+      pendingConfigureRef.current = true;
+      setOpenMobile(false);
+      return;
+    }
+    dispatchConfigure();
+  }, [isMobile, openMobile, setOpenMobile]);
+
+  const handleOpenChangeComplete = useCallback((open: boolean) => {
+    if (open || !pendingConfigureRef.current) return;
+    pendingConfigureRef.current = false;
+    dispatchConfigure();
+  }, []);
 
   return (
     // `rail` keeps the legacy E2E container hook (specs wait on `.rail` being
     // visible before driving the SPA). The link-level `rail-btn` hook carries
     // the same contract for destinations.
-    <Sidebar collapsible="icon" className={RAIL_CONTAINER}>
+    <Sidebar
+      collapsible="icon"
+      className={RAIL_CONTAINER}
+      onOpenChangeComplete={handleOpenChangeComplete}
+    >
       <SidebarContent>
         {NAV_GROUPS.map((group) => (
           <SidebarGroup key={group.label}>

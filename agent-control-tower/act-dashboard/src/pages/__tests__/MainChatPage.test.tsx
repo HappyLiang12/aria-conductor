@@ -85,13 +85,16 @@ const mockProgress = getRunProgress as unknown as ReturnType<typeof vi.fn>;
 
 function renderPage(initialEntry = '/aria') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[initialEntry]}>
-        <MainChatPage />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
+  return {
+    qc,
+    ...render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <MainChatPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 /**
@@ -198,6 +201,25 @@ describe('MainChatPage', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Stop the turn/i })).toBeNull());
     expect(await screen.findByRole('button', { name: /Send message/i })).toBeTruthy();
     await waitFor(() => expect(mockProgress).toHaveBeenCalledWith('run-1', 0));
+  });
+
+  it('invalidates pending memory proposals when a live turn finishes', async () => {
+    holdStream();
+    const { qc } = renderPage();
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+
+    await sendText('Status?');
+    const callbacks = mockStream.mock.calls[0][3] as StreamCallbacks;
+    act(() => callbacks.onThinking?.('run-1'));
+    await screen.findByRole('button', { name: /Stop the turn/i });
+
+    act(() => callbacks.onDone?.({ runId: 'run-1', conversationId: 'conv-1', intent: 'status' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Stop the turn/i })).toBeNull());
+
+    // PendingMemoryStrip reads ['memory-proposals', 'PENDING']; invalidating the
+    // prefix refetches it so a proposal lands without a page reload.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['memory-proposals'] });
   });
 
   it('stops the turn through the server cancel path once the run id is known', async () => {

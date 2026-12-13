@@ -156,11 +156,15 @@ function Sidebar({
   className,
   children,
   dir,
+  onOpenChangeComplete,
   ...props
 }: React.ComponentProps<"div"> & {
   side?: "left" | "right"
   variant?: "sidebar" | "floating" | "inset"
   collapsible?: "offcanvas" | "icon" | "none"
+  // Fires once the mobile Sheet's open/close transition has finished, after its
+  // modal focus manager has released the aria-hidden lock on outside content.
+  onOpenChangeComplete?: (open: boolean) => void
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
 
@@ -181,7 +185,12 @@ function Sidebar({
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
+      <Sheet
+        open={openMobile}
+        onOpenChange={setOpenMobile}
+        onOpenChangeComplete={onOpenChangeComplete}
+        {...props}
+      >
         <SheetContent
           dir={dir}
           data-sidebar="sidebar"

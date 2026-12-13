@@ -5,20 +5,32 @@ import { test, expect, type Page } from '@playwright/test';
  *
  * Covers:
  * 1. GET /api/v1/agents/templates returns correct shape and count
- * 2. AgentCatalog renders 3 template cards from the API response
+ * 2. AgentCatalog renders all built-in template cards from the API response
  * 3. Deploy button calls POST /api/v1/agents/from-template/{name} correctly
  * 4. Agents page "From Template" dropdown populates from the API
  * 5. Crew page "+ Add Agent" Role dropdown populates from the API
  * 6. createFromTemplate path is correct (NOT /api/v1/agents/templates/{id})
  *
- * Templates expected:
- *   "ba"   – Business Analyst Agent
- *   "dev"  – Developer Agent
- *   "qa"   – QA Agent
+ * Templates expected (3 SDD + 4 PA):
+ *   "ba"       – Business Analyst Agent
+ *   "dev"      – Developer Agent
+ *   "qa"       – QA Agent
+ *   "inbox"    – Inbox Triage Agent
+ *   "calendar" – Calendar Planner Agent
+ *   "travel"   – Travel Concierge Agent
+ *   "errands"  – Errands Assistant Agent
  */
 
-const EXPECTED_TEMPLATE_NAMES = ['ba', 'dev', 'qa'];
-const EXPECTED_TEMPLATE_LABELS = ['Business Analyst Agent', 'Developer Agent', 'QA Agent'];
+const EXPECTED_TEMPLATE_NAMES = ['ba', 'dev', 'qa', 'inbox', 'calendar', 'travel', 'errands'];
+const EXPECTED_TEMPLATE_LABELS = [
+  'Business Analyst Agent',
+  'Developer Agent',
+  'QA Agent',
+  'Inbox Triage Agent',
+  'Calendar Planner Agent',
+  'Travel Concierge Agent',
+  'Errands Assistant Agent',
+];
 
 // ─────────────────────────────────────────────────────────────────────
 test.describe('Issue #80: Template API migration', () => {
@@ -50,7 +62,7 @@ test.describe('Issue #80: Template API migration', () => {
 
     expect(templatesResponse).not.toBeNull();
     expect(Array.isArray(templatesResponse)).toBe(true);
-    expect(templatesResponse.length).toBe(3);
+    expect(templatesResponse.length).toBe(EXPECTED_TEMPLATE_NAMES.length);
 
     // Verify each template has all required fields
     const requiredFields = ['id', 'label', 'agentType', 'role', 'model', 'provider', 'description'];
@@ -64,13 +76,13 @@ test.describe('Issue #80: Template API migration', () => {
   });
 
   // ── Test 2 ───────────────────────────────────────────────────────
-  test('AgentCatalog renders 3 template cards', async ({ page }) => {
+  test('AgentCatalog renders all built-in template cards', async ({ page }) => {
     const catalog = page.locator('[data-testid="agent-catalog"]');
     await expect(catalog).toBeVisible({ timeout: 10_000 });
 
-    // Verify exactly 3 template cards
+    // Verify exactly EXPECTED_TEMPLATE_NAMES.length template cards
     const cards = catalog.locator('.tmpl');
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(EXPECTED_TEMPLATE_NAMES.length);
 
     // Verify each card has label, role, and description text content
     const cardCount = await cards.count();

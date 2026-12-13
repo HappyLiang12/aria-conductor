@@ -136,7 +136,7 @@ class ToolCatalogParityTest {
         expected.put("update_llm_provider", ToolPolicy.OPERATOR_ONLY);
         expected.put("delete_llm_provider", ToolPolicy.OPERATOR_ONLY);
         expected.put("activate_llm_provider", ToolPolicy.OPERATOR_ONLY);
-        expected.put("test_llm_provider", ToolPolicy.OPERATOR_ONLY);
+        expected.put("test_llm_provider", ToolPolicy.WORKER_READ);
         // aria assistant surfaces
         expected.put("list_notifications", ToolPolicy.WORKER_READ);
         expected.put("get_unread_notification_count", ToolPolicy.WORKER_READ);
@@ -236,7 +236,7 @@ class ToolCatalogParityTest {
         assertThat(catalog.names()).hasSize(68);
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
-                .hasSize(10);
+                .hasSize(9);
     }
 
     /**
@@ -265,67 +265,46 @@ class ToolCatalogParityTest {
                     .contains("ar_render (WORKER_READ)")
                     // R3: the ask tool is visible with its own class, not hidden as operator-only.
                     .contains("ask_knowledge (APPROVAL_REQUIRED)");
-            // 70 descriptors minus the 10 operator-only entries.
-            assertThat(section.content().lines()).hasSize(60);
+            // 70 descriptors minus the 9 operator-only entries.
+            assertThat(section.content().lines()).hasSize(61);
             assertThat(section.content().length()).isLessThan(3_000);
             assertThat(section.truncated()).isFalse();
         });
     }
 
     /**
-     * A catalog entry that advertises a tool without saying the platform refuses a worker is the
-     * same dishonesty class this program removes. Ten operator-only tools refuse a run-scoped
-     * worker credential with FORBIDDEN, so all ten descriptions must say so; dropping one sentence
-     * from any entry fails here rather than silently widening what the prompt promises.
+     * Phase 1: the former OPERATOR_ONLY tools are governed by their risk tier, so
+     * every destructive description must say what the unified policy does — and say
+     * it with the one shared clause, in this catalog AND the {@code @Tool} copy.
      */
     @Test
-    void everyOperatorOnlyDescriptionStatesThatAWorkerIsRefused() {
+    void everyOperatorOnlyDescriptionStatesTheDestructivePolicy() {
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
-                .hasSize(10)
+                .hasSize(9)
                 .allSatisfy(tool -> assertThat(tool.description())
                         .as("description of '%s'", tool.name())
-                        .contains("Operator authority only:")
-                        .contains("refused with FORBIDDEN"));
+                        .contains("This is a destructive tool")
+                        .contains("approval mode is FULL")
+                        .contains("waits for a per-call operator approval")
+                        .endsWith(ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE));
     }
 
     /**
-     * T48 (re-review rev-mcp m2 / N3). The shipped default is
-     * {@code aria.mcp.auth-mode: none} ({@code act-app/src/main/resources/application.yml:85}):
-     * the filter requires no credential and injects none, so a caller presenting none publishes
-     * no actor, {@code McpActorContext.require} refuses it, and the ten OPERATOR_ONLY tools fail
-     * closed for an OPERATOR as well. Every one of those descriptions said only that a run-scoped
-     * worker is refused — half the truth on a default install, and the wrong half for the
-     * credential the tools are meant for.
-     *
-     * <p>Additive: the "worker is refused" pin above still holds, and the clause is one
-     * constant so the catalog and the {@code @Tool} copies cannot drift apart on it. The wording
-     * is deliberately not "no actor is ever published": a caller that DOES present a valid bearer
-     * is resolved in every mode ({@code McpServerConfig.actorTransportContext}), so the refusal
-     * is about the credential nobody sent, not about the mode disabling authentication.
-     *
-     * <p>T49 (N-T48-6): the legacy {@code token} mode is the third case and was silent. There
-     * {@code McpTokenFilter} accepts only the static token (an operator bearer is 401) and that
-     * token resolves no actor, so the class is unreachable there as well; the clause says so and
-     * names the mode that works.
+     * Phase 1 removed human authentication and the transport auth modes, so no
+     * description may still talk about an "operator-authenticated MCP session",
+     * a bearer credential, or {@code aria.mcp.auth-mode}. The unified policy
+     * wording replaced it on every former operator-only tool.
      */
     @Test
-    void everyOperatorOnlyDescriptionStatesThatTheNoCredentialModeRefusesACredentiallessCall() {
-        assertThat(catalog.tools())
-                .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
-                .hasSize(10)
-                .allSatisfy(tool -> assertThat(tool.description())
-                        .as("description of '%s'", tool.name())
-                        .contains("requires an operator-authenticated MCP session")
-                        .contains("the caller is identified only from a valid operator bearer credential")
-                        .contains("auth-mode=none")
-                        .contains("a call that presents none is refused")
-                        // T49 N-T48-6: the legacy token mode identifies no actor either, so
-                        // the same class is unreachable there; the wording must not be silent.
-                        .contains("the legacy token mode accepts only its static token")
-                        .contains("which identifies no actor")
-                        .contains("use aria.mcp.auth-mode=actor")
-                        .endsWith(ToolCatalog.OPERATOR_SESSION_CLAUSE));
+    void noDescriptionMentionsTheRemovedAuthenticationModes() {
+        assertThat(catalog.tools()).allSatisfy(tool -> assertThat(tool.description())
+                .as("description of '%s'", tool.name())
+                .doesNotContain("operator-authenticated")
+                .doesNotContain("operator bearer credential")
+                .doesNotContain("aria.mcp.auth-mode")
+                .doesNotContain("legacy token mode")
+                .doesNotContain("refused with FORBIDDEN"));
     }
 
     /**
@@ -349,17 +328,17 @@ class ToolCatalogParityTest {
     }
 
     /**
-     * The two entity reads refuse a PENDING view to a worker, so their descriptions must say that
-     * PENDING is a review status with an operator-only listing/read rather than leaving the reader
-     * with ACTIVE/MERGED/RETIRED as the whole status set. The detail read must also name where the
-     * operator does look: the explicit {@code status=PENDING} detail filter.
+     * Phase 1: PENDING is still review material, but the listing is no longer
+     * refused to a non-operator caller — the unified policy owns authorization.
+     * The description must state the review listing plainly.
      */
     @Test
-    void theEntityReadDescriptionsStateThePendingOperatorGuard() {
+    void theEntityReadDescriptionsStateThePendingReviewListing() {
         assertThat(catalog.find("list_memory_entities").orElseThrow().description())
                 .contains("status=PENDING")
-                .contains("operator authority only")
-                .contains("refused with FORBIDDEN");
+                .contains("returns the pending review rows")
+                .doesNotContain("operator authority only")
+                .doesNotContain("refused with FORBIDDEN");
         assertThat(catalog.find("get_memory_entity").orElseThrow().description())
                 .contains("PENDING entity is review material")
                 .contains("this agent-facing detail read reports it as not found")
@@ -389,13 +368,11 @@ class ToolCatalogParityTest {
      * PENDING key is refused as a conflict (the row comes back unchanged from {@code createEntity}
      * and {@code requireEntityForFact} demands an ACTIVE parent for the ACTIVE fact an operator
      * writes). The decided-key clause showed the omission was not deliberate. The re-proposal clause
-     * also hid that a worker's call retires the key's live ACTIVE and PENDING facts and its ACTIVE
-     * relations before the new proposal is written ({@code rePropose} / {@code retireLiveGraph}), so
-     * a worker's call can close proposals another run left awaiting review. Both clauses are now the
-     * shipped truth, and this pin holds them rather than the old wording.
+     * <p>Phase 1 rewrites the actor half: the write shape follows the calling run's
+     * approval mode, not a credential. The pins below hold that shipped truth.
      */
     @Test
-    void rememberFactDescribesBothShapesAndTheProposalRatherThanWriteRule() {
+    void rememberFactDescribesBothShapesAndTheApprovalModeWriteRule() {
         assertThat(catalog.find("remember_fact").orElseThrow().description())
                 .contains("exactly one of two shapes")
                 .contains("(entityId)")
@@ -405,16 +382,17 @@ class ToolCatalogParityTest {
                 .contains("(the fact proposal commits in its own transaction)")
                 .as("the existing ACTIVE-key case the old wording denied")
                 .contains("an existing ACTIVE key adds the fact to that entity")
-                .as("the existing PENDING-key case: a worker's proposal only, an operator call conflicts")
-                .contains("an existing PENDING key takes only a worker's PENDING proposal")
-                .contains("an operator call on a PENDING key is refused as a conflict")
-                .as("the decided-key case, which only a worker's call re-proposes")
-                .contains("A RETIRED or MERGED key is re-proposed to PENDING by a worker's call")
+                .as("the existing PENDING-key case: a proposal only, a FULL-mode write conflicts")
+                .contains("an existing PENDING key takes only a PENDING proposal")
+                .contains("a FULL-mode active write on a PENDING key is refused as a conflict")
+                .as("the decided-key case, re-proposed to PENDING")
+                .contains("A RETIRED or MERGED key is re-proposed to PENDING")
                 .as("and the live graph that re-proposal closes, so the operator knows what it retires")
                 .contains("which retires that key's live ACTIVE and PENDING facts and ACTIVE relations")
-                .as("and the operator call on a decided key, which is refused")
-                .contains("an operator call on a decided key is refused as a conflict")
-                .contains("PENDING extraction proposal that an operator must approve");
+                .as("and the FULL-mode write on a decided key, which is refused")
+                .contains("a FULL-mode active write on a decided key is refused as a conflict")
+                .as("the approval-mode write rule")
+                .contains("FULL writes ACTIVE memory, while ASK and AUTO record a PENDING extraction proposal that an operator must approve");
     }
 
     /**
@@ -472,9 +450,10 @@ class ToolCatalogParityTest {
      * {@code MemoryToolsTest#aWorkerListOfActiveProposalsKeepsTheEntityRow}.
      */
     @Test
-    void listMemoryProposalsDescriptionStatesWhichCredentialSeesTheEntityRow() {
-        String clause = "An entity row is listed for status ACTIVE or RETIRED to any credential; a PENDING "
-                + "entity row, with its canonical key in factKey, is returned to an operator credential only.";
+    void listMemoryProposalsDescriptionStatesWhichCallerSeesTheEntityRow() {
+        String clause = "An entity row is listed for status ACTIVE or RETIRED to any caller; a PENDING "
+                + "entity row, with its canonical key in factKey, is returned only when the calling "
+                + "run's approval mode is FULL.";
 
         assertThat(catalog.find("list_memory_proposals").orElseThrow().description())
                 .as("catalog mirror")
@@ -487,21 +466,24 @@ class ToolCatalogParityTest {
     }
 
     /**
-     * T29 Item 6 (P3). {@code get_memory_entity} described only the not-found outcome, but the read
-     * has a FORBIDDEN fallback for a PENDING row that reaches it without operator authority. Both
-     * outcomes are stated, on both copies.
+     * Phase 1: {@code get_memory_entity} no longer carries a FORBIDDEN fallback —
+     * a PENDING row is simply reported as not found on this agent-facing read, and
+     * both copies must state exactly that.
      */
     @Test
-    void getMemoryEntityDescriptionStatesBothTheNotFoundAndTheForbiddenOutcome() {
-        String clause = "Should a PENDING row still reach this read, an operator credential may see it "
-                + "and any other credential is refused with FORBIDDEN.";
+    void getMemoryEntityDescriptionStatesTheNotFoundReviewOutcome() {
+        String clause = "A PENDING entity is review material: this agent-facing detail read reports it "
+                + "as not found, and the operator reviews it with the explicit status=PENDING detail "
+                + "filter on the Memory page.";
 
         assertThat(catalog.find("get_memory_entity").orElseThrow().description())
                 .as("catalog mirror")
-                .contains(clause);
+                .contains(clause)
+                .doesNotContain("FORBIDDEN");
         assertThat(registeredDescription("get_memory_entity"))
                 .as("registered @Tool annotation")
-                .contains(clause);
+                .contains(clause)
+                .doesNotContain("FORBIDDEN");
     }
 
     private static String registeredRememberFactDescription() {

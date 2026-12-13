@@ -154,7 +154,6 @@ test('the changes filter covers the bridge, the peer fixtures, the scripts and t
     ['the e2e scripts', 'e2e/agent-core/sandbox-lifecycle.test.mjs'],
     ['the stack scripts', 'scripts/start-backend.sh'],
     ['the opencode sandbox image', 'agent-control-tower/opencode-sandbox/Dockerfile'],
-    ['the qoder sandbox image', 'agent-control-tower/qoder-sandbox/Dockerfile'],
     ['the runtime sandbox image', 'agent-control-tower/runtime-sandbox/test.Dockerfile'],
     ['the dashboard package', 'agent-control-tower/act-dashboard/src/App.tsx'],
     ['the Java modules', 'agent-control-tower/act-execution/src/main/java/io/aria/conductor/execution/ExecutionModule.java'],

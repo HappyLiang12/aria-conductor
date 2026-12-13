@@ -12,24 +12,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(classes = {McpTestBootstrap.class, McpEndpointIntegrationTest.SignalBeans.class},
+@SpringBootTest(classes = {McpTestBootstrap.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "aria.mcp.enabled=true",
-        "aria.mcp.auth-mode=none"
+        "aria.mcp.enabled=true"
 })
 class McpEndpointIntegrationTest {
-
-    /** The token service the worker-bearer test needs; the stream beans come from the bootstrap. */
-    @org.springframework.boot.test.context.TestConfiguration
-    static class SignalBeans {
-        @org.springframework.context.annotation.Bean
-        io.aria.conductor.execution.security.ActorTokenService actorTokenService() {
-            return new io.aria.conductor.execution.security.ActorTokenService();
-        }
-    }
-
-    @org.springframework.beans.factory.annotation.Autowired
-    io.aria.conductor.execution.security.ActorTokenService actorTokens;
 
     @org.springframework.beans.factory.annotation.Autowired
     io.aria.conductor.execution.engine.RunStreamRegistry runStreams;
@@ -137,19 +124,18 @@ class McpEndpointIntegrationTest {
 
     /**
      * The deterministic, model-free proof of the device delivery path: a real MCP
-     * session authenticates as the run's worker, the tool executes, and the frame is
-     * written to that run's live stream. The ack's {@code delivered:true} is the
-     * registry's own answer, so a frame that never reached a stream cannot pass.
+     * session carries its run id in {@code X-Aria-Run-Id}, the tool executes, and
+     * the frame is written to that run's live stream. The ack's {@code delivered:true}
+     * is the registry's own answer, so a frame that never reached a stream cannot pass.
      */
     @Test
-    void arRenderEmitsTheFrameOnTheWorkersRunStream() {
+    void arRenderEmitsTheFrameOnTheRunsStream() {
         java.util.UUID runId = java.util.UUID.randomUUID();
-        String workerToken = actorTokens.issueWorker(runId, java.time.Instant.now().plusSeconds(120));
         runStreams.register(runId, new org.springframework.web.servlet.mvc.method.annotation.SseEmitter(60_000L));
 
         try (McpSyncClient client = McpClient.sync(
                 HttpClientSseClientTransport.builder("http://localhost:" + port)
-                        .customizeRequest(builder -> builder.header("Authorization", "Bearer " + workerToken))
+                        .customizeRequest(builder -> builder.header("X-Aria-Run-Id", runId.toString()))
                         .build())
                 .requestTimeout(java.time.Duration.ofSeconds(10))
                 .build()) {
@@ -168,9 +154,9 @@ class McpEndpointIntegrationTest {
         }
     }
 
-    /** No credential means no run to address: the ack is returned, nothing is emitted. */
+    /** No run header means no run to address: the ack is returned, nothing is emitted. */
     @Test
-    void arRenderWithoutACredentialIsAcknowledgedButNotDelivered() {
+    void arRenderWithoutARunHeaderIsAcknowledgedButNotDelivered() {
         try (McpSyncClient client = McpClient.sync(
                 HttpClientSseClientTransport.builder("http://localhost:" + port).build())
                 .requestTimeout(java.time.Duration.ofSeconds(10))

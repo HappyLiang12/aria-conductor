@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import { listProviders, createProvider, updateProvider, deleteProvider, testProvider, activateProvider } from '../api/llmProviders';
-import { apiErrorMessage, isOperatorRejection } from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import { presentError } from '../api/errorPresentation';
 import { ErrorNotice } from '../components/ErrorNotice';
 import { StateNotice } from '../components/StateNotice';
@@ -73,16 +73,9 @@ export function SettingsPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState<CreateLlmProviderRequest>(emptyForm);
   const [testingId, setTestingId] = useState<string | null>(null);
-  // Every provider mutation is operator-only server-side. A refusal is a session
-  // problem, not a failed save, so it renders one actionable notice instead of a
-  // toast that repeats whatever the transport said.
-  const [refusal, setRefusal] = useState<unknown | null>(null);
-  // The delete refusal belongs to the Confirm Delete dialog, which stays open on
-  // failure: it renders there, not on the page behind the overlay.
-  const [deleteRefusal, setDeleteRefusal] = useState<unknown | null>(null);
-  // A non-refusal delete failure keeps the dialog open too, so its text also
-  // renders there: the toast container (z-index 1000) is dimmed and blurred
-  // behind `.modal-overlay` (z-index 2000), unreadable where it matters.
+  // A delete failure keeps the dialog open, so its text renders there: the toast
+  // container (z-index 1000) is dimmed and blurred behind `.modal-overlay`
+  // (z-index 2000), unreadable where it matters.
   const [deleteFailure, setDeleteFailure] = useState<unknown | null>(null);
 
   const { data: providers, isLoading, error, refetch } = useQuery({
@@ -94,7 +87,6 @@ export function SettingsPage() {
     mutationFn: createProvider,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
-      setRefusal(null);
       setShowForm(false);
       setForm(emptyForm);
       setFormErrors({});
@@ -107,7 +99,6 @@ export function SettingsPage() {
     mutationFn: ({ id, req }: { id: string; req: Partial<CreateLlmProviderRequest> }) => updateProvider(id, req),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
-      setRefusal(null);
       setEditState({ open: false, provider: null });
       setForm(emptyForm);
       setFormErrors({});
@@ -120,21 +111,13 @@ export function SettingsPage() {
     mutationFn: deleteProvider,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
-      setRefusal(null);
-      setDeleteRefusal(null);
       setDeleteFailure(null);
       setConfirmDelete({ open: false, id: '', name: '' });
       addToast('Provider deleted', 'success');
     },
-    // Task 37 / Item 6: only a success closes the Confirm Delete dialog, so a
-    // refusal must land INSIDE it. Page-level copy would sit behind the overlay
-    // — in the document, invisible to the operator who caused it.
+    // Only a success closes the Confirm Delete dialog, so a failure must land
+    // INSIDE it: a toast alone is dimmed behind the overlay.
     onError: (err: unknown) => {
-      if (isOperatorRejection(err)) {
-        setDeleteRefusal(err);
-        return;
-      }
-      // Task 41 m3: same for a fault — the toast alone is behind the overlay.
       setDeleteFailure(err);
       reportMutationError(err, 'Failed to delete provider');
     },
@@ -144,21 +127,13 @@ export function SettingsPage() {
     mutationFn: activateProvider,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['llm-providers'] });
-      setRefusal(null);
       addToast('Provider activated', 'success');
     },
     onError: (err: unknown) => reportMutationError(err, 'Failed to activate provider'),
   });
 
-  /**
-   * The one place a provider-mutation failure is classified: a 401/403 means the
-   * operator session, everything else keeps the ordinary error toast.
-   */
+  /** One place a provider-mutation failure reports to: the error toast. */
   const reportMutationError = (err: unknown, fallback: string) => {
-    if (isOperatorRejection(err)) {
-      setRefusal(err);
-      return;
-    }
     addToast(apiErrorMessage(err, fallback), 'error');
   };
 
@@ -225,7 +200,6 @@ export function SettingsPage() {
 
   const dismissConfirmDelete = () => {
     setConfirmDelete({ open: false, id: '', name: '' });
-    setDeleteRefusal(null);
     setDeleteFailure(null);
   };
 
@@ -237,7 +211,6 @@ export function SettingsPage() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setConfirmDelete({ open: false, id: '', name: '' });
-      setDeleteRefusal(null);
       setDeleteFailure(null);
     };
     window.addEventListener('keydown', onKey);
@@ -393,16 +366,6 @@ export function SettingsPage() {
         />
       )}
 
-      {refusal != null && (
-        <div className="mb-4">
-          <ErrorNotice
-            presented={presentError(refusal, 'The provider change was refused.')}
-            operatorSession
-            actionLabel="Changing LLM providers"
-          />
-        </div>
-      )}
-
       {providers && providers.length === 0 && !isLoading && (
         <StateNotice
           kind="empty"
@@ -467,7 +430,7 @@ export function SettingsPage() {
                         {testingId === provider.id ? 'Testing...' : 'Test'}
                       </Button>
                       <Button variant="outline" size="sm" onClick={() => handleEdit(provider)}>Edit</Button>
-                      <Button variant="destructive" size="sm" onClick={() => { setConfirmDelete({ open: true, id: provider.id, name: provider.name }); setDeleteFailure(null); setDeleteRefusal(null); }}>
+                      <Button variant="destructive" size="sm" onClick={() => { setConfirmDelete({ open: true, id: provider.id, name: provider.name }); setDeleteFailure(null); }}>
                         Delete
                       </Button>
                     </div>
@@ -495,13 +458,6 @@ export function SettingsPage() {
             <p className="mb-3 text-sm leading-[22px] text-muted-foreground">
               Are you sure you want to delete <strong>{confirmDelete.name}</strong>?
             </p>
-            {deleteRefusal != null && (
-              <ErrorNotice
-                presented={presentError(deleteRefusal, 'The provider was not deleted.')}
-                operatorSession
-                actionLabel="Deleting the LLM provider"
-              />
-            )}
             {deleteFailure != null && (
               // Ordinary path, inside the dialog: the dialog stays open on a
               // fault, and a toast would be behind this overlay.

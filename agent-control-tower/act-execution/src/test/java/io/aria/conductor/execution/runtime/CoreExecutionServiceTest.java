@@ -23,7 +23,6 @@ import io.aria.conductor.execution.llm.LlmToolCall;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.runtime.host.RunCoreLog;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import io.aria.conductor.execution.telemetry.RunTelemetryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -99,7 +98,6 @@ class CoreExecutionServiceTest {
     private final TaskDeadlineProperties taskDeadlines = new TaskDeadlineProperties();
     private final PermissionCoordinator permissions = mock(PermissionCoordinator.class);
     private final CoreCredentialService credentials = mock(CoreCredentialService.class);
-    private final ActorTokenService actorTokens = mock(ActorTokenService.class);
     private final RunExecutionBindingRepository bindings = mock(RunExecutionBindingRepository.class);
     private final AgentRepository agents = mock(AgentRepository.class);
     private final SessionTrajectoryRepository trajectories = mock(SessionTrajectoryRepository.class);
@@ -475,7 +473,7 @@ class CoreExecutionServiceTest {
         when(credentials.resolve("qoder:operator")).thenReturn(new SecretBundle("qoder:operator",
                 Map.of("QODER_PERSONAL_ACCESS_TOKEN", "secret")));
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), new ManualDeadlineScheduler(), coordinator, eventPublisher,
                 taskDeadlines);
     }
@@ -577,7 +575,7 @@ class CoreExecutionServiceTest {
         assertThat(binding.getUsageInputTokens()).isEqualTo(12L);
         assertThat(binding.getUsageOutputTokens()).isEqualTo(7L);
         assertThat(binding.getObservedModel()).isEqualTo("efficient");
-        verify(actorTokens).revokeRun(RUN);
+
         verify(permissions, never()).manualPause(RUN);
         assertThat(service.activeRuns(AGENT)).isEmpty();
         assertThat(service.writersStopped(RUN)).isTrue();
@@ -711,7 +709,7 @@ class CoreExecutionServiceTest {
                 "open-session", "prompt", "stop-writers", "capture", "destroy", "release");
         assertThat(binding.getRuntimeState()).isEqualTo("FAILED/BACKEND_SUSPEND");
         assertThat(runtimes.find(RUN).orElseThrow().finalized()).isTrue();
-        verify(actorTokens).revokeRun(RUN);
+
     }
 
     // ------------------------------------------------------------------ pause / resume
@@ -809,7 +807,7 @@ class CoreExecutionServiceTest {
                 ControlState.STOPPED, NOW,
                 "Stop refused for run " + RUN + ": the backend reported allWritersStopped=false"));
         assertThat(backend.destroyed).isFalse();
-        verify(actorTokens, never()).revokeRun(RUN);
+
 
         backend.proofs.add(new StopProof(RUN, true));
         ControlAck cancelled = service.cancel(RUN).toCompletableFuture().join();
@@ -821,7 +819,7 @@ class CoreExecutionServiceTest {
         assertThat(service.activeRuns(AGENT)).isEmpty();
         // A verified cancel stops the writers but is not a finalization: capture/destroy/release is pending.
         assertThat(runtimes.find(RUN).orElseThrow().finalized()).isFalse();
-        verify(actorTokens).revokeRun(RUN);
+
     }
 
     @Test
@@ -866,7 +864,7 @@ class CoreExecutionServiceTest {
                 ControlState.STOPPED, NOW,
                 "Stop refused for run " + RUN + ": the backend returned a stop proof for run " + otherRun
                         + ", not for this run"));
-        verify(actorTokens, never()).revokeRun(RUN);
+
         assertThat(backend.destroyed).isFalse();
     }
 
@@ -888,7 +886,7 @@ class CoreExecutionServiceTest {
                 ControlState.STOPPED, NOW,
                 "Stop refused for run " + RUN + ": the backend reported allWritersStopped=false"));
         assertThat(service.writersStopped(RUN)).isFalse();
-        verify(actorTokens, never()).revokeRun(RUN);
+
         assertThat(backend.destroyed).isFalse();
     }
 
@@ -908,8 +906,6 @@ class CoreExecutionServiceTest {
                 "capture", "destroy", "release");
         assertThat(backend.stopProofs).containsExactly(new StopProof(RUN, true), new StopProof(RUN, true));
         assertThat(workspaces.capturedProof).isEqualTo(new StopProof(RUN, true));
-        // Once at the verified cancel, once on the terminal path; revocation is idempotent.
-        verify(actorTokens, times(2)).revokeRun(RUN);
     }
 
     /**
@@ -944,7 +940,7 @@ class CoreExecutionServiceTest {
     void theRunDeadlineTimerCancelsAnInFlightPromptThroughTheVerifiedStopPath() {
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler();
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
         // The frozen deadline elapses while the prompt is in flight: the timer target fires now.
         session.duringPrompt = scheduler::fireDeadline;
@@ -961,7 +957,7 @@ class CoreExecutionServiceTest {
         assertThat(binding.getRuntimeState()).isEqualTo("CANCELLED/BACKEND_SUSPEND");
         assertThat(service.pendingControl(RUN)).isEmpty();
         assertThat(runtimes.find(RUN).orElseThrow().finalized()).isTrue();
-        verify(actorTokens, times(2)).revokeRun(RUN);
+
         // The task was armed from the injected clock and the frozen deadline, then cancelled in the finally.
         assertThat(scheduler.delayMillis).isEqualTo(Duration.ofMinutes(45).toMillis());
         assertThat(scheduler.cancelled).isTrue();
@@ -991,7 +987,7 @@ class CoreExecutionServiceTest {
         });
         try {
             service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                    new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                    new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                     CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
             binding.setDeadline(NEAR_DEADLINE);
             ExecutionSpec nearDeadlineSpec = new ExecutionSpec(RUN, AGENT, "qoder", ExecutionMode.HOST, SETTINGS,
@@ -1027,7 +1023,7 @@ class CoreExecutionServiceTest {
     void aSessionTimeoutAtTheDeadlineSettlesCancelledWithTheDeadlineIdentity() {
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler();
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
         binding.setDeadline(NOW);
         ExecutionSpec elapsed = new ExecutionSpec(RUN, AGENT, "qoder", ExecutionMode.HOST, SETTINGS,
@@ -1058,7 +1054,7 @@ class CoreExecutionServiceTest {
     void aRefusedDeadlineStopLeavesTheCompletedRunWithoutAFailureIdentity() {
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler();
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
         backend.proofs.add(new StopProof(RUN, false));
         session.duringPrompt = scheduler::fireDeadline;
@@ -1080,7 +1076,7 @@ class CoreExecutionServiceTest {
         MutableClock advancing = new MutableClock(NOW);
         CoreExecutionService abortService = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)),
                 workspaces, new RunFinalizer(workspaces, advancing), runtimes, permissions, credentials,
-                actorTokens, bindings, advancing, Duration.ofMinutes(5));
+                bindings, advancing, Duration.ofMinutes(5));
         abortService.openRuntime(spec(), adapter);
         RunRuntimeRegistry.RunRuntime runtime = runtimes.find(RUN).orElseThrow();
         // The stop stays refused, and the first attempt burns the whole window: a window
@@ -1165,7 +1161,7 @@ class CoreExecutionServiceTest {
         assertThat(workspaces.releasedProof).isEqualTo(new StopProof(RUN, true));
         assertThat(runtimes.find(RUN)).isEmpty();
         assertThat(binding.getRuntimeState()).isEqualTo("CANCELLED/BACKEND_SUSPEND");
-        verify(actorTokens).revokeRun(RUN);
+
     }
 
     /**
@@ -1251,7 +1247,7 @@ class CoreExecutionServiceTest {
         assertThat(binding.getRuntimeState()).isEqualTo("CANCELLED/BACKEND_SUSPEND");
         assertThat(committed.get()).as("the run store settles CANCELLED with the verified abort")
                 .isEqualTo(RunStatus.CANCELLED);
-        verify(actorTokens).revokeRun(RUN);
+
         assertThat(runtimes.find(RUN)).isEmpty();
     }
 
@@ -1284,7 +1280,7 @@ class CoreExecutionServiceTest {
         assertThat(runStoreAware.pendingControl(RUN)).get()
                 .extracting(RunRuntimeRegistry.ControlRequest::failureReason)
                 .asString().contains("were not verified stopped");
-        verify(actorTokens, never()).revokeRun(RUN);
+
     }
 
     /**
@@ -1345,7 +1341,7 @@ class CoreExecutionServiceTest {
                 .as("a settled cancellation records no pending control").isEmpty();
         assertThat(committed.get()).as("the run store still commits the verified CANCELLED")
                 .isEqualTo(RunStatus.CANCELLED);
-        verify(actorTokens).revokeRun(RUN);
+
         assertThat(runtimes.find(RUN)).isEmpty();
     }
 
@@ -1431,7 +1427,7 @@ class CoreExecutionServiceTest {
             java.util.concurrent.atomic.AtomicReference<RunStatus> committed,
             io.aria.conductor.agent.service.RunCancellationWriter cancellations) {
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), new ManualDeadlineScheduler(), coordinator, eventPublisher,
                 taskDeadlines, null, null, null, ignored -> committed.get(), cancellations);
     }
@@ -1501,7 +1497,7 @@ class CoreExecutionServiceTest {
         java.util.concurrent.atomic.AtomicBoolean terminated = new java.util.concurrent.atomic.AtomicBoolean();
         CoreExecutionService runStoreAware = new CoreExecutionService(
                 new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), new ManualDeadlineScheduler(), coordinator, eventPublisher,
                 taskDeadlines, null, null, null,
                 ignored -> terminated.get() ? RunStatus.CANCELLED : RunStatus.RUNNING);
@@ -1528,7 +1524,7 @@ class CoreExecutionServiceTest {
     /** The coordinator with a run store that reports one committed status for every read. */
     private CoreExecutionService serviceWithCommittedStatus(RunStatus committed) {
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), new ManualDeadlineScheduler(), coordinator, eventPublisher,
                 taskDeadlines, null, null, null, ignored -> committed);
     }
@@ -1838,7 +1834,7 @@ class CoreExecutionServiceTest {
                 new java.util.concurrent.atomic.AtomicReference<>(RunStatus.RUNNING);
         CoreExecutionService runStoreAware = new CoreExecutionService(
                 new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), new ManualDeadlineScheduler(), coordinator, eventPublisher,
                 taskDeadlines, null, null, null, ignored -> committed.get());
         session.events.add(progressEvent(5));
@@ -1954,7 +1950,7 @@ class CoreExecutionServiceTest {
         };
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler(CLOCK);
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, turnDeadlines);
         session.scriptedResults = new ArrayDeque<>(List.of(
                 new CoreResult("session-1", "[NEED-INPUT] q?", usage(), false),
@@ -1982,7 +1978,7 @@ class CoreExecutionServiceTest {
     private CoreExecutionService migrationAwareService(ManualDeadlineScheduler scheduler,
             TaskDeadlineProperties turnDeadlines) {
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, turnDeadlines,
                 agents, trajectories, new CoreAdapters(List.of(adapter, opencodeAdapter)));
     }
@@ -2084,7 +2080,7 @@ class CoreExecutionServiceTest {
         turnDeadlines.setDeadlineMinutes(60);
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler(CLOCK);
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend, sandboxTwin)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens, bindings,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, turnDeadlines,
                 agents, trajectories, new CoreAdapters(List.of(adapter)));
         session.scriptedResults = new ArrayDeque<>(List.of(

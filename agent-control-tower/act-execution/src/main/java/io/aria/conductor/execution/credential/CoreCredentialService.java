@@ -3,7 +3,6 @@ package io.aria.conductor.execution.credential;
 import io.aria.conductor.common.exception.ActionableIllegalArgumentException;
 import io.aria.conductor.common.exception.ErrorSurface;
 import io.aria.conductor.common.model.CoreCredential;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.repository.CoreCredentialRepository;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,9 +17,9 @@ import java.util.Objects;
  * Plain credential store for core launches. The run binding freezes the
  * reference ({@code qoder:operator}); resolve() is the single plaintext exit
  * and exists only to build the memory-only SecretBundle for the launch. A
- * missing credential fails admission loudly. Management (put/delete) requires
- * an operator principal; reads are masked, the value is never echoed and never
- * logged.
+ * missing credential fails admission loudly. Management (put/delete) is a REST
+ * operator route that Phase 1 leaves unauthenticated (local operator); reads
+ * are masked, the value is never echoed and never logged.
  */
 @Service
 public class CoreCredentialService {
@@ -77,8 +76,7 @@ public class CoreCredentialService {
         return new SecretBundle(credentialRef, Map.of(row.getEnvironmentVariable(), row.getValue()));
     }
 
-    public MaskedMetadata put(String coreId, String value, ActorPrincipal actor) {
-        requireOperator(actor);
+    public MaskedMetadata put(String coreId, String value) {
         requireSupportedCore(coreId);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException("A runtime credential value is required");
@@ -105,8 +103,7 @@ public class CoreCredentialService {
                         QODER_ENVIRONMENT_VARIABLE, false, null, null));
     }
 
-    public void delete(String coreId, ActorPrincipal actor) {
-        requireOperator(actor);
+    public void delete(String coreId) {
         requireSupportedCore(coreId);
         credentials.deleteById(coreId);
     }
@@ -132,13 +129,6 @@ public class CoreCredentialService {
             return "****";
         }
         return "****" + value.substring(value.length() - 4);
-    }
-
-    private static void requireOperator(ActorPrincipal actor) {
-        if (actor == null) {
-            throw new SecurityException("Operator authority required");
-        }
-        actor.requireOperator();
     }
 
     /** Masked credential metadata safe for REST/UI responses -- never the value. */

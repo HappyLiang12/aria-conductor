@@ -10,7 +10,6 @@ import io.aria.conductor.common.model.RiskTier;
 import io.aria.conductor.common.model.ToolCall;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.execution.mcp.PlatformMcpAutoApproval;
 import io.aria.conductor.execution.pipeline.ToolRiskResolver;
@@ -1175,7 +1174,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         assertThat(reply).contains(new PermissionReply(RUN_ID, SESSION_ID, REQUEST_ID, "proceed_once"));
         assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.APPROVED);
@@ -1195,7 +1194,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         // Recording the decision and handing the reply to the run-owned session
         // are one act: a decided ask must never leave its core waiting.
@@ -1215,7 +1214,7 @@ class PermissionCoordinatorTest {
         coordinator.manualPause(RUN_ID);
 
         // Recorded, held: nothing is handed to the session yet.
-        assertThat(coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null)))
+        assertThat(coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE))
                 .isEmpty();
         assertThat(delivered).isEmpty();
 
@@ -1232,7 +1231,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.PLATFORM_MCP));
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.DENY, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.DENY);
 
         // A platform-MCP decision authorizes a call, not a native session reply.
         assertThat(reply).isEmpty();
@@ -1253,7 +1252,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.PLATFORM_MCP));
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         assertThat(reply).isEmpty();
         AcpPermissionRequest row = permissionRow(approvalId);
@@ -1271,7 +1270,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         assertThat(reply).contains(new PermissionReply(RUN_ID, SESSION_ID, REQUEST_ID, "proceed_once"));
         // The native reply answered the core; the platform MCP boundary holds no grant for the same call.
@@ -1279,53 +1278,6 @@ class PermissionCoordinatorTest {
                 WriteGrantService.digestOf("{\"path\":\"notes.txt\",\"content\":\"hello\"}"))).isEqualTo(false);
         assertThat(permissionStore.values())
                 .noneMatch(r -> r.getKind() == AcpPermissionRequest.Kind.WRITE_GRANT);
-    }
-
-    // ------------------------------------------------------------------
-    // authorization
-    // ------------------------------------------------------------------
-
-    @Test
-    void aWorkerDecisionIsRefusedAndLeavesTheApprovalPending() {
-        coordinator = coordinator(T0);
-        UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
-
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE,
-                new ActorPrincipal(ActorPrincipal.Role.WORKER, OTHER_RUN, T0.plusSeconds(300))))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Operator authority required");
-
-        assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
-        assertThat(permissionRow(approvalId).getDeliveryState()).isEqualTo(PermissionDeliveryState.AWAITING_DECISION.name());
-        assertThat(permissionRow(approvalId).getSelectedOptionId()).isNull();
-    }
-
-    @Test
-    void aWorkerOfTheOwningRunCannotSelfApproveEither() {
-        coordinator = coordinator(T0);
-        UUID approvalId = coordinator.register(permission(PermissionTarget.PLATFORM_MCP));
-
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE,
-                new ActorPrincipal(ActorPrincipal.Role.WORKER, RUN_ID, T0.plusSeconds(300))))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Operator authority required");
-
-        assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
-        assertThat(permissionStore.values())
-                .noneMatch(r -> r.getKind() == AcpPermissionRequest.Kind.WRITE_GRANT);
-    }
-
-    @Test
-    void anExpiredOperatorCredentialIsRefusedBeforeAnyStateChange() {
-        coordinator = coordinator(T0);
-        UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
-
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE,
-                new ActorPrincipal(ActorPrincipal.Role.OPERATOR, null, T0.minusSeconds(1))))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Actor credential expired");
-
-        assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.PENDING);
     }
 
     // ------------------------------------------------------------------
@@ -1337,8 +1289,7 @@ class PermissionCoordinatorTest {
         coordinator = coordinator(T0.plus(Duration.ofMinutes(6)));
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
 
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE,
-                ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Permission request 0 expired at 2026-09-22T12:05:00Z; no decision may be delivered");
 
@@ -1358,7 +1309,7 @@ class PermissionCoordinatorTest {
     void aLateDecisionAfterExpiryNeverRewritesAnApprovedRequest() {
         coordinator = coordinator(T0);
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
-        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
 
         Approval approved = approvalStore.get(approvalId);
         Instant decidedAt = approved.getDecidedAt();
@@ -1369,7 +1320,7 @@ class PermissionCoordinatorTest {
 
         clock.advanceTo(EXPIRES_AT.plusSeconds(1));
 
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY, ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Approval " + approvalId
                         + " is already APPROVED; a decision on a settled request is refused");
@@ -1388,7 +1339,7 @@ class PermissionCoordinatorTest {
     void aLateDecisionAfterExpiryNeverRewritesADeniedRequest() {
         coordinator = coordinator(T0);
         UUID approvalId = coordinator.register(permission(PermissionTarget.PLATFORM_MCP));
-        coordinator.decide(approvalId, PermissionChoice.DENY, ActorPrincipal.operator(null));
+        coordinator.decide(approvalId, PermissionChoice.DENY);
 
         Approval denied = approvalStore.get(approvalId);
         Instant decidedAt = denied.getDecidedAt();
@@ -1399,8 +1350,7 @@ class PermissionCoordinatorTest {
 
         clock.advanceTo(EXPIRES_AT.plusSeconds(1));
 
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE,
-                ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Approval " + approvalId
                         + " is already DENIED; a decision on a settled request is refused");
@@ -1437,7 +1387,7 @@ class PermissionCoordinatorTest {
                 PermissionTarget.NATIVE_TOOL, arguments, OFFERED, EXPIRES_AT));
         UUID settled = coordinator.register(new NativePermission(RUN_ID, SESSION_ID, "2", TOOL,
                 PermissionTarget.NATIVE_TOOL, arguments, OFFERED, EXPIRES_AT));
-        coordinator.decide(settled, PermissionChoice.DENY, ActorPrincipal.operator(null));
+        coordinator.decide(settled, PermissionChoice.DENY);
 
         int settledCount = coordinator.expirePendingForRun(RUN_ID, EXPIRES_AT);
 
@@ -1469,7 +1419,7 @@ class PermissionCoordinatorTest {
                 PermissionTarget.NATIVE_TOOL, "{}", OFFERED, EXPIRES_AT));
         UUID settledId = coordinator.register(new NativePermission(RUN_ID, SESSION_ID, "1", "write_file",
                 PermissionTarget.NATIVE_TOOL, "{}", OFFERED, EXPIRES_AT));
-        coordinator.decide(settledId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+        coordinator.decide(settledId, PermissionChoice.ALLOW_ONCE);
 
         int settledCount = coordinator.cancelPendingForRun(RUN_ID);
 
@@ -1514,7 +1464,7 @@ class PermissionCoordinatorTest {
                 PermissionTarget.NATIVE_TOOL, "{}", OFFERED, EXPIRES_AT));
         UUID settledId = coordinator.register(new NativePermission(RUN_ID, SESSION_ID, "1", "write_file",
                 PermissionTarget.NATIVE_TOOL, "{}", OFFERED, EXPIRES_AT));
-        coordinator.decide(settledId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+        coordinator.decide(settledId, PermissionChoice.ALLOW_ONCE);
         Instant asOf = EXPIRES_AT.plusSeconds(1);
 
         int settledCount = coordinator.expireOverdueNativeAsks(asOf);
@@ -1581,9 +1531,9 @@ class PermissionCoordinatorTest {
     void aSecondDecisionOnASettledRequestIsRejectedAndTheFirstDecisionStands() {
         coordinator = coordinator(T0);
         UUID approvalId = coordinator.register(permission(PermissionTarget.NATIVE_TOOL));
-        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
 
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY, ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Approval " + approvalId + " is already APPROVED; a decision on a settled request is refused");
 
@@ -1601,8 +1551,7 @@ class PermissionCoordinatorTest {
                 .expiresAt(EXPIRES_AT).build();
         approvalRepository.save(legacy);
 
-        assertThatThrownBy(() -> coordinator.decide(legacy.getId(), PermissionChoice.ALLOW_ONCE,
-                ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(legacy.getId(), PermissionChoice.ALLOW_ONCE))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Approval " + legacy.getId()
                         + " is not a native permission request; it must be decided through the approval gate");
@@ -1618,7 +1567,7 @@ class PermissionCoordinatorTest {
                 List.of(new PermissionOption("proceed_once", PermissionChoice.ALLOW_ONCE)), EXPIRES_AT);
         UUID approvalId = coordinator.register(allowOnly);
 
-        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY, ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.DENY))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Permission request 0 offered no DENY option; offered: [proceed_once]");
 
@@ -1637,7 +1586,7 @@ class PermissionCoordinatorTest {
         coordinator.manualPause(RUN_ID);
 
         Optional<PermissionReply> held = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         assertThat(held).isEmpty();
         assertThat(approvalStore.get(approvalId).getStatus()).isEqualTo(ApprovalStatus.APPROVED);
@@ -1660,7 +1609,7 @@ class PermissionCoordinatorTest {
         UUID approvalId = coordinator.register(permission(PermissionTarget.PLATFORM_MCP));
         String digest = WriteGrantService.digestOf("{\"path\":\"notes.txt\",\"content\":\"hello\"}");
         coordinator.manualPause(RUN_ID);
-        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
 
         // Held: the call is not authorized while the run is paused.
         assertThat(writeGrants.consume(RUN_ID, TOOL, digest)).isEqualTo(false);
@@ -1681,7 +1630,7 @@ class PermissionCoordinatorTest {
         coordinator.manualPause(OTHER_RUN);
 
         Optional<PermissionReply> reply = coordinator.decide(
-                approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                approvalId, PermissionChoice.ALLOW_ONCE);
 
         assertThat(reply).contains(new PermissionReply(RUN_ID, SESSION_ID, REQUEST_ID, "proceed_once"));
         assertThat(permissionRow(approvalId).getDeliveryState()).isEqualTo(PermissionDeliveryState.DELIVERED.name());
@@ -1730,7 +1679,7 @@ class PermissionCoordinatorTest {
         Runnable decideOnce = () -> {
             try {
                 go.await();
-                coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+                coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
             } catch (IllegalStateException e) {
                 settledRefusals.incrementAndGet();
             } catch (Throwable t) {

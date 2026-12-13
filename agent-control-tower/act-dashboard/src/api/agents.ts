@@ -1,5 +1,4 @@
 import client from './client';
-import { applyOperatorHeaders } from './operatorSession';
 import type { Agent, CreateAgentRequest, AgentTemplate } from '../types';
 
 export async function listAgents(): Promise<Agent[]> {
@@ -29,13 +28,11 @@ export interface ApplyRuntimeResult {
 }
 
 /** Converges every non-retired agent onto one core/mode pair (the only
- *  action that may cross the fleet's uniform runtime). Operator-only
- *  server-side, like every other gated mutation: apply the session first. */
+ *  action that may cross the fleet's uniform runtime). */
 export async function applyFleetRuntime(
   adkProvider: string,
   executionMode: 'HOST' | 'SANDBOX',
 ): Promise<ApplyRuntimeResult> {
-  applyOperatorHeaders();
   const { data } = await client.put<ApplyRuntimeResult>('/api/v1/agents/runtime', {
     adkProvider,
     executionMode,
@@ -43,9 +40,8 @@ export async function applyFleetRuntime(
   return data;
 }
 
-/** Operator-only (server: 403 for a worker, 401 without a session): apply the session. */
+/** Retires (archives) an agent. */
 export async function retireAgent(id: string): Promise<void> {
-  applyOperatorHeaders();
   await client.post(`/api/v1/agents/${id}/retire`);
 }
 

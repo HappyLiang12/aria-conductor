@@ -8,10 +8,10 @@
  },
  "modules": {
   "act-common": {
-   "classes": 20,
-   "tests": 145,
+   "classes": 19,
+   "tests": 138,
    "skipped": 0,
-   "classSumSec": 4.13,
+   "classSumSec": 4.124,
    "byClass": {
     "io.aria.conductor.common.context.ContextSpiTest": 0.004,
     "io.aria.conductor.common.event.ApprovalRequestedEventTest": 0.004,
@@ -31,7 +31,6 @@
     "io.aria.conductor.common.model.StatusTransitionPropertyTest": 0.25,
     "io.aria.conductor.common.repository.RunProgressEventRepositoryTest": 3.12,
     "io.aria.conductor.common.runtime.ExecutionSettingsTest": 0.01,
-    "io.aria.conductor.common.security.OperatorOriginGuardTest": 0.006,
     "io.aria.conductor.common.tool.ToolDescriptorTest": 0.003
    },
    "testsByClass": {
@@ -53,7 +52,6 @@
     "io.aria.conductor.common.model.StatusTransitionPropertyTest": 7,
     "io.aria.conductor.common.repository.RunProgressEventRepositoryTest": 7,
     "io.aria.conductor.common.runtime.ExecutionSettingsTest": 6,
-    "io.aria.conductor.common.security.OperatorOriginGuardTest": 7,
     "io.aria.conductor.common.tool.ToolDescriptorTest": 2
    }
   },
@@ -108,10 +106,10 @@
    }
   },
   "act-execution": {
-   "classes": 135,
-   "tests": 1401,
+   "classes": 132,
+   "tests": 1362,
    "skipped": 11,
-   "classSumSec": 67.083,
+   "classSumSec": 66.936,
    "byClass": {
     "io.aria.conductor.execution.adk.opencode.OpenCodeHttpClientTest": 0.096,
     "io.aria.conductor.execution.adk.opencode.OpenCodePropertiesBindingTest": 0.003,
@@ -239,10 +237,7 @@
     "io.aria.conductor.execution.runtime.sandbox.OpenSandboxSdkTest": 2.046,
     "io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackendTest": 0.203,
     "io.aria.conductor.execution.runtime.sandbox.SandboxLaunchFaultTest": 1.456,
-    "io.aria.conductor.execution.security.ActorTokenServiceTest": 0.063,
     "io.aria.conductor.execution.security.CredentialRedactorTest": 0.004,
-    "io.aria.conductor.execution.security.OperatorAuthorityResolverTest": 0.08,
-    "io.aria.conductor.execution.security.OperatorSessionServiceTest": 0.004,
     "io.aria.conductor.execution.telemetry.CoreEventTelemetrySliceTest": 0.042,
     "io.aria.conductor.execution.telemetry.CoreEventTelemetryTest": 0.004,
     "io.aria.conductor.execution.telemetry.RunTelemetryServiceSliceTest": 0.045,
@@ -376,10 +371,7 @@
     "io.aria.conductor.execution.runtime.sandbox.OpenSandboxSdkTest": 16,
     "io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackendTest": 27,
     "io.aria.conductor.execution.runtime.sandbox.SandboxLaunchFaultTest": 17,
-    "io.aria.conductor.execution.security.ActorTokenServiceTest": 24,
     "io.aria.conductor.execution.security.CredentialRedactorTest": 12,
-    "io.aria.conductor.execution.security.OperatorAuthorityResolverTest": 11,
-    "io.aria.conductor.execution.security.OperatorSessionServiceTest": 4,
     "io.aria.conductor.execution.telemetry.CoreEventTelemetrySliceTest": 8,
     "io.aria.conductor.execution.telemetry.CoreEventTelemetryTest": 13,
     "io.aria.conductor.execution.telemetry.RunTelemetryServiceSliceTest": 9,
@@ -580,12 +572,11 @@
    }
   },
   "act-mcp": {
-   "classes": 19,
-   "tests": 209,
+   "classes": 18,
+   "tests": 202,
    "skipped": 0,
-   "classSumSec": 2.533,
+   "classSumSec": 1.802,
    "byClass": {
-    "io.aria.conductor.mcp.McpTokenFilterTest": 0.731,
     "io.aria.conductor.mcp.ToolCatalogParityTest": 0.016,
     "io.aria.conductor.mcp.ToolPolicyRegistryTest": 0.005,
     "io.aria.conductor.mcp.tools.AgentToolsTest": 0.039,
@@ -606,7 +597,6 @@
     "io.aria.conductor.mcp.tools.WorkflowToolsTest": 0.076
    },
    "testsByClass": {
-    "io.aria.conductor.mcp.McpTokenFilterTest": 7,
     "io.aria.conductor.mcp.ToolCatalogParityTest": 10,
     "io.aria.conductor.mcp.ToolPolicyRegistryTest": 8,
     "io.aria.conductor.mcp.tools.AgentToolsTest": 11,
@@ -628,10 +618,10 @@
    }
   },
   "act-app": {
-   "classes": 23,
-   "tests": 93,
+   "classes": 22,
+   "tests": 84,
    "skipped": 0,
-   "classSumSec": 24.314,
+   "classSumSec": 24.077,
    "byClass": {
     "io.aria.conductor.app.H2ProfileConfigurationTest": 0.014,
     "io.aria.conductor.app.KanbanBulkApproveSweepSliceTest": 0.455,
@@ -648,7 +638,6 @@
     "io.aria.conductor.app.V75RunProgressContentWidthMigrationTest": 1.585,
     "io.aria.conductor.app.architecture.ModuleBoundaryTest": 1.784,
     "io.aria.conductor.app.backfill.MemoryBackfillRunnerTest": 0.355,
-    "io.aria.conductor.app.dev.DevSqlServiceTest": 0.237,
     "io.aria.conductor.app.e2e.CoreE2eApplicationTest": 0,
     "io.aria.conductor.app.e2e.CoreE2eEndpointReadinessTest": 1.214,
     "io.aria.conductor.app.e2e.CoreE2eProcessBackendTest": 3.127,
@@ -673,7 +662,6 @@
     "io.aria.conductor.app.V75RunProgressContentWidthMigrationTest": 4,
     "io.aria.conductor.app.architecture.ModuleBoundaryTest": 10,
     "io.aria.conductor.app.backfill.MemoryBackfillRunnerTest": 14,
-    "io.aria.conductor.app.dev.DevSqlServiceTest": 9,
     "io.aria.conductor.app.e2e.CoreE2eApplicationTest": 2,
     "io.aria.conductor.app.e2e.CoreE2eEndpointReadinessTest": 5,
     "io.aria.conductor.app.e2e.CoreE2eProcessBackendTest": 2,

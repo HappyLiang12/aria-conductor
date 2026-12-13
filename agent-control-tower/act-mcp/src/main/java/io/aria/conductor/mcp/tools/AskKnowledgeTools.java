@@ -12,7 +12,6 @@ import io.aria.conductor.common.context.weknora.WeKnoraRetrievalProperties;
 import io.aria.conductor.common.context.weknora.WeKnoraRetriever;
 import io.aria.conductor.common.event.AuditLogEvent;
 import io.aria.conductor.common.model.Sensitivity;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.approval.McpApprovalGate;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.mcp.McpActorContext;
@@ -34,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -116,12 +116,11 @@ public class AskKnowledgeTools implements McpTool {
     private final WeKnoraQueryPlanner planner;
     private final WeKnoraRetrievalProperties properties;
     private final McpApprovalGate approvalGate;
-    private final ToolPolicyRegistry toolPolicy;
     private final McpProperties mcpProperties;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    /** Per-actor ask attempts inside the current minute. */
+    /** Per-caller ask attempts inside the current minute (run id, or "operator" without one). */
     private final Map<String, Deque<Instant>> attempts = new ConcurrentHashMap<>();
 
     /** Application-issued session ids and the pins they were issued under. */
@@ -135,9 +134,9 @@ public class AskKnowledgeTools implements McpTool {
     public AskKnowledgeTools(WeKnoraClient weKnoraClient, WeKnoraRetriever retriever,
                              WeKnoraQueryPlanner planner,
                              WeKnoraRetrievalProperties properties, McpApprovalGate approvalGate,
-                             ToolPolicyRegistry toolPolicy, McpProperties mcpProperties,
+                             McpProperties mcpProperties,
                              ApplicationEventPublisher events) {
-        this(weKnoraClient, retriever, planner, properties, approvalGate, toolPolicy, mcpProperties,
+        this(weKnoraClient, retriever, planner, properties, approvalGate, mcpProperties,
                 events, Clock.systemUTC(), new ConcurrentHashMap<>());
     }
 
@@ -145,7 +144,7 @@ public class AskKnowledgeTools implements McpTool {
     AskKnowledgeTools(WeKnoraClient weKnoraClient, WeKnoraRetriever retriever,
                       WeKnoraQueryPlanner planner,
                       WeKnoraRetrievalProperties properties, McpApprovalGate approvalGate,
-                      ToolPolicyRegistry toolPolicy, McpProperties mcpProperties,
+                      McpProperties mcpProperties,
                       ApplicationEventPublisher events, Clock clock,
                       Map<String, IssuedSession> sessions) {
         this.weKnoraClient = Objects.requireNonNull(weKnoraClient, "weKnoraClient");
@@ -153,7 +152,6 @@ public class AskKnowledgeTools implements McpTool {
         this.planner = Objects.requireNonNull(planner, "planner");
         this.properties = Objects.requireNonNull(properties, "properties");
         this.approvalGate = Objects.requireNonNull(approvalGate, "approvalGate");
-        this.toolPolicy = Objects.requireNonNull(toolPolicy, "toolPolicy");
         this.mcpProperties = Objects.requireNonNull(mcpProperties, "mcpProperties");
         this.events = Objects.requireNonNull(events, "events");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -181,8 +179,7 @@ public class AskKnowledgeTools implements McpTool {
         List<String> auditedHints = List.of();
         long start = System.nanoTime();
         try {
-            ActorPrincipal actor = McpActorContext.require(context);
-            toolPolicy.requireAuthority(TOOL_NAME, actor);
+            UUID runId = McpActorContext.runIdOf(context);
 
             String configurationProblem = configurationProblem();
             if (configurationProblem != null) {
@@ -191,9 +188,9 @@ public class AskKnowledgeTools implements McpTool {
             if (question == null || question.isBlank()) {
                 return error("VALIDATION", "question is required", null);
             }
-            if (!admitAttempt(actor)) {
+            if (!admitAttempt(runId)) {
                 publishRefusal(question, "rate-limited", start);
-                return error("RATE_LIMITED", "The per-actor ask budget of "
+                return error("RATE_LIMITED", "The per-caller ask budget of "
                         + ask().rateLimitPerMinute() + " attempts per minute is exhausted; "
                         + "no approval is requested and no upstream call is made", null);
             }
@@ -212,9 +209,9 @@ public class AskKnowledgeTools implements McpTool {
             auditedHints = hints;
             Instant expiresAt = clock.instant().plusSeconds(ask().approvalTimeoutSeconds());
 
-            String payload = approvalPayload(question, hints, issuedSession, actor, expiresAt);
+            String payload = approvalPayload(question, hints, issuedSession, runId, expiresAt);
             McpApprovalGate.ApprovalTicket ticket =
-                    approvalGate.request(actor, TOOL_NAME, payload, expiresAt);
+                    approvalGate.request(runId, TOOL_NAME, payload, expiresAt);
 
             // Approval first: a denied, expired or timed-out decision must make no upstream
             // call at all, including the verified search. Once approved, a degraded or empty
@@ -312,18 +309,18 @@ public class AskKnowledgeTools implements McpTool {
     }
 
     /**
-     * Sliding one-minute admission per actor. An attempt is recorded before the gate, so a
+     * Sliding one-minute admission per caller. An attempt is recorded before the gate, so a
      * denied approval still consumes budget; a refused over-budget attempt does not extend the
      * window. A non-positive limit disables the check.
      */
-    private boolean admitAttempt(ActorPrincipal actor) {
+    private boolean admitAttempt(UUID runId) {
         int limit = ask().rateLimitPerMinute();
         if (limit <= 0) {
             return true;
         }
         Instant now = clock.instant();
         Instant cutoff = now.minus(RATE_WINDOW);
-        Deque<Instant> window = attempts.computeIfAbsent(actorKey(actor), key -> new ArrayDeque<>());
+        Deque<Instant> window = attempts.computeIfAbsent(actorKey(runId), key -> new ArrayDeque<>());
         synchronized (window) {
             while (!window.isEmpty() && !window.peekFirst().isAfter(cutoff)) {
                 window.pollFirst();
@@ -336,9 +333,9 @@ public class AskKnowledgeTools implements McpTool {
         }
     }
 
-    /** One operator bucket; a worker is keyed by its run so two runs never share a budget. */
-    private static String actorKey(ActorPrincipal actor) {
-        return actor.runId() == null ? "operator" : "run:" + actor.runId();
+    /** One bucket per caller; a run is keyed by its id so two runs never share a budget. */
+    private static String actorKey(UUID runId) {
+        return runId == null ? "operator" : "run:" + runId;
     }
 
     /**
@@ -415,7 +412,7 @@ public class AskKnowledgeTools implements McpTool {
      * collection, no per-call identifier.
      */
     private String approvalPayload(String question, List<String> hints, String issuedSession,
-                                   ActorPrincipal actor, Instant expiresAt) {
+                                   UUID runId, Instant expiresAt) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("tool", TOOL_NAME);
         body.put("questionSha256", ToolRedaction.sha256(question));
@@ -427,7 +424,7 @@ public class AskKnowledgeTools implements McpTool {
         body.put("verifiedKbId", ask().verifiedKbId());
         body.put("sessionTtlSeconds", ask().sessionTtlSeconds());
         body.put("rateLimitPerMinute", ask().rateLimitPerMinute());
-        body.put("rateLimitRemaining", remainingBudget(actor));
+        body.put("rateLimitRemaining", remainingBudget(runId));
         if (issuedSession != null) {
             body.put("sessionSha256", ToolRedaction.sha256(issuedSession));
         }
@@ -436,16 +433,16 @@ public class AskKnowledgeTools implements McpTool {
     }
 
     /**
-     * The actor's remaining admission budget in the current window, or {@code -1} when the limit
+     * The caller's remaining admission budget in the current window, or {@code -1} when the limit
      * is disabled. Read from the same window the admission used, so the canonical document never
      * carries an independent clock read that could drift from the decision it describes.
      */
-    private int remainingBudget(ActorPrincipal actor) {
+    private int remainingBudget(UUID runId) {
         int limit = ask().rateLimitPerMinute();
         if (limit <= 0) {
             return -1;
         }
-        Deque<Instant> window = attempts.get(actorKey(actor));
+        Deque<Instant> window = attempts.get(actorKey(runId));
         if (window == null) {
             return limit;
         }

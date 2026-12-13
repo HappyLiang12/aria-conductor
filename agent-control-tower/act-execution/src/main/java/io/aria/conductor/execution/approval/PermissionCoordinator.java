@@ -13,7 +13,6 @@ import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.RiskTier;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.mcp.PlatformMcpAutoApproval;
 import io.aria.conductor.execution.pipeline.ToolRiskResolver;
 import io.aria.conductor.execution.repository.ApprovalRepository;
@@ -481,22 +480,20 @@ public class PermissionCoordinator {
     // ------------------------------------------------------------------
 
     /**
-     * Applies one operator decision. The operator authority is checked first, so
-     * a worker call changes nothing; an already-settled or expired request is
-     * rejected and never answered.
+     * Applies one decision. A called-once decision path: Phase 1 removed human
+     * authentication, so every REST route executes directly as the local operator
+     * and the MCP surface is gated by the unified tool policy before it reaches
+     * this method. An already-settled or expired request is rejected and never
+     * answered.
      *
      * @return the native reply to hand to the owning session, present only when
      *         the decision was valid and delivery is not held
      */
     @Transactional(noRollbackFor = IllegalStateException.class)
-    public Optional<PermissionReply> decide(UUID approvalId, PermissionChoice choice, ActorPrincipal actor) {
+    public Optional<PermissionReply> decide(UUID approvalId, PermissionChoice choice) {
         Objects.requireNonNull(approvalId, "approvalId");
         Objects.requireNonNull(choice, "choice");
-        Objects.requireNonNull(actor, "actor");
-        // The single approval authority (spec §6.2): a worker credential, of any run, never decides.
-        actor.requireOperator();
         Instant now = clock.instant();
-        actor.requireActive(now);
 
         // Two overlapping operator decisions (double-click, client retry) must not
         // both observe PENDING: the loser would re-enter the gate on the settled

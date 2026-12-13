@@ -5,7 +5,6 @@ import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,10 +49,11 @@ import java.util.UUID;
  * </ul>
  *
  * <p>Only a run-scoped caller can be gated: the approval row's {@code run_id} is
- * a non-null foreign key to {@code runs(id)}, so an operator-direct MCP call
- * ({@code ActorPrincipal.runId()} is null) is refused with a
- * {@link SecurityException} before anything is registered. A worker's real run
- * ids the permission row, the grant and the returned ticket.
+ * a non-null foreign key to {@code runs(id)}, so a call with no run id is
+ * refused with a {@link SecurityException} before anything is registered. The
+ * caller's run ids the permission row, the grant and the returned ticket.
+ * Phase 1 has no human authentication, so the gate takes the run id directly
+ * ({@code X-Aria-Run-Id}) instead of an operator principal.
  *
  * <p>An approval settled by the read-only auto-approval policy
  * ({@code aria.mcp.auto-approve-read-tools}) is <em>not</em> an operator
@@ -124,42 +124,38 @@ public class McpApprovalGate {
      * Registers the ask, waits for the operator's delivered decision and consumes
      * the one-use grant for exactly this argument document.
      *
-     * @param actor            the transport-resolved caller; must be run-scoped and
-     *                         still active
+     * @param runId            the calling run the approval and its grant are bound to;
+     *                         {@code null} is refused before anything is registered
      * @param toolName         the reviewed tool name, e.g. {@code ask_knowledge}
      * @param redactedPayload  the already-redacted argument document; the grant is
      *                         bound to its digest, so it can authorize this call only
      * @param expiresAt        the gate deadline; no decision after it is awaited
      * @return the approval, the correlated run and the authorized digest
-     * @throws SecurityException for an expired actor, a caller without a run, a
-     *                           deadline already passed, a denied or expired
-     *                           approval, an approval auto-approved by the
-     *                           read-only policy instead of the operator, a
-     *                           delivery that never arrives, an interrupted wait
-     *                           and a refused consume
+     * @throws SecurityException for a caller without a run, a deadline already
+     *                           passed, a denied or expired approval, an approval
+     *                           auto-approved by the read-only policy instead of the
+     *                           operator, a delivery that never arrives, an
+     *                           interrupted wait and a refused consume
      */
-    public ApprovalTicket request(ActorPrincipal actor, String toolName, String redactedPayload,
+    public ApprovalTicket request(UUID runId, String toolName, String redactedPayload,
                                   Instant expiresAt) {
-        Objects.requireNonNull(actor, "actor");
         Objects.requireNonNull(toolName, "toolName");
         Objects.requireNonNull(redactedPayload, "redactedPayload");
         Instant deadline = Objects.requireNonNull(expiresAt, "expiresAt");
         Instant now = clock.instant();
-        actor.requireActive(now);
         if (!deadline.isAfter(now)) {
             throw new SecurityException("The '" + toolName + "' approval gate deadline " + deadline
                     + " has already passed; no call is made");
         }
 
-        // An operator-direct MCP call has no run, and the approval row's run_id is a
-        // non-null foreign key to runs(id): registering it would fail inside the
-        // coordinator with a persistence error instead of a stable refusal, and no
-        // card would ever reach the operator. Refuse before anything is registered.
-        UUID runId = actor.runId();
+        // A call with no run id has no approval row to attach to (the row's run_id
+        // is a non-null foreign key to runs(id)): registering it would fail inside
+        // the coordinator with a persistence error instead of a stable refusal, and
+        // no card would ever reach the operator. Refuse before anything is registered.
         if (runId == null) {
-            log.warn("MCP approval refused: tool={} reason=operator-direct call has no run", toolName);
-            throw new SecurityException("The '" + toolName + "' approval requires a run-scoped caller; "
-                    + "an operator-direct MCP call is refused before any approval is registered");
+            log.warn("MCP approval refused: tool={} reason=call carries no run id", toolName);
+            throw new SecurityException("The '" + toolName + "' approval requires a run-scoped caller "
+                    + "(X-Aria-Run-Id); a call without a run is refused before any approval is registered");
         }
         NativePermission permission = new NativePermission(runId, SESSION_ID, UUID.randomUUID().toString(),
                 toolName, PermissionTarget.PLATFORM_MCP, redactedPayload,

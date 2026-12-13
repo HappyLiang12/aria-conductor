@@ -482,8 +482,6 @@ function RuntimePane({ open }: { open: boolean }) {
         <div className="mb-2">
           <ErrorNotice
             presented={presentError(applyError, 'The fleet runtime was not applied.')}
-            operatorSession
-            actionLabel="Applying the fleet runtime"
           />
         </div>
       )}

@@ -15,7 +15,6 @@ import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
 import io.aria.conductor.execution.runtime.core.QoderCoreAdapter;
 import io.aria.conductor.execution.runtime.host.HostExecutionBackend;
 import io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackend;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -43,9 +42,10 @@ import java.util.Set;
  *
  * <p>The supported production cores are exactly {@code qoder} and
  * {@code opencode} -- the registered adapters, in that order (opencode is the
- * documented default core). There is no LangChain runtime, no Python process
- * and no fallback: an unknown core is refused by admission,
- * {@link CoreAdapters} and the coordinator alike.
+ * documented default core). {@code qoder} is admitted in {@code HOST} mode
+ * only; only {@code opencode} has a sandbox image. There is no LangChain
+ * runtime, no Python process and no fallback: an unknown core is refused by
+ * admission, {@link CoreAdapters} and the coordinator alike.
  *
  * <p>The coordinator is the production {@link RuntimeActivity}: its
  * {@code writersStopped}/{@code activeRuns} answers come from the in-process
@@ -60,7 +60,10 @@ public class CoreRuntimeConfiguration {
     @Bean
     public CoreCatalog coreCatalog() {
         Map<String, Set<ExecutionMode>> modes = new LinkedHashMap<>();
-        modes.put("qoder", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
+        // qoder is HOST-only: its sandbox image and bridge are not part of this
+        // delivery, so admission refuses a qoder/SANDBOX placement instead of
+        // inventing one.
+        modes.put("qoder", EnumSet.of(ExecutionMode.HOST));
         modes.put("opencode", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
         return new CoreCatalog(modes);
     }
@@ -151,16 +154,10 @@ public class CoreRuntimeConfiguration {
      * is refused at preparation instead of being placed with an invented image.
      */
     @Bean
-    public SandboxExecutionBackend sandboxExecutionBackend(OpenCodeProperties openCodeProperties,
-            @Value("${aria.cores.qoder.sandbox-image:aria-conductor/qoder-sandbox:1.0}") String qoderImage,
-            // The qoder image's in-sandbox ACP bridge port (agent-control-tower/qoder-sandbox/Dockerfile
-            // EXPOSE 9310): the endpoint the backend dials is resolved from this value, so a default
-            // that did not match the image would make every qoder/SANDBOX run probe a closed port.
-            @Value("${aria.cores.qoder.sandbox-port:9310}") int qoderPort) {
+    public SandboxExecutionBackend sandboxExecutionBackend(OpenCodeProperties openCodeProperties) {
         SandboxExecutionBackend.SandboxImages images = coreId -> switch (coreId) {
             case "opencode" -> new SandboxExecutionBackend.SandboxProfile(
                     openCodeProperties.getImage(), openCodeProperties.getPort());
-            case "qoder" -> new SandboxExecutionBackend.SandboxProfile(qoderImage, qoderPort);
             default -> null;
         };
         return SandboxExecutionBackend.usingOpenSandbox(openCodeProperties.getSandboxServerUrl(),
@@ -198,7 +195,7 @@ public class CoreRuntimeConfiguration {
     public CoreExecutionService coreExecutionService(ExecutionBackendRegistry backends,
             WorkspaceService workspaceService, RunFinalizer runFinalizer,
             RunRuntimeRegistry runRuntimeRegistry, PermissionCoordinator permissions,
-            CoreCredentialService coreCredentials, ActorTokenService actorTokens,
+            CoreCredentialService coreCredentials,
             RunExecutionBindingRepository bindings, RunInputCoordinator runInputCoordinator,
             org.springframework.context.ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines,
@@ -207,7 +204,7 @@ public class CoreRuntimeConfiguration {
             io.aria.conductor.agent.repository.RunRepository runs,
             io.aria.conductor.agent.service.RunCancellationWriter runCancellations) {
         return new CoreExecutionService(backends, workspaceService, runFinalizer, runRuntimeRegistry,
-                permissions, coreCredentials, actorTokens, bindings, runInputCoordinator,
+                permissions, coreCredentials, bindings, runInputCoordinator,
                 eventPublisher, taskDeadlines, agentRepository, trajectoryRepository, coreAdapters,
                 committedStatusReader(runs), runCancellations);
     }
@@ -294,7 +291,8 @@ public class CoreRuntimeConfiguration {
                 .map(provider -> new OpenCodeCoreAdapter.ModelProvider(
                         orFallback(providerId(provider.getName()), fallback.providerId()),
                         orFallback(provider.getDefaultModel(), fallback.model()),
-                        orFallback(provider.getBaseUrl(), fallback.baseUrl())))
+                        orFallback(provider.getBaseUrl(), fallback.baseUrl()),
+                        provider.getApiKey()))
                 .orElse(fallback);
     }
 

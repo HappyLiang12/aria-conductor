@@ -91,11 +91,16 @@ aria:
       cron: ${ARIA_HOUSEKEEPING_TEST_DATA_CRON:0 17 3 * * *}
   mcp:
     enabled: ${ARIA_MCP_ENABLED:true}
-    auth-mode: ${ARIA_MCP_AUTH_MODE:none}
     debug: ${ARIA_MCP_DEBUG:false}
-    token: ${ARIA_MCP_TOKEN:}
     sandbox-host-address: ${ARIA_MCP_SANDBOX_HOST_ADDRESS:}
     port: ${ARIA_MCP_PORT:8080}
+  # Unified tool-approval policy (Phase 1: no human authentication). The MCP
+  # tool policy is ApprovalMode (ASK | AUTO | FULL) x risk tier: READ executes
+  # always, WRITE gates in ASK, DESTRUCTIVE gates in ASK/AUTO and executes in
+  # FULL. A run-owned call uses the run's recorded approval mode; a call without
+  # X-Aria-Run-Id (the local operator) uses this fallback.
+  approvals:
+    default-mode: ${ARIA_APPROVALS_DEFAULT_MODE:AUTO}
   progress:
     retention-days: ${ARIA_PROGRESS_RETENTION_DAYS:7}
     cleanup-cron: ${ARIA_PROGRESS_CLEANUP_CRON:0 30 3 * * *}

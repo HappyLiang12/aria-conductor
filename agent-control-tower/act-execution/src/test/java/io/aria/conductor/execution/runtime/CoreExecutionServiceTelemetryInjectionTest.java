@@ -4,7 +4,6 @@ import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import io.aria.conductor.execution.telemetry.RunTelemetryService;
 import org.junit.jupiter.api.Test;
@@ -59,7 +58,7 @@ class CoreExecutionServiceTelemetryInjectionTest {
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)),
                 mock(WorkspaceService.class), mock(RunFinalizer.class), new RunRuntimeRegistry(),
                 mock(PermissionCoordinator.class), mock(CoreCredentialService.class),
-                mock(ActorTokenService.class), mock(RunExecutionBindingRepository.class),
+                mock(RunExecutionBindingRepository.class),
                 new RunInputCoordinator(event -> { }), event -> { }, new TaskDeadlineProperties());
     }
 }

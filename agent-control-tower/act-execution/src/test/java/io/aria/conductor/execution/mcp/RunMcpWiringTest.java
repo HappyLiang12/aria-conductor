@@ -5,7 +5,6 @@ import io.aria.conductor.common.runtime.AgentExecutionSettings;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.runtime.ExecutionSpec;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
@@ -24,8 +23,7 @@ class RunMcpWiringTest {
     private static final Instant DEADLINE = Instant.now().plusSeconds(2700);
 
     private final McpProperties mcp = new McpProperties();
-    private final ActorTokenService actorTokens = new ActorTokenService();
-    private final RunMcpWiring wiring = new RunMcpWiring(mcp, actorTokens);
+    private final RunMcpWiring wiring = new RunMcpWiring(mcp);
 
     @Test
     void aDisabledEndpointLeavesEvenTheAriaRunUnwired() {
@@ -42,28 +40,16 @@ class RunMcpWiringTest {
     }
 
     @Test
-    void theLegacyStaticTokenModeLeavesTheRunUnwired() {
-        mcp.setAuthMode("token");
-        mcp.setToken("static-platform-bearer");
-
-        assertThat(wiring.forRun(spec(AriaConstants.ARIA_AGENT_ID, ExecutionMode.HOST),
-                environment(ExecutionMode.HOST)))
-                .as("a run is never handed the platform's long-lived token")
-                .isEmpty();
-    }
-
-    @Test
-    void theAriaHostRunGetsTheLoopbackEndpointAndAResolvableRunBearer() {
+    void theAriaHostRunGetsTheLoopbackEndpointAndItsRunId() {
         mcp.setPort(4711);
         ExecutionSpec spec = spec(AriaConstants.ARIA_AGENT_ID, ExecutionMode.HOST);
 
         RunMcpWiring.Endpoint endpoint = wiring.forRun(spec, environment(ExecutionMode.HOST)).orElseThrow();
 
         assertThat(endpoint.url()).isEqualTo("http://127.0.0.1:4711/mcp");
-        assertThat(actorTokens.resolveBearer("Bearer " + endpoint.token()))
-                .as("the run-scoped bearer the endpoint will verify")
-                .get()
-                .satisfies(actor -> assertThat(actor.runId()).isEqualTo(spec.runId()));
+        assertThat(endpoint.runId())
+                .as("the run identifies itself with the plain X-Aria-Run-Id header")
+                .isEqualTo(spec.runId());
     }
 
     @Test

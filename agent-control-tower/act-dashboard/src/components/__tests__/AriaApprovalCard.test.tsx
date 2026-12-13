@@ -3,20 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AriaApprovalCard } from '../AriaApprovalCard';
 import type { PanelItem } from '../ariaPanelState';
 import { decideApproval } from '../../api/approvals';
-import { applyOperatorHeaders } from '../../api/operatorSession';
 
 vi.mock('../../api/approvals', () => ({ decideApproval: vi.fn(), answerAsk: vi.fn() }));
-// Keep the real rejection/error helpers; only the header application is spied so
-// the card's "operator headers first" ordering is observable.
-vi.mock('../../api/operatorSession', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../api/operatorSession')>();
-  return { ...actual, applyOperatorHeaders: vi.fn() };
-});
 
 type ApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 
 const mockDecide = decideApproval as Mock;
-const mockApplyHeaders = applyOperatorHeaders as Mock;
 
 const pendingAsk: ApprovalItem = {
   kind: 'approval',
@@ -30,7 +22,7 @@ const pendingAsk: ApprovalItem = {
   state: 'pending',
 };
 
-/** An operator-only refusal: the backend's 403 with its own actionable detail. */
+/** A refused decision: the backend's own 403 with its actionable detail. */
 function operatorRejection() {
   return {
     response: {
@@ -46,7 +38,7 @@ beforeEach(() => {
 });
 
 describe('AriaApprovalCard', () => {
-  it('approves once with operator headers and reports the settled state', async () => {
+  it('approves once and reports the settled state', async () => {
     const onSettled = vi.fn();
     render(<AriaApprovalCard item={pendingAsk} onSettled={onSettled} />);
 
@@ -57,53 +49,20 @@ describe('AriaApprovalCard', () => {
     fireEvent.click(screen.getByRole('button', { name: /allow once/i }));
 
     await waitFor(() => expect(mockDecide).toHaveBeenCalledWith('a1', expect.objectContaining({ approved: true })));
-    expect(mockApplyHeaders).toHaveBeenCalled();
-    // The operator CSRF header must be applied before the mutation is issued.
-    expect(mockApplyHeaders.mock.invocationCallOrder[0])
-      .toBeLessThan(mockDecide.mock.invocationCallOrder[0]);
     await waitFor(() => expect(onSettled).toHaveBeenCalledWith('approved'));
   });
 
-  it('shows the refusal instead of retrying when the operator session is rejected', async () => {
+  it('shows the backend refusal text and keeps the ask actionable', async () => {
     const onSettled = vi.fn();
     mockDecide.mockRejectedValueOnce(operatorRejection());
     render(<AriaApprovalCard item={pendingAsk} onSettled={onSettled} />);
 
     fireEvent.click(screen.getByRole('button', { name: /allow once/i }));
 
-    expect(await screen.findByText(/operator session/i)).toBeInTheDocument();
-    // Task 35: the card keeps its own sentence structure ("nothing was
-    // decided") but composes the one remedy that can work, not a reload.
-    const refusal = screen.getByRole('alert');
-    expect(refusal).toHaveTextContent(/open the dashboard on the machine that runs the backend/i);
-    expect(refusal).toHaveTextContent(/nothing was decided by the refused call/i);
-    expect(refusal).not.toHaveTextContent(/reload the page and retry/i);
-    expect(refusal).not.toHaveTextContent(/reload and try again/i);
+    expect(await screen.findByText(/Operator session required for this route/i)).toBeInTheDocument();
     expect(onSettled).not.toHaveBeenCalled();
     // The ask is still the operator's to decide: the control stays available.
     expect(screen.getByRole('button', { name: /allow once/i })).toBeEnabled();
-  });
-
-  // Task 37 / Item 2: the same 403 also serves the cross-site rejection, and its
-  // remedy is not "grant access" — the request came from a page the backend does
-  // not trust. Positive control for the test above: that copy must be untouched.
-  // Task 41: the body is the one ApprovalController.decideApproval actually
-  // serves — `{ error }`, not `{ message }`.
-  it('gives the cross-site remedy, not the operator-grant one, for a cross-origin 403', async () => {
-    const onSettled = vi.fn();
-    mockDecide.mockRejectedValueOnce({
-      response: { status: 403, data: { error: 'Cross-origin operator mutation rejected' } },
-    });
-    render(<AriaApprovalCard item={pendingAsk} onSettled={onSettled} />);
-
-    fireEvent.click(screen.getByRole('button', { name: /allow once/i }));
-
-    const refusal = await screen.findByRole('alert');
-    expect(refusal).toHaveTextContent(/cross-site request/i);
-    expect(refusal).toHaveTextContent(/origin the backend trusts/i);
-    expect(refusal).not.toHaveTextContent(/must grant access/i);
-    expect(refusal).toHaveTextContent(/nothing was decided by the refused call/i);
-    expect(onSettled).not.toHaveBeenCalled();
   });
 
   it('denies with an explicit refusal and reports it', async () => {

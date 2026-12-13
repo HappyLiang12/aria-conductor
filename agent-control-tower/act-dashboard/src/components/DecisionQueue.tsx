@@ -196,11 +196,7 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
               replaces it and names the action that was refused. A non-refusal keeps
               the ordinary error path. */}
           {error && (
-            <ErrorNotice
-              presented={error}
-              operatorSession
-              actionLabel={clarification ? 'Answering the ask' : 'Deciding the ask'}
-            />
+            <ErrorNotice presented={error} />
           )}
         </CardContent>
       </Card>

@@ -10,7 +10,6 @@ import io.aria.conductor.execution.runtime.ExecutionSpec;
 import io.aria.conductor.execution.runtime.LaunchProfile;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
 import io.aria.conductor.execution.runtime.SecretBundle;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -42,8 +41,7 @@ class QoderLaunchProfileTest {
     private static final String CREDENTIAL_VALUE = "test-personal-access-token-value";
 
     private final McpProperties mcp = new McpProperties();
-    private final ActorTokenService actorTokens = new ActorTokenService();
-    private final RunMcpWiring wiring = new RunMcpWiring(mcp, actorTokens);
+    private final RunMcpWiring wiring = new RunMcpWiring(mcp);
 
     private Path root;
 
@@ -182,7 +180,7 @@ class QoderLaunchProfileTest {
      * materialized next to the credential file with the fixed LF framing.
      */
     @Test
-    void theAriaProfileCarriesThePlatformMcpFlagsAndWritesTheTokenFile() throws Exception {
+    void theAriaProfileCarriesThePlatformMcpFlagsAndTheRunId() throws Exception {
         Fixture fixture = fixture(AriaConstants.ARIA_AGENT_ID, Instant.now().plusSeconds(2700));
         mcp.setPort(4711);
         Path cli = executable(fixture.root().resolve("bin"), "qodercli.exe");
@@ -194,30 +192,18 @@ class QoderLaunchProfileTest {
         LaunchProfile profile = adapter.launchProfile(fixture.spec(), fixture.environment(),
                 new SecretBundle("qoder:operator", Map.of(CLI_VARIABLE, CREDENTIAL_VALUE)));
 
-        Path tokenFile = QoderCoreAdapter.workerMcpTokenFile(fixture.environment());
+        // Phase 1: the run identifies itself with the plain X-Aria-Run-Id header the
+        // bridge writes into its MCP config; no credential file is materialized and
+        // nothing secret reaches the argv.
         assertThat(profile.argv()).containsSubsequence(
                 "--worker-mcp-name", "aria-conductor",
                 "--worker-mcp-url", "http://127.0.0.1:4711/mcp",
-                "--worker-mcp-token-file", tokenFile.toString());
-        assertThat(tokenFile)
-                .as("the bridge reads the token file at startup, so it must exist at launch time")
-                .isRegularFile();
-        assertThat(tokenFile.getParent()).isEqualTo(fixture.configuration());
-        String token = Files.readString(tokenFile);
-        // Same framing byte as the credential file: the bridge trims the file,
-        // but the LF is the pinned run-owned-file contract on every platform.
-        assertThat(token).endsWith("\n");
-        assertThat(actorTokens.resolveBearer("Bearer " + token.strip()))
-                .as("the file carries the run-scoped worker bearer minted for this run")
-                .get()
-                .satisfies(actor -> assertThat(actor.runId()).isEqualTo(fixture.runId()));
-        assertThat(profile.secretValues())
-                .as("the run bearer written to the token file is a declared secret of the launch")
-                .contains(CREDENTIAL_VALUE, token.strip());
+                "--worker-mcp-run-id", fixture.runId().toString());
+        assertThat(profile.secretValues()).contains(CREDENTIAL_VALUE);
         for (String argument : profile.argv()) {
             assertThat(argument)
-                    .as("a token value must never appear in the launch argv")
-                    .doesNotContain(token.strip());
+                    .as("a credential value must never appear in the launch argv")
+                    .doesNotContain(CREDENTIAL_VALUE);
         }
     }
 
@@ -720,7 +706,6 @@ class QoderLaunchProfileTest {
 
         for (Path path : List.of(
                 QoderCoreAdapter.credentialFile(fixture.environment()),
-                QoderCoreAdapter.workerMcpTokenFile(fixture.environment()),
                 QoderCoreAdapter.childEnvironmentFile(fixture.environment()))) {
             assertThat(path).as("the secret file is materialized").isRegularFile();
             if (Files.getFileAttributeView(path, PosixFileAttributeView.class) == null) {

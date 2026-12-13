@@ -17,13 +17,12 @@ import {
   type MemoryProposalView,
   type MemorySensitivity,
 } from '../api/memory';
-import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import { listAgents } from '../api/agents';
 import { presentError } from '../api/errorPresentation';
 import ErrorNotice from '../components/ErrorNotice';
 import { StateNotice } from '../components/StateNotice';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { OperatorSessionNotice } from '../components/AriaProposalCard';
 import { CopyReferenceButton } from '../components/TechnicalReference';
 import { PageHeader } from '../components/layout/PageHeader';
 import { VaultHealthNotice } from '../components/VaultHealthNotice';
@@ -313,17 +312,6 @@ export function MemoryPage() {
   const [form, setForm] = useState<CreateMemoryEntityRequest>(EMPTY_FORM);
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  // A refused memory mutation is an authority problem: it renders the
-  // operator-session notice instead of a retry line or a toast.
-  const [refusal, setRefusal] = useState<{ error: unknown; action: string } | null>(null);
-  // The create dialog has its own refusal slot. The page-level one renders
-  // under the dialog's `position: fixed; z-index: 2000` overlay, so a refused
-  // create would be invisible: the operator would see a dialog that silently
-  // did nothing. This one renders inside the dialog, beside the form they are
-  // still filling in.
-  const [createRefusal, setCreateRefusal] = useState<{ error: unknown; action: string } | null>(
-    null,
-  );
   const [retireTarget, setRetireTarget] = useState<MemoryEntityView | null>(null);
   const [retireFactTarget, setRetireFactTarget] = useState<MemoryFactView | null>(null);
   const [pendingDecision, setPendingDecision] = useState<{
@@ -389,17 +377,10 @@ export function MemoryPage() {
       setShowCreate(false);
       setForm(EMPTY_FORM);
       setFormError(null);
-      setCreateRefusal(null);
-      setRefusal(null);
       setToast('Entity created');
     },
     onError: (err: unknown) => {
-      if (isOperatorRejection(err)) {
-        // In the dialog, not on the page: the dialog stays open over it.
-        setFormError(null);
-        setCreateRefusal({ error: err, action: 'Creating a memory entity' });
-        return;
-      }
+      // In the dialog, not on the page: the dialog stays open over it.
       setFormError(apiErrorMessage(err, 'The entity was not created — retry.'));
     },
   });
@@ -410,15 +391,9 @@ export function MemoryPage() {
       invalidateEntities();
       if (selectedEntityId === changed.id) setSelection(null);
       setRetireTarget(null);
-      setRefusal(null);
       setToast('Entity retired');
     },
     onError: (err: unknown) => {
-      if (isOperatorRejection(err)) {
-        setRetireTarget(null);
-        setRefusal({ error: err, action: 'Retiring a memory entity' });
-        return;
-      }
       setToast(apiErrorMessage(err, 'Retire failed — nothing changed.'));
     },
   });
@@ -429,15 +404,9 @@ export function MemoryPage() {
       queryClient.invalidateQueries({ queryKey: ['memory-entity'] });
       invalidateEntities();
       setRetireFactTarget(null);
-      setRefusal(null);
       setToast('Fact retired');
     },
     onError: (err: unknown) => {
-      if (isOperatorRejection(err)) {
-        setRetireFactTarget(null);
-        setRefusal({ error: err, action: 'Retiring a memory fact' });
-        return;
-      }
       setToast(apiErrorMessage(err, 'Retire failed — nothing changed.'));
     },
   });
@@ -458,7 +427,6 @@ export function MemoryPage() {
   // Escape closes the create dialog without submitting and without losing the
   // typed values; Cancel does the same. The kind input owns initial focus.
   const createDialog = useDialogContainment<HTMLInputElement>(showCreate, () => {
-    setCreateRefusal(null);
     setShowCreate(false);
   });
 
@@ -483,22 +451,12 @@ export function MemoryPage() {
       return;
     }
     setFormError(null);
-    setCreateRefusal(null);
     createMut.mutate(form);
   };
 
-  // One 403 is the whole page's posture: the refused read is about authority,
-  // not about there being no memory, so the empty states stay hidden. A section
-  // whose own read was refused reports its count as unavailable: zero and
-  // forbidden are different claims.
-  const entitiesRefused = isOperatorRejection(entitiesQuery.error);
-  const proposalsRefused = isOperatorRejection(proposalsQuery.error);
-  const refused = entitiesRefused || proposalsRefused;
   const detail = detailQuery.data;
-  // A refused decision (Task 35): reported inside the confirmation dialog that
-  // caused it, never in the inbox behind that dialog's overlay. A 401/403 is an
-  // authority problem and reads as the shared operator notice; anything else is
-  // the server's own wording.
+  // A failed decision is reported inside the confirmation dialog that caused it,
+  // never in the inbox behind that dialog's overlay.
   const decideFailure = decideMut.error;
 
   return (
@@ -519,7 +477,6 @@ export function MemoryPage() {
             </Button>
             <Button
               onClick={() => {
-                setCreateRefusal(null);
                 setShowCreate(true);
               }}
             >
@@ -532,26 +489,12 @@ export function MemoryPage() {
       {/* M2: the verified vault's real state, not just a line in raw tool JSON. */}
       <VaultHealthNotice scope="memory" />
 
-      {refused && (
-        <OperatorSessionNotice
-          actionLabel="Reading memory"
-          crossOrigin={isCrossOriginRejection(entitiesQuery.error)
-            || isCrossOriginRejection(proposalsQuery.error)}
-        />
-      )}
-      {refusal != null && (
-        <ErrorNotice
-          presented={presentError(refusal.error, 'The memory change was refused.')}
-          operatorSession
-          actionLabel={refusal.action}
-        />
-      )}
-      {!refused && entitiesQuery.error && (
+      {entitiesQuery.error && (
         <ErrorNotice
           presented={presentError(entitiesQuery.error, 'Failed to load memory entities.')}
         />
       )}
-      {!refused && proposalsQuery.error && (
+      {proposalsQuery.error && (
         <ErrorNotice
           presented={presentError(proposalsQuery.error, 'Failed to load memory proposals.')}
         />
@@ -560,7 +503,7 @@ export function MemoryPage() {
       {/* ---------- Entities ---------- */}
       <SectionCard
         title="Entities"
-        count={entitiesRefused ? '/ unavailable' : `/ ${countLabel(entities.length, entityStatus.toLowerCase())}`}
+        count={entitiesQuery.error ? '/ unavailable' : `/ ${countLabel(entities.length, entityStatus.toLowerCase())}`}
       >
         <Tabs
           value={entityStatus}
@@ -684,7 +627,7 @@ export function MemoryPage() {
       {/* ---------- Proposal inbox ---------- */}
       <SectionCard
         title="Proposal Inbox"
-        count={proposalsRefused ? '/ unavailable' : `/ ${countLabel(proposals.length, proposalStatus.toLowerCase())}`}
+        count={proposalsQuery.error ? '/ unavailable' : `/ ${countLabel(proposals.length, proposalStatus.toLowerCase())}`}
       >
         <Tabs
           value={proposalStatus}
@@ -787,13 +730,8 @@ export function MemoryPage() {
         >
           {detailQuery.isLoading && <StateNotice kind="loading" title="Loading entity…" />}
           {detailQuery.error && (
-            // A refused detail read is an authority problem, not a fetch fault:
-            // it reads as the shared operator notice, never a retry the operator
-            // cannot make work. A 500 keeps the server's own wording.
             <ErrorNotice
               presented={presentError(detailQuery.error, 'Failed to load this entity.')}
-              operatorSession
-              actionLabel="Reading this entity"
             />
           )}
           {detail && (
@@ -867,7 +805,6 @@ export function MemoryPage() {
         <div
           className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
           onClick={() => {
-            setCreateRefusal(null);
             setShowCreate(false);
           }}
         >
@@ -930,16 +867,6 @@ export function MemoryPage() {
                   </Select>
                 )}
               </Field>
-              {createRefusal && (
-                <ErrorNotice
-                  presented={presentError(
-                    createRefusal.error,
-                    'The memory change was refused.',
-                  )}
-                  operatorSession
-                  actionLabel={createRefusal.action}
-                />
-              )}
               {formError && (
                 <div className="error-text text-xs text-destructive" role="alert">
                   {formError}
@@ -953,7 +880,6 @@ export function MemoryPage() {
                   type="button"
                   variant="outline"
                   onClick={() => {
-                    setCreateRefusal(null);
                     setShowCreate(false);
                   }}
                 >
@@ -982,23 +908,16 @@ export function MemoryPage() {
             {pendingDecision?.proposal.subjectType === 'ENTITY'
               ? 'Approving an entity proposal applies its pending facts as one batch.'
               : 'A decision is final for this proposal.'}
-            {/* Task 35 / Item 2: the refusal belongs here, in the dialog the
-                operator is looking at — it used to render in the inbox, behind
-                this dialog's overlay, where it could not be seen. The dialog
-                stays open so the decision can be retried or abandoned. */}
+            {/* A failed decision is reported here, in the dialog the operator is
+                looking at, rather than in the inbox behind this dialog's
+                overlay. The dialog stays open so the decision can be retried or
+                abandoned. */}
             {decideFailure != null && (
               <>
                 {' '}
-                {isOperatorRejection(decideFailure) ? (
-                  <OperatorSessionNotice
-                    actionLabel="Deciding a memory proposal"
-                    crossOrigin={isCrossOriginRejection(decideFailure)}
-                  />
-                ) : (
-                  <span className="error-text text-destructive" role="alert">
-                    {apiErrorMessage(decideFailure, 'The proposal was not decided.')}
-                  </span>
-                )}
+                <span className="error-text text-destructive" role="alert">
+                  {apiErrorMessage(decideFailure, 'The proposal was not decided.')}
+                </span>
               </>
             )}
           </>

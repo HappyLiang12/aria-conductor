@@ -18,7 +18,6 @@ import io.aria.conductor.execution.runtime.PreparedEnvironment;
 import io.aria.conductor.execution.runtime.RuntimeHandle;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.core.QoderCoreAdapter;
-import io.aria.conductor.execution.security.ActorTokenService;
 
 import java.net.URI;
 import java.nio.file.Files;
@@ -96,7 +95,7 @@ final class CoreE2eQoderAdapter implements CoreAdapter {
         this.delegate = new QoderCoreAdapter(new QoderCoreAdapter.QoderProfile(
                 nodeExecutable, bridgeEntry.toString(), this.coreExecutable,
                 List.of(peerScript.toString()), Map.of(), Map.of(), FIXTURE_VERSION, FIXTURE_MODEL),
-                new RunMcpWiring(harnessMcp, new ActorTokenService()));
+                new RunMcpWiring(harnessMcp));
     }
 
     /**

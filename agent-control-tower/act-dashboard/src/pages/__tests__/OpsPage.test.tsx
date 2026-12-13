@@ -8,7 +8,6 @@ import client from '../../api/client';
 import { listRuns } from '../../api/runs';
 import { getSummary, getRecentActivity } from '../../api/dashboard';
 import { listAgents } from '../../api/agents';
-import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../../api/operatorSession';
 import { formatTimestamp } from '../../utils/formatTime';
 import type { Agent, Approval, ActivityEvent, Run } from '../../types';
 
@@ -109,13 +108,13 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders the permission kind, tool, copy request and expiry of a native ask exactly as the panels do', async () => {
@@ -152,15 +151,8 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
     expect(card.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/i);
   });
 
-  it('carries the operator session CSRF header on the native ask decision', async () => {
+  it('decides a native ask through the decide route', async () => {
     serve([nativeAsk()]);
-    localStorage.setItem(
-      OPERATOR_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        csrfToken: 'csrf-fixture-token',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      }),
-    );
     ui();
     await screen.findByText('Native permission · NATIVE_TOOL');
 
@@ -170,19 +162,10 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
     await waitFor(() =>
       expect(requests.some((r) => r.url === '/api/v1/approvals/a-native/decide')).toBe(true),
     );
-    const decide = requests.find((r) => r.url === '/api/v1/approvals/a-native/decide');
-    expect(decide?.headers.get(OPERATOR_CSRF_HEADER)).toBe('csrf-fixture-token');
   });
 
-  it('carries the operator session CSRF header on every decide, not only native asks', async () => {
+  it('decides a non-native ask through the decide route', async () => {
     serve([gateAsk()]);
-    localStorage.setItem(
-      OPERATOR_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        csrfToken: 'csrf-fixture-token',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      }),
-    );
     ui();
     await screen.findByText('Task-level approval');
 
@@ -192,8 +175,6 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
     await waitFor(() =>
       expect(requests.some((r) => r.url === '/api/v1/approvals/a-gate/decide')).toBe(true),
     );
-    const decide = requests.find((r) => r.url === '/api/v1/approvals/a-gate/decide');
-    expect(decide?.headers.get(OPERATOR_CSRF_HEADER)).toBe('csrf-fixture-token');
   });
 });
 
@@ -267,41 +248,34 @@ describe('OpsPage operator refusals (Task 37)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
-  it('shows the operator notice in the pending panel for a refused approve, not a retry toast', async () => {
+  it('shows the backend text for a failed approve', async () => {
     serveDecideFailure([gateAsk()], 403, 'OPS_RAW_SERVER_TEXT');
     ui();
 
     const panel = await screen.findByRole('region', { name: /pending approvals/i });
     await userEvent.click(await within(panel).findByRole('button', { name: /approve/i }));
 
-    const notice = await within(panel).findByTestId('operator-session-notice');
-    expect(notice).toBeVisible();
-    expect(notice).toHaveTextContent(/approving the ask is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    // Neither the server's wording nor the dead-end "Retry." advice survives.
-    expect(screen.queryByText(/OPS_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('OPS_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/Approve failed/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Retry\./)).not.toBeInTheDocument();
   });
 
-  it('names denying for a refused deny', async () => {
+  it('shows the backend text for a failed deny', async () => {
     serveDecideFailure([gateAsk()], 401, 'OPS_RAW_SERVER_TEXT');
     ui();
 
     const panel = await screen.findByRole('region', { name: /pending approvals/i });
     await userEvent.click(await within(panel).findByRole('button', { name: /deny/i }));
 
-    expect(await within(panel).findByTestId('operator-session-notice'))
-      .toHaveTextContent(/denying the ask is operator-only/i);
+    expect(await screen.findByText('OPS_RAW_SERVER_TEXT')).toBeInTheDocument();
   });
 
   // Positive control: a 500 is a fault, not an authority problem.
@@ -325,13 +299,13 @@ describe('OpsPage sparse approval payloads (T51)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders the pending row without inventing a run correlation when runId is absent', async () => {
@@ -365,13 +339,13 @@ describe('OpsPage native ask requester', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('names the agent of the run the ask belongs to', async () => {

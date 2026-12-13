@@ -10,8 +10,6 @@ vi.mock('../client', () => ({
   },
 }));
 
-vi.mock('../operatorSession', () => ({ applyOperatorHeaders: vi.fn() }));
-
 import client from '../client';
 import { listMemoryProposals } from '../memory';
 import type { MemoryProposalView } from '../memory';

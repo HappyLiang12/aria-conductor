@@ -140,7 +140,6 @@ export function ReportsPage() {
   // fault keeps the ordinary error path. A toast cannot make that distinction.
   const [actionFailure, setActionFailure] = useState<{
     error: unknown;
-    action: string;
     fallback: string;
   } | null>(null);
   // Delete awaiting confirmation. Archiving is irreversible from the UI, so the
@@ -227,10 +226,8 @@ export function ReportsPage() {
       setActionFailure(null);
     },
     onError: (err: unknown) => {
-      // A gated route: keep the error itself so a refusal can say who may act.
       setActionFailure({
         error: err,
-        action: 'Regenerating a report',
         fallback: 'Regeneration failed.',
       });
     },
@@ -252,7 +249,6 @@ export function ReportsPage() {
       setConfirmingArchive(false);
       setActionFailure({
         error: err,
-        action: 'Archiving a report',
         fallback: 'Archive failed. Please retry.',
       });
     },
@@ -346,8 +342,6 @@ export function ReportsPage() {
       {actionFailure && (
         <ErrorNotice
           presented={presentError(actionFailure.error, actionFailure.fallback)}
-          operatorSession
-          actionLabel={actionFailure.action}
         />
       )}
 

@@ -226,15 +226,12 @@ describe('HousekeepingPanel execute refusals (Task 30)', () => {
     });
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i', async (status) => {
+  it.each([401, 403])('renders the backend error text for a %i', async (status) => {
     exec.mockRejectedValue({ response: { status, data: { message: 'CLEANUP_RAW_SERVER_TEXT' } } });
 
     await runCleanup();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/running housekeeping is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    expect(screen.queryByText(/CLEANUP_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('CLEANUP_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/Cleanup failed/)).not.toBeInTheDocument();
   });
 

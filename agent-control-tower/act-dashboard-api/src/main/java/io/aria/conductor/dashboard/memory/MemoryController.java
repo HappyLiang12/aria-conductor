@@ -1,7 +1,6 @@
 package io.aria.conductor.dashboard.memory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.dashboard.memory.dto.AddFactRequest;
 import io.aria.conductor.dashboard.memory.dto.CreateEntityRequest;
 import io.aria.conductor.dashboard.memory.dto.DecideProposalRequest;
@@ -15,7 +14,6 @@ import io.aria.conductor.dashboard.memory.dto.SupersedeFactRequest;
 import io.aria.conductor.dashboard.memory.dto.VaultStatusView;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
 import io.aria.conductor.memory.dto.MemoryEntityView;
 import io.aria.conductor.memory.dto.MemoryFactView;
 import io.aria.conductor.memory.dto.MemoryActor;
@@ -40,7 +38,6 @@ import io.aria.conductor.memory.service.MemoryProposalService;
 import io.aria.conductor.memory.service.MemoryQueryService;
 import io.aria.conductor.memory.service.MemoryRecallService;
 import io.aria.conductor.memory.service.MemoryValidationException;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -60,17 +57,15 @@ import java.util.UUID;
 
 /**
  * The memory operator surface (spec §9). All reads are deterministic views over the merged
- * act-memory services. Every route resolves operator authority before it reaches a service — reads
- * as a read, writes as a mutation — so a worker credential, a failed origin/CSRF check, or an
- * anonymous remote caller gets 403 {@code FORBIDDEN}. That includes the entity detail read,
- * {@code GET /entities/{id}}: it resolves authority on every request, because it also returns the
- * entity's whole fact history, PENDING facts and over-ceiling values included. What the default
- * detail read does withhold is the PENDING <em>entity</em> row, which answers 404 — the guard is
- * "not PENDING", not "ACTIVE-only": a MERGED or RETIRED row is read like an ACTIVE one. An explicit
- * {@code status=PENDING} selects the operator's review read of a PENDING entity row (spec :309-313:
- * the operator cannot approve what they cannot see); it is the only status value this route
- * honours, and any other value is a VALIDATION error. Responses carry ids, provenance, sensitivity
- * and validity — never credentials and, on the manifest route, never prompt content.
+ * act-memory services. Phase 1 removed human authentication: every REST route executes
+ * directly as the local operator, so writes are recorded as OPERATOR assertions. What the
+ * default detail read withholds is the PENDING <em>entity</em> row, which answers 404 — the
+ * guard is "not PENDING", not "ACTIVE-only": a MERGED or RETIRED row is read like an ACTIVE
+ * one. An explicit {@code status=PENDING} selects the operator's review read of a PENDING
+ * entity row (spec :309-313: the operator cannot approve what they cannot see); it is the
+ * only status value this route honours, and any other value is a VALIDATION error.
+ * Responses carry ids, provenance, sensitivity and validity — never credentials and, on the
+ * manifest route, never prompt content.
  */
 @RestController
 @RequestMapping("/api/v1/memory")
@@ -82,9 +77,14 @@ public class MemoryController {
     private static final int MAX_RECALL_LIMIT = 40;
 
     /**
-     * The actor of the review-inbox read. The route resolves the caller's authority before it
-     * gets here, and this constant then names the operator the route serves: the service only
-     * withholds a PENDING entity's identity from a non-operator actor (T11 C1). It writes
+     * The actor every route on this surface writes as: the REST route is the local
+     * operator's own surface, so writes land ACTIVE with an operator provenance ref.
+     */
+    private static final MemoryActor LOCAL_OPERATOR =
+            new MemoryActor(MemoryActorType.OPERATOR, "local-operator");
+
+    /**
+     * The actor of the review-inbox read: the operator the route serves. It writes
      * nothing, so it carries no audit reference.
      */
     private static final MemoryActor INBOX_REVIEWER = new MemoryActor(MemoryActorType.OPERATOR, null);
@@ -98,7 +98,6 @@ public class MemoryController {
     private final MemoryRelationRepository relations;
     private final MemoryKnowledgeLinkRepository links;
     private final MemoryAssertionRepository assertions;
-    private final OperatorAuthorityResolver operatorAuthority;
     private final VaultStatusService vaultStatusService;
     private final ObjectMapper mapper;
 
@@ -111,7 +110,6 @@ public class MemoryController {
                             MemoryRelationRepository relations,
                             MemoryKnowledgeLinkRepository links,
                             MemoryAssertionRepository assertions,
-                            OperatorAuthorityResolver operatorAuthority,
                             VaultStatusService vaultStatusService,
                             ObjectMapper mapper) {
         this.command = command;
@@ -123,7 +121,6 @@ public class MemoryController {
         this.relations = relations;
         this.links = links;
         this.assertions = assertions;
-        this.operatorAuthority = operatorAuthority;
         this.vaultStatusService = vaultStatusService;
         this.mapper = mapper;
     }
@@ -134,11 +131,7 @@ public class MemoryController {
     public List<MemoryEntityView> listEntities(@RequestParam(required = false) String kind,
                                                @RequestParam(required = false) String q,
                                                @RequestParam(required = false) EntityStatus status,
-                                               @RequestParam(required = false) Integer limit,
-                                               HttpServletRequest request) {
-        // A status=PENDING page is review material (spec :309-313): refuse a worker credential
-        // before any row is read rather than serving it the extraction's proposals.
-        operatorAuthority.resolveOperator(request, false);
+                                               @RequestParam(required = false) Integer limit) {
         int pageSize = pageSize(limit);
         boolean hasQuery = q != null && !q.isBlank();
         // The merged read model has no text predicate: a text query reads the bounded
@@ -156,9 +149,8 @@ public class MemoryController {
     }
 
     @PostMapping("/entities")
-    public ResponseEntity<MemoryEntityView> createEntity(@RequestBody CreateEntityRequest body,
-                                                         HttpServletRequest request) {
-        MemoryEntity entity = command.createEntity(body.toCommand(), operator(request));
+    public ResponseEntity<MemoryEntityView> createEntity(@RequestBody CreateEntityRequest body) {
+        MemoryEntity entity = command.createEntity(body.toCommand(), LOCAL_OPERATOR);
         MemoryEntityView view = MemoryEntityView.from(entity);
         // A create that resolves an existing non-ACTIVE row created nothing: a PENDING row is still
         // awaiting its proposal decision, and a RETIRED/MERGED row stays decided unless a worker
@@ -206,13 +198,7 @@ public class MemoryController {
      */
     @GetMapping("/entities/{id}")
     public MemoryEntityDetail getEntity(@PathVariable UUID id,
-                                        @RequestParam(required = false) EntityStatus status,
-                                        HttpServletRequest request) {
-        // The detail read is the operator surface whether or not a status is asked for. Resolving
-        // authority only on the PENDING branch left the default read open to a worker credential,
-        // which then read the whole fact history — PENDING review material and over-ceiling values
-        // included — and made this route disagree with its fail-closed MCP twin.
-        operatorAuthority.resolveOperator(request, false);
+                                        @RequestParam(required = false) EntityStatus status) {
         if (status != null && status != EntityStatus.PENDING) {
             throw new MemoryValidationException("status=" + status
                     + " is not supported by this route: the only supported value is PENDING");
@@ -247,9 +233,8 @@ public class MemoryController {
      */
     @PatchMapping("/entities/{id}")
     public MemoryEntityView patchEntity(@PathVariable UUID id,
-                                        @RequestBody PatchEntityRequest body,
-                                        HttpServletRequest request) {
-        MemoryActor actor = operator(request);
+                                        @RequestBody PatchEntityRequest body) {
+        MemoryActor actor = LOCAL_OPERATOR;
         boolean rename = body.displayName() != null;
         boolean alias = body.aliases() != null && !body.aliases().isEmpty();
         boolean merge = body.mergeInto() != null;
@@ -276,25 +261,22 @@ public class MemoryController {
 
     @PostMapping("/entities/{id}/facts")
     public ResponseEntity<MemoryFactView> addFact(@PathVariable UUID id,
-                                                  @RequestBody AddFactRequest body,
-                                                  HttpServletRequest request) {
-        MemoryFact fact = command.addFact(id, body.toCommand(), operator(request));
+                                                  @RequestBody AddFactRequest body) {
+        MemoryFact fact = command.addFact(id, body.toCommand(), LOCAL_OPERATOR);
         return ResponseEntity.status(HttpStatus.CREATED).body(MemoryFactView.from(fact));
     }
 
     @PostMapping("/facts/{id}/supersede")
     public MemoryFactView supersedeFact(@PathVariable UUID id,
-                                        @RequestBody SupersedeFactRequest body,
-                                        HttpServletRequest request) {
-        return MemoryFactView.from(command.supersedeFact(id, body.toCommand(), operator(request)));
+                                        @RequestBody SupersedeFactRequest body) {
+        return MemoryFactView.from(command.supersedeFact(id, body.toCommand(), LOCAL_OPERATOR));
     }
 
     @PostMapping("/facts/{id}/retire")
     public MemoryFactView retireFact(@PathVariable UUID id,
-                                     @RequestBody(required = false) RetireFactRequest body,
-                                     HttpServletRequest request) {
+                                     @RequestBody(required = false) RetireFactRequest body) {
         String sourceRef = body == null ? null : body.sourceRef();
-        return MemoryFactView.from(lifecycle.retireFact(id, sourceRef, operator(request)));
+        return MemoryFactView.from(lifecycle.retireFact(id, sourceRef, LOCAL_OPERATOR));
     }
 
     // ---------------------------------------------------------------- proposals
@@ -316,9 +298,7 @@ public class MemoryController {
     @GetMapping("/proposals")
     public List<MemoryProposalView> listProposals(
             @RequestParam(required = false, defaultValue = "PENDING") FactStatus status,
-            @RequestParam(required = false) UUID entityId,
-            HttpServletRequest request) {
-        operatorAuthority.resolveOperator(request, false);
+            @RequestParam(required = false) UUID entityId) {
         return entityId == null
                 ? proposals.listProposals(status, INBOX_REVIEWER)
                 : proposals.listProposalsForEntity(status, entityId, INBOX_REVIEWER);
@@ -326,9 +306,8 @@ public class MemoryController {
 
     @PostMapping("/proposals/{id}/decide")
     public MemoryProposalView decideProposal(@PathVariable UUID id,
-                                             @RequestBody DecideProposalRequest body,
-                                             HttpServletRequest request) {
-        return proposals.decideProposal(id, body.decision(), operator(request));
+                                             @RequestBody DecideProposalRequest body) {
+        return proposals.decideProposal(id, body.decision(), LOCAL_OPERATOR);
     }
 
     // ---------------------------------------------------------------- recall
@@ -340,9 +319,7 @@ public class MemoryController {
      */
     @GetMapping("/recall")
     public MemoryRecallPreview recall(@RequestParam(required = false, defaultValue = "") String q,
-                                      @RequestParam(required = false) Integer limit,
-                                      HttpServletRequest request) {
-        operatorAuthority.resolveOperator(request, false);
+                                      @RequestParam(required = false) Integer limit) {
         RecallResult result = recall.recall(new RecallQuery(q, null, null));
         int cap = limit == null || limit <= 0 ? DEFAULT_RECALL_LIMIT : Math.min(limit, MAX_RECALL_LIMIT);
         List<MemoryEntityView> entities = result.entities().stream().limit(cap).toList();
@@ -355,9 +332,7 @@ public class MemoryController {
     // ---------------------------------------------------------------- manifest
 
     @GetMapping("/runs/{id}/context-manifest")
-    public List<MemoryManifestView> contextManifest(@PathVariable UUID id,
-                                                    HttpServletRequest request) {
-        operatorAuthority.resolveOperator(request, false);
+    public List<MemoryManifestView> contextManifest(@PathVariable UUID id) {
         return manifests.findByRunIdOrderByTurnNumberAsc(id).stream()
                 .map(row -> MemoryMapper.manifestView(row, mapper))
                 .toList();
@@ -371,27 +346,11 @@ public class MemoryController {
      * probe. Read authority is resolved like every other read on this surface.
      */
     @GetMapping("/vault-status")
-    public VaultStatusView vaultStatus(HttpServletRequest request) {
-        operatorAuthority.resolveOperator(request, false);
+    public VaultStatusView vaultStatus() {
         return vaultStatusService.status();
     }
 
     // ---------------------------------------------------------------- helpers
-
-    /**
-     * The existing operator authority resolution: operator bearer credential, operator
-     * session (with mutation Origin/CSRF validation), or loopback local operator. Anything
-     * else throws {@link SecurityException}, which the memory advice maps to 403
-     * {@code FORBIDDEN}.
-     */
-    private MemoryActor operator(HttpServletRequest request) {
-        ActorPrincipal principal = operatorAuthority.resolveOperator(request, true);
-        return new MemoryActor(MemoryActorType.OPERATOR, operatorRef(principal));
-    }
-
-    private static String operatorRef(ActorPrincipal principal) {
-        return principal.expiresAt() == null ? "operator-bearer" : "operator-session";
-    }
 
     private static int pageSize(Integer limit) {
         if (limit == null || limit <= 0) {

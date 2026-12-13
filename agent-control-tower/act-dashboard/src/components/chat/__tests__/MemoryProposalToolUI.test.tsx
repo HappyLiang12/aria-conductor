@@ -3,18 +3,9 @@ import userEvent from '@testing-library/user-event';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import type { MemoryProposalView } from '../../../api/memory';
-import { applyOperatorHeaders } from '../../../api/operatorSession';
 import { MemoryProposalToolUI } from '../MemoryProposalToolUI';
 
 vi.mock('../../../api/memory', () => ({ decideMemoryProposal: vi.fn().mockResolvedValue({}) }));
-// Keep the real session helpers; only the header application is spied so the
-// card's "operator headers before the decision" ordering is observable.
-vi.mock('../../../api/operatorSession', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../api/operatorSession')>();
-  return { ...actual, applyOperatorHeaders: vi.fn() };
-});
-
-const mockApplyHeaders = applyOperatorHeaders as Mock;
 
 describe('MemoryProposalToolUI', () => {
   const withArgs = (args: Record<string, unknown>) =>
@@ -34,16 +25,6 @@ describe('MemoryProposalToolUI', () => {
     await userEvent.click(screen.getByRole('button', { name: /approve/i }));
     await waitFor(() => expect(decideMemoryProposal).toHaveBeenCalledWith('p1', 'APPROVE'));
     expect(screen.getByText(/remembered/i)).toBeInTheDocument();
-  });
-
-  it('does not re-apply operator headers the API module owns', async () => {
-    const { decideMemoryProposal } = await import('../../../api/memory');
-    render(<MemoryProposalToolUI {...withArgs({ id: 'p1', valueText: 'Ships on Fridays' })} />);
-    await userEvent.click(screen.getByRole('button', { name: /approve/i }));
-    await waitFor(() => expect(decideMemoryProposal).toHaveBeenCalledWith('p1', 'APPROVE'));
-    // `decideMemoryProposal` (api/memory.ts) applies the session before posting,
-    // so a second call here would only mutate shared axios defaults twice.
-    expect(mockApplyHeaders).not.toHaveBeenCalled();
   });
 
   it('posts REJECT against the proposal id', async () => {

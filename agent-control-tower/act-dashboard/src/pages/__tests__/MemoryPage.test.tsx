@@ -12,8 +12,7 @@ import type {
 } from '../../api/memory';
 
 // The real api/memory module runs; only the transport is mocked, so the tests
-// assert the exact wire path and body the MemoryController serves. `defaults`
-// is what operatorSession.applyOperatorHeaders() writes the CSRF header onto.
+// assert the exact wire path and body the MemoryController serves.
 vi.mock('../../api/client', () => ({
   default: {
     get: vi.fn(),
@@ -191,26 +190,21 @@ describe('MemoryPage — entity list', () => {
     expect(screen.getByText('Loading proposals…')).toBeInTheDocument();
   });
 
-  it('renders the operator-session notice for a 403 instead of an empty list', async () => {
+  it('renders the backend failure for a 403 read instead of an empty list', async () => {
     get.mockRejectedValue({ response: { status: 403, data: {} } });
     ui();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toBeInTheDocument();
-    // Task 37 Item 4: this call site is a refused READ, so the notice must name
-    // reading — the bare default would tell the operator their memory decisions
-    // were refused, and this page made no decision.
-    expect(notice).toHaveTextContent(/reading memory is operator-only/i);
-    expect(notice).not.toHaveTextContent(/memory decisions are operator-only/i);
+    expect(await screen.findByText('Failed to load memory entities.')).toBeInTheDocument();
+    expect(screen.getByText('Failed to load memory proposals.')).toBeInTheDocument();
     expect(screen.queryByText(/no memory entities yet/i)).not.toBeInTheDocument();
   });
 
-  it('reports the section counts as unavailable on a refused read, never as zero', async () => {
+  it('reports the section counts as unavailable on a failed read, never as zero', async () => {
     get.mockRejectedValue({ response: { status: 403, data: {} } });
     ui();
 
-    await screen.findByTestId('operator-session-notice');
-    // A refusal proves nothing about the counts: zero and forbidden are
+    await screen.findByText('Failed to load memory entities.');
+    // A failed read proves nothing about the counts: zero and unknown are
     // different claims, and the heading must not make the zero one.
     expect(screen.queryByText(/\/ 0 active/)).not.toBeInTheDocument();
     expect(screen.queryByText(/\/ 0 pending/)).not.toBeInTheDocument();
@@ -538,11 +532,9 @@ describe('MemoryPage — proposal inbox', () => {
     expect(outside).toHaveLength(0);
   });
 
-  // Task 33 fixed the same defect for the create dialog; the decide-proposal
-  // confirmation was the remaining one. A 401/403 is an authority problem, so
-  // it must read as the shared operator notice — inside the dialog, not behind
-  // it — while any other status keeps the server's own wording.
-  it.each([401, 403])('renders a %i refusal inside the decision dialog, not behind it', async (status) => {
+  // The failure belongs inside the decide-proposal confirmation, not behind its
+  // overlay.
+  it.each([401, 403])('renders a %i failure inside the decision dialog, not behind it', async (status) => {
     routeGets({ proposals: (s) => (s === 'PENDING' ? [proposal()] : []) });
     post.mockRejectedValue({
       response: { status, data: { message: 'DECIDE_RAW_SERVER_TEXT' } },
@@ -553,14 +545,8 @@ describe('MemoryPage — proposal inbox', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
 
     const dialog = screen.getByRole('dialog', { name: /confirm memory decision/i });
-    const notice = await within(dialog).findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/deciding a memory proposal is operator-only/i);
-    expect(notice).toHaveTextContent(/open the dashboard on the machine that runs the backend/i);
-    expect(notice).not.toHaveTextContent(/reload the page and retry/i);
-    // The server's own refusal text points at no fix; it is not the report.
-    expect(within(dialog).queryByText(/DECIDE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
-    // One notice, and it is the one inside the dialog.
-    expect(screen.queryAllByTestId('operator-session-notice')).toHaveLength(1);
+    // The server's own wording, inside the dialog the operator is looking at.
+    expect(await within(dialog).findByText('DECIDE_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: /confirm memory decision/i })).toBeInTheDocument();
   });
 });
@@ -715,10 +701,10 @@ describe('MemoryPage — entity detail and retirement', () => {
   });
 });
 
-// Task 30 / Item 1: the memory mutations resolve operator authority too, so a
-// refusal reads as the operator-session notice, never as a retry line.
-describe('MemoryPage — mutation refusals (Task 30)', () => {
-  it('renders the operator-session notice for a 403 create', async () => {
+// Memory mutations report a failure through their own dialog/form error, keeping
+// the server's own wording.
+describe('MemoryPage — mutation failures', () => {
+  it('renders the backend failure text for a 403 create', async () => {
     routeGets({});
     post.mockRejectedValue({ response: { status: 403, data: { message: 'CREATE_RAW_SERVER_TEXT' } } });
     ui();
@@ -728,9 +714,8 @@ describe('MemoryPage — mutation refusals (Task 30)', () => {
     fireEvent.change(screen.getByLabelText('Display name'), { target: { value: 'X' } });
     fireEvent.click(screen.getByRole('button', { name: /create entity/i }));
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/creating a memory entity is operator-only/i);
-    expect(screen.queryByText(/CREATE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    const dialog = screen.getByRole('dialog', { name: /create memory entity/i });
+    expect(await within(dialog).findByText('CREATE_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/entity was not created — retry/i)).not.toBeInTheDocument();
   });
 
@@ -804,21 +789,20 @@ describe('MemoryPage — the create refusal is inside the dialog (Task 33)', () 
 
   const createDialog = () => screen.queryByRole('dialog', { name: /create memory entity/i });
 
-  it.each([401, 403])('renders a %i refusal within the dialog the operator is looking at', async (status) => {
+  it.each([401, 403])('renders a %i failure within the dialog the operator is looking at', async (status) => {
     routeGets({});
     post.mockRejectedValue({ response: { status, data: { message: 'CREATE_RAW_SERVER_TEXT' } } });
     ui();
 
     await submitCreate();
 
-    // Scoped to the dialog: a notice rendered at page level is behind the
-    // dialog's overlay and fails here, which is the regression this pins.
-    const notice = await within(createDialog() as HTMLElement).findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/creating a memory entity is operator-only/i);
-    // The form context is kept — the dialog must not close and swallow the form.
+    // The failure renders inside the dialog the operator is looking at, and the
+    // form context is kept — the dialog must not close and swallow the form.
+    expect(
+      await within(createDialog() as HTMLElement).findByText('CREATE_RAW_SERVER_TEXT'),
+    ).toBeInTheDocument();
     expect(createDialog()).toBeInTheDocument();
     expect(screen.getByLabelText('Canonical key')).toHaveValue('person:x');
-    expect(screen.queryByText(/CREATE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
   });
 
   it('closes the dialog and shows no refusal on a successful create', async () => {
@@ -960,7 +944,7 @@ describe('MemoryPage — C labels, tabs, keyboard and provenance (Task 14)', () 
     expect(screen.getByText(/origin unknown/i)).toBeInTheDocument();
   });
 
-  it('renders the operator-session notice when the detail read is refused', async () => {
+  it('renders the backend failure when the detail read fails', async () => {
     get.mockImplementation((url: string) => {
       if (url === '/api/v1/memory/entities') return ok([entity()]);
       if (url === '/api/v1/memory/proposals') return ok([]);
@@ -973,10 +957,7 @@ describe('MemoryPage — C labels, tabs, keyboard and provenance (Task 14)', () 
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/reading this entity is operator-only/i);
-    // A refusal points at authority, not at a retry the operator cannot fix.
-    expect(screen.queryByText(/failed to load this entity/i)).not.toBeInTheDocument();
+    expect(await screen.findByText('Failed to load this entity.')).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
   });

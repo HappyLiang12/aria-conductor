@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
   apiCall,
-  establishOperatorSession,
   pollUntil,
   seedAdkAgent,
   seedKanbanItem,
@@ -63,7 +62,6 @@ test('clicking Deny in the decision zone resolves the ask', async ({ page, reque
 
   expect((await transitionKanbanSettled(request, card.id, 'REVIEW')).status).toBe(200);
 
-  await establishOperatorSession(page);
   await page.goto('/');
   const reviewCard = page.locator(`[data-col="REVIEW"] [data-card="${card.id}"]`);
   await expect(reviewCard).toBeVisible({ timeout: 15_000 });
@@ -171,7 +169,6 @@ test('clicking Approve in the decision zone resolves the ask', async ({ page, re
 
   expect((await transitionKanbanSettled(request, card.id, 'REVIEW')).status).toBe(200);
 
-  await establishOperatorSession(page);
   await page.goto('/');
   const reviewCard = page.locator(`[data-col="REVIEW"] [data-card="${card.id}"]`);
   await expect(reviewCard).toBeVisible({ timeout: 15_000 });

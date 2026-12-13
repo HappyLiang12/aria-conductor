@@ -2,7 +2,6 @@ package io.aria.conductor.app;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -18,49 +17,39 @@ import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocket;
-import java.net.http.WebSocketHandshakeException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The aria live endpoint contract at the transport boundary (spec §"Endpoint and
- * handshake"): a non-upgrade GET answers 426, the upgrade is operator-only
- * (401 without a credential, 403 for a worker credential), a valid {@code hello}
- * is answered with {@code ready} immediately, the offered subprotocol is echoed
- * and only an offer the server could not honour closes 4002 after {@code ready},
- * and a socket that never says hello says why and closes 4002 at the deadline.
+ * handshake"): a non-upgrade GET answers 426, the upgrade is admission-controlled
+ * by origin only (Phase 1: no human authentication — no credential is required
+ * and a worker token is not a concept), a valid {@code hello} is answered with
+ * {@code ready} immediately, the offered subprotocol is echoed and only an offer
+ * the server could not honour closes 4002 after {@code ready}, and a socket that
+ * never says hello says why and closes 4002 at the deadline.
  * <p>
- * The harness connects over loopback, which is the local operator by design, so
- * the 401 case routes its client address through the trusted-proxy rule
- * ({@code X-Forwarded-For}, the same seam ApprovalFlowIntegrationTest uses).
- * This context leaves the live path disabled (no credentials file, no bridge
- * script), so the child is never spawned: {@code ready} is sent before the
- * factory is asked, which is exactly what the handshake must not wait for.
+ * A cross-site browser origin is still refused at the handshake by the socket
+ * registration's allowed-origin patterns; the loopback dashboard origin is
+ * admitted.
  */
 @Import(NoopLlmTestConfig.class)
 @TestPropertySource(properties = {
-        "aria.operator.bearer-token=" + LiveEndpointIntegrationTest.OPERATOR_CREDENTIAL,
-        "aria.operator.trusted-proxies=127.0.0.1",
         "aria.live.ready-deadline-ms=200"
 })
 class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
-
-    static final String OPERATOR_CREDENTIAL = "live-endpoint-operator-credential";
 
     private static final String PATH = "/api/v1/aria/live";
     private static final String PROTOCOL = "aria-live.v1";
@@ -73,9 +62,6 @@ class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
 
     @Autowired
     TestRestTemplate restTemplate;
-
-    @Autowired
-    ActorTokenService actorTokens;
 
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -92,22 +78,6 @@ class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
         ResponseEntity<String> response = restTemplate.postForEntity(PATH, null, String.class);
 
         assertThat(response.getStatusCode().value()).isNotEqualTo(426);
-    }
-
-    @Test
-    void upgradeWithoutOperatorBearerIsUnauthorized() {
-        Throwable failure = handshakeFailure(builder -> builder.header("X-Forwarded-For", "203.0.113.7"));
-
-        assertThat(statusOf(failure)).isEqualTo(401);
-    }
-
-    @Test
-    void upgradeWithWorkerBearerIsForbidden() {
-        String workerToken = actorTokens.issueWorker(UUID.randomUUID(), Instant.now().plus(Duration.ofMinutes(5)));
-
-        Throwable failure = handshakeFailure(builder -> builder.header("Authorization", "Bearer " + workerToken));
-
-        assertThat(statusOf(failure)).isEqualTo(403);
     }
 
     @Test
@@ -216,20 +186,8 @@ class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
 
     private CompletableFuture<WebSocket> operatorSocket(Recorder recorder, String... protocols) {
         return client().newWebSocketBuilder()
-                .header("Authorization", "Bearer " + OPERATOR_CREDENTIAL)
                 .subprotocols(protocols[0], Arrays.copyOfRange(protocols, 1, protocols.length))
                 .buildAsync(uri(), recorder);
-    }
-
-    private Throwable handshakeFailure(Consumer<WebSocket.Builder> customize) {
-        WebSocket.Builder builder = client().newWebSocketBuilder();
-        customize.accept(builder);
-        try {
-            builder.buildAsync(uri(), new Recorder()).get(5, TimeUnit.SECONDS);
-            return null;
-        } catch (Exception e) {
-            return e;
-        }
     }
 
     private static HttpClient client() {
@@ -238,15 +196,6 @@ class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
 
     private URI uri() {
         return URI.create("ws://127.0.0.1:" + port + PATH);
-    }
-
-    private static int statusOf(Throwable failure) {
-        Throwable cause = failure;
-        while (cause != null && !(cause instanceof WebSocketHandshakeException)) {
-            cause = cause.getCause();
-        }
-        assertThat(cause).as("expected a WebSocket handshake failure, got %s", failure).isNotNull();
-        return ((WebSocketHandshakeException) cause).getResponse().statusCode();
     }
 
     /**
@@ -263,7 +212,6 @@ class LiveEndpointIntegrationTest extends BaseH2IntegrationTest {
                     + "Sec-WebSocket-Key: " + Base64.getEncoder().encodeToString(new byte[16]) + "\r\n"
                     + "Sec-WebSocket-Version: 13\r\n"
                     + "Sec-WebSocket-Protocol: " + offeredProtocol + "\r\n"
-                    + "Authorization: Bearer " + OPERATOR_CREDENTIAL + "\r\n"
                     + (origin == null ? "" : "Origin: " + origin + "\r\n")
                     + "\r\n";
             OutputStream out = socket.getOutputStream();

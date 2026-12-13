@@ -65,10 +65,6 @@ import java.util.concurrent.ConcurrentHashMap;
  * the production wiring leaves open), and hands the same value to the harness
  * adapter that opens the session.
  *
- * <p>The worker credential ({@value CoreE2eWorkerTokens#WORKER_TOKEN_ENV}) is
- * delivered like the production run lifecycle would deliver it, so the token
- * the harness route returns is exactly the value the run's peer process holds.
- *
  * <p>One {@link State} is shared by the HOST and the SANDBOX backend views, so
  * a run owned by either placement is equally reachable for the harness session's
  * peer control and for the adapters' secret lookup.
@@ -97,14 +93,12 @@ public final class CoreE2eProcessBackend implements ExecutionBackend {
         private static final SecureRandom SECRET_SOURCE = new SecureRandom();
 
         private final OwnedProcessController controller;
-        private final CoreE2eWorkerTokens workerTokens;
         private final Map<UUID, PreparedEnvironment> environments = new ConcurrentHashMap<>();
         private final Map<UUID, OwnedProcess> processes = new ConcurrentHashMap<>();
         private final Map<UUID, String> controlSecrets = new ConcurrentHashMap<>();
 
-        State(OwnedProcessController controller, CoreE2eWorkerTokens workerTokens) {
+        State(OwnedProcessController controller) {
             this.controller = Objects.requireNonNull(controller, "controller");
-            this.workerTokens = Objects.requireNonNull(workerTokens, "workerTokens");
         }
 
         /** The run's minted control secret, for the harness adapter that opens the session. */
@@ -198,7 +192,7 @@ public final class CoreE2eProcessBackend implements ExecutionBackend {
         }
         writeNamedControlSecretFiles(profile, controlSecret);
         OwnedProcess owned = state.controller.start(environment.runId(),
-                deliverSecrets(profile, environment, controlSecret));
+                deliverSecrets(profile, controlSecret));
         if (!state.controller.owns(owned)) {
             discard(owned);
             throw new IllegalStateException("The launched peer runtime failed its ownership verification for run "
@@ -292,22 +286,18 @@ public final class CoreE2eProcessBackend implements ExecutionBackend {
     }
 
     /**
-     * Delivers the run's minted control secret and worker credential into the
-     * runtime environment exactly as the harness's "trusted launcher" role
-     * requires: the delivered values always win over profile values. The profile
-     * handed to the controller keeps the secrets the adapter declared and declares
-     * the two delivered values too, so the profile describes the environment its
-     * process actually receives.
+     * Delivers the run's minted control secret into the runtime environment
+     * exactly as the harness's "trusted launcher" role requires: the delivered
+     * value always wins over profile values. The profile handed to the controller
+     * keeps the secrets the adapter declared and declares the delivered value
+     * too, so the profile describes the environment its process actually
+     * receives.
      */
-    private LaunchProfile deliverSecrets(LaunchProfile profile, PreparedEnvironment environment,
-            String controlSecret) {
+    private LaunchProfile deliverSecrets(LaunchProfile profile, String controlSecret) {
         Map<String, String> env = new LinkedHashMap<>(profile.env());
         env.put(CONTROL_SECRET_ENVIRONMENT, controlSecret);
-        String workerToken = state.workerTokens.tokenFor(environment.runId());
-        env.put(CoreE2eWorkerTokens.WORKER_TOKEN_ENV, workerToken);
         Set<String> secretValues = new LinkedHashSet<>(profile.secretValues());
         secretValues.add(controlSecret);
-        secretValues.add(workerToken);
         return new LaunchProfile(profile.argv(), env, profile.workingDirectory(),
                 profile.controlSecretFile(), secretValues);
     }

@@ -776,7 +776,7 @@ class SandboxExecutionBackendTest {
             TEMP_ROOTS.add(this.temp);
             this.lifecycle = new SandboxLifecycle(sdk);
             this.backend = new SandboxExecutionBackend(lifecycle, requested -> switch (requested == null ? "" : requested) {
-                case "opencode", "qoder" -> new SandboxExecutionBackend.SandboxProfile(IMAGE, CORE_PORT);
+                case "opencode" -> new SandboxExecutionBackend.SandboxProfile(IMAGE, CORE_PORT);
                 default -> null;
             });
         }

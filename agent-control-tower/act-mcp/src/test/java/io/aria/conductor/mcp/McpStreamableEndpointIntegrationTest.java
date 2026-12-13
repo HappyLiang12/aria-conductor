@@ -19,8 +19,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * anchor ({@link McpEndpointIntegrationTest}).
  */
 @SpringBootTest(classes = McpTestBootstrap.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "aria.mcp.enabled=true",
-        "aria.mcp.auth-mode=none"
+        "aria.mcp.enabled=true"
 })
 class McpStreamableEndpointIntegrationTest {
 

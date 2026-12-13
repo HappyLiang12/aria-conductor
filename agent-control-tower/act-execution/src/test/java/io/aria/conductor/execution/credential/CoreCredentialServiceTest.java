@@ -1,7 +1,6 @@
 package io.aria.conductor.execution.credential;
 
 import io.aria.conductor.common.model.CoreCredential;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.repository.CoreCredentialRepository;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,7 +34,7 @@ class CoreCredentialServiceTest {
     void resolveReturnsSecretBundleForTheFrozenReference() {
         org.mockito.ArgumentCaptor<CoreCredential> saved =
                 org.mockito.ArgumentCaptor.forClass(CoreCredential.class);
-        service.put(CoreCredentialService.QODER_CORE_ID, SECRET, ActorPrincipal.operator(null));
+        service.put(CoreCredentialService.QODER_CORE_ID, SECRET);
         verify(repository).save(saved.capture());
         when(repository.findById(CoreCredentialService.QODER_CORE_ID))
                 .thenReturn(Optional.of(saved.getValue()));
@@ -68,7 +67,7 @@ class CoreCredentialServiceTest {
     void metadataIsMaskedAndNeverCarriesTheValue() {
         org.mockito.ArgumentCaptor<CoreCredential> saved =
                 org.mockito.ArgumentCaptor.forClass(CoreCredential.class);
-        service.put(CoreCredentialService.QODER_CORE_ID, SECRET, ActorPrincipal.operator(null));
+        service.put(CoreCredentialService.QODER_CORE_ID, SECRET);
         verify(repository).save(saved.capture());
         when(repository.findById(CoreCredentialService.QODER_CORE_ID))
                 .thenReturn(Optional.of(saved.getValue()));
@@ -82,26 +81,18 @@ class CoreCredentialServiceTest {
 
     @Test
     void putRejectsBlankValuesAndUnknownCores() {
-        assertThatThrownBy(() -> service.put("qoder", "  ", ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> service.put("qoder", "  "))
                 .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> service.put("opencode", SECRET, ActorPrincipal.operator(null)))
+        assertThatThrownBy(() -> service.put("opencode", SECRET))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Unsupported core");
     }
 
     @Test
-    void putAndDeleteRequireAnOperatorPrincipal() {
-        assertThatThrownBy(() -> service.put("qoder", SECRET, null))
-                .isInstanceOf(SecurityException.class);
-        assertThatThrownBy(() -> service.delete("qoder", null))
-                .isInstanceOf(SecurityException.class);
-    }
-
-    @Test
     void deleteRemovesTheRow() {
-        service.put(CoreCredentialService.QODER_CORE_ID, SECRET, ActorPrincipal.operator(null));
+        service.put(CoreCredentialService.QODER_CORE_ID, SECRET);
 
-        service.delete(CoreCredentialService.QODER_CORE_ID, ActorPrincipal.operator(null));
+        service.delete(CoreCredentialService.QODER_CORE_ID);
 
         org.mockito.Mockito.verify(repository).deleteById("qoder");
     }

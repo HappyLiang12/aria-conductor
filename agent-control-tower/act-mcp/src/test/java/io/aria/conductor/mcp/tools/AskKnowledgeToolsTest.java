@@ -13,7 +13,6 @@ import io.aria.conductor.common.context.weknora.WeKnoraResult;
 import io.aria.conductor.common.context.weknora.WeKnoraRetrievalProperties;
 import io.aria.conductor.common.context.weknora.WeKnoraRetriever;
 import io.aria.conductor.common.event.AuditLogEvent;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.approval.McpApprovalGate;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.mcp.McpActorContext;
@@ -98,7 +97,7 @@ class AskKnowledgeToolsTest {
         retriever = new WeKnoraRetriever(weKnoraClient, planner, properties);
         sessions = new ConcurrentHashMap<>();
         tools = new AskKnowledgeTools(weKnoraClient, retriever, planner, properties, approvalGate,
-                new ToolPolicyRegistry(), mcpProperties, events, clock, sessions);
+                mcpProperties, events, clock, sessions);
         lenient().when(planner.plan(anyString())).thenReturn(List.of(QUESTION));
         lenient().when(planner.aliasQueries(anyString())).thenReturn(List.of());
         // A verified search that finds a text passage is the clean result an ask proceeds on.
@@ -110,7 +109,7 @@ class AskKnowledgeToolsTest {
         when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
                 .thenThrow(new SecurityException("approval denied"));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false").contains("FORBIDDEN");
         // Approval-first: a denied decision makes no upstream call at all, including search.
@@ -131,7 +130,7 @@ class AskKnowledgeToolsTest {
                         "excerpt that must never be logged")),
                 RAW_SESSION), null));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":true")
                 .contains(ANSWER_TEXT)
@@ -196,7 +195,7 @@ class AskKnowledgeToolsTest {
     void aDoubleSpacedQuestionLeaksNoPlannerFormIntoTheApprovalPayloadOrAudit() {
         WeKnoraQueryPlanner realPlanner = new WeKnoraQueryPlanner(new WeKnoraAliasLoader().rules());
         tools = new AskKnowledgeTools(weKnoraClient, retriever, realPlanner, properties, approvalGate,
-                new ToolPolicyRegistry(), mcpProperties, events, clock, sessions);
+                mcpProperties, events, clock, sessions);
         String question = "Is the  acme-prod bearer token rotated after the  14:32 outage? Does the "
                 + "full unit test tier cover it?";
         when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
@@ -204,7 +203,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        assertThat(tools.askKnowledge(question, null, context(worker()))).contains("\"ok\":true");
+        assertThat(tools.askKnowledge(question, null, context(RUN))).contains("\"ok\":true");
 
         List<String> aliases = realPlanner.aliasQueries(question);
         assertThat(aliases).containsExactly("Maven clean test h2 profile");
@@ -254,7 +253,7 @@ class AskKnowledgeToolsTest {
                 .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.search(any())).thenReturn(WeKnoraResult.degraded("weknora-timeout"));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false").contains("WEKNORA_DEGRADED")
                 .contains("weknora-timeout");
@@ -274,7 +273,7 @@ class AskKnowledgeToolsTest {
                 .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.search(any())).thenReturn(WeKnoraResult.empty());
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false").contains("WEKNORA_DEGRADED")
                 .contains("weknora-no-hits");
@@ -300,7 +299,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        assertThat(tools.askKnowledge(QUESTION, null, context(worker()))).contains("\"ok\":true");
+        assertThat(tools.askKnowledge(QUESTION, null, context(RUN))).contains("\"ok\":true");
 
         InOrder order = inOrder(weKnoraClient, approvalGate);
         order.verify(approvalGate).request(any(), eq("ask_knowledge"), anyString(), any());
@@ -329,7 +328,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        tools.askKnowledge(QUESTION, null, context(worker()));
+        tools.askKnowledge(QUESTION, null, context(RUN));
 
         String payload = lastApprovalPayload();
         assertThat(payload)
@@ -350,16 +349,16 @@ class AskKnowledgeToolsTest {
     @Test
     void theApprovalDocumentIsByteDeterministicForTheSameState() {
         AskKnowledgeTools first = new AskKnowledgeTools(weKnoraClient, retriever, planner, properties,
-                approvalGate, new ToolPolicyRegistry(), mcpProperties, events, clock, sessions);
+                approvalGate, mcpProperties, events, clock, sessions);
         AskKnowledgeTools second = new AskKnowledgeTools(weKnoraClient, retriever, planner, properties,
-                approvalGate, new ToolPolicyRegistry(), mcpProperties, events, clock, sessions);
+                approvalGate, mcpProperties, events, clock, sessions);
         when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
                 .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        first.askKnowledge(QUESTION, null, context(worker()));
-        second.askKnowledge(QUESTION, null, context(worker()));
+        first.askKnowledge(QUESTION, null, context(RUN));
+        second.askKnowledge(QUESTION, null, context(RUN));
 
         ArgumentCaptor<String> payloads = ArgumentCaptor.forClass(String.class);
         verify(approvalGate, times(2)).request(any(), eq("ask_knowledge"), payloads.capture(), any());
@@ -408,12 +407,12 @@ class AskKnowledgeToolsTest {
     void theRateLimitCountsDeniedAttemptsAndRefusesBeforeApproval() {
         properties = properties(ask(PINNED_AGENT, PINNED_MODEL, PINNED_KB, 900, 1, true));
         tools = new AskKnowledgeTools(weKnoraClient, retriever, planner, properties, approvalGate,
-                new ToolPolicyRegistry(), mcpProperties, events, clock, sessions);
+                mcpProperties, events, clock, sessions);
         when(approvalGate.request(any(), eq("ask_knowledge"), anyString(), any()))
                 .thenThrow(new SecurityException("approval denied"));
 
-        assertThat(tools.askKnowledge(QUESTION, null, context(worker()))).contains("FORBIDDEN");
-        assertThat(tools.askKnowledge(QUESTION, null, context(worker())))
+        assertThat(tools.askKnowledge(QUESTION, null, context(RUN))).contains("FORBIDDEN");
+        assertThat(tools.askKnowledge(QUESTION, null, context(RUN)))
                 .contains("\"ok\":false").contains("RATE_LIMITED");
         verify(approvalGate, times(1)).request(any(), eq("ask_knowledge"), anyString(), any());
         // Approval-first: the denied attempt makes no upstream call; the rate-limited attempt
@@ -441,22 +440,22 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        assertThat(tools.askKnowledge(QUESTION, "never-issued", context(worker())))
+        assertThat(tools.askKnowledge(QUESTION, "never-issued", context(RUN)))
                 .contains("\"ok\":false").contains("SESSION_INVALID");
         verifyNoInteractions(weKnoraClient);
 
         // One approved call issues a session; after its TTL the follow-up is refused.
-        assertThat(tools.askKnowledge(QUESTION, null, context(worker()))).contains("\"ok\":true");
+        assertThat(tools.askKnowledge(QUESTION, null, context(RUN))).contains("\"ok\":true");
         verify(weKnoraClient).ask(any());
         clock.advanceSeconds(901);
-        assertThat(tools.askKnowledge("follow-up question", RAW_SESSION, context(worker())))
+        assertThat(tools.askKnowledge("follow-up question", RAW_SESSION, context(RUN)))
                 .contains("\"ok\":false").contains("SESSION_INVALID");
         verify(approvalGate, times(1)).request(any(), eq("ask_knowledge"), anyString(), any());
 
         // A session issued for different pins is refused even while it is still fresh.
         sessions.put("pinned-elsewhere", new AskKnowledgeTools.IssuedSession(
                 "another-agent", PINNED_MODEL, PINNED_KB, clock.instant().plusSeconds(60)));
-        assertThat(tools.askKnowledge("follow-up question", "pinned-elsewhere", context(worker())))
+        assertThat(tools.askKnowledge("follow-up question", "pinned-elsewhere", context(RUN)))
                 .contains("\"ok\":false").contains("SESSION_INVALID");
         verify(approvalGate, times(1)).request(any(), eq("ask_knowledge"), anyString(), any());
     }
@@ -468,7 +467,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 "another-agent", ANSWER_TEXT, List.of(), RAW_SESSION), null));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false").contains("AGENT_MISMATCH")
                 .doesNotContain(ANSWER_TEXT);
@@ -481,7 +480,7 @@ class AskKnowledgeToolsTest {
                 .thenReturn(new McpApprovalGate.ApprovalTicket(UUID.randomUUID(), RUN, "sha256:abc"));
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(null, "weknora-ask-timeout"));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false")
                 .contains("WEKNORA_DEGRADED")
@@ -496,7 +495,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, "   ", List.of(), null), null));
 
-        assertThat(tools.askKnowledge(QUESTION, null, context(worker())))
+        assertThat(tools.askKnowledge(QUESTION, null, context(RUN)))
                 .contains("\"ok\":false").contains("WEKNORA_DEGRADED");
     }
 
@@ -514,7 +513,7 @@ class AskKnowledgeToolsTest {
         when(weKnoraClient.ask(any())).thenReturn(new WeKnoraAskResult(new WeKnoraAnswer(
                 PINNED_AGENT, sentinel, List.of(), RAW_SESSION), null));
 
-        String response = tools.askKnowledge(QUESTION, null, context(worker()));
+        String response = tools.askKnowledge(QUESTION, null, context(RUN));
 
         assertThat(response).contains("\"ok\":false").contains("WEKNORA_DEGRADED")
                 .doesNotContain("Sorry, this answer hit");
@@ -524,15 +523,18 @@ class AskKnowledgeToolsTest {
 
     @Test
     void anUnauthenticatedCallIsForbiddenWithoutAnApproval() {
+        when(approvalGate.request(org.mockito.ArgumentMatchers.isNull(), eq("ask_knowledge"), anyString(), any()))
+                .thenThrow(new SecurityException("approval requires a run-scoped caller"));
+
         String response = tools.askKnowledge(QUESTION, null, new ToolContext(Map.of()));
 
         assertThat(response).contains("\"ok\":false").contains("FORBIDDEN");
-        verifyNoInteractions(approvalGate, weKnoraClient);
+        verifyNoInteractions(weKnoraClient);
     }
 
     @Test
     void aBlankQuestionIsRefusedBeforeApproval() {
-        assertThat(tools.askKnowledge("  ", null, context(worker())))
+        assertThat(tools.askKnowledge("  ", null, context(RUN)))
                 .contains("\"ok\":false").contains("VALIDATION");
         verifyNoInteractions(approvalGate, weKnoraClient);
     }
@@ -556,15 +558,11 @@ class AskKnowledgeToolsTest {
 
     private void assertRefusedBeforeApproval(WeKnoraRetrievalProperties candidate) {
         AskKnowledgeTools candidateTools = new AskKnowledgeTools(weKnoraClient, retriever, planner,
-                candidate, approvalGate, new ToolPolicyRegistry(), mcpProperties, events, clock,
+                candidate, approvalGate, mcpProperties, events, clock,
                 sessions);
-        assertThat(candidateTools.askKnowledge(QUESTION, null, context(worker())))
+        assertThat(candidateTools.askKnowledge(QUESTION, null, context(RUN)))
                 .as("pins/endpoint policy %s", candidate)
                 .contains("\"ok\":false").contains("ASK_UNCONFIGURED");
-    }
-
-    private ActorPrincipal worker() {
-        return ActorPrincipal.worker(RUN, NOW.plusSeconds(3_600));
     }
 
     /** A clean, non-empty verified result: the ask proceeds on any returned text passage. */
@@ -573,9 +571,9 @@ class AskKnowledgeToolsTest {
                 "synthetic-passage.md", "synthetic passage text", 0.75, 0, "text")), null);
     }
 
-    private static ToolContext context(ActorPrincipal actor) {
+    private static ToolContext context(UUID runId) {
         McpSyncServerExchange exchange = org.mockito.Mockito.mock(McpSyncServerExchange.class);
-        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(actor));
+        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(runId));
         return new ToolContext(Map.of(McpToolUtils.TOOL_CONTEXT_MCP_EXCHANGE_KEY, exchange));
     }
 

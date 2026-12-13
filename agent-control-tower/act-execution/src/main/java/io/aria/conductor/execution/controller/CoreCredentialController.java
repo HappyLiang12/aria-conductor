@@ -1,12 +1,8 @@
 package io.aria.conductor.execution.controller;
 
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.credential.CredentialProbe;
 import io.aria.conductor.execution.runtime.SecretBundle;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,11 +23,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Plain core credential surface (2026-10-05 simplification): the same authority
- * resolution as every other operator-gated route -- which on loopback means no
- * ceremony at all -- and llm-config-style masked reads. The stored value is
- * never returned and never logged; the bounded test stays an explicit,
- * never-polled endpoint with an honest 503 when no probe is wired.
+ * Plain core credential surface (2026-10-05 simplification; Phase 1: no human
+ * authentication, every REST route executes directly as the local operator) and
+ * llm-config-style masked reads. The stored value is never returned and never
+ * logged; the bounded test stays an explicit, never-polled endpoint with an
+ * honest 503 when no probe is wired.
  */
 @Slf4j
 @RestController
@@ -79,33 +75,26 @@ public class CoreCredentialController {
     }
 
     private final CoreCredentialService credentials;
-    private final OperatorAuthorityResolver operatorAuthority;
     private final CredentialProbe probe;
     private final Duration testTimeout;
 
     /** Production wiring: no probe exists until the core bridge supplies one. */
     @Autowired
     public CoreCredentialController(CoreCredentialService credentials,
-            OperatorAuthorityResolver operatorAuthority,
             ObjectProvider<CredentialProbe> credentialProbe) {
-        this(credentials, operatorAuthority, credentialProbe.getIfAvailable(), TEST_TIMEOUT);
+        this(credentials, credentialProbe.getIfAvailable(), TEST_TIMEOUT);
     }
 
     /** Test/override seam: explicit probe and test timeout. */
     public CoreCredentialController(CoreCredentialService credentials,
-            OperatorAuthorityResolver operatorAuthority, CredentialProbe probe, Duration testTimeout) {
+            CredentialProbe probe, Duration testTimeout) {
         this.credentials = credentials;
-        this.operatorAuthority = operatorAuthority;
         this.probe = probe;
         this.testTimeout = testTimeout;
     }
 
     @GetMapping
-    public ResponseEntity<Object> getCredential(@PathVariable String coreId, HttpServletRequest request) {
-        ResponseEntity<Object> rejection = rejectNonOperator(request, false);
-        if (rejection != null) {
-            return rejection;
-        }
+    public ResponseEntity<Object> getCredential(@PathVariable String coreId) {
         try {
             return ResponseEntity.ok(CoreCredentialView.of(credentials.metadata(coreId), probe != null));
         } catch (IllegalArgumentException e) {
@@ -115,11 +104,7 @@ public class CoreCredentialController {
 
     @PutMapping
     public ResponseEntity<Object> putCredential(@PathVariable String coreId,
-            @RequestBody(required = false) String rawBody, HttpServletRequest request) {
-        ResponseEntity<Object> rejection = rejectNonOperator(request, true);
-        if (rejection != null) {
-            return rejection;
-        }
+            @RequestBody(required = false) String rawBody) {
         if (rawBody == null || rawBody.isBlank()) {
             return ResponseEntity.badRequest().body(Map.of("error", CREDENTIAL_REQUIRED_MESSAGE));
         }
@@ -128,9 +113,8 @@ public class CoreCredentialController {
         // the logs. The secret is intentionally absent from this log line and
         // from the response.
         try {
-            CoreCredentialService.MaskedMetadata masked =
-                    credentials.put(coreId, rawBody.trim(), operator(request, true));
-            log.info("Core credential for {} replaced by operator", coreId);
+            CoreCredentialService.MaskedMetadata masked = credentials.put(coreId, rawBody.trim());
+            log.info("Core credential for {} replaced", coreId);
             return ResponseEntity.ok(CoreCredentialView.of(masked, probe != null));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
@@ -138,13 +122,9 @@ public class CoreCredentialController {
     }
 
     @DeleteMapping
-    public ResponseEntity<Object> deleteCredential(@PathVariable String coreId, HttpServletRequest request) {
-        ResponseEntity<Object> rejection = rejectNonOperator(request, true);
-        if (rejection != null) {
-            return rejection;
-        }
+    public ResponseEntity<Object> deleteCredential(@PathVariable String coreId) {
         try {
-            credentials.delete(coreId, operator(request, true));
+            credentials.delete(coreId);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -158,11 +138,7 @@ public class CoreCredentialController {
      * result.
      */
     @PostMapping("/test")
-    public ResponseEntity<Object> testCredential(@PathVariable String coreId, HttpServletRequest request) {
-        ResponseEntity<Object> rejection = rejectNonOperator(request, true);
-        if (rejection != null) {
-            return rejection;
-        }
+    public ResponseEntity<Object> testCredential(@PathVariable String coreId) {
         boolean configured;
         try {
             configured = credentials.metadata(coreId).configured();
@@ -195,38 +171,5 @@ public class CoreCredentialController {
         response.put("costDisclosure", "One bounded prompt through the pinned core with the configured"
                 + " credential; only provider-reported usage is reported, and unknown usage stays unknown.");
         return ResponseEntity.ok(response);
-    }
-
-    /**
-     * Null when the caller holds operator authority; otherwise the exact
-     * rejection: 401 with no verifiable identity, 403 for a worker bearer
-     * credential or a failed Origin/CSRF validation of a cookie-authenticated
-     * mutation.
-     */
-    private ResponseEntity<Object> rejectNonOperator(HttpServletRequest request, boolean mutation) {
-        ActorPrincipal actor;
-        try {
-            actor = operatorAuthority.resolveOperator(request, mutation);
-        } catch (OperatorSessionService.ForbiddenMutationException e) {
-            return forbidden();
-        } catch (SecurityException e) {
-            return unauthorized();
-        }
-        return actor == null ? unauthorized() : null;
-    }
-
-    /** Resolves the operator principal; call only after {@link #rejectNonOperator} passed. */
-    private ActorPrincipal operator(HttpServletRequest request, boolean mutation) {
-        return operatorAuthority.resolveOperator(request, mutation);
-    }
-
-    private static ResponseEntity<Object> unauthorized() {
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                .body(Map.of("error", "Operator credential required"));
-    }
-
-    private static ResponseEntity<Object> forbidden() {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(Map.of("error", "Operator authority required"));
     }
 }

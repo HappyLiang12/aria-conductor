@@ -13,25 +13,16 @@ import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.ToolDefinition;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
-import io.aria.conductor.execution.security.ActorTokenService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import io.aria.conductor.test.WebMvcTestBase;
-import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +30,6 @@ import static org.hamcrest.Matchers.closeTo;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,20 +49,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AgentControllerCrudTest extends WebMvcTestBase {
 
-    private static final Instant NOW = Instant.parse("2026-11-11T10:00:00Z");
-    private static final String OPERATOR_AUTHORIZATION = "Bearer operator-bearer-secret";
-    private static final String WORKER_AUTHORIZATION = "Bearer worker-token";
-
     private final AgentService agentService = mock(AgentService.class);
     private final AgentTemplateService templateService = mock(AgentTemplateService.class);
-    private final ActorTokenService actorTokens = mock(ActorTokenService.class);
-    private final OperatorSessionService sessions = new OperatorSessionService(
-            "operator-bearer-secret", Duration.ofHours(8), "http://localhost:5173", false,
-            Clock.systemUTC());
-    private final OperatorAuthorityResolver operatorAuthority =
-            new OperatorAuthorityResolver(sessions, actorTokens, "");
-    private final MockMvc mvc = mockMvcFor(
-            new AgentController(agentService, templateService, operatorAuthority));
+    private final MockMvc mvc = mockMvcFor(new AgentController(agentService, templateService));
 
     private AgentResponse sampleAgent(UUID id) {
         return AgentResponse.builder()
@@ -241,202 +220,19 @@ class AgentControllerCrudTest extends WebMvcTestBase {
         verify(agentService).retireAgent(id);
     }
 
-    // ------------------------------------------------------ retire authority boundary
-
-    /** The actionable refusal shared with MCP retire_agent (same action, same surface). */
-    private static final String RETIRE_REFUSAL = "Operator authority required: retiring an agent"
-            + " is an operator decision. Retire it on the Crew page.";
-
-    private static RequestPostProcessor remote() {
-        return request -> {
-            request.setRemoteAddr("203.0.113.7");
-            return request;
-        };
-    }
-
-    @Test
-    void retireAgent_workerBearerIsForbidden_andNeverRetires() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-        UUID id = UUID.randomUUID();
-
-        mvc.perform(post("/api/v1/agents/" + id + "/retire")
-                        .header("Authorization", WORKER_AUTHORIZATION))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value(RETIRE_REFUSAL));
-
-        verify(agentService, never()).retireAgent(any());
-    }
-
-    @Test
-    void retireAgent_anonymousRemoteIsUnauthorized_andNeverRetires() throws Exception {
-        UUID id = UUID.randomUUID();
-
-        mvc.perform(post("/api/v1/agents/" + id + "/retire").with(remote()))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value(RETIRE_REFUSAL));
-
-        verify(agentService, never()).retireAgent(any());
-    }
-
-    /** Positive control: the operator bearer credential is honoured from a remote address. */
-    @Test
-    void retireAgent_operatorBearerFromRemoteSucceeds() throws Exception {
-        UUID id = UUID.randomUUID();
-        when(agentService.retireAgent(id)).thenReturn(sampleAgent(id));
-
-        mvc.perform(post("/api/v1/agents/" + id + "/retire")
-                        .with(remote())
-                        .header("Authorization", OPERATOR_AUTHORIZATION))
-                .andExpect(status().isOk());
-
-        verify(agentService).retireAgent(id);
-    }
-
-    // --------------------- the deliberately ungated writes: worker positive controls
-
-    /**
-     * T47 item 5. {@code create_agent}, {@code update_agent} and the skill writes are
-     * {@code WORKER_WRITE} on the MCP surface, so their REST twins stay ungated by the parity
-     * argument the retire route's javadoc states. Nothing pinned that a worker SUCCEEDS, so a
-     * future gate would have shipped without a red test. These pin the success; they do not
-     * re-cover the skill endpoints' request binding (that is {@link AgentControllerTest}'s).
-     */
-    @Test
-    void createAgent_workerBearerStillCreates() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-        UUID id = UUID.randomUUID();
-        when(agentService.createAgent(any())).thenReturn(sampleAgent(id));
-
-        mvc.perform(post("/api/v1/agents")
-                        .with(remote())
-                        .header("Authorization", WORKER_AUTHORIZATION)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK", "role", "dev"))))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.id").value(id.toString()));
-
-        verify(agentService).createAgent(any());
-    }
-
-    @Test
-    void updateAgent_workerBearerStillUpdates() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-        UUID id = UUID.randomUUID();
-        AgentResponse updated = sampleAgent(id);
-        updated.setModel("gpt-4o");
-        when(agentService.updateAgent(eq(id), any())).thenReturn(updated);
-
-        mvc.perform(put("/api/v1/agents/" + id)
-                        .with(remote())
-                        .header("Authorization", WORKER_AUTHORIZATION)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("model", "gpt-4o"))))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.model").value("gpt-4o"));
-
-        verify(agentService).updateAgent(eq(id), any());
-    }
-
-    @Test
-    void assignSkill_workerBearerStillAssigns() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-        UUID id = UUID.randomUUID();
-        when(agentService.getAgentSkills(id)).thenReturn(List.of());
-
-        mvc.perform(post("/api/v1/agents/" + id + "/skills")
-                        .with(remote())
-                        .header("Authorization", WORKER_AUTHORIZATION)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("skillId", "s1"))))
-                .andExpect(status().isCreated());
-
-        verify(agentService).assignSkill(id, "s1");
-    }
-
-    @Test
-    void setSkills_workerBearerStillReplacesTheList() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-        UUID id = UUID.randomUUID();
-        when(agentService.getAgentSkills(id)).thenReturn(List.of());
-
-        mvc.perform(put("/api/v1/agents/" + id + "/skills")
-                        .with(remote())
-                        .header("Authorization", WORKER_AUTHORIZATION)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(json(Map.of("ids", List.of("s1")))))
-                .andExpect(status().isOk());
-
-        verify(agentService).setSkills(id, List.of("s1"));
-    }
-
-    // ------------------------------------------- fleet runtime authority boundary
-
-    /**
-     * {@code PUT /runtime} rewrites the whole fleet's (core, mode) pair, so a sandbox
-     * worker that can reach the port must not reach this route: it has no MCP twin to
-     * parity with, and the only callers are the dashboard and the fleet-wide error
-     * messages the uniformity guard itself points the operator at.
-     */
-    private static final String RUNTIME_REFUSAL = "Operator authority required: changing the fleet"
-            + " runtime is an operator decision. Change it fleet-wide in Configure > Runtime.";
+    // ------------------------------------------------ fleet runtime batch endpoint
 
     private static ApplyRuntimeRequest runtimeRequest() {
         return new ApplyRuntimeRequest("qoder", ExecutionMode.HOST);
     }
 
-    /** A live operator session cookie, carrying the Origin and CSRF a mutation needs. */
-    private static RequestPostProcessor operatorSessionMutation(OperatorSessionService sessions) {
-        OperatorSessionService.OperatorSession session = sessions.createSession();
-        return request -> {
-            request.setRemoteAddr("203.0.113.7");
-            request.setCookies(new Cookie(OperatorSessionService.COOKIE_NAME, session.sessionId()));
-            request.addHeader("Origin", "http://localhost:5173");
-            request.addHeader(OperatorSessionService.CSRF_HEADER, session.csrfToken());
-            return request;
-        };
-    }
-
     @Test
-    void applyRuntime_workerBearerIsForbidden_andNeverConvergesTheFleet() throws Exception {
-        when(actorTokens.resolveBearer(WORKER_AUTHORIZATION)).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-
-        mvc.perform(put("/api/v1/agents/runtime")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .header("Authorization", WORKER_AUTHORIZATION)
-                        .content(json(runtimeRequest())))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value(RUNTIME_REFUSAL));
-
-        verify(agentService, never()).applyRuntimeToAll(any(), any());
-    }
-
-    @Test
-    void applyRuntime_anonymousRemoteIsUnauthorized_andNeverConvergesTheFleet() throws Exception {
-        mvc.perform(put("/api/v1/agents/runtime")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .with(remote())
-                        .content(json(runtimeRequest())))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.error").value(RUNTIME_REFUSAL));
-
-        verify(agentService, never()).applyRuntimeToAll(any(), any());
-    }
-
-    /** The dashboard's authenticated path: an operator session cookie from a remote peer. */
-    @Test
-    void applyRuntime_operatorSessionCookieConvergesTheFleet() throws Exception {
+    void applyRuntime_convergesTheFleet() throws Exception {
         when(agentService.applyRuntimeToAll("qoder", ExecutionMode.HOST))
                 .thenReturn(new ApplyRuntimeResult("qoder", ExecutionMode.HOST, 2));
 
         mvc.perform(put("/api/v1/agents/runtime")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .with(operatorSessionMutation(sessions))
                         .content(json(runtimeRequest())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.runtime.adkProvider").value("qoder"))
@@ -444,15 +240,6 @@ class AgentControllerCrudTest extends WebMvcTestBase {
                 .andExpect(jsonPath("$.updated").value(2));
 
         verify(agentService).applyRuntimeToAll("qoder", ExecutionMode.HOST);
-    }
-
-    /** Reads stay open: the dashboard does not authenticate its inventory reads. */
-    @Test
-    void listAgents_anonymousRemoteIsStillReadable() throws Exception {
-        when(agentService.listAgents()).thenReturn(List.of(sampleAgent(UUID.randomUUID())));
-
-        mvc.perform(get("/api/v1/agents").with(remote()))
-                .andExpect(status().isOk());
     }
 
     @Test

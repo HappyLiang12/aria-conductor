@@ -1,5 +1,4 @@
 import client from './client';
-import { applyOperatorHeaders } from './operatorSession';
 
 export interface ConversationSummary {
   conversationId: string;
@@ -132,17 +131,12 @@ export const CLEAR_CONVERSATION_TIMEOUT_MS = 20_000;
  * `DELETE /api/v1/aria/conversations/{id}`: cancel this conversation's runs, then purge its
  * tool calls, trajectories and audit events.
  *
- * Through the shared `client`, not a bare `fetch` (T48 Item 1): the route resolves operator
- * authority for a MUTATION (`AriaConversationController.java:193-203`), and a browser that
- * holds the operator session cookie has its request validated against `X-CSRF-Token` — which
- * only the axios client's defaults carry (`operatorSession.ts:99-106`). `applyOperatorHeaders()`
- * runs at call time so a reload (defaults empty, session in localStorage) cannot send the call
- * without the token. The client also adds `X-Correlation-ID`, which the raw fetch never did.
+ * Through the shared `client` so the request carries `X-Correlation-ID` and the
+ * one transport's error handling.
  *
  * A 404 stays a success: the conversation is already gone, which is what the caller asked for.
  */
 export async function deleteConversation(conversationId: string): Promise<void> {
-  applyOperatorHeaders();
   try {
     await client.delete(`/api/v1/aria/conversations/${encodeURIComponent(conversationId)}`, {
       timeout: CLEAR_CONVERSATION_TIMEOUT_MS,
@@ -158,14 +152,10 @@ export async function deleteConversation(conversationId: string): Promise<void> 
  * latest dispatch batch of the conversation. No body — an optional
  * `dispatchedByRunId` targets a specific batch, the default is the latest one.
  *
- * Through the shared `client` like the DELETE above (T48 Item 1): it was the last mutation
- * outside the one transport, so it carried no `X-CSRF-Token` and no `X-Correlation-ID`. The
- * route answers a worker or anonymous caller today (`AriaConversationController.java:245-261`
- * resolves no authority), so this cannot change an outcome — it removes the class of call that
- * breaks the day the route is gated, instead of re-deriving the header at that point.
+ * Through the shared `client` like the DELETE above, so it carries
+ * `X-Correlation-ID` and one transport's error handling.
  */
 export async function composeSynthesis(conversationId: string): Promise<{ prompt: string }> {
-  applyOperatorHeaders();
   const { data } = await client.post<{ prompt: string }>(
     `/api/v1/aria/conversations/${encodeURIComponent(conversationId)}/synthesize`,
   );

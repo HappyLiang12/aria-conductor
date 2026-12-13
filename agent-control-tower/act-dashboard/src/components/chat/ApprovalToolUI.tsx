@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ToolCallMessagePartComponent } from '@assistant-ui/react';
 import { decideApproval, getApproval } from '@/api/approvals';
-import { applyOperatorHeaders } from '@/api/operatorSession';
 import type { Approval } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -209,9 +208,6 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
     inFlight.current = true;
     setState('submitting');
     try {
-      // The decision endpoint is operator-only and refuses the cookie-authenticated
-      // mutation without the session's CSRF header.
-      applyOperatorHeaders();
       await decideApproval(args.approvalId, { approved });
       announceApprovalSettled();
       setError(null);
@@ -222,7 +218,6 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
         // receipt, never as a still-pending error the operator could retry.
         setSettleReason(decisionErrorMessage(
           failure,
-          'Deciding this ask',
           'This ask is no longer pending.',
         ));
         setState('expired');
@@ -230,7 +225,6 @@ export const ApprovalToolUI: ToolCallMessagePartComponent<ApprovalArgs> = ({ arg
       }
       setError(decisionErrorMessage(
         failure,
-        'Approving this ask',
         'The decision could not be recorded — the ask is still pending; retry.',
       ));
       setState('error');

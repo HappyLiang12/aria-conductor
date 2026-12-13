@@ -148,7 +148,7 @@ describe('ReportsPage gated mutations (Task 33)', () => {
     await userEvent.click(within(confirmDialog() as HTMLElement).getByRole('button', { name: 'Confirm' }));
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i regenerate', async (status) => {
+  it.each([401, 403])('renders the backend error text for a %i regenerate', async (status) => {
     mockRegenerateReport.mockRejectedValue({
       response: { status, data: { message: 'REGENERATE_RAW_SERVER_TEXT' } },
     });
@@ -156,13 +156,11 @@ describe('ReportsPage gated mutations (Task 33)', () => {
 
     await clickRegenerate();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/regenerating a report is operator-only/i);
-    expect(screen.queryByText(/REGENERATE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('REGENERATE_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText('Regeneration failed.')).not.toBeInTheDocument();
   });
 
-  it.each([401, 403])('renders the operator-session notice for a %i archive', async (status) => {
+  it.each([401, 403])('renders the backend error text for a %i archive', async (status) => {
     mockArchiveReport.mockRejectedValue({
       response: { status, data: { message: 'ARCHIVE_RAW_SERVER_TEXT' } },
     });
@@ -170,9 +168,7 @@ describe('ReportsPage gated mutations (Task 33)', () => {
 
     await confirmArchive();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/archiving a report is operator-only/i);
-    expect(screen.queryByText(/ARCHIVE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('ARCHIVE_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText('Archive failed. Please retry.')).not.toBeInTheDocument();
     expect(confirmDialog()).not.toBeInTheDocument();
   });

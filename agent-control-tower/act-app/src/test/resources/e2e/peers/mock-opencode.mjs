@@ -325,20 +325,22 @@ async function streamParts() {
 /**
  * The ar-render scenario's real platform call. The harness's "core" is still a
  * mock peer, so it invokes the tool itself over the same run-scoped streamable
- * MCP endpoint opencode would use (URL and worker bearer come from the launch
- * environment). The ack must report delivery, or the turn fails instead of
- * passing on a frame that never reached the run's stream.
+ * MCP endpoint opencode would use (URL and run id come from the launch
+ * environment). Phase 1 authentication: the call identifies its run with the
+ * plain X-Aria-Run-Id header, exactly as the adapters emit. The ack must report
+ * delivery, or the turn fails instead of passing on a frame that never reached
+ * the run's stream.
  */
 async function callArRenderTool() {
   const url = process.env.ARIA_PEER_MCP_URL;
-  const token = process.env.ARIA_PEER_MCP_TOKEN;
-  if (typeof url !== 'string' || url.length === 0 || typeof token !== 'string' || token.length === 0) {
-    throw new Error('ar-render scenario requires ARIA_PEER_MCP_URL and ARIA_PEER_MCP_TOKEN');
+  const runId = process.env.ARIA_PEER_MCP_RUN_ID;
+  if (typeof url !== 'string' || url.length === 0 || typeof runId !== 'string' || runId.length === 0) {
+    throw new Error('ar-render scenario requires ARIA_PEER_MCP_URL and ARIA_PEER_MCP_RUN_ID');
   }
   const baseHeaders = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
-    authorization: `Bearer ${token}`,
+    'x-aria-run-id': runId,
   };
   const initialize = await fetch(url, {
     method: 'POST',

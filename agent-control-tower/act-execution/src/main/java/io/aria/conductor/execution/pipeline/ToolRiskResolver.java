@@ -179,16 +179,22 @@ public class ToolRiskResolver {
 
     /**
      * Policy and tier are two axes of the same reviewed classification: the
-     * authority class decides the blast radius the approval card shows.
+     * authority class decides the blast radius the approval card shows. Phase 1
+     * (no human authentication) governs the former OPERATOR_ONLY class by risk:
+     * its mutations are DESTRUCTIVE, so the unified policy gates them in
+     * ASK/AUTO and executes them only in FULL.
      */
     private static RiskTier tierOf(ToolPolicy policy) {
         return switch (policy) {
             case WORKER_READ -> RiskTier.READ;
             case WORKER_WRITE -> RiskTier.WRITE_LOCAL;
-            case OPERATOR_ONLY, GATED -> RiskTier.PUSH;
+            case OPERATOR_ONLY -> RiskTier.DESTRUCTIVE;
             // A per-call operator approval is the same blast radius as the other gate
             // classes: the card must show a push-tier decision, never a read.
             case APPROVAL_REQUIRED -> RiskTier.PUSH;
+            // An unclassified name never reaches the tier resolution through a real
+            // gate; keep the gate-visible tier rather than inventing a read.
+            case GATED -> RiskTier.PUSH;
         };
     }
 

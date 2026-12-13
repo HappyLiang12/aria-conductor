@@ -117,7 +117,7 @@ function startBridge(config: {
   model?: string;
   extraArgs?: string[];
   credential?: string;
-  worker?: { name?: string; url: string; token: string };
+  worker?: { name?: string; url: string; runId: string };
   /** A scripted peer replaces the recorded mock CLI (same ACP framing). */
   peerScript?: string;
   /** Extra variables for the *bridge* process environment. */
@@ -157,15 +157,13 @@ function startBridge(config: {
     args.push('--credential-env', 'QODER_PERSONAL_ACCESS_TOKEN', '--credential-file', credentialFile);
   }
   if (config.worker !== undefined) {
-    const tokenFile = join(root, 'worker-token.secret');
-    writeFileSync(tokenFile, config.worker.token, 'utf8');
     args.push(
       '--worker-mcp-name',
       config.worker.name ?? 'aria-worker',
       '--worker-mcp-url',
       config.worker.url,
-      '--worker-mcp-token-file',
-      tokenFile,
+      '--worker-mcp-run-id',
+      config.worker.runId,
     );
   }
   for (const extra of config.extraArgs ?? []) args.push(extra);
@@ -1298,9 +1296,9 @@ test(
 );
 
 test(
-  'secret destinations: the worker MCP token never reaches the child environment and is redacted',
+  'secret destinations: the worker MCP run context never reaches the child environment',
   async () => {
-    const workerToken = `worker-token-${randomBytes(16).toString('hex')}`;
+    const workerRunId = '00000000-0000-0000-0000-0000000000b1';
     const credential = `qoder-pat-${randomBytes(16).toString('hex')}`;
     const childEnv = buildChildEnvironment({
       platform: 'win32',
@@ -1331,7 +1329,7 @@ test(
     const bridge = startBridge({
       scenario: 'complete',
       credential,
-      worker: { url: 'http://127.0.0.1:9411/mcp', token: workerToken },
+      worker: { url: 'http://127.0.0.1:9411/mcp', runId: workerRunId },
     });
     const ready = await bridge.ready();
     const sessionId = sessionIdOf(ready);
@@ -1347,7 +1345,7 @@ test(
           url: 'http://127.0.0.1:9411/mcp',
           // The pinned CLI's ACP schema requires an ARRAY of {name, value} pairs;
           // an object map is rejected with -32602 (e2e/qoder/slice-a/03-mcp-auth.md).
-          headers: [{ name: 'Authorization', value: `Bearer ${REDACTED}` }],
+          headers: [{ name: 'X-Aria-Run-Id', value: workerRunId }],
         },
       ],
     });
@@ -1357,7 +1355,6 @@ test(
     expect(sessionId).toBe(ready.sessionId);
 
     const surfaced = `${bridge.stdoutLines.join('\n')}\n${bridge.stderrText()}\n${JSON.stringify(bridge.events())}`;
-    expect(surfaced).not.toContain(workerToken);
     expect(surfaced).not.toContain(credential);
     expect(surfaced).not.toContain(bridge.secret);
     expect(surfaced).not.toContain('ambient-personal-token');
@@ -1438,7 +1435,6 @@ test(
     writeFileSync(credentialFile, 'credential-value-not-used-by-the-launch', 'utf8');
     const bridge = startBridge({
       scenario: 'complete',
-      worker: { url: 'http://127.0.0.1:9411/mcp', token: workerToken },
       // An invalid credential environment name fails the launch after the
       // secrets were read; that failure is printed by the out-of-band
       // main().catch path and must be redacted like every other output path.

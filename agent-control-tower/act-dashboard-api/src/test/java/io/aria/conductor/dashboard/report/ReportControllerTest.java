@@ -3,9 +3,6 @@ package io.aria.conductor.dashboard.report;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.exception.GlobalExceptionHandler;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
-import io.aria.conductor.execution.security.ActorTokenService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.core.env.Environment;
 import org.junit.jupiter.api.Test;
@@ -13,8 +10,6 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 
@@ -43,13 +38,7 @@ class ReportControllerTest {
     @BeforeEach
     void setUp() {
         reportService = mock(ReportService.class);
-        // Same construction as ReportControllerAuthorityTest: the real resolver, so the
-        // loopback caller these contract tests use is decided by production code.
-        OperatorAuthorityResolver operatorAuthority = new OperatorAuthorityResolver(
-                new OperatorSessionService("", Duration.ofHours(8), "http://localhost:5173",
-                        false, Clock.systemUTC()),
-                mock(ActorTokenService.class), "");
-        ReportController controller = new ReportController(reportService, operatorAuthority);
+        ReportController controller = new ReportController(reportService);
         mockMvc = MockMvcBuilders.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler(mockEnv))
                 .build();
@@ -127,6 +116,16 @@ class ReportControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.status").value("AMENDED"));
+    }
+
+    @Test
+    void get_returns200_withReportMetadata() throws Exception {
+        when(reportService.get("rpt-1")).thenReturn(sample("rpt-1", 1, "GENERATED"));
+
+        mockMvc.perform(get("/api/v1/reports/rpt-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("rpt-1"))
+                .andExpect(jsonPath("$.htmlUrl").value("/api/v1/reports/rpt-1/html"));
     }
 
     @Test

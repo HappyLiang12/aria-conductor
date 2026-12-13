@@ -19,7 +19,6 @@ import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.StopProof;
 import io.aria.conductor.execution.runtime.WorkspaceLease;
 import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
-import io.aria.conductor.execution.security.ActorTokenService;
 
 import java.io.BufferedReader;
 import java.io.FileDescriptor;
@@ -263,7 +262,7 @@ public final class SandboxLifecycleHarness {
         OpenCodeCoreAdapter adapter = new OpenCodeCoreAdapter(
                 new OpenCodeCoreAdapter.OpenCodeProfile(OpenCodeCoreAdapter.CORE_ID, List.of("serve"), Map.of(),
                         "harness-core-version", "harness-model"),
-                new RunMcpWiring(new McpProperties(), new ActorTokenService()));
+                new RunMcpWiring(new McpProperties()));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("launchRejected", launchRejected);
         result.put("launchError", launchError);

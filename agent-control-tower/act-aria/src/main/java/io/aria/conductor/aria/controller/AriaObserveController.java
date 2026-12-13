@@ -4,8 +4,6 @@ import io.aria.conductor.agent.service.SystemConfigService;
 import io.aria.conductor.aria.dto.AriaObserveRequest;
 import io.aria.conductor.aria.service.AriaObservationValidator;
 import io.aria.conductor.aria.service.AriaObserveService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -31,34 +29,25 @@ import java.util.Optional;
  * declared type, and only a {@code ResponseBodyEmitter} (here {@link SseEmitter})
  * starts the async response. Refusals therefore leave the handler as a
  * {@link Refusal} and are rendered as JSON by {@link #refuse(Refusal)}.
+ * Phase 1: no human authentication — the route executes directly as the local
+ * operator.
  */
 @RestController
 @RequestMapping("/api/v1/aria")
 public class AriaObserveController {
 
     private final AriaObserveService observeService;
-    private final OperatorAuthorityResolver operatorAuthority;
     private final SystemConfigService systemConfigService;
 
     public AriaObserveController(AriaObserveService observeService,
-                                 OperatorAuthorityResolver operatorAuthority,
                                  SystemConfigService systemConfigService) {
         this.observeService = observeService;
-        this.operatorAuthority = operatorAuthority;
         this.systemConfigService = systemConfigService;
     }
 
     @PostMapping(value = "/observe", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> observe(@RequestBody(required = false) AriaObserveRequest request,
                                               HttpServletRequest httpRequest) {
-        try {
-            operatorAuthority.resolveOperator(httpRequest, true);
-        } catch (OperatorSessionService.ForbiddenMutationException e) {
-            throw new Refusal(HttpStatus.FORBIDDEN, e.getMessage());
-        } catch (SecurityException e) {
-            throw new Refusal(HttpStatus.UNAUTHORIZED, e.getMessage());
-        }
-
         AriaObservationValidator.Result validated =
                 AriaObservationValidator.validate(request, httpRequest.getContentLengthLong());
         if (validated.isRejected()) {

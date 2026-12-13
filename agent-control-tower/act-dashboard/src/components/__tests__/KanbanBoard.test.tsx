@@ -260,7 +260,7 @@ describe('KanbanBoard quick-clear refusals (Task 30)', () => {
     return executeHousekeeping as ReturnType<typeof vi.fn>;
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i', async (status) => {
+  it.each([401, 403])('renders the backend error text for a %i', async (status) => {
     const { executeHousekeeping } = await import('../../api/housekeeping');
     (executeHousekeeping as ReturnType<typeof vi.fn>).mockRejectedValue({
       response: { status, data: { message: 'CLEAR_RAW_SERVER_TEXT' } },
@@ -268,10 +268,7 @@ describe('KanbanBoard quick-clear refusals (Task 30)', () => {
 
     await clearFinished();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/clearing finished kanban cards is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    expect(screen.queryByText(/CLEAR_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('CLEAR_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/Request failed with status code/)).not.toBeInTheDocument();
   });
 

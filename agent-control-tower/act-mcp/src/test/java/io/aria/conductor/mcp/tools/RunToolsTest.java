@@ -8,7 +8,6 @@ import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.RunStatus;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.mcp.McpActorContext;
@@ -53,9 +52,9 @@ class RunToolsTest {
         tools = new RunTools(runService, approvalRepository, mcpProperties);
     }
 
-    private ToolContext context(ActorPrincipal actor) {
+    private ToolContext contextWithRun(UUID runId) {
         McpSyncServerExchange exchange = mock(McpSyncServerExchange.class);
-        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(actor));
+        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(runId));
         return new ToolContext(Map.of(McpToolUtils.TOOL_CONTEXT_MCP_EXCHANGE_KEY, exchange));
     }
 
@@ -65,7 +64,7 @@ class RunToolsTest {
         when(runService.createRun(any())).thenReturn(RunResponse.builder()
                 .id(UUID.randomUUID()).agentId(agentId).status(RunStatus.PENDING).build());
 
-        String json = tools.runAgent(agentId, "fix the login bug", null, context(ActorPrincipal.operator(null)));
+        String json = tools.runAgent(agentId, "fix the login bug", null, contextWithRun(null));
 
         assertThat(json).contains("\"ok\":true").contains("PENDING");
         ArgumentCaptor<CreateRunRequest> captor = ArgumentCaptor.forClass(CreateRunRequest.class);
@@ -80,7 +79,7 @@ class RunToolsTest {
         when(runService.createRun(any())).thenReturn(RunResponse.builder()
                 .id(UUID.randomUUID()).status(RunStatus.PENDING).build());
 
-        tools.runAgent(UUID.randomUUID(), "prompt", 7, context(ActorPrincipal.operator(null)));
+        tools.runAgent(UUID.randomUUID(), "prompt", 7, contextWithRun(null));
 
         ArgumentCaptor<CreateRunRequest> captor = ArgumentCaptor.forClass(CreateRunRequest.class);
         verify(runService).createRun(captor.capture());
@@ -94,13 +93,12 @@ class RunToolsTest {
     // ------------------------------------------------------------------
 
     @Test
-    void runAgent_workerActor_stampsTheDispatchGroupFromTheTransportActor() {
+    void runAgent_runScopedCall_stampsTheDispatchGroupFromTheRunContext() {
         UUID agentId = UUID.randomUUID();
         when(runService.createRun(any())).thenReturn(RunResponse.builder()
                 .id(UUID.randomUUID()).agentId(agentId).status(RunStatus.PENDING).build());
-        ActorPrincipal worker = ActorPrincipal.worker(DISPATCHING_RUN, Instant.parse("2026-09-22T12:10:00Z"));
 
-        String json = tools.runAgent(agentId, "research X", null, context(worker));
+        String json = tools.runAgent(agentId, "research X", null, contextWithRun(DISPATCHING_RUN));
 
         assertThat(json).contains("\"ok\":true");
         ArgumentCaptor<CreateRunRequest> captor = ArgumentCaptor.forClass(CreateRunRequest.class);
@@ -109,12 +107,12 @@ class RunToolsTest {
     }
 
     @Test
-    void runAgent_operatorActor_leavesTheDispatchGroupUnstamped() {
+    void runAgent_runlessCall_leavesTheDispatchGroupUnstamped() {
         UUID agentId = UUID.randomUUID();
         when(runService.createRun(any())).thenReturn(RunResponse.builder()
                 .id(UUID.randomUUID()).agentId(agentId).status(RunStatus.PENDING).build());
 
-        tools.runAgent(agentId, "prompt", null, context(ActorPrincipal.operator(null)));
+        tools.runAgent(agentId, "prompt", null, contextWithRun(null));
 
         ArgumentCaptor<CreateRunRequest> captor = ArgumentCaptor.forClass(CreateRunRequest.class);
         verify(runService).createRun(captor.capture());
@@ -140,7 +138,7 @@ class RunToolsTest {
         UUID agentId = UUID.randomUUID();
         when(runService.createRun(any())).thenThrow(new ResourceNotFoundException("Agent", agentId));
 
-        String json = tools.runAgent(agentId, "prompt", null, context(ActorPrincipal.operator(null)));
+        String json = tools.runAgent(agentId, "prompt", null, contextWithRun(null));
 
         assertThat(json).contains("\"errorType\":\"NOT_FOUND\"");
         assertThat(json).doesNotContain("stackTrace");
@@ -153,7 +151,7 @@ class RunToolsTest {
         mcpProperties.setDebug(true);
         when(runService.createRun(any())).thenThrow(new IllegalArgumentException("Cannot create run for retired agent"));
 
-        String json = tools.runAgent(UUID.randomUUID(), "prompt", null, context(ActorPrincipal.operator(null)));
+        String json = tools.runAgent(UUID.randomUUID(), "prompt", null, contextWithRun(null));
 
         assertThat(json).contains("\"errorType\":\"VALIDATION\"");
         assertThat(json).doesNotContain("stackTrace");

@@ -5,12 +5,9 @@ import io.aria.conductor.agent.dto.LlmProviderResponse;
 import io.aria.conductor.agent.service.LlmProviderService;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.LlmProviderType;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.mcp.McpProperties;
-import io.aria.conductor.mcp.McpActorContext;
 import io.aria.conductor.mcp.catalog.ToolCatalog;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
@@ -25,12 +22,10 @@ import java.util.UUID;
  * LlmProviderService.getActiveProvider() is deliberately never called, since it
  * returns the entity with the unmasked key.
  *
- * <p>The five mutations (create, update, delete, activate, test) are OPERATOR_ONLY in the
- * reviewed catalog: they move the credential the whole installation runs on. Each one
- * re-checks the transport-resolved actor and refuses a run-scoped worker before the
- * service is reached, naming the surface where the operator can actually act: the
- * "LLM Providers" tab of the Configure modal ({@code ConfigureModal.tsx}), not the
- * read-only {@code /providers} agent-core inventory (spec C4/F9).
+ * <p>Phase 1: the four credential-moving mutations (create, update, delete,
+ * activate) are DESTRUCTIVE and governed by the unified policy in front of
+ * every MCP tool — FULL executes immediately, ASK/AUTO gate behind a per-call
+ * approval on the calling run. Connectivity testing is a READ.
  */
 @Component
 @RequiredArgsConstructor
@@ -43,7 +38,6 @@ public class ProviderTools implements McpTool {
     static final String TEST_LLM_PROVIDER = "test_llm_provider";
 
     private final LlmProviderService llmProviderService;
-    private final ToolPolicyRegistry toolPolicies;
     private final McpProperties mcpProperties;
 
     @Tool(name = "list_llm_providers",
@@ -70,21 +64,16 @@ public class ProviderTools implements McpTool {
     }
 
     @Tool(name = "create_llm_provider",
-            description = "Create an LLM provider (created inactive). type is OPENAI, ANTHROPIC, AZURE or LOCAL. The apiKey is stored and returned masked; maxTokens defaults to 4096. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and no provider is created."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
+            description = "Create an LLM provider (created inactive). type is OPENAI, ANTHROPIC, AZURE or LOCAL. The apiKey is stored and returned masked; maxTokens defaults to 4096."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
     public String createLlmProvider(
             @ToolParam(description = "Display name") String name,
             @ToolParam(description = "OPENAI, ANTHROPIC, AZURE or LOCAL") String type,
             @ToolParam(description = "Base URL, e.g. https://api.openai.com/v1", required = false) String baseUrl,
             @ToolParam(description = "API key (stored; never returned raw)", required = false) String apiKey,
             @ToolParam(description = "Default model name", required = false) String defaultModel,
-            @ToolParam(description = "Default max tokens (defaults to 4096)", required = false) Integer maxTokens,
-            ToolContext toolContext) {
+            @ToolParam(description = "Default max tokens (defaults to 4096)", required = false) Integer maxTokens) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "adding an LLM provider",
-                    "Add it on the LLM Providers tab in Configure.");
-            toolPolicies.requireAuthority(CREATE_LLM_PROVIDER, actor);
             LlmProviderResponse created = llmProviderService.create(LlmProviderRequest.builder()
                     .name(name)
                     .type(parseType(type))
@@ -106,8 +95,8 @@ public class ProviderTools implements McpTool {
     }
 
     @Tool(name = "update_llm_provider",
-            description = "Update an LLM provider. Omitted (null/blank) arguments keep their current value. type is OPENAI, ANTHROPIC, AZURE or LOCAL. The apiKey is stored and returned masked. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and the provider is unchanged."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
+            description = "Update an LLM provider. Omitted (null/blank) arguments keep their current value. type is OPENAI, ANTHROPIC, AZURE or LOCAL. The apiKey is stored and returned masked."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
     public String updateLlmProvider(
             @ToolParam(description = "Provider id") UUID id,
             @ToolParam(description = "New display name", required = false) String name,
@@ -115,13 +104,8 @@ public class ProviderTools implements McpTool {
             @ToolParam(description = "New base URL", required = false) String baseUrl,
             @ToolParam(description = "New API key (stored; never returned raw)", required = false) String apiKey,
             @ToolParam(description = "New default model name", required = false) String defaultModel,
-            @ToolParam(description = "New default max tokens", required = false) Integer maxTokens,
-            ToolContext toolContext) {
+            @ToolParam(description = "New default max tokens", required = false) Integer maxTokens) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "changing an LLM provider",
-                    "Edit it on the LLM Providers tab in Configure.");
-            toolPolicies.requireAuthority(UPDATE_LLM_PROVIDER, actor);
             // The description promises "Omitted (null/blank) arguments keep their current value", and
             // that promise is the contract the model reads. LlmProviderService.update applies every
             // non-null field, so a "" sent to mean "keep" used to blank the provider's name, base URL,
@@ -149,14 +133,10 @@ public class ProviderTools implements McpTool {
     }
 
     @Tool(name = "delete_llm_provider",
-            description = "Delete an LLM provider by id. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and the provider is kept."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
-    public String deleteLlmProvider(@ToolParam(description = "Provider id") UUID id, ToolContext toolContext) {
+            description = "Delete an LLM provider by id."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
+    public String deleteLlmProvider(@ToolParam(description = "Provider id") UUID id) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "deleting an LLM provider",
-                    "Delete it on the LLM Providers tab in Configure.");
-            toolPolicies.requireAuthority(DELETE_LLM_PROVIDER, actor);
             llmProviderService.delete(id);
             return ToolResponses.ok(Map.of("id", id.toString(), "deleted", true));
         } catch (SecurityException e) {
@@ -169,14 +149,10 @@ public class ProviderTools implements McpTool {
     }
 
     @Tool(name = "activate_llm_provider",
-            description = "Activate an LLM provider and deactivate the previously active one. The apiKey is returned masked. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and the active provider is unchanged."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
-    public String activateLlmProvider(@ToolParam(description = "Provider id") UUID id, ToolContext toolContext) {
+            description = "Activate an LLM provider and deactivate the previously active one. The apiKey is returned masked."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
+    public String activateLlmProvider(@ToolParam(description = "Provider id") UUID id) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "activating an LLM provider",
-                    "Activate it on the LLM Providers tab in Configure.");
-            toolPolicies.requireAuthority(ACTIVATE_LLM_PROVIDER, actor);
             LlmProviderResponse activated = llmProviderService.activate(id);
             return ToolResponses.ok(activated);
         } catch (SecurityException e) {
@@ -189,14 +165,9 @@ public class ProviderTools implements McpTool {
     }
 
     @Tool(name = "test_llm_provider",
-            description = "Test connectivity to an LLM provider by sending a minimal completion request. Returns reachable=false when the provider does not answer successfully. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and no request is sent."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
-    public String testLlmProvider(@ToolParam(description = "Provider id") UUID id, ToolContext toolContext) {
+            description = "Test connectivity to an LLM provider by sending a minimal completion request. Returns reachable=false when the provider does not answer successfully.")
+    public String testLlmProvider(@ToolParam(description = "Provider id") UUID id) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "testing an LLM provider",
-                    "Test it on the LLM Providers tab in Configure.");
-            toolPolicies.requireAuthority(TEST_LLM_PROVIDER, actor);
             boolean reachable = llmProviderService.testConnection(id);
             return ToolResponses.ok(Map.of("id", id.toString(), "reachable", reachable));
         } catch (SecurityException e) {

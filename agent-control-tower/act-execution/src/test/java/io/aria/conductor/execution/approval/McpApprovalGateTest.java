@@ -5,7 +5,6 @@ import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -87,7 +86,7 @@ class McpApprovalGateTest {
         when(grants.consume(eq(runId), eq(TOOL), anyString())).thenReturn(true);
 
         McpApprovalGate.ApprovalTicket ticket = gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline);
+                runId, TOOL, PAYLOAD, deadline);
 
         assertThat(ticket.approvalId()).isEqualTo(approvalId);
         assertThat(ticket.runId()).isEqualTo(runId);
@@ -110,7 +109,7 @@ class McpApprovalGateTest {
         when(grants.consume(eq(runId), eq(TOOL), anyString())).thenReturn(true);
 
         McpApprovalGate.ApprovalTicket ticket = gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline);
+                runId, TOOL, PAYLOAD, deadline);
 
         assertThat(ticket.approvalId()).isEqualTo(approvalId);
         // Poll 1: still PENDING. Poll 2: APPROVED but not yet delivered. Poll 3: delivered.
@@ -128,7 +127,7 @@ class McpApprovalGateTest {
                 .thenReturn(Optional.of(approval(approvalId, runId, ApprovalStatus.DENIED)));
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("The operator denied the 'ask_knowledge' approval; the call is refused");
 
@@ -145,7 +144,7 @@ class McpApprovalGateTest {
                 .thenReturn(Optional.of(approval(approvalId, runId, ApprovalStatus.EXPIRED)));
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("The 'ask_knowledge' approval expired before it could be delivered; the call is refused");
 
@@ -169,7 +168,7 @@ class McpApprovalGateTest {
                 .thenReturn(Optional.of(deliveredRow(approvalId, PermissionDeliveryState.HELD_MANUAL_PAUSE)));
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("No delivered 'ask_knowledge' approval before the gate deadline "
                         + deadline + "; the call is refused");
@@ -186,7 +185,7 @@ class McpApprovalGateTest {
         when(approvals.findById(approvalId)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessageStartingWith("No delivered 'ask_knowledge' approval before the gate deadline");
 
@@ -223,7 +222,7 @@ class McpApprovalGateTest {
                 .isFalse();
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessageContaining("auto-approved by the read-only policy")
                 .hasMessageContaining("an ask requires an operator decision");
@@ -245,7 +244,7 @@ class McpApprovalGateTest {
         when(grants.consume(eq(runId), eq(TOOL), anyString())).thenReturn(false);
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                runId, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("The one-use grant for 'ask_knowledge' (approval " + approvalId
                         + ") could not be consumed; the call is refused");
@@ -266,7 +265,7 @@ class McpApprovalGateTest {
 
         try {
             assertThatThrownBy(() -> gate(interrupted).request(
-                    ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline))
+                    runId, TOOL, PAYLOAD, deadline))
                     .isInstanceOf(SecurityException.class)
                     .hasMessage("Interrupted while waiting for the 'ask_knowledge' approval; the call is refused");
             assertThat(Thread.currentThread().isInterrupted())
@@ -279,21 +278,22 @@ class McpApprovalGateTest {
     }
 
     /**
-     * An operator-direct MCP call has no run, and {@code approvals.run_id} is a
-     * NOT NULL foreign key to {@code runs(id)}: registering such an ask would fail
-     * inside the coordinator with a persistence error instead of a refusal, and no
-     * card would ever reach the operator. The gate therefore refuses it up front
-     * with a stable {@link SecurityException}, before any registration.
+     * A call without a run has nothing to attach an approval to, and
+     * {@code approvals.run_id} is a NOT NULL foreign key to {@code runs(id)}:
+     * registering such an ask would fail inside the coordinator with a
+     * persistence error instead of a refusal, and no card would ever reach the
+     * operator. The gate therefore refuses it up front with a stable
+     * {@link SecurityException}, before any registration.
      */
     @Test
-    void anOperatorDirectCallIsRefusedBeforeAnyRegistration() {
+    void aCallWithoutARunIsRefusedBeforeAnyRegistration() {
         Instant deadline = NOW.plusSeconds(60);
 
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.operator(deadline), TOOL, PAYLOAD, deadline))
+                null, TOOL, PAYLOAD, deadline))
                 .isInstanceOf(SecurityException.class)
-                .hasMessage("The 'ask_knowledge' approval requires a run-scoped caller; "
-                        + "an operator-direct MCP call is refused before any approval is registered");
+                .hasMessage("The 'ask_knowledge' approval requires a run-scoped caller (X-Aria-Run-Id); "
+                        + "a call without a run is refused before any approval is registered");
 
         verifyNoInteractions(coordinator, approvals, permissions, grants);
     }
@@ -316,7 +316,7 @@ class McpApprovalGateTest {
         when(grants.consume(any(UUID.class), eq(TOOL), anyString())).thenReturn(true);
 
         McpApprovalGate.ApprovalTicket ticket = gate().request(
-                ActorPrincipal.worker(runId, deadline), TOOL, PAYLOAD, deadline);
+                runId, TOOL, PAYLOAD, deadline);
 
         ArgumentCaptor<NativePermission> captor = ArgumentCaptor.forClass(NativePermission.class);
         verify(coordinator).register(captor.capture(), eq(ExecutionMode.HOST));
@@ -338,21 +338,9 @@ class McpApprovalGateTest {
     }
 
     @Test
-    void anExpiredActorCredentialIsRefusedBeforeAnyRegistration() {
-        Instant deadline = NOW.plusSeconds(60);
-
-        assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.minusSeconds(1)), TOOL, PAYLOAD, deadline))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Actor credential expired");
-
-        verifyNoInteractions(coordinator, approvals, permissions, grants);
-    }
-
-    @Test
     void aGateDeadlineThatHasAlreadyPassedIsRefusedBeforeAnyRegistration() {
         assertThatThrownBy(() -> gate().request(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plusSeconds(60)), TOOL, PAYLOAD, NOW))
+                UUID.randomUUID(), TOOL, PAYLOAD, NOW))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("The 'ask_knowledge' approval gate deadline " + NOW
                         + " has already passed; no call is made");

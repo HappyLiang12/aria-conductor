@@ -452,8 +452,12 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
      * @param model      the served model id, never carrying a {@code /} (the
      *                   document's {@code model} member is {@code key/model})
      * @param baseUrl    the openai-compatible endpoint
+     * @param apiKey     the provider's stored credential; {@code null} when the row
+     *                   carries none, so the launch keeps the reviewed static
+     *                   {@code LLM_API_KEY} environment. It is injected into the
+     *                   launch environment, never rendered into the governed file.
      */
-    public record ModelProvider(String providerId, String model, String baseUrl) {
+    public record ModelProvider(String providerId, String model, String baseUrl, String apiKey) {
 
         public ModelProvider {
             providerId = requireJsonMember(providerId, "providerId");
@@ -471,6 +475,12 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
                 throw new IllegalArgumentException(
                         "The model provider base URL must be http(s), got: " + baseUrl);
             }
+            apiKey = apiKey == null || apiKey.isBlank() ? null : apiKey;
+        }
+
+        /** A provider without a stored key: the launch keeps the static environment. */
+        public ModelProvider(String providerId, String model, String baseUrl) {
+            this(providerId, model, baseUrl, null);
         }
 
         /**
@@ -575,8 +585,8 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
         // The merge below copies this environment into the launch verbatim. A
         // directly constructed profile never passed the merge-time guard in
         // CoreRuntimeConfiguration, so the guard runs here, before the copy: an
-        // operator value under HOME/TMP/XDG/ARIA_MCP_TOKEN must be refused, not
-        // written over the launcher's own.
+        // operator value under HOME/TMP/XDG must be refused, not written over the
+        // launcher's own.
         CoreConfigurationService.requireNoLauncherOwnedVariables(profile.environment(),
                 "the reviewed OpenCode profile environment (opencode.sandbox-env)");
         URI endpoint = requireLoopbackEndpoint(environment);
@@ -594,7 +604,11 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
         boolean sandboxWorker = sandboxPlacement && !AriaConstants.ARIA_AGENT_ID.equals(spec.agentId());
         boolean hostFullAccess = !sandboxPlacement && hostFiles.fullAccess();
         boolean hostGated = !sandboxPlacement && hostFiles.gated();
-        writeGovernedConfiguration(configurationRoot, workerMcp, sandboxWorker, hostFullAccess, hostGated);
+        // Resolved once per launch: the governed document and the launch environment
+        // must serve the same provider, and activating a row takes effect next run.
+        ModelProvider provider = modelProviders.resolve();
+        writeGovernedConfiguration(configurationRoot, provider, workerMcp, sandboxWorker, hostFullAccess,
+                hostGated);
         // A sandbox working directory is already absolute IN THE SANDBOX (e.g.
         // /workspace) and must not be host-absolutized: on Windows that turns it into
         // C:workspace, which the launch manifest rightly refuses.
@@ -655,16 +669,23 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
             serverEnvironment.put("XDG_CACHE_HOME", cacheHome.toString());
         }
         if (workerMcp.isPresent()) {
-            // The run-scoped worker bearer of the platform MCP. The endpoint ignores it
-            // in auth-mode=none and requires exactly this kind of token in auth-mode=actor;
-            // the wiring never materialises for auth-mode=token.
-            serverEnvironment.put(CoreConfigurationService.ARIA_MCP_TOKEN_VARIABLE, workerMcp.get().token());
-            secretValues.add(workerMcp.get().token());
+            // The run context the platform MCP endpoint identifies this launch by: the
+            // plain X-Aria-Run-Id header written into the governed configuration. No
+            // credential is injected (Phase 1: the run id is identity, the unified
+            // approval policy is authorization).
         }
         // The credential bundle is the last writer, exactly as the controlled
         // launch configuration does it; the bundle itself is validated there
         // (task 5) before it reaches this adapter.
         serverEnvironment.putAll(credentials.environment());
+        // The activated provider's stored key is the run's LLM credential. It wins
+        // over the reviewed static environment (activating a provider must take
+        // effect on the next run) and is declared secret, so the run log masks it.
+        // A blank stored key leaves the static LLM_API_KEY in place.
+        if (provider.apiKey() != null) {
+            serverEnvironment.put("LLM_API_KEY", provider.apiKey());
+            secretValues.add(provider.apiKey());
+        }
         return new LaunchProfile(argv, serverEnvironment, workingDirectory.toString(), null,
                 secretValues);
     }
@@ -832,10 +853,10 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
                 : GOVERNED_PROVIDER_KEY_PREFIX + providerId;
     }
 
-    private void writeGovernedConfiguration(Path configurationRoot, Optional<RunMcpWiring.Endpoint> workerMcp,
-            boolean sandboxWorker, boolean hostFullAccess, boolean hostGated) {
+    private void writeGovernedConfiguration(Path configurationRoot, ModelProvider provider,
+            Optional<RunMcpWiring.Endpoint> workerMcp, boolean sandboxWorker, boolean hostFullAccess,
+            boolean hostGated) {
         Path target = configurationRoot.resolve(CONFIG_HOME_DIRECTORY).resolve("opencode").resolve("opencode.json");
-        ModelProvider provider = modelProviders.resolve();
         String document = workerMcp
                 .map(endpoint -> governedConfiguration(provider, platformMcpBlock(endpoint), sandboxWorker,
                         hostFullAccess, hostGated))
@@ -851,12 +872,12 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
 
     /**
      * The {@code mcp.aria-conductor} block of a wired run: the same remote
-     * endpoint shape the legacy provider generated, always carrying the run-scoped
-     * bearer (resolved by the server from {@code ARIA_MCP_TOKEN}).
+     * endpoint shape the legacy provider generated, always carrying the plain
+     * run-context header {@code X-Aria-Run-Id} (no credential).
      */
     private static String platformMcpBlock(RunMcpWiring.Endpoint endpoint) {
-        // The opencode 1.18 remote-MCP shape: the auth header is a dedicated
-        // headers map (a top-level Authorization key is not part of the schema).
+        // The opencode 1.18 remote-MCP shape: extra headers are a dedicated
+        // headers map (a top-level key is not part of the schema).
         return """
                 ,
                   "mcp": {
@@ -865,10 +886,10 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
                       "url": "%s",
                       "enabled": true,
                       "headers": {
-                        "Authorization": "Bearer {env:ARIA_MCP_TOKEN}"
+                        "X-Aria-Run-Id": "%s"
                       }
                     }
-                  }""".formatted(endpoint.url());
+                  }""".formatted(endpoint.url(), endpoint.runId());
     }
 
     private static Path createDirectory(Path directory) {

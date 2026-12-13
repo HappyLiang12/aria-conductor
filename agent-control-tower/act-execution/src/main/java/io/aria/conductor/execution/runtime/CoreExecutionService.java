@@ -33,7 +33,6 @@ import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.runtime.host.RunCoreLog;
 import io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackend;
 import io.aria.conductor.execution.runtime.sandbox.SandboxLaunchRejectedException;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -137,7 +136,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     private final RunRuntimeRegistry runtimes;
     private final PermissionCoordinator permissions;
     private final CoreCredentialService credentials;
-    private final ActorTokenService actorTokens;
     private final RunExecutionBindingRepository bindings;
     private final Clock clock;
     private final Duration cleanupWindow;
@@ -194,9 +192,9 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings) {
+RunExecutionBindingRepository bindings) {
         this(backends, workspaces, finalizer, runtimes, permissions, credentials,
-                actorTokens, bindings, Clock.systemUTC(), Duration.ofMinutes(5));
+                bindings, Clock.systemUTC(), Duration.ofMinutes(5));
     }
 
     /**
@@ -209,9 +207,9 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 clock, cleanupWindow, DEADLINES);
     }
 
@@ -223,9 +221,9 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow, ScheduledExecutorService deadlines) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 clock, cleanupWindow, deadlines, new RunInputCoordinator(NOOP_PUBLISHER), NOOP_PUBLISHER,
                 new TaskDeadlineProperties());
     }
@@ -241,10 +239,10 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 Clock.systemUTC(), Duration.ofMinutes(5), DEADLINES, inputs, eventPublisher, taskDeadlines);
     }
 
@@ -259,11 +257,11 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
             SessionTrajectoryRepository trajectories, CoreAdapters adapters) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 Clock.systemUTC(), Duration.ofMinutes(5), DEADLINES, inputs, eventPublisher, taskDeadlines,
                 agents, trajectories, adapters, null);
     }
@@ -276,12 +274,12 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
             SessionTrajectoryRepository trajectories, CoreAdapters adapters,
             RunStatusReader runStatusReader) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 inputs, eventPublisher, taskDeadlines, agents, trajectories, adapters, runStatusReader, null);
     }
 
@@ -294,12 +292,12 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
             SessionTrajectoryRepository trajectories, CoreAdapters adapters,
             RunStatusReader runStatusReader, RunCancellationWriter runCancellations) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 Clock.systemUTC(), Duration.ofMinutes(5), DEADLINES, inputs, eventPublisher, taskDeadlines,
                 agents, trajectories, adapters, runStatusReader, runCancellations);
     }
@@ -316,11 +314,11 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow, ScheduledExecutorService deadlines,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 clock, cleanupWindow, deadlines, inputs, eventPublisher, taskDeadlines, null, null, null);
     }
 
@@ -346,12 +344,12 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow, ScheduledExecutorService deadlines,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
             SessionTrajectoryRepository trajectories, CoreAdapters adapters) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 clock, cleanupWindow, deadlines, inputs, eventPublisher, taskDeadlines, agents,
                 trajectories, adapters, null);
     }
@@ -369,13 +367,13 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow, ScheduledExecutorService deadlines,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
             SessionTrajectoryRepository trajectories, CoreAdapters adapters,
             RunStatusReader runStatusReader) {
-        this(backends, workspaces, finalizer, runtimes, permissions, credentials, actorTokens, bindings,
+        this(backends, workspaces, finalizer, runtimes, permissions, credentials, bindings,
                 clock, cleanupWindow, deadlines, inputs, eventPublisher, taskDeadlines, agents,
                 trajectories, adapters, runStatusReader, null);
     }
@@ -390,7 +388,7 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
     public CoreExecutionService(ExecutionBackendRegistry backends, WorkspaceService workspaces,
             RunFinalizer finalizer, RunRuntimeRegistry runtimes,
             PermissionCoordinator permissions, CoreCredentialService credentials,
-            ActorTokenService actorTokens, RunExecutionBindingRepository bindings,
+RunExecutionBindingRepository bindings,
             Clock clock, Duration cleanupWindow, ScheduledExecutorService deadlines,
             RunInputCoordinator inputs, ApplicationEventPublisher eventPublisher,
             TaskDeadlineProperties taskDeadlines, AgentRepository agents,
@@ -402,7 +400,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
         this.runtimes = Objects.requireNonNull(runtimes, "Run runtime registry is required");
         this.permissions = Objects.requireNonNull(permissions, "Permission coordinator is required");
         this.credentials = Objects.requireNonNull(credentials, "Credential service is required");
-        this.actorTokens = Objects.requireNonNull(actorTokens, "Actor token service is required");
         this.bindings = Objects.requireNonNull(bindings, "Binding repository is required");
         this.clock = Objects.requireNonNull(clock, "Clock is required");
         this.cleanupWindow = Objects.requireNonNull(cleanupWindow, "Cleanup window is required");
@@ -579,7 +576,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
                     current = migrated;
                     runtime = openRuntime(migrated, adapters.require(migrated.coreId()));
                 } catch (RuntimeException migrationFailure) {
-                    actorTokens.revokeRun(spec.runId());
                     restoreBinding(spec, "migration failure restore");
                     throw migrationFailure;
                 }
@@ -595,7 +591,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
         try {
             finalizeRuntime(runtime);
         } catch (RuntimeException finalizationFailure) {
-            actorTokens.revokeRun(spec.runId()); // a terminal attempt carries no live worker authority
             recordPendingControl(runtime, ControlState.STOPPED, "Finalization for run " + spec.runId()
                     + " failed: " + messageOf(finalizationFailure));
             if (failure != null) {
@@ -620,7 +615,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
                 : failure != null ? STATE_FAILED : STATE_COMPLETED;
         runtime.recordVerifiedStop(state); // only a completed finalization verifies the stop
         persistTerminal(runtime, state, result);
-        actorTokens.revokeRun(spec.runId());
         if (deadlineReached) {
             // The session's own timeout won the race against the coordinator
             // timer. Finalization verified the stop, so the run carries the same
@@ -939,7 +933,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
             log.warn("Run {}: the verified launch abort settled the runtime but the binding store"
                     + " refused the CANCELLED state: {}", runId, messageOf(e));
         }
-        actorTokens.revokeRun(runId);
         inputs.recordTerminationIntent(runId, runtime.launchCancelReason(),
                 runtime.launchCancelCode(), runtime.launchCancelSurface());
         if (runCancellations != null) {
@@ -1311,7 +1304,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
         }
         runtime.recordVerifiedStop(STATE_CANCELLED);
         persistState(runtime, STATE_CANCELLED);
-        actorTokens.revokeRun(runId);
         // A run parked on the clarification loop wakes here and walks the normal
         // finalize chain with the question turn as its result; a run that is not
         // waiting records a sticky termination intent instead, so a park call in
@@ -1350,7 +1342,6 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
             return CompletableFuture.completedFuture(refusedCancelAck(runtime));
         }
         persistState(runtime, STATE_CANCELLED);
-        actorTokens.revokeRun(runId);
         inputs.recordTerminationIntent(runId, reason, code, surface);
         return CompletableFuture.completedFuture(new ControlAck(ControlState.STOPPED, true));
     }

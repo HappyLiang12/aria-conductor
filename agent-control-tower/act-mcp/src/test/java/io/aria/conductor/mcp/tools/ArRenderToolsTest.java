@@ -2,7 +2,6 @@ package io.aria.conductor.mcp.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.engine.ArRenderSignals;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.execution.security.CredentialRedactor;
@@ -193,8 +192,7 @@ class ArRenderToolsTest {
 
     private static ToolContext actorContext(UUID runId) {
         McpSyncServerExchange exchange = mock(McpSyncServerExchange.class);
-        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(
-                ActorPrincipal.worker(runId, Instant.now().plusSeconds(60))));
+        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(runId));
         return new ToolContext(Map.of(McpToolUtils.TOOL_CONTEXT_MCP_EXCHANGE_KEY, exchange));
     }
 

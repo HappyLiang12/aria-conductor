@@ -84,10 +84,9 @@ Reviewing a fixture before committing it: `grep -nEi
 
 | File | Source run | Contains |
 |---|---|---|
-| `capability-matrix.json` | all four probe runs below | one row per core/mode with the recorded `checks` booleans, `runtime`, `blockedPrerequisite` and `artifacts` |
+| `capability-matrix.json` | the three probe runs below | one row per core/mode with the recorded `checks` booleans, `runtime`, `blockedPrerequisite` and `artifacts` |
 | `qoder-host-cli-1.1.61-protocol.jsonl` / `-events.json` | `qoder/HOST` full run (fixed harness) | the ACP sessions behind the verified checks: initialize/session-new/set-model, the two-sided managed-auth arms, hostile-MCP isolation control, allow_once/deny permission answers, the three cancel arms, the live writer scenario (pause/resume byte samples, descendant-tree termination, post-termination snapshot pair) |
 | `qoder-host-stable-export-1.1.61.json` | `qoder/HOST` full run | the frozen workspace snapshot taken after the tool-spawned writer was terminated |
-| `qoder-sandbox-cli-unknown-*` | `qoder/SANDBOX` prerequisite run | the sandbox prerequisite probe (endpoint TCP probe, container image inventory); no session exists because nothing could be launched |
 | `opencode-host-cli-1.14.31-*` | `opencode/HOST` run | `opencode serve` argv + run-owned XDG roots, `/global/health`, `POST /session`, `auth list` credential count and the failed model-bound message attempt |
 | `opencode-sandbox-cli-unknown-*` | `opencode/SANDBOX` prerequisite run | sandbox prerequisite probe; nothing launched |
 
@@ -99,16 +98,11 @@ documented with its raw output in
 `docs/reviews/2026-09-22-agent-core-capability-evidence.md`; the recordings in
 this directory come from runs using the corrected harness.
 
-Note on the recorded `credentialSource`: the `qoder/SANDBOX` row (probed
-2026-09-22T16:08Z) and the `qoder/HOST` row both carry `<CREDENTIAL-FILE>` -
-the placeholder the harness writes for the `--pat-file` input
-(`probe-native.mjs`, `replacements`). The SANDBOX row previously held the
-mangled in-worktree render
-`C:<HOME>/.qoder/worktrees/app/f6e6a3/aria-conductor/.superpowers/sdd/2026-09-22-agent-core-execution-modes/.qoder-pat`
-(the partial substitution described above); a later round scrubbed that field
-to the placeholder, so the matrix no longer carries that path. The placeholder
-documents the probe's credential-file input, nothing more: the operator has
-moved the PAT file outside the repository (it now lives at
+Note on the recorded `credentialSource`: the `qoder/HOST` row carries
+`<CREDENTIAL-FILE>` - the placeholder the harness writes for the `--pat-file`
+input (`probe-native.mjs`, `replacements`). The placeholder documents the
+probe's credential-file input, nothing more: the operator has moved the PAT
+file outside the repository (it now lives at
 `C:/Users/<USER>/AppData/Local/aria-conductor-secrets/.qoder-pat`), and that
 file must be deleted once the live acceptance matrix completes.
 

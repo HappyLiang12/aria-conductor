@@ -5,12 +5,7 @@ import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.controller.MaintenanceController;
-import io.aria.conductor.execution.security.ActorAuthenticationFilter;
-import io.aria.conductor.execution.security.ActorTokenService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,17 +15,14 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.event.EventListener;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.lang.reflect.Method;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -38,16 +30,13 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The surviving maintenance surface against a disposable H2 database: the
  * explicit built-in setup it exposes (idempotent create, never repointing an
- * existing builtin) and the route's operator-auth semantics as resolved by the
- * shared {@link OperatorAuthorityResolver} (401 for a non-loopback caller
- * without identity, 403 worker, anonymous loopback is the local operator).
- * There is no startup, scheduler or event trigger for
- * the setup: it executes only through the operator call.
+ * existing builtin). Phase 1 removed human authentication, so every REST route
+ * executes directly as the local operator. There is no startup, scheduler or
+ * event trigger for the setup: it executes only through the operator call.
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -64,24 +53,12 @@ class MaintenanceControllerIntegrationTest {
 
     private final Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
     private LegacySetupService setupService;
-    private OperatorSessionService operatorSessions;
-    private ActorTokenService actorTokens;
     private MaintenanceController controller;
-    private ActorPrincipal operator;
-    private ActorPrincipal worker;
 
     @BeforeEach
     void setUp() {
         setupService = new LegacySetupService(agents, clock);
-        operatorSessions = new OperatorSessionService("operator-secret", Duration.ofHours(8),
-                OperatorSessionService.DEFAULT_ALLOWED_ORIGINS, false, clock);
-        actorTokens = new ActorTokenService(clock);
-        controller = new MaintenanceController(setupService,
-                new OperatorAuthorityResolver(operatorSessions, actorTokens, ""));
-        operator = ActorPrincipal.operator(null);
-        // Only the service-level rejection takes a principal directly; against
-        // the fixed service clock this credential never expires mid-test.
-        worker = ActorPrincipal.worker(UUID.randomUUID(), T0.plus(Duration.ofHours(1)));
+        controller = new MaintenanceController(setupService);
     }
 
     /* ------------------------------------------------------------------ */
@@ -92,7 +69,7 @@ class MaintenanceControllerIntegrationTest {
     void initializeMissingBuiltinsCreatesTheThreeRoleBuiltinsWithOpenCodeSandbox() {
         assertThat(agents.findAll()).isEmpty();
 
-        LegacySetupService.SetupReceipt receipt = setupService.initializeMissingBuiltins(operator);
+        LegacySetupService.SetupReceipt receipt = setupService.initializeMissingBuiltins();
 
         assertThat(receipt.createdAgentIds()).containsExactlyInAnyOrder(
                 BA_BUILTIN_ID, DEV_BUILTIN_ID, QA_BUILTIN_ID);
@@ -111,7 +88,7 @@ class MaintenanceControllerIntegrationTest {
             assertThat(builtin(id).getModel()).isNull();
         }
 
-        LegacySetupService.SetupReceipt second = setupService.initializeMissingBuiltins(operator);
+        LegacySetupService.SetupReceipt second = setupService.initializeMissingBuiltins();
         assertThat(second.createdAgentIds()).isEmpty();
         assertThat(second.existingAgentIds()).containsExactlyInAnyOrder(
                 BA_BUILTIN_ID, DEV_BUILTIN_ID, QA_BUILTIN_ID);
@@ -121,7 +98,7 @@ class MaintenanceControllerIntegrationTest {
     void initializeMissingBuiltinsNeverRepointsAnExistingBuiltin() {
         agents.save(agent(BA_BUILTIN_ID, "SDD BA Agent", "ba", "langchain"));
 
-        LegacySetupService.SetupReceipt receipt = setupService.initializeMissingBuiltins(operator);
+        LegacySetupService.SetupReceipt receipt = setupService.initializeMissingBuiltins();
 
         assertThat(receipt.createdAgentIds()).containsExactlyInAnyOrder(DEV_BUILTIN_ID, QA_BUILTIN_ID);
         assertThat(receipt.existingAgentIds()).containsExactly(BA_BUILTIN_ID);
@@ -130,52 +107,12 @@ class MaintenanceControllerIntegrationTest {
     }
 
     /* ------------------------------------------------------------------ */
-    /* Operator authority, endpoints and no automatic execution path        */
+    /* Endpoint and no automatic execution path                             */
     /* ------------------------------------------------------------------ */
 
     @Test
-    void servicesAndEndpointsRefuseEveryNonOperatorCaller() {
-        assertThatThrownBy(() -> setupService.initializeMissingBuiltins(worker))
-                .isInstanceOf(SecurityException.class).hasMessage("Operator authority required");
-
-        assertStatus(controller.initializeBuiltins(anonymous("POST")), HttpStatus.UNAUTHORIZED);
-        assertStatus(controller.initializeBuiltins(workerRequest()), HttpStatus.FORBIDDEN);
-    }
-
-    @Test
-    void expiredActorIdentityIsUnauthorizedNotForbidden() {
-        ActorPrincipal expiredOperator = ActorPrincipal.operator(Instant.now().minusSeconds(1));
-        MockHttpServletRequest expiredOperatorRequest = anonymous("POST");
-        expiredOperatorRequest.setAttribute(ActorAuthenticationFilter.ACTOR_ATTRIBUTE, expiredOperator);
-
-        assertStatus(controller.initializeBuiltins(expiredOperatorRequest), HttpStatus.UNAUTHORIZED);
-
-        ActorPrincipal expiredWorker = ActorPrincipal.worker(UUID.randomUUID(), Instant.now().minusSeconds(1));
-        MockHttpServletRequest expiredWorkerRequest = anonymous("POST");
-        expiredWorkerRequest.setAttribute(ActorAuthenticationFilter.ACTOR_ATTRIBUTE, expiredWorker);
-        assertStatus(controller.initializeBuiltins(expiredWorkerRequest), HttpStatus.UNAUTHORIZED);
-    }
-
-    @Test
-    void maintenanceEndpointsExecuteOnlyWithTheOperatorCredential() {
-        ResponseEntity<Object> setupResponse = controller.initializeBuiltins(operatorRequest());
-        assertStatus(setupResponse, HttpStatus.OK);
-        assertThat(((LegacySetupService.SetupReceipt) setupResponse.getBody()).createdAgentIds())
-                .containsExactlyInAnyOrder(BA_BUILTIN_ID, DEV_BUILTIN_ID, QA_BUILTIN_ID);
-    }
-
-    /**
-     * The 2026-10-05 local authority simplification: an anonymous request from
-     * loopback IS the single local operator, so the setup succeeds with no
-     * credential at all (it needed 401 before the resolver existed).
-     */
-    @Test
-    void anonymousLoopbackCallerIsTheLocalOperator() {
-        MockHttpServletRequest loopback = anonymous("POST");
-        loopback.setRemoteAddr("127.0.0.1");
-
-        ResponseEntity<Object> setupResponse = controller.initializeBuiltins(loopback);
-
+    void maintenanceEndpointInitializesTheBuiltins() {
+        ResponseEntity<Object> setupResponse = controller.initializeBuiltins();
         assertStatus(setupResponse, HttpStatus.OK);
         assertThat(((LegacySetupService.SetupReceipt) setupResponse.getBody()).createdAgentIds())
                 .containsExactlyInAnyOrder(BA_BUILTIN_ID, DEV_BUILTIN_ID, QA_BUILTIN_ID);
@@ -197,12 +134,12 @@ class MaintenanceControllerIntegrationTest {
             assertThat(ApplicationRunner.class.isAssignableFrom(type)).isFalse();
             assertThat(CommandLineRunner.class.isAssignableFrom(type)).isFalse();
         }
-        assertThatCode(() -> LegacySetupService.class.getMethod(
-                "initializeMissingBuiltins", ActorPrincipal.class)).doesNotThrowAnyException();
+        assertThatCode(() -> LegacySetupService.class.getMethod("initializeMissingBuiltins"))
+                .doesNotThrowAnyException();
     }
 
     /* ------------------------------------------------------------------ */
-    /* Fixture and controller request helpers                               */
+    /* Fixture helpers                                                     */
     /* ------------------------------------------------------------------ */
 
     private Agent agent(UUID id, String name, String role, String provider) {
@@ -214,32 +151,6 @@ class MaintenanceControllerIntegrationTest {
 
     private Agent builtin(UUID id) {
         return agents.findById(id).orElseThrow();
-    }
-
-    /**
-     * An anonymous request from a NON-loopback client. MockMvc's default peer
-     * is 127.0.0.1, which the resolver now treats as the local operator, so
-     * the remote address is pinned explicitly for the 401 contract.
-     */
-    private MockHttpServletRequest anonymous(String method) {
-        MockHttpServletRequest request =
-                new MockHttpServletRequest(method, "/api/v1/maintenance/initialize-builtins");
-        request.setRemoteAddr("203.0.113.7");
-        return request;
-    }
-
-    private MockHttpServletRequest operatorRequest() {
-        MockHttpServletRequest request = anonymous("POST");
-        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer operator-secret");
-        return request;
-    }
-
-    /** A verifiable run-scoped worker bearer: authenticated, never operator. */
-    private MockHttpServletRequest workerRequest() {
-        MockHttpServletRequest request = anonymous("POST");
-        String workerToken = actorTokens.issueWorker(UUID.randomUUID(), T0.plus(Duration.ofHours(1)));
-        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + workerToken);
-        return request;
     }
 
     private void assertStatus(ResponseEntity<?> response, HttpStatus expected) {

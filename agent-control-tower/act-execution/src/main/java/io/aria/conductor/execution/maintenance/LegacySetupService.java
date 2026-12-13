@@ -6,7 +6,6 @@ import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.common.security.ActorPrincipal;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -67,14 +66,11 @@ public class LegacySetupService {
     /**
      * Creates exactly the missing built-ins, and nothing else.
      *
-     * @param actor the authenticated operator; a worker principal is refused
      * @return the created and already-present built-in ids, so the caller can
      *         report what setup actually did
-     * @throws SecurityException when the caller is not the operator
      */
     @Transactional
-    public SetupReceipt initializeMissingBuiltins(ActorPrincipal actor) {
-        Objects.requireNonNull(actor, "ActorPrincipal is required").requireOperator();
+    public SetupReceipt initializeMissingBuiltins() {
         List<UUID> created = new ArrayList<>();
         List<UUID> present = new ArrayList<>();
         for (BuiltinAgent builtin : BUILTIN_AGENTS) {

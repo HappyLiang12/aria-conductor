@@ -11,7 +11,6 @@ import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.approval.NativePermission;
 import io.aria.conductor.execution.approval.PermissionChoice;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
@@ -84,10 +83,6 @@ class PermissionDecisionConcurrencyIntegrationTest extends BaseH2IntegrationTest
 
     private static final int ROUNDS = 24;
     private static final String TOOL = "write_file";
-
-    /** The authenticated operator the decision surface resolved from its own transport. */
-    private static final ActorPrincipal OPERATOR =
-            new ActorPrincipal(ActorPrincipal.Role.OPERATOR, null, null);
 
     /** The ask offers deny + allow-once; both raced decisions pick allow-once (a double-click). */
     private static final List<PermissionOption> OFFERED = List.of(
@@ -313,7 +308,7 @@ class PermissionDecisionConcurrencyIntegrationTest extends BaseH2IntegrationTest
 
             // The decision settles immediately; the mirror is normally still in
             // flight and its guarded write lands before, during or after it.
-            coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, OPERATOR);
+            coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
 
             Approval settled = approvals.findById(approvalId).orElseThrow();
             assertThat(settled.getStatus())
@@ -408,7 +403,7 @@ class PermissionDecisionConcurrencyIntegrationTest extends BaseH2IntegrationTest
             // A further decision on the settled row must refuse with the exact
             // settled-refusal message, observed through the row the mirror just
             // wrote to.
-            assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, OPERATOR))
+            assertThatThrownBy(() -> coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE))
                     .as("round %d: a further decision on the settled row is refused", round)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Approval " + approvalId
@@ -477,7 +472,7 @@ class PermissionDecisionConcurrencyIntegrationTest extends BaseH2IntegrationTest
                 "blocked-req-0", TOOL, PermissionTarget.PLATFORM_MCP,
                 "{\"path\":\"blocked.txt\",\"content\":\"task 12\"}", OFFERED,
                 Instant.now().plusSeconds(600)));
-        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, OPERATOR);
+        coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
 
         release.countDown();
         // Drain: once the barrier behind the released mirror task completes, the
@@ -518,7 +513,7 @@ class PermissionDecisionConcurrencyIntegrationTest extends BaseH2IntegrationTest
                 throw new IllegalStateException("the race never started for approval " + approvalId);
             }
             try {
-                coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE, OPERATOR);
+                coordinator.decide(approvalId, PermissionChoice.ALLOW_ONCE);
                 return Outcome.winner();
             } catch (IllegalStateException e) {
                 return Outcome.settled(e.getMessage());

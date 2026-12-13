@@ -73,23 +73,14 @@ public class RunTools implements McpTool {
     }
 
     /**
-     * The dispatch group of a child run: the run-scoped worker credential's runId
-     * carried by the transport (the sandbox core's per-run token), i.e. the
-     * dispatching turn the batch-completion listener groups children by. Null for
-     * operator actors and for MCP clients without a transport actor. Never a
-     * conversationId — dispatched children must not enter the conversation
-     * timeline/context. Resolution is best-effort: run creation is the tool's
-     * primary function, so a missing transport actor logs a warn and proceeds
-     * without the stamp instead of failing the call.
+     * The dispatch group of a child run: the run id the transport carried in
+     * {@code X-Aria-Run-Id}, i.e. the dispatching turn the batch-completion
+     * listener groups children by. Null for a call without a run context (a plain
+     * operator MCP client). Never a conversationId — dispatched children must not
+     * enter the conversation timeline/context.
      */
     private static UUID dispatchingRunId(ToolContext toolContext) {
-        try {
-            return McpActorContext.require(toolContext).runId();
-        } catch (SecurityException e) {
-            log.warn("run_agent could not resolve the transport actor; creating the run "
-                    + "without a dispatch stamp: {}", e.getMessage());
-            return null;
-        }
+        return McpActorContext.runIdOf(toolContext);
     }
 
     @Tool(name = "list_runs",

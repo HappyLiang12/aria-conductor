@@ -1,12 +1,6 @@
 import { useState } from 'react';
 import { decideApproval } from '../api/approvals';
-import { OPERATOR_REMEDY_COPY, crossSiteSessionMessage } from '../api/errorPresentation';
-import {
-  apiErrorMessage,
-  applyOperatorHeaders,
-  isCrossOriginRejection,
-  isOperatorRejection,
-} from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
 import { argumentView } from '../utils/approvalArguments';
 import { announceApprovalSettled } from '../utils/approvalSignals';
@@ -33,11 +27,8 @@ function isUnsettleableAsk(error: unknown): boolean {
 /**
  * A governed tool ask rendered in the conversation (spec A3, F1): the operator
  * decides in place and the parked turn resumes on its still-open stream, so
- * there is no timeout to wait out and no page switch to the Review Queue.
- *
- * `decideApproval` is operator-only, so the local session's CSRF token is
- * applied first — without it the backend fails closed (401/403). A refusal is
- * reported where the operator can act on it, never retried silently.
+ * there is no timeout to wait out and no page switch to the Review Queue. A
+ * refusal is reported where the operator can act on it, never retried silently.
  */
 /**
  * The meta line under the tool name. A settled card already HAS its decision,
@@ -83,7 +74,6 @@ export function AriaApprovalCard({
     if (submitting !== null || settled) return;
     setSubmitting(approved ? 'allow' : 'deny');
     setError(null);
-    applyOperatorHeaders();
     try {
       await decideApproval(item.approvalId, { approved });
       announceApprovalSettled();
@@ -95,21 +85,7 @@ export function AriaApprovalCard({
         onSettled('expired', apiErrorMessage(err, 'This ask is no longer pending.'));
         return;
       }
-      setError(
-        isCrossOriginRejection(err)
-          // Task 37: a 403 carrying the cross-origin marker is not an authority
-          // refusal — the request came from a page the backend does not trust, so
-          // "the operator must grant access" would answer the wrong question.
-          ? `${crossSiteSessionMessage('Approving this ask')} Nothing was decided by the refused call.`
-          : isOperatorRejection(err)
-          // Same posture as the Review panels: say the refusal, say what the
-          // operator can do about it, and say that nothing was decided. The
-          // remedy is the shared copy (Task 35) — a reload cannot restore an
-          // operator session, so this card must not suggest one.
-          ? `Your operator session was refused this decision: ${apiErrorMessage(err, 'operator-only route')}. `
-            + `Approvals are operator-only. ${OPERATOR_REMEDY_COPY} Nothing was decided by the refused call.`
-          : apiErrorMessage(err, 'The decision could not be recorded — the ask is still pending; retry.'),
-      );
+      setError(apiErrorMessage(err, 'The decision could not be recorded — the ask is still pending; retry.'));
     } finally {
       setSubmitting(null);
     }

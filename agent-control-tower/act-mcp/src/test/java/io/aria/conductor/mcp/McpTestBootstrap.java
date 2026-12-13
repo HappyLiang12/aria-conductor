@@ -94,11 +94,37 @@ public class McpTestBootstrap {
     /**
      * The per-call approval gate the ask tool waits on. It lives in act-execution, which this slim
      * scan does not reach, and its real wiring needs the permission coordinator and grant ledger;
-     * a stand-in keeps the context creatable. The ask tool refuses on configuration in this
-     * context, so the stand-in is never asked for a decision.
+     * a stand-in keeps the context creatable. The unified enforcer only calls it when its own
+     * matrix requires a gate, and every integration call here runs without a run id (fallback
+     * AUTO), so no production gate is exercised.
      */
     @Bean
     io.aria.conductor.execution.approval.McpApprovalGate mcpApprovalGate() {
         return org.mockito.Mockito.mock(io.aria.conductor.execution.approval.McpApprovalGate.class);
+    }
+
+    /**
+     * The unified tool policy's risk resolver. It lives in act-execution and normally
+     * reads {@code tool_definitions} rows through JPA (excluded here); a repository
+     * stub that finds no row lets the reviewed act-mcp catalog classify every name.
+     */
+    @Bean
+    io.aria.conductor.execution.pipeline.ToolRiskResolver toolRiskResolver(
+            io.aria.conductor.mcp.catalog.ToolCatalog catalog) {
+        io.aria.conductor.common.repository.ToolDefinitionRepository repository =
+                org.mockito.Mockito.mock(io.aria.conductor.common.repository.ToolDefinitionRepository.class);
+        org.mockito.Mockito.when(repository.findByName(org.mockito.ArgumentMatchers.anyString()))
+                .thenReturn(java.util.Optional.empty());
+        return new io.aria.conductor.execution.pipeline.ToolRiskResolver(repository, catalog);
+    }
+
+    /**
+     * The run-mode seam the unified policy reads for a call that carries
+     * {@code X-Aria-Run-Id}. No run rows exist in this context, so the fail-closed
+     * ASK reading applies; integration calls here carry no run id.
+     */
+    @Bean
+    io.aria.conductor.execution.approval.RunApprovalModeReader runApprovalModeReader() {
+        return runId -> io.aria.conductor.common.model.ApprovalMode.ASK;
     }
 }

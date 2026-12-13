@@ -3,13 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { streamMessage } from '../api/aria';
 import type { MemoryProposalSignal, StreamError } from '../api/aria';
 import { listApprovals, getApproval } from '../api/approvals';
-import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from '../api/operatorSession';
-import {
-  OPERATOR_REMEDY_COPY,
-  crossSiteSessionMessage,
-  openConfigure,
-  operatorSessionMessage,
-} from '../api/errorPresentation';
+import { apiErrorMessage } from '../api/operatorSession';
+import { openConfigure } from '../api/errorPresentation';
 import { cancelRun, getRun } from '../api/runs';
 import type { Approval } from '../types';
 import { getLatestConversation, getConversationTimeline, deleteConversation } from '../api/ariaConversations';
@@ -211,29 +206,6 @@ function loadOpenState(): boolean {
   }
 }
 
-/**
- * The action label of the shared refusal notice for one or more refused
- * reconcile reads. One read is named alone; several are composed into ONE noun
- * phrase ("Reading the approval queue or the memory proposal inbox") so the
- * sentence `operatorSessionMessage` builds keeps a single verb and no stray
- * capital — the previous `A and B` join read "Reading the approval queue and
- * Reading the memory proposal inbox is operator-only".
- */
-function refusedReadsLabel(actions: string[]): string {
-  const labels = [...new Set(actions)];
-  if (labels.length === 0) return 'Reading the Aria panel';
-  if (labels.length === 1) return labels[0];
-  const [first, ...rest] = labels;
-  const [verb, ...firstWords] = first.split(' ');
-  const tails = rest.map((label) => {
-    const words = label.split(' ');
-    const shared = words[0].toLowerCase() === verb.toLowerCase() ? words.slice(1) : words;
-    const tail = shared.join(' ');
-    return tail.charAt(0).toLowerCase() + tail.slice(1);
-  });
-  return `${verb} ${[firstWords.join(' '), ...tails].join(' or ')}`;
-}
-
 /** Compact, allocation-light markdown renderer for assistant bubbles (m2: + tables & horizontal rules). */
 function renderMarkdown(text: string): string {
   if (!text) return '<p></p>';
@@ -369,11 +341,10 @@ export function AriaPanel() {
   const [clearing, setClearing] = useState(false);
   const clearingRef = useRef(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  // Task 37 review fold-in: a reconcile read that was refused used to leave its
-  // only trace in the console. Its outcomes are reported on the panel's own
-  // error surface instead: a refusal as the shared notice, a fault as its text.
+  // A reconcile read that failed is reported on the panel's own error surface
+  // as its text, instead of leaving its only trace in the console.
   const [reconcileFailure, setReconcileFailure] = useState<
-    { text: string; operatorRejected: boolean; action: string }[]
+    { text: string }[]
   >([]);
 
   const stackRef = useRef<HTMLDivElement>(null);
@@ -585,7 +556,7 @@ export function AriaPanel() {
   const reconcile = useCallback(async (targetConversationId: string) => {
     // Each read's outcome, reported on the panel's error surface once the
     // snapshot is known to belong to the conversation on screen.
-    const failures: { text: string; operatorRejected: boolean; action: string }[] = [];
+    const failures: { text: string }[] = [];
     const timeline = await getConversationTimeline(targetConversationId);
     const runIds = new Set(timeline.map((entry) => entry.runId).filter((runId) => !!runId));
     let approvals: Approval[] = [];
@@ -596,12 +567,10 @@ export function AriaPanel() {
         approvals = (await readPendingApprovals(true)).filter((approval) => runIds.has(approval.runId));
         pendingListed = true;
       } catch (err) {
-        if (!isOperatorRejection(err)) console.warn('[Aria] pending-approval reconcile failed:', err);
+        console.warn('[Aria] pending-approval reconcile failed:', err);
         approvals = [];
         failures.push({
           text: apiErrorMessage(err, 'The pending approvals could not be refreshed.'),
-          operatorRejected: isOperatorRejection(err),
-          action: 'Reading the approval queue',
         });
       }
     }
@@ -614,12 +583,10 @@ export function AriaPanel() {
       proposalsListed = true;
       proposalPageComplete = rows.length < PROPOSAL_INBOX_LIMIT;
     } catch (err) {
-      if (!isOperatorRejection(err)) console.warn('[Aria] pending-proposal reconcile failed:', err);
+      console.warn('[Aria] pending-proposal reconcile failed:', err);
       proposals = [];
       failures.push({
         text: apiErrorMessage(err, 'The memory proposal inbox could not be refreshed.'),
-        operatorRejected: isOperatorRejection(err),
-        action: 'Reading the memory proposal inbox',
       });
     }
     // A snapshot that resolves after the operator cleared this conversation must
@@ -1027,18 +994,15 @@ export function AriaPanel() {
       }
 
       let pendingCount: number | null = null; // null until the queue actually answers
-      let checkRefused = false;
       try {
         // The snapshot the last reconcile read, when the panel has one: this
         // report is the same question asked again, and re-asking it would be the
         // duplicate read T32 removed. A panel with no snapshot reads once here.
         pendingCount = (await readPendingApprovals()).length;
       } catch (err) {
-        // 401/403 = the operator-only route refused this tab (no operator
-        // session); anything else is a real failure. Either way the run state
-        // stays unknown and is reported as such, never as a failure.
-        checkRefused = isOperatorRejection(err);
-        console.warn(`[Aria] pending-approval check ${checkRefused ? 'refused' : 'failed'}:`, err);
+        // A failed read leaves the run state unknown; it is reported as such,
+        // never as a failure.
+        console.warn('[Aria] pending-approval check failed:', err);
       }
 
       const paragraphs: string[] = [];
@@ -1059,14 +1023,6 @@ export function AriaPanel() {
         paragraphs.push(
           'Aria may be waiting for your approval — open the Review Queue to check; the request continues in the background.',
         );
-        if (checkRefused) {
-          // Task 37 Item 6 (audit row 15): the report named no remedy. The shared
-          // constant is the one remedy every refusal surface composes.
-          paragraphs.push(
-            'The pending-approval check was refused (operator-only), so this tab could not verify the queue itself. '
-            + OPERATOR_REMEDY_COPY,
-          );
-        }
       }
       paragraphs.push(`Conversation ID: \`${eventConversationId}\` (include this when reporting issues)`);
 
@@ -1444,24 +1400,17 @@ export function AriaPanel() {
       try {
         await deleteConversation(clearedConversationId);
       } catch (err) {
-        // T48 Item 1 (P1): the route resolves operator authority for a mutation, so
-        // the server can refuse this call — and until now the refusal was swallowed
-        // and the transcript cleared anyway, while the button's title promised a
-        // purge that never happened. A refusal (or a fault) therefore keeps the
-        // transcript: it is still the server's conversation, and clearing it here
-        // would claim a delete the server did not perform. The report names the
-        // action, what did NOT happen, and the place that fixes it.
+        // T48 Item 1 (P1): a failed Clear must keep the transcript — it is still
+        // the server's conversation, and clearing it here would claim a delete
+        // the server did not perform. The report names the action and what did
+        // NOT happen.
         //
         // T49 (N-T48-4): a bounded timeout is a third outcome. The request was
         // sent, so "nothing was cleared" would be a guess — the server may still be
         // clearing. That branch says so instead of claiming the call never landed.
         const code = (err as { code?: string } | null)?.code;
         const timedOut = code === 'ECONNABORTED' || code === 'ETIMEDOUT';
-        const reason = isCrossOriginRejection(err)
-          ? crossSiteSessionMessage('Clearing the conversation')
-          : isOperatorRejection(err)
-            ? operatorSessionMessage('Clearing the conversation')
-            : apiErrorMessage(err, 'The conversation could not be cleared');
+        const reason = apiErrorMessage(err, 'The conversation could not be cleared');
         const sentence = reason.endsWith('.') ? reason : `${reason}.`;
         dispatch({
           type: 'turnFailed',
@@ -1584,14 +1533,7 @@ export function AriaPanel() {
     dispatch({ type: 'proposalSettled', proposalId, state: settled });
   }, []);
 
-  const refusedReads = reconcileFailure.filter((failure) => failure.operatorRejected);
-  const reconcileFaultText = reconcileFailure
-    .filter((failure) => !failure.operatorRejected)
-    .map((failure) => failure.text)
-    .join(' ') || null;
-  const refusedReadsActionLabel = refusedReads.length > 0
-    ? refusedReadsLabel(refusedReads.map((failure) => failure.action))
-    : null;
+  const reconcileFaultText = reconcileFailure.map((failure) => failure.text).join(' ') || null;
   const composerDisabled = busy || gated || clearing || loading;
 
   return (
@@ -1626,9 +1568,7 @@ export function AriaPanel() {
               busy={busy}
               isEmpty={isEmpty}
               historyError={historyError}
-              reconcileFailure={reconcileFailure}
               reconcileFaultText={reconcileFaultText}
-              refusedReadsLabel={refusedReadsActionLabel}
               suggestions={SUGGESTIONS}
               sendDisabled={composerDisabled}
               stackRef={stackRef}

@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.agent.service.SystemConfigService;
 import io.aria.conductor.aria.service.AriaObservationValidator;
 import io.aria.conductor.aria.service.AriaObserveService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import jakarta.servlet.AsyncContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +36,6 @@ class AriaObserveControllerTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final AriaObserveService service = mock(AriaObserveService.class);
-    private final OperatorAuthorityResolver authority = mock(OperatorAuthorityResolver.class);
     private final SystemConfigService systemConfig = mock(SystemConfigService.class);
 
     private MockMvc mockMvc;
@@ -46,33 +43,10 @@ class AriaObserveControllerTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(
-                new AriaObserveController(service, authority, systemConfig)).build();
+                new AriaObserveController(service, systemConfig)).build();
         when(systemConfig.getLong(eq("aria.sse.timeout.ms"), anyLong(), anyLong(), anyLong()))
                 .thenReturn(600_000L);
         when(service.preflight(any())).thenReturn(Optional.empty());
-    }
-
-    @Test
-    void aWorkerCredentialIs403() throws Exception {
-        when(authority.resolveOperator(any(), eq(true)))
-                .thenThrow(new OperatorSessionService.ForbiddenMutationException("worker"));
-
-        mockMvc.perform(post("/api/v1/aria/observe")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("image/jpeg", "/9j/2Q==")))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("worker"));
-    }
-
-    @Test
-    void noVerifiableIdentityIs401() throws Exception {
-        when(authority.resolveOperator(any(), eq(true)))
-                .thenThrow(new SecurityException("operator session required"));
-
-        mockMvc.perform(post("/api/v1/aria/observe")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("image/jpeg", "/9j/2Q==")))
-                .andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -96,20 +70,6 @@ class AriaObserveControllerTest {
     }
 
     @Test
-    void aWorkerCredentialIs403EvenWhenTheBodyWouldFailValidation() throws Exception {
-        when(authority.resolveOperator(any(), eq(true)))
-                .thenThrow(new OperatorSessionService.ForbiddenMutationException("worker"));
-
-        mockMvc.perform(post("/api/v1/aria/observe")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body("image/gif", "/9j/2Q==")))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("worker"));
-
-        verify(service, never()).preflight(any());
-    }
-
-    @Test
     void anUnsupportedMimeIs415EvenWhenTheCoreWouldRefuse() throws Exception {
         when(service.preflight(any())).thenReturn(Optional.of(
                 new AriaObservationValidator.Rejection(HttpStatus.CONFLICT, "opencode only")));
@@ -123,15 +83,16 @@ class AriaObserveControllerTest {
 
     @Test
     void aRefusalStaysJsonWhenTheClientAsksForTheStream() throws Exception {
-        when(authority.resolveOperator(any(), eq(true)))
-                .thenThrow(new OperatorSessionService.ForbiddenMutationException("worker"));
+        when(service.preflight(any())).thenReturn(Optional.of(
+                new AriaObservationValidator.Rejection(HttpStatus.CONFLICT, "opencode only")));
 
         mockMvc.perform(post("/api/v1/aria/observe")
                         .contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.TEXT_EVENT_STREAM)
                         .content(body("image/jpeg", "/9j/2Q==")))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("worker"));
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.error").value("opencode only"));
     }
 
     /**

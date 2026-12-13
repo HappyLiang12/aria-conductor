@@ -1524,6 +1524,11 @@ public class SandboxLifecycle implements AutoCloseable {
      * sandbox's published-port relay, so the port NEVER accepted a connection
      * within the window. Unlike a transient execd fault, waiting longer cannot
      * heal this sandbox -- only a fresh one can (see the recreate path).
+     *
+     * <p>The relay host is not necessarily loopback: a containerized backend
+     * dials the published port through {@code host.docker.internal} or a bridge
+     * IP, so the connect/refused wording is matched for any host rather than only
+     * the loopback literals.
      */
     static boolean isRelayNeverEstablished(Throwable exhaustionCause) {
         for (Throwable t = exhaustionCause; t != null; t = t.getCause()) {
@@ -1531,9 +1536,8 @@ public class SandboxLifecycle implements AutoCloseable {
             String message = t.getMessage();
             if (message == null) continue;
             String lower = message.toLowerCase(Locale.ROOT);
-            if (lower.contains("failed to connect to localhost/127.0.0.1:")
-                    || lower.contains("failed to connect to 127.0.0.1:")
-                    || lower.contains("failed to connect to localhost/[0:0:0:0:0:0:0:1]:")) {
+            if (lower.contains("failed to connect to ")
+                    || lower.contains("connection refused")) {
                 return true;
             }
         }

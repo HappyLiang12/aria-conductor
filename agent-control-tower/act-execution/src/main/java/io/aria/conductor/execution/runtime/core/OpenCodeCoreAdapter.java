@@ -589,7 +589,7 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
         // launcher's own.
         CoreConfigurationService.requireNoLauncherOwnedVariables(profile.environment(),
                 "the reviewed OpenCode profile environment (opencode.sandbox-env)");
-        URI endpoint = requireLoopbackEndpoint(environment);
+        URI endpoint = requireEndpoint(environment);
 
         Path configurationRoot = Path.of(environment.configurationDirectory()).toAbsolutePath().normalize();
         Path configHome = createDirectory(configurationRoot.resolve(CONFIG_HOME_DIRECTORY));
@@ -918,13 +918,29 @@ public final class OpenCodeCoreAdapter implements CoreAdapter {
         }
     }
 
-    /** The recorded invocation binds to a loopback host and an explicit port. */
-    private static URI requireLoopbackEndpoint(PreparedEnvironment environment) {
+    /**
+     * The endpoint the launch binds or dials must carry an explicit port. A HOST
+     * placement binds to a loopback host; a SANDBOX placement dials the
+     * OpenSandbox proxy URL, whose host is whatever the server advertises
+     * ({@code host.docker.internal}, a container DNS name, a bridge IP), so only
+     * the port is enforced there.
+     */
+    private static URI requireEndpoint(PreparedEnvironment environment) {
         URI endpoint = Objects.requireNonNull(environment.endpoint(),
                 "The OpenCode launch requires the prepared protocol endpoint");
+        if (endpoint.getPort() < 1) {
+            throw new IllegalStateException("The OpenCode endpoint must carry a valid port, got: " + endpoint);
+        }
+        if (SandboxBind.isSandboxProxy(environment)) {
+            String sandboxHost = endpoint.getHost();
+            if (sandboxHost == null || sandboxHost.isBlank()) {
+                throw new IllegalStateException("The OpenCode sandbox endpoint must name a host, got: " + endpoint);
+            }
+            return endpoint;
+        }
         String host = endpoint.getHost();
         boolean loopback = "127.0.0.1".equals(host) || "::1".equals(host) || "localhost".equalsIgnoreCase(host);
-        if (!loopback || endpoint.getPort() < 1) {
+        if (!loopback) {
             throw new IllegalStateException("The OpenCode endpoint must be a loopback host:port, got: " + endpoint);
         }
         return endpoint;

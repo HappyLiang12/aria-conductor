@@ -20,12 +20,12 @@ services:
       retries: 5
       start_period: 30s
     networks:
-      - aria-network
+      - aria-internal
 
   backend:
     build:
-      context: ./agent-control-tower
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: agent-control-tower/Dockerfile
     container_name: aria-backend
     depends_on:
       mariadb:
@@ -58,11 +58,21 @@ services:
       # NOTE: env var name MUST carry the `opencode` prefix (OPENCODE_SANDBOX_SERVER_URL);
       # OPENSANDBOX_SERVER_URL does not bind to opencode.sandbox-server-url (prefix mismatch).
       OPENCODE_SANDBOX_SERVER_URL: http://opensandbox-server:8080
+      # Sandbox-reachable backend address for the wired platform MCP (/mcp). Sandbox
+      # containers join aria-sandbox-net, where Docker DNS resolves this name without
+      # granting them access to MariaDB or the OpenSandbox server on aria-internal.
+      ARIA_MCP_SANDBOX_HOST_ADDRESS: ${ARIA_MCP_SANDBOX_HOST_ADDRESS:-aria-backend}
+      # Real-time phone bridge (qwen-live-bridge), bundled into the runtime image.
+      ARIA_LIVE_ENABLED: ${ARIA_LIVE_ENABLED:-false}
+      ARIA_LIVE_BRIDGE_SCRIPT: ${ARIA_LIVE_BRIDGE_SCRIPT:-/opt/aria/qwen-live-bridge/dist/index.js}
+      ARIA_LIVE_CREDENTIALS_FILE: ${ARIA_LIVE_CREDENTIALS_FILE:-}
       # "localhost" resolves to the IPv6 loopback ([::1]) on some hosts while the
       # JDK client dials the first resolved address; the sandbox execd endpoints
       # are IPv4-only, so pin the stack to IPv4 to avoid intermittent connect
       # failures on direct execd URLs.
       JAVA_TOOL_OPTIONS: "-Djava.net.preferIPv4Stack=true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${BACKEND_PORT:-8080}:8080"
     healthcheck:
@@ -76,14 +86,16 @@ services:
       - ${PROJECT_SOURCE:-.}:/project:ro
       - aria_workspaces:/workspaces
     networks:
-      - aria-network
+      - aria-internal
+      - aria-sandbox-net
 
   opensandbox-server:
     image: opensandbox/server:latest
     container_name: aria-opensandbox
-    # The opencode sandbox image (used by the opencode provider at runtime) must be
-    # built before the first run; the context is the repository root because the image
-    # consumes the shared runtime-sandbox launcher/control scripts:
+    # The opencode sandbox image must exist before the first SANDBOX run. Build it
+    # with the root context (the image consumes the shared runtime-sandbox scripts):
+    #   docker compose --profile build-sandbox build opencode-sandbox
+    # or directly:
     #   docker build -t aria-conductor/opencode-sandbox:1.1 \
     #     -f agent-control-tower/opencode-sandbox/Dockerfile .
     environment:
@@ -100,14 +112,13 @@ services:
       # rootful: /run/podman/podman.sock). Under podman machine the source path is
       # resolved inside the Linux VM, so it must be a VM-internal path (not an SSH URL).
       - ${SANDBOX_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
-      # Server config mounted as a volume (NOT compose `configs:` — podman-compose
-      # 1.0.6+ does not support the configs: block and the server would fall back
-      # to Kubernetes mode and crash without its config).
-      - ./opensandbox-config.toml:/etc/opensandbox/config.toml:ro
+      # Containerized topology: sandbox containers join aria-sandbox-net and their
+      # published ports are dialed via host.docker.internal.
+      - ./opensandbox-config.docker.toml:/etc/opensandbox/config.toml:ro
       # Persist server-managed metadata (SQLite store at ~/.opensandbox/opensandbox.db)
       - opensandbox_data:/root/.opensandbox
     networks:
-      - aria-network
+      - aria-internal
 
   frontend:
     build:
@@ -118,9 +129,18 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+      - "${ARIA_BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     networks:
-      - aria-network
+      - aria-sandbox-net
+
+  # Optional: build the core image used by SANDBOX-placed runs. Kept behind a
+  # profile so `docker compose up` never builds it implicitly.
+  opencode-sandbox:
+    image: aria-conductor/opencode-sandbox:1.1
+    build:
+      context: .
+      dockerfile: agent-control-tower/opencode-sandbox/Dockerfile
+    profiles: ["build-sandbox"]
 
 volumes:
   mariadb_data:
@@ -129,5 +149,14 @@ volumes:
   opensandbox_data:
 
 networks:
-  aria-network:
+  # Data plane: no route off the compose project. MariaDB and the OpenSandbox
+  # server are reachable only from the backend.
+  aria-internal:
+    driver: bridge
+    internal: true
+  # Sandbox plane: spawned opencode-sandbox containers join this network and
+  # resolve `aria-backend` (platform MCP) plus external egress, without touching
+  # MariaDB or the OpenSandbox server.
+  aria-sandbox-net:
+    name: aria-sandbox-net
     driver: bridge

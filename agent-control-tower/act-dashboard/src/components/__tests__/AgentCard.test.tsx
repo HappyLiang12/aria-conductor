@@ -1,8 +1,38 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render as rtlRender, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import { AgentCard } from '../AgentCard';
 import { formatTimestamp } from '../../utils/formatTime';
-import type { Agent, AgentHealthStatus } from '../../types';
+import type { Agent, AgentHealthStatus, LlmProvider } from '../../types';
+
+/**
+ * AgentCard reads the active provider from the shared query cache (never a
+ * fetch), so every render needs a query client; tests that exercise the
+ * effective-model label seed the `llm-providers` entry themselves.
+ */
+function testClient(providers?: LlmProvider[]): QueryClient {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (providers) qc.setQueryData<LlmProvider[]>(['llm-providers'], providers);
+  return qc;
+}
+
+function render(ui: ReactElement, client: QueryClient = testClient()) {
+  return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+const ACTIVE_PROVIDER: LlmProvider = {
+  id: 'p-1',
+  name: 'OpenAI',
+  type: 'OPENAI',
+  baseUrl: 'https://api.openai.com/v1',
+  apiKeyMasked: 'sk-…',
+  defaultModel: 'gpt-5',
+  defaultMaxTokens: 4096,
+  active: true,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: null,
+};
 
 const baseAgent: Agent = {
   id: 'a-1',
@@ -244,6 +274,16 @@ describe('AgentCard identity facts (L6)', () => {
     render(<AgentCard agent={{ ...baseAgent, model: '' }} {...cardProps} />);
 
     expect(screen.getByText('model not set')).toBeInTheDocument();
+  });
+
+  it('names the active provider default model when the agent records none', () => {
+    render(
+      <AgentCard agent={{ ...baseAgent, model: '' }} {...cardProps} />,
+      testClient([ACTIVE_PROVIDER]),
+    );
+
+    expect(screen.getByText('gpt-5 (active)')).toBeInTheDocument();
+    expect(screen.queryByText('model not set')).not.toBeInTheDocument();
   });
 
   it('shows the last recorded probe as the last-seen signal', () => {

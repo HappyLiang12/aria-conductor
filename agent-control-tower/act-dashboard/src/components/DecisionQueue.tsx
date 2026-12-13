@@ -12,6 +12,7 @@ import { Card, CardContent } from './ui/card';
 import { Textarea } from './ui/textarea';
 import { Field } from './ui/field';
 import { sanitizeTechnicalText } from '../utils/reference';
+import { parseSelectOptions } from '../utils/selectOptions';
 
 export interface DecisionActionError {
   id: string;
@@ -108,13 +109,23 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
 }): ReactElement {
   const [answerOpen, setAnswerOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const taskless = row.taskId === null;
   const clarification = taskless && row.source === 'CLARIFICATION';
+  // A native permission ask is decided once, never as a multi-option SELECT;
+  // its `optionsJson` stays with the Approve/Deny surfaces.
+  const selectOptions = row.isPermission ? [] : parseSelectOptions(row.optionsJson);
   const risk = riskOf(row);
   const expiry = expiryLabel(row.expiresAt);
   const slotNote = row.blocksRunSlot
     ? `Holds a run slot — ${taskless ? 'task details unavailable — answer here.' : 'open the card to answer.'}`
     : null;
+
+  const submitSelectedOption = () => {
+    const option = selectedOption === null ? null : selectOptions[selectedOption];
+    if (!option) return;
+    onAnswer(row, option.key ?? option.label);
+  };
 
   return (
     <li
@@ -143,6 +154,55 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
               <span className="text-warning">Task details unavailable — decide here.</span>
             )}
           </div>
+          {selectOptions.length > 0 && (
+            <fieldset
+              className="flex min-w-0 flex-col gap-2"
+              data-testid={`decision-select-${row.id}`}
+            >
+              <legend className="text-[12px] leading-[18px] text-muted-foreground">
+                Choose one
+              </legend>
+              {selectOptions.map((option, index) => (
+                <label
+                  key={`${index}-${option.key ?? option.label}`}
+                  className="flex min-w-0 cursor-pointer items-start gap-2 rounded-md border border-border bg-muted/20 p-2"
+                >
+                  <input
+                    type="radio"
+                    className="mt-1 shrink-0"
+                    name={`decision-select-${row.id}`}
+                    value={index}
+                    checked={selectedOption === index}
+                    disabled={busy}
+                    onChange={() => setSelectedOption(index)}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm leading-[22px] font-medium break-words text-card-foreground">
+                        {option.label}
+                      </span>
+                      {option.recommended && <Badge variant="secondary">Recommended</Badge>}
+                    </span>
+                    {option.detail && (
+                      <span className="mt-0.5 block text-xs leading-[18px] break-words text-muted-foreground">
+                        {option.detail}
+                      </span>
+                    )}
+                  </span>
+                </label>
+              ))}
+              <Button
+                type="button"
+                size="sm"
+                className="self-start"
+                busy={busy}
+                disabled={selectedOption === null}
+                onClick={submitSelectedOption}
+              >
+                Submit choice
+              </Button>
+            </fieldset>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             {!taskless && (
               <Button type="button" variant="outline" size="sm" busy={busy} onClick={() => onActivate(row)}>

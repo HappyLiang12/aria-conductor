@@ -1,6 +1,7 @@
 package io.aria.conductor.aria.live;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,7 +12,9 @@ import org.springframework.web.socket.TextMessage;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -37,6 +40,24 @@ public class LiveFrames {
 
     /** The wire version every phone frame (and the hello/ready handshake) carries. */
     static final int VERSION = 1;
+
+    /** The client kinds a hello may declare; any other value is ignored, never refused. */
+    static final Set<String> CLIENTS = Set.of("web", "phone", "glasses");
+
+    /**
+     * The client kind a {@code hello} declares, trimmed and lower-cased, or null when the
+     * field is absent, not textual or not one of {@link #CLIENTS}. Omission and an unknown
+     * value are the same here: the socket keeps working and the bridge learns no kind, so an
+     * older Android/XREAL build is never broken by the field.
+     */
+    static String client(JsonNode hello) {
+        JsonNode declared = hello == null ? null : hello.get("client");
+        if (declared == null || !declared.isTextual()) {
+            return null;
+        }
+        String client = declared.asText("").trim().toLowerCase(Locale.ROOT);
+        return CLIENTS.contains(client) ? client : null;
+    }
 
     /** The summary a run line carries when a turn finished cleanly. */
     static final String SUMMARY_FINISHED = "finished";

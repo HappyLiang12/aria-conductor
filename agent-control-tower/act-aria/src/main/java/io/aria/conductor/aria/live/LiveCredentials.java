@@ -1,7 +1,10 @@
 package io.aria.conductor.aria.live;
 
+import io.aria.conductor.execution.credential.LiveCredentialStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -13,9 +16,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
- * Reads the two Qwen credentials from {@code ~/.aria-conductor/qwen-live.env} (spec L2).
+ * Resolves the two Qwen credentials for the live bridge (spec L2), in this order:
+ *
+ * <ol>
+ *   <li>the saved pair in {@code core_credentials} ({@link LiveCredentialStore});</li>
+ *   <li>the environment ({@code DASHSCOPE_API_KEY} + {@code DASHSCOPE_WORKSPACE});</li>
+ *   <li>the legacy {@code ~/.aria-conductor/qwen-live.env} file.</li>
+ * </ol>
  *
  * <p>The file is {@code KEY=value} lines with mode 0600. A file any other local user could
  * read is refused outright, and the refusal names the path and the reason only — never a
@@ -23,8 +33,8 @@ import java.util.Set;
  * never touch argv, a log line or a frame. On a volume without POSIX attributes (Windows)
  * the mode cannot be read at all, so that check is skipped and the reason is logged.
  *
- * <p>Read per {@code hello} rather than cached, so a rotated file is picked up by the next
- * socket without a restart.
+ * <p>Resolved per {@code hello} rather than cached, so a rotated file or a newly saved pair
+ * is picked up by the next socket without a restart.
  */
 @Component
 public class LiveCredentials {
@@ -36,14 +46,64 @@ public class LiveCredentials {
     private static final Logger log = LoggerFactory.getLogger(LiveCredentials.class);
 
     private final LiveProperties properties;
+    private final LiveCredentialStore store;
+    private final Function<String, String> environment;
 
-    public LiveCredentials(LiveProperties properties) {
-        this.properties = properties;
+    @Autowired
+    public LiveCredentials(LiveProperties properties, ObjectProvider<LiveCredentialStore> store) {
+        this(properties, store.getIfAvailable(), System::getenv);
     }
 
-    /** @return the two keys, or empty when the file is missing, unsafe or incomplete */
+    /** Direct construction (tests, harnesses): no saved pair, the host environment as-is. */
+    public LiveCredentials(LiveProperties properties) {
+        this(properties, null, System::getenv);
+    }
+
+    /** Test seam: an explicit store and environment lookup. */
+    LiveCredentials(LiveProperties properties, LiveCredentialStore store, Function<String, String> environment) {
+        this.properties = properties;
+        this.store = store;
+        this.environment = environment;
+    }
+
+    /**
+     * The pair in force now and where it came from. The database pair wins whole: a
+     * half-saved pair is not a source, so the environment and then the file still answer.
+     */
+    public Resolved resolve() {
+        if (store != null) {
+            Optional<Map<String, String>> fromDb = store.resolveFromDb();
+            if (fromDb.isPresent()) {
+                return new Resolved(Source.DB, fromDb.get());
+            }
+        }
+        String apiKey = environment.apply(API_KEY);
+        String workspace = environment.apply(WORKSPACE);
+        if (!blank(apiKey) && !blank(workspace)) {
+            return new Resolved(Source.ENV,
+                    Map.of(API_KEY, apiKey.trim(), WORKSPACE, workspace.trim()));
+        }
+        Optional<Map<String, String>> fromFile =
+                load(expand(properties.credentialsFile(), Path.of(System.getProperty("user.home"))));
+        return fromFile.map(values -> new Resolved(Source.FILE, values)).orElse(Resolved.NONE);
+    }
+
+    /** @return the two keys, or empty when no source has a complete pair */
     public Optional<Map<String, String>> load() {
-        return load(expand(properties.credentialsFile(), Path.of(System.getProperty("user.home"))));
+        Resolved resolved = resolve();
+        return resolved.source() == Source.NONE ? Optional.empty() : Optional.of(resolved.values());
+    }
+
+    public enum Source {
+        DB, ENV, FILE, NONE
+    }
+
+    public record Resolved(Source source, Map<String, String> values) {
+        static final Resolved NONE = new Resolved(Source.NONE, Map.of());
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
     }
 
     static Optional<Map<String, String>> load(Path file) {

@@ -10,6 +10,8 @@ import org.springframework.web.socket.server.support.DefaultHandshakeHandler;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
+import java.util.Arrays;
+
 /**
  * Registers the live socket at exactly {@code /api/v1/aria/live} (spec X1).
  *
@@ -21,28 +23,39 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @EnableConfigurationProperties(LiveProperties.class)
 public class LiveWebSocketConfig implements WebSocketConfigurer {
 
-    /**
-     * The same browser origins the REST CORS policy admits (act-dashboard-api
-     * WebConfig). A native client (the phone, the smoke script) sends no Origin
-     * and is unaffected; a page on any other origin is refused at the handshake,
-     * so a cross-site tab cannot ride the loopback auto-authority.
-     */
-    private static final String[] ALLOWED_ORIGIN_PATTERNS = {"http://localhost:*", "http://127.0.0.1:*"};
-
     private final LiveWebSocketHandler handler;
     private final LiveHandshakeInterceptor interceptor;
+    private final LiveProperties properties;
 
-    public LiveWebSocketConfig(LiveWebSocketHandler handler, LiveHandshakeInterceptor interceptor) {
+    public LiveWebSocketConfig(LiveWebSocketHandler handler, LiveHandshakeInterceptor interceptor,
+            LiveProperties properties) {
         this.handler = handler;
         this.interceptor = interceptor;
+        this.properties = properties;
     }
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(handler, LiveUpgradeFilter.PATH)
                 .addInterceptors(interceptor)
-                .setAllowedOriginPatterns(ALLOWED_ORIGIN_PATTERNS)
+                .setAllowedOriginPatterns(allowedOriginPatterns(properties.allowedOriginPatterns()))
                 .setHandshakeHandler(handshakeHandler());
+    }
+
+    /**
+     * A page from any other origin is refused at the handshake, so a cross-site tab cannot
+     * ride the loopback auto-authority. A native client (the phone, the glasses, the smoke
+     * script) sends no {@code Origin} and is unaffected. {@code aria.live.allowed-origin-patterns}
+     * is comma-separated; blanks are ignored and an effectively empty setting keeps the defaults.
+     */
+    static String[] allowedOriginPatterns(String configured) {
+        String[] patterns = configured == null ? new String[0] : Arrays.stream(configured.split(","))
+                .map(String::trim)
+                .filter(pattern -> !pattern.isEmpty())
+                .toArray(String[]::new);
+        return patterns.length == 0
+                ? LiveProperties.DEFAULT_ALLOWED_ORIGIN_PATTERNS.split(",")
+                : patterns;
     }
 
     /**

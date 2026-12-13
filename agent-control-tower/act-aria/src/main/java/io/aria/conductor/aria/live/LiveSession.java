@@ -268,6 +268,21 @@ public final class LiveSession {
         return expiresAt != null && expiresAt.isAfter(now) ? mode : ApprovalMode.ASK;
     }
 
+    /**
+     * The client kind a {@code hello} declared ({@code web}, {@code phone}, {@code glasses}),
+     * or null when it declared none or an unrecognised one. Metadata only: it gates nothing
+     * and is carried into the bridge's hello.
+     */
+    private volatile String client;
+
+    public String client() {
+        return client;
+    }
+
+    public void client(String client) {
+        this.client = client;
+    }
+
     /** The client address the resolver saw, for the audit line only. */
     private volatile String clientAddress;
 

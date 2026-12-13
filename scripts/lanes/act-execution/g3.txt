@@ -1,5 +1,5 @@
 # act-execution shard fragment 3 of 4 - a surefire includes file (one FQCN per line).
-# cost=15.08s  classes=55
+# cost=15.08s  classes=56
 # measured at 6370549 on Happy-Mac (MacBook Pro 14, Apple M5 Pro) (Apple M5 Pro 6P+12E (18 logical), 64GB unified)
 # by mvn clean test -Dspring.profiles.active=h2 (one process, idle box); regenerate with `node scripts/lane-plan.mjs gen`.
 
@@ -13,6 +13,7 @@ io.aria.conductor.execution.approval.RunApprovalAutoDeciderTest
 io.aria.conductor.execution.controller.CoreCredentialControllerTest
 io.aria.conductor.execution.controller.ToolPackControllerTest
 io.aria.conductor.execution.credential.CoreCredentialServiceTest
+io.aria.conductor.execution.credential.LiveCredentialStoreTest
 io.aria.conductor.execution.credential.PackCredentialCipherPropertyTest
 io.aria.conductor.execution.credential.PackCredentialServiceTest
 io.aria.conductor.execution.dod.DoDServiceTest

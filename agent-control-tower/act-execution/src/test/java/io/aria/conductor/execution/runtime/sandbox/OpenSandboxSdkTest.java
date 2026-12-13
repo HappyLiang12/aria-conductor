@@ -443,6 +443,31 @@ class OpenSandboxSdkTest {
         assertThat(SandboxLifecycle.isRelayNeverEstablished(exhaustion)).isTrue();
     }
 
+    /**
+     * A containerized backend dials the published relay through
+     * {@code host.docker.internal} (the compose extra_hosts gateway alias), not
+     * loopback: the same connect wording must still be classified as a relay
+     * that never accepted a connection.
+     */
+    @Test
+    void relayNeverEstablished_matchesANonLoopbackRelayHost() {
+        TaskExecutionException exhaustion = new TaskExecutionException(
+                TaskExecutionException.Cause.SANDBOX_UNAVAILABLE,
+                "Workspace upload failed for sandbox abc: transport error",
+                new RuntimeException("Network connectivity error: "
+                        + "Failed to connect to host.docker.internal:59217 [host.docker.internal/192.168.65.254]"));
+        assertThat(SandboxLifecycle.isRelayNeverEstablished(exhaustion)).isTrue();
+    }
+
+    @Test
+    void relayNeverEstablished_matchesConnectionRefusedOnABridgeIp() {
+        TaskExecutionException exhaustion = new TaskExecutionException(
+                TaskExecutionException.Cause.SANDBOX_UNAVAILABLE,
+                "Workspace upload failed for sandbox abc: transport error",
+                new RuntimeException("Connection refused: /172.18.0.1:41234"));
+        assertThat(SandboxLifecycle.isRelayNeverEstablished(exhaustion)).isTrue();
+    }
+
     @Test
     void relayNeverEstablished_rejectsTheDistributionFaultAndPlainTimeouts() {
         TaskExecutionException distribution = new TaskExecutionException(

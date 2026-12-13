@@ -110,6 +110,10 @@ class OpenCodeLaunchProfileTest {
     }
 
     private Fixture fixture(UUID agentId, Instant deadline) throws IOException {
+        return fixture(agentId, deadline, URI.create("http://127.0.0.1:46321/"));
+    }
+
+    private Fixture fixture(UUID agentId, Instant deadline, URI endpoint) throws IOException {
         root = Files.createTempDirectory("opencode-launch-profile");
         Path workspace = Files.createDirectories(root.resolve("workspace"));
         Path configuration = Files.createDirectories(root.resolve("runtime").resolve("host"));
@@ -118,7 +122,7 @@ class OpenCodeLaunchProfileTest {
                 new AgentExecutionSettings("opencode", ExecutionMode.HOST, null, null, null),
                 "opencode:provider-key", "rev-1", deadline);
         PreparedEnvironment environment = new PreparedEnvironment(runId, ExecutionMode.HOST, "host-" + runId,
-                workspace.toString(), configuration.toString(), URI.create("http://127.0.0.1:46321/"));
+                workspace.toString(), configuration.toString(), endpoint);
         return new Fixture(root, workspace, configuration, runId, spec, environment);
     }
 
@@ -132,6 +136,10 @@ class OpenCodeLaunchProfileTest {
      * gate untested.
      */
     private Fixture sandboxFixture(UUID agentId, Instant deadline) throws IOException {
+        return sandboxFixture(agentId, deadline, URI.create("http://localhost:40000/proxy/4096"));
+    }
+
+    private Fixture sandboxFixture(UUID agentId, Instant deadline, URI endpoint) throws IOException {
         root = Files.createTempDirectory("opencode-launch-profile");
         Path workspace = Files.createDirectories(root.resolve("workspace"));
         Path configuration = Files.createDirectories(root.resolve("runtime").resolve("sandbox"));
@@ -140,8 +148,7 @@ class OpenCodeLaunchProfileTest {
                 new AgentExecutionSettings("opencode", ExecutionMode.SANDBOX, null, null, null),
                 "opencode:provider-key", "rev-1", deadline);
         PreparedEnvironment environment = new PreparedEnvironment(runId, ExecutionMode.SANDBOX,
-                "sandbox-" + runId, "/workspace", configuration.toString(),
-                URI.create("http://localhost:40000/proxy/4096"));
+                "sandbox-" + runId, "/workspace", configuration.toString(), endpoint);
         return new Fixture(root, workspace, configuration, runId, spec, environment);
     }
 
@@ -590,6 +597,56 @@ class OpenCodeLaunchProfileTest {
                     .hasMessageContaining(name)
                     .hasMessageContaining("launcher owns");
         }
+    }
+
+    /**
+     * A SANDBOX endpoint is the OpenSandbox proxy URL, and its host is whatever
+     * the server advertises: {@code host.docker.internal} in a containerized
+     * stack, a container DNS name or a bridge IP. The launch accepts it and still
+     * binds the core to the sandbox loopback at the proxied inner port.
+     */
+    @Test
+    void aSandboxRunAcceptsANonLoopbackProxyEndpoint() throws Exception {
+        Fixture fixture = sandboxFixture(UUID.randomUUID(), null,
+                URI.create("http://host.docker.internal:40000/proxy/4096"));
+
+        LaunchProfile profile = launch(fixture, new OpenCodeCoreAdapter(profile(), wiring));
+
+        assertThat(profile.argv())
+                .as("the core binds the sandbox loopback at the proxied inner port")
+                .containsSequence("--port", "4096", "--hostname", "127.0.0.1");
+        assertThat(profile.workingDirectory()).isEqualTo("/workspace");
+    }
+
+    @Test
+    void aSandboxRunAcceptsABridgeIpProxyEndpoint() throws Exception {
+        Fixture fixture = sandboxFixture(UUID.randomUUID(), null,
+                URI.create("http://172.18.0.1:41234/proxy/4096"));
+
+        LaunchProfile profile = launch(fixture, new OpenCodeCoreAdapter(profile(), wiring));
+
+        assertThat(profile.argv()).containsSequence("--port", "4096", "--hostname", "127.0.0.1");
+    }
+
+    /**
+     * A HOST placement has no proxy: the endpoint IS the core's listen address,
+     * so a non-loopback host is refused exactly as before.
+     */
+    @Test
+    void aHostRunStillRefusesANonLoopbackEndpoint() throws Exception {
+        Fixture fixture = fixture(UUID.randomUUID(), null,
+                URI.create("http://host.docker.internal:46321/"));
+
+        assertThatThrownBy(() -> launch(fixture, new OpenCodeCoreAdapter(profile(), wiring)))
+                .as("a HOST run must never bind the core to a non-loopback host")
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("loopback")
+                .hasMessageContaining("host.docker.internal");
+
+        Fixture bridgeIp = fixture(UUID.randomUUID(), null, URI.create("http://172.18.0.1:46321/"));
+        assertThatThrownBy(() -> launch(bridgeIp, new OpenCodeCoreAdapter(profile(), wiring)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("loopback");
     }
 
     private static void deleteTree(Path root) throws IOException {

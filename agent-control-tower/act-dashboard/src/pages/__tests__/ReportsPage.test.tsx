@@ -298,7 +298,7 @@ describe('ReportsPage C migration (Task 15)', () => {
     const q1 = await screen.findByRole('button', { name: /Q1 Agent Performance Brief/ });
     expect(within(q1).getByText('Generated')).toBeInTheDocument();
     expect(within(q1).queryByText('GENERATED')).not.toBeInTheDocument();
-    expect(q1).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => expect(q1).toHaveAttribute('aria-pressed', 'true'));
 
     const ops = screen.getByRole('button', { name: /Ops Weekly Brief/ });
     expect(within(ops).getByText('Amended')).toBeInTheDocument();

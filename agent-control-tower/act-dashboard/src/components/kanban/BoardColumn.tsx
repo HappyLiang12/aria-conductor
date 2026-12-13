@@ -76,10 +76,10 @@ export function BoardColumn({
     >
       <header className="flex items-center justify-between gap-2 border-b px-3 py-2">
         {/* C3.3: lane eyebrow is a short section label (12/18). */}
-        <h3 className="min-w-0 text-[12px] leading-[18px] font-semibold tracking-wide break-words text-muted-foreground uppercase">
+        <h3 className="text-[12px] leading-[18px] font-semibold tracking-wide whitespace-nowrap text-muted-foreground uppercase">
           {column.label}
         </h3>
-        <Badge variant="secondary" className="tabular-nums">
+        <Badge variant="secondary" className="shrink-0 tabular-nums">
           {column.isGate ? `${items.length} decision${items.length === 1 ? '' : 's'}` : items.length}
         </Badge>
       </header>
@@ -93,7 +93,7 @@ export function BoardColumn({
           <Button
             variant="ghost"
             size="xs"
-            className="justify-start"
+            className="justify-start whitespace-nowrap"
             disabled={batch.running || batch.completedCount === 0}
             onClick={batch.onAcceptAll}
           >
@@ -102,7 +102,7 @@ export function BoardColumn({
           <Button
             variant="ghost"
             size="xs"
-            className="justify-start"
+            className="justify-start whitespace-nowrap"
             disabled={batch.running || batch.failedCount === 0}
             onClick={batch.onReworkAll}
           >
@@ -111,7 +111,7 @@ export function BoardColumn({
           <Button
             variant="ghost"
             size="xs"
-            className="justify-start"
+            className="justify-start whitespace-nowrap"
             disabled={batch.running || batch.batchCount === 0}
             onClick={batch.onCancelAll}
           >

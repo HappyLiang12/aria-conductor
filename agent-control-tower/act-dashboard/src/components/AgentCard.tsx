@@ -1,5 +1,6 @@
 import type { Agent, AgentHealthStatus, AgentTelemetry } from '../types';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
+import { displayAgentRole } from '../utils/agentRole';
 import { formatTimestamp } from '../utils/formatTime';
 import { dispatchOpenAgentDrawer } from './DrawerContext';
 import { RuntimeBadge } from './RuntimeBadge';
@@ -111,7 +112,7 @@ function computeActivityLevel(runCount: number): number {
 export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardProps) {
   const rawName = agent.name ?? '';
   const displayName = rawName.trim() || 'Unknown agent';
-  const role = agent.role?.trim() || agent.agentType || 'agent';
+  const role = displayAgentRole(agent, 'Agent');
   const avatarKind = avatarClassFor(role);
   const health = healthPresentation(agent.healthStatus);
 

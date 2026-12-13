@@ -26,6 +26,7 @@ import { Select } from '../components/ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs';
 import { Textarea } from '../components/ui/textarea';
 import { formatTimestamp } from '../utils/formatTime';
+import { displayAgentRole } from '../utils/agentRole';
 import type {
   Agent,
   CreateKnowledgeRequest,
@@ -118,8 +119,7 @@ function agentNameLabel(agent: Agent): string {
 }
 
 function agentRoleLabel(agent: Agent): string {
-  const role = (agent.role || agent.agentType || '').trim();
-  return role ? role : 'Role not recorded';
+  return displayAgentRole(agent, 'Role not recorded');
 }
 
 // ---------- aria-modal containment ---------- //
@@ -237,8 +237,8 @@ const STAGE_BADGE =
   'stage rounded-sm border-border bg-muted px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
 const METRIC_LABEL = 'text-xs leading-[18px] tracking-normal normal-case text-muted-foreground';
 const METRIC_VALUE = 'block text-sm leading-[22px] text-foreground tabular-nums';
-const ITEM_TITLE = 'ttl block break-words wrap-anywhere text-[13px] leading-5 font-medium text-foreground';
-const ITEM_META = 'desc break-words wrap-anywhere text-xs leading-[18px] text-muted-foreground';
+const ITEM_TITLE = 'ttl block break-words text-[13px] leading-5 font-medium text-foreground';
+const ITEM_META = 'desc break-words text-xs leading-[18px] text-muted-foreground';
 const DETAIL_CONTENT =
   'content max-h-40 overflow-auto rounded-lg border-border bg-background/60 p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground';
 const SPACE_CARD =
@@ -831,12 +831,15 @@ export function KnowledgePage() {
               <span className="text-xs leading-[18px] text-muted-foreground">{approved.length} total</span>
             </div>
 
-            <div className="kb-layout grid gap-3 lg:grid-cols-2">
+            {/* Split only while the panel is full-page width (lg–xl). Once the
+                outer grid halves the panel at xl the detail pane stacks below the
+                list, so titles keep a readable column instead of a sliver. */}
+            <div className="kb-layout grid gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] xl:grid-cols-1">
               <div
                 role="region"
                 aria-label="Unified knowledge library"
                 tabIndex={0}
-                className="unified-list grid content-start gap-2"
+                className="unified-list grid min-w-0 content-start gap-2"
               >
                 {!itemsError && filteredApproved.length === 0 && (
                   <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
@@ -849,7 +852,7 @@ export function KnowledgePage() {
                     <button
                       key={it.id}
                       type="button"
-                      className={`kitem selectable flex w-full cursor-pointer items-center gap-3 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-ring hover:bg-card ${
+                      className={`kitem selectable flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-lg border border-border bg-card p-3 text-left transition-colors hover:border-ring hover:bg-card ${
                         isActive ? 'active border-primary! ring-2 ring-primary' : 'ring-1 ring-foreground/10'
                       }`}
                       // Selecting an item only reveals it in the detail pane; it
@@ -859,24 +862,33 @@ export function KnowledgePage() {
                       aria-label={`Inspect ${it.name} (${it.type}, ${formatVersion(it.currentVersion)})`}
                       onClick={() => setSelectedItemId(it.id)}
                     >
-                      <Badge variant="outline" className={`${STAGE_BADGE} ${stageClass(it)}`}>
-                        {it.type}
-                      </Badge>
-                      <div className="min-w-0 flex-1">
-                        <div className={ITEM_TITLE} title={it.name}>{it.name}</div>
-                        <div className={ITEM_META}>
-                          {formatVersion(it.currentVersion)} · {ownerLabelOf(it)} · created {formatDate(it.createdAt)}
-                        </div>
+                      {/* Badge and title share the first row; attribution,
+                          date and sensitivity get the full row below so no
+                          fixed-width badge can squeeze the title into a
+                          character-wide column. */}
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className={`${STAGE_BADGE} ${stageClass(it)} shrink-0 whitespace-nowrap`}
+                        >
+                          {it.type}
+                        </Badge>
+                        <span className={`${ITEM_TITLE} min-w-0 flex-1`} title={it.name}>{it.name}</span>
                       </div>
-                      <span className="text-xs leading-[18px] tracking-normal text-muted-foreground normal-case">
-                        {it.sensitivity}
-                      </span>
+                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className={`${ITEM_META} min-w-0`}>
+                          {formatVersion(it.currentVersion)} · {ownerLabelOf(it)} · created {formatDate(it.createdAt)}
+                        </span>
+                        <span className="ml-auto shrink-0 text-xs leading-[18px] tracking-normal whitespace-nowrap text-muted-foreground normal-case">
+                          {it.sensitivity}
+                        </span>
+                      </div>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="kb-detail rounded-lg border border-border bg-muted/30 p-3 ring-1 ring-foreground/5">
+              <div className="kb-detail min-w-0 rounded-lg border border-border bg-muted/30 p-3 ring-1 ring-foreground/5">
                 {!selected && (
                   <div className="text-xs leading-relaxed text-muted-foreground">
                     <div className="ttl mb-1.5 text-sm font-semibold text-foreground">

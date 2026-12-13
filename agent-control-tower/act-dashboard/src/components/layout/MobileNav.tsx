@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { NAV_GROUPS } from './AppSidebar';
@@ -32,26 +33,65 @@ const ITEMS = NAV_GROUPS.flatMap((group) => group.items);
 export function MobileNav() {
   const isMobile = useIsMobile();
   const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement>(null);
+  // The strip is wider than a phone viewport, so expose the off-screen
+  // destinations with an edge fade that only shows on the side(s) that still
+  // hide content. `start`/`end` are scroll-position facts, not a guess.
+  const [edges, setEdges] = useState({ start: false, end: false });
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const el = navRef.current;
+    if (!el) return;
+    const update = () => {
+      const max = el.scrollWidth - el.clientWidth;
+      setEdges({
+        start: el.scrollLeft > 2,
+        end: max > 2 && el.scrollLeft < max - 2,
+      });
+    };
+    update();
+    el.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      el.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [isMobile]);
 
   if (!isMobile) return null;
 
   const active = (path: string) => (path === '/' ? pathname === '/' : pathname.startsWith(path));
 
   return (
-    <nav aria-label="Primary navigation" data-testid="mobile-nav" className={NAV_CONTAINER}>
-      {ITEMS.map(({ path, view, label, icon: Icon }) => (
-        <Link
-          key={path}
-          to={path}
-          data-view={view}
-          aria-current={active(path) ? 'page' : undefined}
-          className={`${NAV_LINK}${active(path) ? ` ${NAV_ACTIVE}` : ''}`}
-        >
-          <Icon aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
-          <span>{label}</span>
-        </Link>
-      ))}
-    </nav>
+    <div className="relative md:hidden">
+      <nav ref={navRef} aria-label="Primary navigation" data-testid="mobile-nav" className={NAV_CONTAINER}>
+        {ITEMS.map(({ path, view, label, icon: Icon }) => (
+          <Link
+            key={path}
+            to={path}
+            data-view={view}
+            aria-current={active(path) ? 'page' : undefined}
+            className={`${NAV_LINK}${active(path) ? ` ${NAV_ACTIVE}` : ''}`}
+          >
+            <Icon aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+            <span>{label}</span>
+          </Link>
+        ))}
+      </nav>
+      {edges.start && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-linear-to-r from-background to-transparent"
+        />
+      )}
+      {edges.end && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-linear-to-l from-background to-transparent"
+        />
+      )}
+    </div>
   );
 }
 

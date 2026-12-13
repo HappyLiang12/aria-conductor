@@ -381,7 +381,7 @@ export function SettingsPage() {
           tabIndex={0}
           className="table-wrapper overflow-x-auto rounded-md border border-border"
         >
-          <table className="data-table w-full border-collapse text-sm">
+          <table className="data-table w-full min-w-[540px] border-collapse text-sm">
             <thead>
               <tr>
                 <th className={TH_CLASS}>Name</th>
@@ -400,9 +400,9 @@ export function SettingsPage() {
                   <td className={TD_CLASS}>
                     <Badge variant="secondary" className={`type-badge ${TYPE_BADGE}`}>{provider.type}</Badge>
                   </td>
-                  <td className={`${TD_CLASS} font-mono text-xs break-words wrap-anywhere`}>{provider.baseUrl}</td>
+                  <td className={`${TD_CLASS} font-mono text-xs whitespace-nowrap`}>{provider.baseUrl}</td>
                   <td className={TD_CLASS}>{provider.defaultModel}</td>
-                  <td className={`${TD_CLASS} font-mono text-xs`}>{provider.apiKeyMasked}</td>
+                  <td className={`${TD_CLASS} font-mono text-xs whitespace-nowrap`}>{provider.apiKeyMasked}</td>
                   <td className={TD_CLASS}>
                     {provider.active
                       ? (
@@ -420,7 +420,7 @@ export function SettingsPage() {
                     }
                   </td>
                   <td className={TD_CLASS}>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
                       {!provider.active && (
                         <Button size="sm" onClick={() => activateMutation.mutate(provider.id)} disabled={activateMutation.isPending}>
                           Activate

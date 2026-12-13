@@ -327,6 +327,9 @@ export default function CrewPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agents'], refetchType: 'active' });
+      // The header's "Agents" KPI is the dashboard summary, not the roster list;
+      // refreshing it here keeps the count in step with the card grid.
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'], refetchType: 'active' });
       setDialogOpen(false);
       setForm(EMPTY_FORM);
       setError(null);
@@ -335,6 +338,7 @@ export default function CrewPage() {
       const e = err as CreateAgentError;
       if (e?.agentCreated) {
         queryClient.invalidateQueries({ queryKey: ['agents'], refetchType: 'active' });
+        queryClient.invalidateQueries({ queryKey: ['dashboard-summary'], refetchType: 'active' });
         setDialogOpen(false);
         setForm(EMPTY_FORM);
         setError({ text: 'Agent created, but applying the recommended skills failed. Adjust them on the agent card.' });
@@ -460,6 +464,8 @@ export default function CrewPage() {
         : 'Selected agents retired.',
     );
     queryClient.invalidateQueries({ queryKey: ['agents'] });
+    // Retire changes the active crew size the header KPI counts.
+    queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
   };
 
   // Retire runs only from the confirmation's Confirm handler. Clearing the gate

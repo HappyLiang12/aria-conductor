@@ -38,6 +38,9 @@ export function AgentCatalog() {
     mutationFn: (template: AgentTemplate) => createFromTemplate(template.id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['agents'] });
+      // A catalog hire is an agent create: the header's "N agents" KPI reads
+      // the dashboard summary, so it must refresh with the roster.
+      queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
     },
   });
 

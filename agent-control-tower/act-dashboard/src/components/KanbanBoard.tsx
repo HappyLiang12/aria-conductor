@@ -517,7 +517,7 @@ export default function KanbanBoard() {
 
       {items !== undefined && (
         <div
-          className={narrow ? 'kanban-mobile flex min-w-0 flex-col gap-3' : 'kanban min-w-0 p-2.5'}
+          className={narrow ? 'kanban-mobile flex min-w-0 flex-col gap-3' : 'kanban min-w-0 overflow-x-auto p-2.5'}
           role={narrow ? 'region' : undefined}
           aria-label={narrow ? 'Kanban board' : undefined}
         >
@@ -537,7 +537,7 @@ export default function KanbanBoard() {
               )}
             </Field>
           )}
-          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-5'}>
+          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[repeat(5,minmax(210px,1fr))]'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
               // REVIEW is a decision lane: only cards with an open ask need a

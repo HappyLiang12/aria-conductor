@@ -38,7 +38,7 @@ class LiveDispatchServiceTest {
 
     private LiveDispatchService withTimers(long reminderMs, long timeoutMs) {
         LiveProperties properties = new LiveProperties(false, null, null, "", 0, 0, false,
-                null, null, 0, reminderMs, timeoutMs, 500);
+                null, null, 0, reminderMs, timeoutMs, 500, null);
         return new LiveDispatchService(runs, frames, properties, scheduler);
     }
 

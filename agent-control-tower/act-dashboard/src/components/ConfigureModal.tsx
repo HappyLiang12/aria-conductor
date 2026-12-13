@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
 import { SystemConfigPanel } from './SystemConfigPanel';
 import { RuntimeCredentialsCard } from './RuntimeCredentialsCard';
+import { LiveCredentialsCard } from './LiveCredentialsCard';
 import { GitCredentialCard } from './GitCredentialCard';
 import { ConfirmDialog } from './ConfirmDialog';
 import { listSkills } from '../api/skills';
@@ -199,6 +200,9 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
                   provider config; the card carries its own top-margin
                   separation (matching the modal's margin-based block spacing). */}
               <RuntimeCredentialsCard />
+              {/* Phase 3.2: the DashScope pair the Aria live session runs with;
+                  it sits with the provider config for the same reason. */}
+              <LiveCredentialsCard />
             </div>
           </TabsContent>
           <TabsContent

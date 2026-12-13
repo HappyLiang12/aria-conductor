@@ -1,5 +1,8 @@
 package io.aria.conductor.aria.live;
 
+import io.aria.conductor.common.model.CoreCredential;
+import io.aria.conductor.execution.credential.LiveCredentialStore;
+import io.aria.conductor.execution.repository.CoreCredentialRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -16,6 +19,8 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Spec L2: the Qwen credentials come from a 0600 env file, only two keys are read, and a
@@ -113,12 +118,92 @@ class LiveCredentialsTest {
     void theConfiguredPathIsExpandedFromTheHomeDirectory() {
         Path home = Path.of(System.getProperty("user.home"));
         LiveProperties properties = new LiveProperties(true, null,
-                "~/.aria-conductor/qwen-live.env", "", 0, 0, false, null, null, 0, 0, 0, 0);
+                "~/.aria-conductor/qwen-live.env", "", 0, 0, false, null, null, 0, 0, 0, 0, null);
 
         assertThat(LiveCredentials.expand(properties.credentialsFile(), home))
                 .isEqualTo(home.resolve(".aria-conductor/qwen-live.env"));
         assertThat(LiveCredentials.expand("/absolute/live.env", home))
                 .isEqualTo(Path.of("/absolute/live.env"));
+    }
+
+    @Test
+    void theSavedPairWinsOverTheEnvironmentAndTheFile() throws Exception {
+        Path file = credentials("DASHSCOPE_API_KEY=sk-from-file\nDASHSCOPE_WORKSPACE=ws-file\n");
+        LiveCredentialStore store = mock(LiveCredentialStore.class);
+        when(store.resolveFromDb()).thenReturn(Optional.of(Map.of(
+                "DASHSCOPE_API_KEY", "sk-from-db", "DASHSCOPE_WORKSPACE", "ws-db")));
+        LiveCredentials credentials = new LiveCredentials(
+                properties(file), store, name -> "env-value");
+
+        LiveCredentials.Resolved resolved = credentials.resolve();
+
+        assertThat(resolved.source()).isEqualTo(LiveCredentials.Source.DB);
+        assertThat(resolved.values()).containsEntry("DASHSCOPE_API_KEY", "sk-from-db")
+                .containsEntry("DASHSCOPE_WORKSPACE", "ws-db");
+        assertThat(credentials.load()).contains(resolved.values());
+    }
+
+    @Test
+    void anIncompleteSavedPairFallsBackToTheEnvironment() throws Exception {
+        Path file = credentials("DASHSCOPE_API_KEY=sk-from-file\nDASHSCOPE_WORKSPACE=ws-file\n");
+        CoreCredentialRepository repository = mock(CoreCredentialRepository.class);
+        when(repository.findById(LiveCredentialStore.API_KEY_CORE_ID)).thenReturn(Optional.of(
+                CoreCredential.builder().coreId(LiveCredentialStore.API_KEY_CORE_ID)
+                        .environmentVariable("DASHSCOPE_API_KEY").value("sk-from-db").build()));
+        when(repository.findById(LiveCredentialStore.WORKSPACE_CORE_ID)).thenReturn(Optional.empty());
+        LiveCredentialStore store = new LiveCredentialStore(repository);
+        Map<String, String> environment = Map.of(
+                "DASHSCOPE_API_KEY", "sk-from-env", "DASHSCOPE_WORKSPACE", "ws-env");
+        LiveCredentials credentials = new LiveCredentials(properties(file), store, environment::get);
+
+        LiveCredentials.Resolved resolved = credentials.resolve();
+
+        assertThat(resolved.source()).isEqualTo(LiveCredentials.Source.ENV);
+        assertThat(resolved.values()).containsEntry("DASHSCOPE_API_KEY", "sk-from-env")
+                .containsEntry("DASHSCOPE_WORKSPACE", "ws-env");
+    }
+
+    @Test
+    void theEnvironmentWinsOverTheLegacyFile() throws Exception {
+        Path file = credentials("DASHSCOPE_API_KEY=sk-from-file\nDASHSCOPE_WORKSPACE=ws-file\n");
+        Map<String, String> environment = Map.of(
+                "DASHSCOPE_API_KEY", "sk-from-env", "DASHSCOPE_WORKSPACE", "ws-env");
+        LiveCredentials credentials = new LiveCredentials(properties(file), null, environment::get);
+
+        LiveCredentials.Resolved resolved = credentials.resolve();
+
+        assertThat(resolved.source()).isEqualTo(LiveCredentials.Source.ENV);
+        assertThat(resolved.values()).containsEntry("DASHSCOPE_API_KEY", "sk-from-env");
+    }
+
+    @Test
+    void aHalfSetEnvironmentFallsBackToTheFile() throws Exception {
+        Path file = credentials("DASHSCOPE_API_KEY=sk-from-file\nDASHSCOPE_WORKSPACE=ws-file\n");
+        Map<String, String> environment = Map.of("DASHSCOPE_API_KEY", "sk-from-env");
+        LiveCredentials credentials = new LiveCredentials(properties(file), null, environment::get);
+
+        LiveCredentials.Resolved resolved = credentials.resolve();
+
+        assertThat(resolved.source()).isEqualTo(LiveCredentials.Source.FILE);
+        assertThat(resolved.values()).containsEntry("DASHSCOPE_API_KEY", "sk-from-file")
+                .containsEntry("DASHSCOPE_WORKSPACE", "ws-file");
+    }
+
+    @Test
+    void noSourceAtAllResolvesToNone() {
+        LiveProperties properties = new LiveProperties(true, null,
+                dir.resolve("absent.env").toString(), "", 0, 0, false, null, null, 0, 0, 0, 0, null);
+        LiveCredentialStore store = mock(LiveCredentialStore.class);
+        when(store.resolveFromDb()).thenReturn(Optional.empty());
+        LiveCredentials credentials = new LiveCredentials(properties, store, name -> null);
+
+        assertThat(credentials.resolve().source()).isEqualTo(LiveCredentials.Source.NONE);
+        assertThat(credentials.resolve().values()).isEmpty();
+        assertThat(credentials.load()).isEmpty();
+    }
+
+    private static LiveProperties properties(Path file) {
+        return new LiveProperties(true, null, file.toString(), "", 0, 0, false, null, null, 0, 0, 0, 0, null);
     }
 
     private Path credentials(String body) throws Exception {

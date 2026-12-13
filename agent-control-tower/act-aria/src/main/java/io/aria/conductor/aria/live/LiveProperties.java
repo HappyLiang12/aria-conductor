@@ -28,6 +28,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param directBaseUrl        DeepSeek API origin; {@code /chat/completions} is appended
  * @param directModel          the vision model the locator asks
  * @param directTimeoutMs      the locator's whole-call budget (connect + request + body)
+ * @param allowedOriginPatterns browser origins admitted at the socket handshake, comma-separated;
+ *                             a native client sends no {@code Origin} and is unaffected
  */
 @ConfigurationProperties(prefix = "aria.live")
 public record LiveProperties(
@@ -43,7 +45,8 @@ public record LiveProperties(
         long directTimeoutMs,
         long dispatchReminderMs,
         long dispatchTimeoutMs,
-        int dispatchPreviewChars) {
+        int dispatchPreviewChars,
+        String allowedOriginPatterns) {
 
     public static final String DEFAULT_BRIDGE_SCRIPT = "packages/qwen-live-bridge/dist/index.js";
     public static final String DEFAULT_CREDENTIALS_FILE = "~/.aria-conductor/qwen-live.env";
@@ -55,6 +58,8 @@ public record LiveProperties(
     public static final long DEFAULT_DISPATCH_REMINDER_MS = 20_000L;
     public static final long DEFAULT_DISPATCH_TIMEOUT_MS = 600_000L;
     public static final int DEFAULT_DISPATCH_PREVIEW_CHARS = 500;
+    public static final String DEFAULT_ALLOWED_ORIGIN_PATTERNS =
+            "http://localhost:*,http://127.0.0.1:*,https://*.ts.net";
 
     public LiveProperties {
         bridgeScript = blank(bridgeScript) ? DEFAULT_BRIDGE_SCRIPT : bridgeScript.trim();
@@ -68,6 +73,8 @@ public record LiveProperties(
         dispatchReminderMs = dispatchReminderMs <= 0 ? DEFAULT_DISPATCH_REMINDER_MS : dispatchReminderMs;
         dispatchTimeoutMs = dispatchTimeoutMs <= 0 ? DEFAULT_DISPATCH_TIMEOUT_MS : dispatchTimeoutMs;
         dispatchPreviewChars = dispatchPreviewChars <= 0 ? DEFAULT_DISPATCH_PREVIEW_CHARS : dispatchPreviewChars;
+        allowedOriginPatterns = blank(allowedOriginPatterns)
+                ? DEFAULT_ALLOWED_ORIGIN_PATTERNS : allowedOriginPatterns.trim();
     }
 
     private static boolean blank(String value) {

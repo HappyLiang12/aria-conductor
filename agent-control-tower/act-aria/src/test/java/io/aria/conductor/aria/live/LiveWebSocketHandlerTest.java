@@ -126,7 +126,7 @@ class LiveWebSocketHandlerTest {
         LiveContextSource context = conversationId -> List.of(
                 new LiveContextSource.Entry("user", "earlier question"),
                 new LiveContextSource.Entry("assistant", "earlier answer"));
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0), bridges, json, context);
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null), bridges, json, context);
         handler.afterConnectionEstablished(session);
 
         handler.handleTextMessage(session, new TextMessage(HELLO));
@@ -141,6 +141,45 @@ class LiveWebSocketHandlerTest {
     }
 
     @Test
+    void aHelloDeclaringTheWebClientIsAcceptedAndCarriedIntoTheBridgeHello() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler(5000).afterConnectionEstablished(session);
+
+        handler.handleTextMessage(session, new TextMessage(
+                HELLO.replace("\"mic\":true", "\"mic\":true,\"client\":\"web\"")));
+
+        JsonNode ready = json.readTree(firstText(session));
+        assertThat(ready.path("type").asText()).isEqualTo("ready");
+        JsonNode hello = json.readTree(bridge.sent.get(0));
+        assertThat(hello.path("client").asText()).isEqualTo("web");
+        verify(session, never()).close(any());
+    }
+
+    @Test
+    void aHelloWithoutAClientKeepsTheOldBridgeHelloShape() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler(5000).afterConnectionEstablished(session);
+
+        handler.handleTextMessage(session, new TextMessage(HELLO));
+
+        assertThat(json.readTree(bridge.sent.get(0)).has("client")).isFalse();
+        verify(session, never()).close(any());
+    }
+
+    @Test
+    void anUnknownClientKindIsIgnoredRatherThanRefused() throws Exception {
+        WebSocketSession session = session("s1", null, null);
+        handler(5000).afterConnectionEstablished(session);
+
+        handler.handleTextMessage(session, new TextMessage(
+                HELLO.replace("\"mic\":true", "\"mic\":true,\"client\":\"toaster\"")));
+
+        assertThat(json.readTree(firstText(session)).path("type").asText()).isEqualTo("ready");
+        assertThat(json.readTree(bridge.sent.get(0)).has("client")).isFalse();
+        verify(session, never()).close(any());
+    }
+
+    @Test
     void readyIsSentBeforeTheBridgeIsOpened() throws Exception {
         WebSocketSession session = session("s1", null, null);
         AtomicReference<String> frameAtOpen = new AtomicReference<>();
@@ -152,7 +191,7 @@ class LiveWebSocketHandlerTest {
             }
             return LiveBridge.NOOP;
         };
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0), recording, json);
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null), recording, json);
         handler.afterConnectionEstablished(session);
 
         handler.handleTextMessage(session, new TextMessage(HELLO));
@@ -163,7 +202,7 @@ class LiveWebSocketHandlerTest {
     @Test
     void anUnavailableBridgeSaysWhyThenCloses1011() throws Exception {
         WebSocketSession session = session("s1", LiveWebSocketHandler.PROTOCOL, LiveWebSocketHandler.PROTOCOL);
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null),
                 (live, listener) -> {
                     throw new LiveBridgeUnavailableException("live bridge disabled");
                 }, json);
@@ -185,7 +224,7 @@ class LiveWebSocketHandlerTest {
     @Test
     void aFactoryThatThrowsUnexpectedlyIsStillABridgeInternalClose() throws Exception {
         WebSocketSession session = session("s1", null, null);
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null),
                 (live, listener) -> {
                     throw new IllegalStateException("process blew up");
                 }, json);
@@ -1225,7 +1264,7 @@ class LiveWebSocketHandlerTest {
         LiveContextSource failing = conversationId -> {
             throw new IllegalStateException("no database");
         };
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null),
                 bridges, json, failing);
         handler.afterConnectionEstablished(session);
 
@@ -1239,7 +1278,7 @@ class LiveWebSocketHandlerTest {
     @Test
     void aContextSourceThatAnswersNullSeedsAnEmptyContext() throws Exception {
         WebSocketSession session = session("s1", null, null);
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null),
                 bridges, json, conversationId -> null);
         handler.afterConnectionEstablished(session);
 
@@ -1273,7 +1312,7 @@ class LiveWebSocketHandlerTest {
         // gone, so the child must not outlive it.
         WebSocketSession session = session("s1", null, null);
         RecordingBridge late = new RecordingBridge();
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200, false, null, null, 0, 0, 0, 0, null),
                 (live, listener) -> {
                     live.markClosed();
                     return late;
@@ -1331,7 +1370,7 @@ class LiveWebSocketHandlerTest {
     private WebSocketSession openedWithLocator(boolean locatorEnabled) {
         WebSocketSession session = session("s1", LiveWebSocketHandler.PROTOCOL, LiveWebSocketHandler.PROTOCOL);
         handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", 5000, 7200,
-                locatorEnabled, null, null, 0, 0, 0, 0), bridges, json, conversationId -> List.of(),
+                locatorEnabled, null, null, 0, 0, 0, 0, null), bridges, json, conversationId -> List.of(),
                 new LiveSessionRegistry(), sink, new LiveFrames(json), locator);
         handler.afterConnectionEstablished(session);
         handler.handleTextMessage(session, new TextMessage(HELLO));
@@ -1379,7 +1418,7 @@ class LiveWebSocketHandlerTest {
     }
 
     private LiveWebSocketHandler handler(long readyDeadlineMs) {
-        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", readyDeadlineMs, 7200, false, null, null, 0, 0, 0, 0),
+        handler = new LiveWebSocketHandler(new LiveProperties(false, null, null, "", readyDeadlineMs, 7200, false, null, null, 0, 0, 0, 0, null),
                 bridges, json, conversationId -> List.of(), new LiveSessionRegistry(), sink);
         return handler;
     }

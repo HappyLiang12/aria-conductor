@@ -133,6 +133,10 @@ aria:
     dispatch-reminder-ms: ${ARIA_LIVE_DISPATCH_REMINDER_MS:20000}
     dispatch-timeout-ms: ${ARIA_LIVE_DISPATCH_TIMEOUT_MS:600000}
     dispatch-preview-chars: ${ARIA_LIVE_DISPATCH_PREVIEW_CHARS:500}
+    # Browser origins admitted at the live socket handshake (comma-separated). A native
+    # client sends no Origin and is unaffected. `*.ts.net` admits the tailnet MagicDNS names
+    # a phone or glasses browser may be served from; loopback stays for the local dev page.
+    allowed-origin-patterns: "${ARIA_LIVE_ALLOWED_ORIGIN_PATTERNS:http://localhost:*,http://127.0.0.1:*,https://*.ts.net}"
   # Verified qmd read paths
   # (spec: docs/superpowers/specs/2026-11-24-memory-knowledge-hub-design.md). Both
   # blocks are opt-in: with `enabled: false` the contributors keep the pre-qmd

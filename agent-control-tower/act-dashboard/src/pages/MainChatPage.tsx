@@ -16,6 +16,7 @@ import { cancelRun } from '../api/runs';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
+import { WebLiveBar } from '../components/aria/WebLiveBar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
 import { Button } from '../components/ui/button';
@@ -1117,6 +1118,12 @@ export default function MainChatPage() {
                   </span>
                 )}
               </div>
+              {/* Phase 3.2: web live voice & vision sits with the turn's
+                  approval authority, which the socket mirrors per turn. */}
+              <WebLiveBar
+                conversationId={conversationId ?? draftId}
+                approvalMode={approvalMode}
+              />
               <div className="ml-auto flex items-center gap-2">
                 {busy ? (
                   <Button

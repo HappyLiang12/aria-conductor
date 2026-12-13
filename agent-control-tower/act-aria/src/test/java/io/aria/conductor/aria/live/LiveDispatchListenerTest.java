@@ -33,7 +33,7 @@ class LiveDispatchListenerTest {
     private final LiveDispatchService dispatches = new LiveDispatchService();
     private final LiveFrames frames = mock(LiveFrames.class);
     private final LiveProperties properties = new LiveProperties(false, null, null, "", 0, 0,
-            false, null, null, 0, 20_000, 600_000, 20);
+            false, null, null, 0, 20_000, 600_000, 20, null);
     private final MutableClock clock = new MutableClock();
     private final LiveDispatchListener listener =
             new LiveDispatchListener(dispatches, frames, properties, clock);

@@ -392,6 +392,9 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
             // skip the commit guard so the handshake already runs with no turn detection.
             live.arCommit(arCommit.booleanValue());
         }
+        // The client kind (web / phone / glasses) is metadata only and optional: a hello that
+        // omits it, or names something newer than this build, is accepted exactly the same.
+        live.client(LiveFrames.client(hello));
         // Phase 5.1: the live approval posture is declared per socket and re-declared on
         // reconnect; an unknown value is ask, never an error.
         JsonNode approvalMode = hello.get("approvalMode");
@@ -469,6 +472,10 @@ public class LiveWebSocketHandler extends TextWebSocketHandler {
         // Issue #166: the model must know a mode that already settles approvals, or it
         // speaks an ask the server decided before the card could appear.
         hello.put("approvalMode", live.effectiveApprovalMode(Instant.now()).wireName());
+        if (live.client() != null) {
+            // Omitted for a hello that declared no kind, so an old bridge sees the shape it knew.
+            hello.put("client", live.client());
+        }
         hello.put("context", entries);
         try {
             return json.writeValueAsString(hello);

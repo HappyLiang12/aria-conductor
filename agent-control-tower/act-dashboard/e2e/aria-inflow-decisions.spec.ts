@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { OPERATOR_BEARER_TOKEN, establishOperatorSession } from './fixtures';
+import { OPERATOR_BEARER_TOKEN } from './fixtures';
 
 /**
  * Live in-flow decisions (spec A3; findings F1, F4, F7).
@@ -14,9 +14,8 @@ import { OPERATOR_BEARER_TOKEN, establishOperatorSession } from './fixtures';
  * There is no WebSocket stubbing and no fetch interception here: the point is
  * the whole path (ordered SSE signal → card → operator decision → resumed
  * stream). That path needs a model that actually chooses the governed memory
- * write, plus the operator credential the browser exchanges for a session, so
- * the spec skips (with the reason) on a stack that has neither — it is a live
- * acceptance spec, not a gate spec.
+ * write, so the spec skips (with the reason) on a stack without one — it is a
+ * live acceptance spec, not a gate spec.
  */
 test.describe.configure({ mode: 'serial', timeout: 300_000 });
 
@@ -57,7 +56,6 @@ async function sendPrompt(page: Page, prompt: string): Promise<void> {
  * the 600 s client timeout.
  */
 async function parkOnAsk(page: Page): Promise<Locator> {
-  await establishOperatorSession(page);
   await page.goto('/');
   await page.waitForLoadState('networkidle');
   await openAria(page);

@@ -3,7 +3,6 @@ package io.aria.conductor.execution.controller;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.ToolCall;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.common.tool.ToolPolicy;
 import io.aria.conductor.execution.approval.ApprovalAnswerService;
 import io.aria.conductor.execution.approval.ApprovalGate;
@@ -14,9 +13,6 @@ import io.aria.conductor.execution.pipeline.ToolRiskResolver;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.security.CredentialRedactor;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -39,28 +35,23 @@ public class ApprovalController {
     private final ApprovalQueryService approvalQueryService;
     private final ApprovalAnswerService approvalAnswerService;
     private final PermissionCoordinator permissionCoordinator;
-    private final OperatorSessionService operatorSessions;
-    private final OperatorAuthorityResolver operatorAuthority;
 
     /**
      * Convenience constructor for direct-instantiation tests: builds its own
-     * query service and takes the permission/identity and answer-path
-     * collaborators explicitly.
+     * query service and takes the permission/answer-path collaborators explicitly.
      */
     public ApprovalController(ApprovalRepository approvalRepository,
                               ApprovalGate approvalGate,
                               ToolCallRepository toolCallRepository,
                               ToolRiskResolver toolRiskResolver,
                               PermissionCoordinator permissionCoordinator,
-                              OperatorSessionService operatorSessions,
-                              OperatorAuthorityResolver operatorAuthority,
                               io.aria.conductor.execution.repository.SessionTrajectoryRepository trajectoryRepository,
                               io.aria.conductor.execution.runtime.RunInputCoordinator runInputs,
                               org.springframework.context.ApplicationEventPublisher events) {
         this(approvalRepository, approvalGate, toolCallRepository, toolRiskResolver,
                 new ApprovalQueryService(approvalRepository, toolCallRepository, toolRiskResolver),
                 new ApprovalAnswerService(approvalRepository, runInputs, trajectoryRepository, events),
-                permissionCoordinator, operatorSessions, operatorAuthority);
+                permissionCoordinator);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -70,9 +61,7 @@ public class ApprovalController {
                               ToolRiskResolver toolRiskResolver,
                               ApprovalQueryService approvalQueryService,
                               ApprovalAnswerService approvalAnswerService,
-                              PermissionCoordinator permissionCoordinator,
-                              OperatorSessionService operatorSessions,
-                              OperatorAuthorityResolver operatorAuthority) {
+                              PermissionCoordinator permissionCoordinator) {
         this.approvalRepository = approvalRepository;
         this.approvalGate = approvalGate;
         this.toolCallRepository = toolCallRepository;
@@ -80,8 +69,6 @@ public class ApprovalController {
         this.approvalQueryService = approvalQueryService;
         this.approvalAnswerService = approvalAnswerService;
         this.permissionCoordinator = permissionCoordinator;
-        this.operatorSessions = operatorSessions;
-        this.operatorAuthority = operatorAuthority;
     }
 
     /**
@@ -159,39 +146,21 @@ public class ApprovalController {
     }
 
     /**
-     * Decide an approval. This route is operator-only (spec §6.2): the caller's
-     * operator authority is resolved by {@link OperatorAuthorityResolver} from
-     * the configured operator bearer credential or the operator session cookie
-     * (whose mutations must also pass Origin/CSRF validation); an anonymous
-     * request from loopback is the local single operator. 401 without a
-     * verifiable identity, 403 when a valid worker credential or a failed
-     * CSRF/Origin check is presented.
-     *
-     * <p>A native permission ask is dispatched to the permission coordinator —
-     * which re-checks operator authority, state and expiry inside one
-     * transaction — while every other (gate) approval keeps its existing
-     * decision semantics.
+     * Decide an approval. Phase 1 removed human authentication, so every REST
+     * route executes directly as the local operator: the route dispatches to the
+     * permission coordinator (which re-checks state and expiry inside one
+     * transaction) or to the gate's decision semantics for every other approval.
      */
     @PostMapping("/{id}/decide")
     public ResponseEntity<Map<String, Object>> decideApproval(
             @PathVariable UUID id,
-            @RequestBody DecideApprovalRequest body,
-            HttpServletRequest request) {
+            @RequestBody DecideApprovalRequest body) {
         log.info("Approval decision: id={}, approved={}", id, body.approved());
-
-        ActorPrincipal operator;
-        try {
-            operator = operatorAuthority.resolveOperator(request, true);
-        } catch (OperatorSessionService.ForbiddenMutationException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
-        } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", e.getMessage()));
-        }
 
         try {
             if (permissionCoordinator.isNativePermissionRequest(id)) {
                 permissionCoordinator.decide(id,
-                        body.approved() ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY, operator);
+                        body.approved() ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY);
             } else {
                 approvalGate.decideApproval(id, body.approved(), body.reason());
             }
@@ -258,18 +227,11 @@ public class ApprovalController {
      * parked run: the answer settles it APPROVED and the run re-prompts. When the
      * run is not waiting for operator input in this process — already finalized, a
      * concurrent answer won, or the park was lost to a restart — the settlement
-     * rolls back and this route answers 409 with the coordinator's refusal. This
-     * route is deliberately NOT operator-gated (spec D6): the local operator's
-     * loopback authority is automatic and remote callers use the system's
-     * existing auth posture.
+     * rolls back and this route answers 409 with the coordinator's refusal.
      */
     @PostMapping("/{id}/answer")
     public ResponseEntity<Object> answer(@PathVariable UUID id,
-                                         @RequestBody AnswerRequest request,
-                                         jakarta.servlet.http.HttpServletRequest httpRequest) {
-        // D6: deliberately unauthenticated — but a browser-grade defense still
-        // applies: a cross-site page's forged POST carries a foreign Origin.
-        operatorSessions.rejectCrossSiteOrigin(httpRequest.getHeader("Origin"));
+                                         @RequestBody AnswerRequest request) {
         try {
             return ResponseEntity.ok(approvalAnswerService.answer(
                     id, request.answer(), request.approved(), request.reason()));

@@ -103,10 +103,8 @@ public class ApprovalGate {
      * Process an approval decision — updates the entity and publishes the
      * decided event.
      *
-     * <p>Operator authority is established by the caller (spec §6.2): the REST
-     * boundary resolves the authenticated operator session before it calls here,
-     * native permission asks are dispatched through
-     * {@link PermissionCoordinator#decide(java.util.UUID, PermissionChoice, io.aria.conductor.common.security.ActorPrincipal)},
+     * <p>Phase 1 carries no operator authentication: native permission asks are
+     * dispatched through {@link PermissionCoordinator#decide(java.util.UUID, PermissionChoice)},
      * and the remaining callers are the platform's own sweeps (housekeeping
      * expiry/cancellation) rather than an external request. A decision for a
      * request that is no longer PENDING stays a no-op, preserving the existing

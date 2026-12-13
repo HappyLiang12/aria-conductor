@@ -12,7 +12,6 @@ import io.aria.conductor.execution.runtime.StopProof;
 import io.aria.conductor.execution.runtime.WorkspaceLease;
 import io.aria.conductor.execution.runtime.host.OwnedProcess;
 import io.aria.conductor.execution.runtime.host.OwnedProcessController;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.test.TempPaths;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -116,8 +115,7 @@ class CoreE2eProcessBackendTest {
     }
 
     private static CoreE2eProcessBackend.State newState() {
-        return new CoreE2eProcessBackend.State(OwnedProcessController.forCurrentPlatform(),
-                new CoreE2eWorkerTokens(new ActorTokenService()));
+        return new CoreE2eProcessBackend.State(OwnedProcessController.forCurrentPlatform());
     }
 
     private static ExecutionSpec spec(UUID runId) {

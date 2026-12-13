@@ -87,9 +87,6 @@ public final class QoderCoreAdapter implements CoreAdapter {
     /** Run-owned file the bridge reads the core credential from. */
     static final String CREDENTIAL_FILE = "credential.secret";
 
-    /** Run-owned file the bridge reads the platform-MCP worker token from. */
-    static final String WORKER_MCP_TOKEN_FILE = "worker-mcp.token";
-
     /**
      * Run-owned file the bridge reads secret-bearing child-environment pairs from
      * (F14). Keeping the resolved git credential out of {@code --child-env} keeps
@@ -344,15 +341,12 @@ public final class QoderCoreAdapter implements CoreAdapter {
         }
         Optional<RunMcpWiring.Endpoint> workerMcp = runMcp.forRun(spec, environment);
         if (workerMcp.isPresent()) {
-            // The bridge reads the token file at startup and refuses one that is
-            // not readable, so the run-owned file is materialized here (the
-            // trusted-launcher side of the contract); the token itself never
-            // reaches the argv.
-            Path tokenFile = writeWorkerMcpTokenFile(environment, workerMcp.get().token());
-            secretValues.add(workerMcp.get().token());
+            // Phase 1: the platform MCP identifies the run by the plain
+            // X-Aria-Run-Id header the bridge writes into its MCP config; no
+            // credential file is materialized and nothing secret reaches the argv.
             add(argv, "--worker-mcp-name", "aria-conductor");
             add(argv, "--worker-mcp-url", workerMcp.get().url());
-            add(argv, "--worker-mcp-token-file", tokenFile.toString());
+            add(argv, "--worker-mcp-run-id", workerMcp.get().runId().toString());
         }
         Map<String, String> bridgeEnvironment = spec.mode() == ExecutionMode.HOST
                 ? launchEnvironment.bridgeEnvironment() : Map.of();
@@ -414,12 +408,6 @@ public final class QoderCoreAdapter implements CoreAdapter {
     public static Path credentialFile(PreparedEnvironment environment) {
         return Path.of(environment.configurationDirectory()).toAbsolutePath().normalize()
                 .resolve(CREDENTIAL_FILE);
-    }
-
-    /** The run-owned file the profile names for the platform-MCP worker token. */
-    public static Path workerMcpTokenFile(PreparedEnvironment environment) {
-        return Path.of(environment.configurationDirectory()).toAbsolutePath().normalize()
-                .resolve(WORKER_MCP_TOKEN_FILE);
     }
 
     /** The run-owned file the profile names for secret child-environment pairs. */
@@ -748,26 +736,6 @@ public final class QoderCoreAdapter implements CoreAdapter {
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
         } catch (IOException e) {
             throw new IllegalStateException("Unable to write the run-owned credential file " + target
-                    + "; the bridge would be told to read a file that does not exist", e);
-        }
-        restrictToOwner(target);
-        return target;
-    }
-
-    /**
-     * Writes the run-owned platform-MCP worker token file the profile names,
-     * mirroring {@link #writeCredentialFile}: the file lives in the run-owned
-     * configuration directory, ends in the fixed LF, and the value reaches the
-     * bridge only through the file — never the argv.
-     */
-    private static Path writeWorkerMcpTokenFile(PreparedEnvironment environment, String token) {
-        Path target = workerMcpTokenFile(environment);
-        try {
-            Files.createDirectories(target.getParent());
-            Files.writeString(target, token + RUN_OWNED_FILE_NEWLINE, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-        } catch (IOException e) {
-            throw new IllegalStateException("Unable to write the run-owned platform MCP token file " + target
                     + "; the bridge would be told to read a file that does not exist", e);
         }
         restrictToOwner(target);

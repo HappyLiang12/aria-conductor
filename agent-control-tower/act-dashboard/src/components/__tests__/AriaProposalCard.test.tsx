@@ -12,16 +12,9 @@ vi.mock('../../api/memory', () => ({
   decideMemoryProposal: vi.fn(),
   listMemoryProposals: vi.fn(),
 }));
-// Partial mock: the refusal classification and the backend message parse are the
-// real contract; only the header application is observed.
-vi.mock('../../api/operatorSession', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../api/operatorSession')>();
-  return { ...actual, applyOperatorHeaders: vi.fn() };
-});
 
 import { decideMemoryProposal, listMemoryProposals } from '../../api/memory';
 import type { MemoryProposalView } from '../../api/memory';
-import { applyOperatorHeaders } from '../../api/operatorSession';
 
 type ProposalItem = Extract<PanelItem, { kind: 'proposal' }>;
 
@@ -94,14 +87,13 @@ beforeEach(() => {
 });
 
 describe('AriaProposalCard', () => {
-  it('approves a proposal with operator headers and flips the card', async () => {
+  it('approves a proposal and flips the card', async () => {
     const onSettled = vi.fn();
     render(<AriaProposalCard item={proposal()} onSettled={onSettled} />);
 
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
     await waitFor(() => expect(decideMemoryProposal).toHaveBeenCalledWith('e4d7', 'APPROVE'));
-    expect(applyOperatorHeaders).toHaveBeenCalled();
     // The card flips: no decision control survives on a settled proposal.
     expect(await screen.findByRole('status')).toHaveTextContent(/approved/i);
     expect(screen.queryByRole('button', { name: /approve/i })).not.toBeInTheDocument();
@@ -130,7 +122,7 @@ describe('AriaProposalCard', () => {
     expect(screen.getByText('Happy')).toBeInTheDocument();
   });
 
-  it('rejects through the same operator-authenticated surface and flips to rejected', async () => {
+  it('rejects and flips to rejected', async () => {
     const onSettled = vi.fn();
     render(<AriaProposalCard item={proposal()} onSettled={onSettled} />);
 
@@ -141,22 +133,16 @@ describe('AriaProposalCard', () => {
     expect(onSettled).toHaveBeenCalledWith('e4d7', 'rejected');
   });
 
-  it('renders the operator-session notice on a 403 and leaves the decision open', async () => {
+  it('shows the failure text on a 403 and leaves the decision open', async () => {
     vi.mocked(decideMemoryProposal).mockRejectedValue({ response: { status: 403, data: {} } });
     const onSettled = vi.fn();
     render(<AriaProposalCard item={proposal()} onSettled={onSettled} />);
 
     fireEvent.click(screen.getByRole('button', { name: /approve/i }));
 
-    await screen.findByTestId('operator-session-notice');
-    // Task 35: one remedy, and it is one that can work — a reload does not
-    // restore an operator session on a remote machine.
-    const notice = screen.getByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/memory decisions are operator-only/i);
-    expect(notice).toHaveTextContent(/open the dashboard on the machine that runs the backend/i);
-    expect(notice).not.toHaveTextContent(/reload the page and retry/i);
-    expect(notice).not.toHaveTextContent(/reload and try again/i);
-    // Nothing was decided: the buttons are still there, the card is not flipped.
+    // The card reports the failure in its own alert and stays decidable.
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/the proposal was not decided — retry/i);
     expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument();
     expect(screen.queryByText(/^approved/i)).not.toBeInTheDocument();
     expect(onSettled).not.toHaveBeenCalled();

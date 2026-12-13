@@ -11,7 +11,6 @@ import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.approval.McpApprovalGate;
 import io.aria.conductor.execution.approval.PermissionChoice;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
@@ -48,7 +47,6 @@ class McpApprovalGateGrantTest extends BaseH2IntegrationTest {
     private static final String TOOL = "ask_knowledge";
     private static final String PAYLOAD =
             "{\"tool\":\"ask_knowledge\",\"questionSha256\":\"synthetic\",\"questionLength\":42}";
-    private static final Instant CREDENTIAL_EXPIRY = Instant.now().plusSeconds(3_600);
 
     @Autowired
     private McpApprovalGate gate;
@@ -95,7 +93,7 @@ class McpApprovalGateGrantTest extends BaseH2IntegrationTest {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         try {
             Future<McpApprovalGate.ApprovalTicket> waiting = pool.submit(() ->
-                    gate.request(ActorPrincipal.worker(runId, CREDENTIAL_EXPIRY), TOOL, PAYLOAD, deadline));
+                    gate.request(runId, TOOL, PAYLOAD, deadline));
 
             // The gate's registration is the only producer of this run's approval row.
             await().atMost(20, TimeUnit.SECONDS).until(() ->
@@ -107,7 +105,7 @@ class McpApprovalGateGrantTest extends BaseH2IntegrationTest {
             assertThat(pending.getRunId()).as("the approval is bound to the real run row").isEqualTo(runId);
             assertThat(pending.getToolName()).isEqualTo(TOOL);
 
-            coordinator.decide(pending.getId(), PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null));
+            coordinator.decide(pending.getId(), PermissionChoice.ALLOW_ONCE);
 
             McpApprovalGate.ApprovalTicket ticket = waiting.get(30, TimeUnit.SECONDS);
             assertThat(ticket.approvalId()).isEqualTo(pending.getId());
@@ -145,7 +143,7 @@ class McpApprovalGateGrantTest extends BaseH2IntegrationTest {
                     .isEqualTo(grant.getConsumedAt());
 
             assertThatThrownBy(() -> coordinator.decide(
-                    pending.getId(), PermissionChoice.ALLOW_ONCE, ActorPrincipal.operator(null)))
+                    pending.getId(), PermissionChoice.ALLOW_ONCE))
                     .as("a decision on the settled approval refuses")
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("is already APPROVED");

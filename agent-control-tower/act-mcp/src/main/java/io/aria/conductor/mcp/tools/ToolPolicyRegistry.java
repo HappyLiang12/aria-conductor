@@ -1,6 +1,5 @@
 package io.aria.conductor.mcp.tools;
 
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.common.tool.ToolDescriptor;
 import io.aria.conductor.common.tool.ToolPolicy;
 import io.aria.conductor.mcp.catalog.ToolCatalog;
@@ -18,20 +17,22 @@ import java.util.Set;
  * and an unclassified tool is GATED — never automatically allowed.
  *
  * <ul>
- *   <li>{@code WORKER_READ} — no mutation; the only class an execution boundary
- *       may allow automatically.</li>
- *   <li>{@code WORKER_WRITE} — a side-effecting call that requires a run-bound
- *       approve-once/deny decision and a consumed one-use grant at the
- *       execution boundary ({@code WriteGrantService.consume}).</li>
- *   <li>{@code OPERATOR_ONLY} — approval decisions, retirement execution,
- *       destructive batch maintenance and credential/provider management; a
- *       run-scoped worker credential is never sufficient.</li>
+ *   <li>{@code WORKER_READ} — no mutation; executes immediately in every
+ *       approval mode.</li>
+ *   <li>{@code WORKER_WRITE} — a side-effecting call; executes immediately in
+ *       {@code AUTO}/{@code FULL} and waits on the approval gate in
+ *       {@code ASK}.</li>
+ *   <li>{@code OPERATOR_ONLY} — historically the operator credential's sole
+ *       class. Phase 1 removes human authentication, so these tools are
+ *       governed by their risk tier like every other tool
+ *       ({@code ToolRiskResolver} maps them to {@code DESTRUCTIVE}); nothing
+ *       refuses a {@code /mcp} caller merely for holding this class.</li>
  *   <li>{@code GATED} — unclassified: the answer for every tool name that is not
- *       in the reviewed map, including names the registry has never seen.</li>
- *   <li>{@code APPROVAL_REQUIRED} — a reviewed tool an operator must approve for
- *       every call. It is neither an auto-approved read nor an operator-only
- *       bypass: an authenticated worker or operator proceeds to the approval gate,
- *       and the gate makes the per-call decision.</li>
+ *       in the reviewed map. It is still refused: unknown tools are never
+ *       guessed an authority.</li>
+ *   <li>{@code APPROVAL_REQUIRED} — a reviewed tool that owns a per-call
+ *       approval gate (the ask tool). It is neither an auto-approved read nor a
+ *       bypass: the tool's own gate makes the per-call decision.</li>
  * </ul>
  */
 @Component
@@ -59,35 +60,20 @@ public class ToolPolicyRegistry {
         return policyOf(toolName) == ToolPolicy.WORKER_READ;
     }
 
-    /** True only for an explicitly classified operator-only tool. */
-    public boolean requiresOperator(String toolName) {
-        return policyOf(toolName) == ToolPolicy.OPERATOR_ONLY;
+    /** True only for a tool that owns its own per-call approval gate. */
+    public boolean isApprovalRequired(String toolName) {
+        return policyOf(toolName) == ToolPolicy.APPROVAL_REQUIRED;
     }
 
     /**
-     * Enforces the tool's reviewed policy against the transport-resolved actor.
+     * Refuses an unclassified tool name. The authority decision itself belongs to
+     * the unified policy ({@link ToolApprovalEnforcer}), not to this registry.
      *
-     * @throws SecurityException when the actor is not the operator for an
-     *                           operator-only tool, and for every unclassified
-     *                           (GATED) tool name
+     * @throws SecurityException for every GATED (unclassified) name
      */
-    public void requireAuthority(String toolName, ActorPrincipal actor) {
-        if (actor == null) {
-            throw new SecurityException("Missing actor for tool '" + toolName + "'");
-        }
-        switch (policyOf(toolName)) {
-            case OPERATOR_ONLY -> actor.requireOperator();
-            case WORKER_READ, WORKER_WRITE -> {
-                // Worker authority is transport-enforced; a write additionally
-                // consumes a one-use grant at the execution boundary.
-            }
-            // The caller is authenticated, so it may reach the approval gate: the
-            // per-call operator decision is the gate's authority, not this registry's.
-            // A null actor was already refused and an unknown name stays GATED.
-            case APPROVAL_REQUIRED -> {
-                // no-op: a gate that fails closed owns the decision
-            }
-            case GATED -> throw new SecurityException("Tool '" + toolName
+    public void requireClassified(String toolName) {
+        if (policyOf(toolName) == ToolPolicy.GATED) {
+            throw new SecurityException("Tool '" + toolName
                     + "' is not classified by the reviewed tool policy; unknown tools stay gated");
         }
     }

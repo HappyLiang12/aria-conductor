@@ -37,7 +37,6 @@ on:
       - 'agent-control-tower/act-execution/src/test/java/io/aria/conductor/execution/runtime/sandbox/**'
       - 'agent-control-tower/runtime-sandbox/**'
       - 'agent-control-tower/opencode-sandbox/**'
-      - 'agent-control-tower/qoder-sandbox/**'
       - 'agent-control-tower/act-app/src/test/resources/e2e/**'
       - 'packages/qoder-acp-bridge/**'
       - 'opensandbox-config.toml'

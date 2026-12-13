@@ -38,7 +38,6 @@ import io.aria.conductor.execution.runtime.TaskDeadlineProperties;
 import io.aria.conductor.execution.runtime.UsageSnapshot;
 import io.aria.conductor.execution.runtime.WorkspaceLease;
 import io.aria.conductor.execution.runtime.WorkspaceService;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -112,7 +111,6 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
 
     private final PermissionCoordinator permissions = mock(PermissionCoordinator.class);
     private final CoreCredentialService credentials = mock(CoreCredentialService.class);
-    private final ActorTokenService actorTokens = mock(ActorTokenService.class);
     private final RunRuntimeRegistry runtimes = new RunRuntimeRegistry();
     private final RecordingBackend backend = new RecordingBackend();
     private final RecordingWorkspace workspaces = new RecordingWorkspace();
@@ -123,7 +121,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
         when(credentials.resolve("qoder:operator")).thenReturn(new SecretBundle("qoder:operator",
                 Map.of("QODER_PERSONAL_ACCESS_TOKEN", "synthetic-secret")));
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
-                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, actorTokens,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials,
                 bindings, CLOCK, Duration.ofMinutes(5));
     }
 

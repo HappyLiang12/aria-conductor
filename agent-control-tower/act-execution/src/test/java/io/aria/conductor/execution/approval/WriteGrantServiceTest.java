@@ -147,22 +147,6 @@ class WriteGrantServiceTest {
     }
 
     @Test
-    void grantRequiresTheAuthenticatedOperator() {
-        UUID runId = UUID.fromString("00000000-0000-0000-0000-000000000207");
-        WriteGrantService grants = new WriteGrantService(repository, clock);
-
-        assertThatThrownBy(() -> grants.grant(
-                new io.aria.conductor.common.security.ActorPrincipal(
-                        io.aria.conductor.common.security.ActorPrincipal.Role.WORKER, runId, T0.plusSeconds(60)),
-                runId, "write_file", "sha256:abc", T0.plus(Duration.ofMinutes(5))))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Operator authority required");
-
-        assertThat(store).isEmpty();
-        assertThat(grants.consume(runId, "write_file", "sha256:abc")).isEqualTo(false);
-    }
-
-    @Test
     void noGrantExistsWithoutAGrantCall() {
         UUID runId = UUID.fromString("00000000-0000-0000-0000-000000000208");
         WriteGrantService grants = new WriteGrantService(repository, clock);

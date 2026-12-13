@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { establishOperatorSession, operatorApiCall, uniqueName } from './fixtures';
+import { operatorApiCall, uniqueName } from './fixtures';
 
 /**
  * Task 12 memory onboarding — two tracks (the controller's ruling, mirroring
@@ -8,9 +8,9 @@ import { establishOperatorSession, operatorApiCall, uniqueName } from './fixture
  *
  * Track A (this file) asserts only what the deterministic core harness can
  * genuinely drive: the `/memory` route renders and the rail owns the
- * destination, an empty surface is honest, a refused read renders the
- * operator-session notice instead of an empty list, and an entity created
- * through the page's own form is read back from the real operator endpoint.
+ * destination, an empty surface is honest, a failed read renders the backend
+ * error instead of an empty list, and an entity created through the page's own
+ * form is read back from the real operator endpoint.
  *
  * Track B is the real chat-only onboarding and is executed LIVE in the
  * acceptance phase, not faked here: on a fresh database with no PERSON entity,
@@ -48,12 +48,9 @@ test.describe('Memory surface — deterministic track', () => {
     await expect(page.getByText('No memory entities yet')).toBeVisible();
     await expect(page.getByText('No proposals awaiting a decision')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
-    await expect(page.getByTestId('operator-session-notice')).toHaveCount(0);
   });
 
-  test('a refused read renders the operator-session notice, never an empty list', async ({
-    page,
-  }) => {
+  test('a failed read shows the backend error, never an empty list', async ({ page }) => {
     await page.route('**/api/v1/memory/entities**', (route) =>
       route.fulfill({ status: 403, json: {} }),
     );
@@ -63,8 +60,9 @@ test.describe('Memory surface — deterministic track', () => {
 
     await page.goto('/memory');
 
-    await expect(page.getByTestId('operator-session-notice')).toBeVisible();
-    // The false claim this guards against: an empty inbox on a refusal.
+    await expect(page.getByText('Failed to load memory entities.')).toBeVisible();
+    await expect(page.getByText('Failed to load memory proposals.')).toBeVisible();
+    // The false claim this guards against: an empty inbox on a failure.
     await expect(page.getByText('No memory entities yet')).toHaveCount(0);
     await expect(page.getByText('No proposals awaiting a decision')).toHaveCount(0);
   });
@@ -73,9 +71,6 @@ test.describe('Memory surface — deterministic track', () => {
     page,
     request,
   }) => {
-    // The create mutation is operator-only: establish the browser operator
-    // session first (the harness exchanges the synthetic credential).
-    await establishOperatorSession(page);
     // A per-run key, so the assertion cannot be satisfied by an earlier run's row.
     const canonicalKey = `person:${uniqueName('e2e-memory')}`;
     let createdId: string | null = null;

@@ -166,10 +166,11 @@ class ToolRiskResolverTest {
 
     /**
      * B1: the platform MCP tools are stamped READ today because the resolver only knows native
-     * names, so {@code remember_fact} (a worker write) and {@code decide_memory_proposal} (an
-     * operator-only action) both show as read-only on the approval card. The reviewed catalog is
-     * the authority: the {@code mcp__aria-conductor__} prefix is stripped and the bare name is
-     * looked up in act-common's one catalog.
+     * names, so {@code remember_fact} (a worker write) and {@code decide_memory_proposal} (a
+     * formerly operator-only action) both show as read-only on the approval card. The reviewed
+     * catalog is the authority: the {@code mcp__aria-conductor__} prefix is stripped and the bare
+     * name is looked up in act-common's one catalog. Under the Phase-1 no-auth unified policy the
+     * OPERATOR_ONLY class is governed by risk, so its mutations map to DESTRUCTIVE (always gated).
      */
     @Test
     void platformMcpNamesResolveThroughTheCatalog() {
@@ -181,7 +182,7 @@ class ToolRiskResolverTest {
         ToolRiskResolver resolver = new ToolRiskResolver(toolRepo, catalog);
 
         assertThat(resolver.resolve("mcp__aria-conductor__remember_fact")).isEqualTo(RiskTier.WRITE_LOCAL);
-        assertThat(resolver.resolve("mcp__aria-conductor__decide_memory_proposal")).isEqualTo(RiskTier.PUSH);
+        assertThat(resolver.resolve("mcp__aria-conductor__decide_memory_proposal")).isEqualTo(RiskTier.DESTRUCTIVE);
         assertThat(resolver.resolve("mcp__aria-conductor__list_agents")).isEqualTo(RiskTier.READ);
         assertThat(resolver.policyOf("mcp__aria-conductor__remember_fact")).isEqualTo(ToolPolicy.WORKER_WRITE);
         assertThat(resolver.policyOf("mcp__aria-conductor__decide_memory_proposal")).isEqualTo(ToolPolicy.OPERATOR_ONLY);

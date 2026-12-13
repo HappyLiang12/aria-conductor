@@ -1,16 +1,12 @@
 import client from './client';
-import { applyOperatorHeaders } from './operatorSession';
 
 /**
- * The memory operator surface (`MemoryController`, `/api/v1/memory`).
+ * The memory surface (`MemoryController`, `/api/v1/memory`).
  *
  * Types are defined here rather than in `src/types/index.ts` because this lane
  * does not own that file; every field mirrors the shipped Java view / request
  * record exactly (do not add a field the server does not accept). Reads are
- * deterministic views AND resolve operator authority, like every route on this
- * surface: a refused read is a 401/403 the caller must render, never an empty
- * list. Mutations additionally apply the locally established operator session's
- * CSRF header before the request.
+ * deterministic views and mutations write through the one shared transport.
  */
 
 /** `EntityStatus` — PENDING is an extraction's proposal, never memory. */
@@ -211,7 +207,6 @@ export async function listMemoryEntities(
 export async function createMemoryEntity(
   body: CreateMemoryEntityRequest,
 ): Promise<MemoryEntityView> {
-  applyOperatorHeaders();
   const { data } = await client.post<MemoryEntityView>('/api/v1/memory/entities', body);
   return data;
 }
@@ -242,7 +237,6 @@ export async function patchMemoryEntity(
   id: string,
   body: PatchMemoryEntityRequest,
 ): Promise<MemoryEntityView> {
-  applyOperatorHeaders();
   const { data } = await client.patch<MemoryEntityView>(`/api/v1/memory/entities/${id}`, body);
   return data;
 }
@@ -252,7 +246,6 @@ export async function addMemoryFact(
   entityId: string,
   body: AddMemoryFactRequest,
 ): Promise<MemoryFactView> {
-  applyOperatorHeaders();
   const { data } = await client.post<MemoryFactView>(
     `/api/v1/memory/entities/${entityId}/facts`,
     body,
@@ -265,7 +258,6 @@ export async function supersedeMemoryFact(
   factId: string,
   body: SupersedeMemoryFactRequest,
 ): Promise<MemoryFactView> {
-  applyOperatorHeaders();
   const { data } = await client.post<MemoryFactView>(
     `/api/v1/memory/facts/${factId}/supersede`,
     body,
@@ -278,7 +270,6 @@ export async function retireMemoryFact(
   factId: string,
   body: RetireMemoryFactRequest = {},
 ): Promise<MemoryFactView> {
-  applyOperatorHeaders();
   const { data } = await client.post<MemoryFactView>(
     `/api/v1/memory/facts/${factId}/retire`,
     body,
@@ -316,7 +307,6 @@ export async function decideMemoryProposal(
   id: string,
   decision: MemoryProposalDecision,
 ): Promise<MemoryProposalView> {
-  applyOperatorHeaders();
   const { data } = await client.post<MemoryProposalView>(
     `/api/v1/memory/proposals/${id}/decide`,
     { decision },

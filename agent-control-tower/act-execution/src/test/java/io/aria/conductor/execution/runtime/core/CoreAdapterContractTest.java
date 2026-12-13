@@ -25,7 +25,6 @@ import io.aria.conductor.execution.runtime.LaunchProfile;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
 import io.aria.conductor.execution.runtime.RuntimeHandle;
 import io.aria.conductor.execution.runtime.SecretBundle;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.test.TempPaths;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -565,34 +564,24 @@ class CoreAdapterContractTest {
 
     /**
      * The restored platform-MCP wiring, driven through the committed bridge: the
-     * Aria assistant's launch names the worker-MCP flags, and the run-owned token
-     * file they point at carries the minted run-scoped bearer with the pinned LF.
-     * The bridge itself refuses a token file it cannot read at startup, so the
-     * ready bridge is the proof that the file was there.
+     * Aria assistant's launch names the worker-MCP flags, and the run-context
+     * header the bridge writes into its MCP config identifies the run by its plain
+     * {@code X-Aria-Run-Id} (no credential file, no bearer). The bridge itself
+     * refuses an incomplete flag set at startup, so the ready bridge is the proof
+     * that the wiring was passed correctly.
      */
     @Test
     void qoderAriaRunCarriesThePlatformMcpWiringIntoTheBridge() throws Exception {
         try (QoderRun run = new QoderRun("complete", MODEL_PIN, AriaConstants.ARIA_AGENT_ID)) {
             assertThat(run.readyLine()).as("the bridge must start with the worker-MCP flags").isNotNull();
-            Path tokenFile = QoderCoreAdapter.workerMcpTokenFile(run.environment());
             assertThat(run.launchProfile().argv()).containsSubsequence(
                     "--worker-mcp-name", "aria-conductor",
                     "--worker-mcp-url", "http://127.0.0.1:" + run.mcp().getPort() + "/mcp",
-                    "--worker-mcp-token-file", tokenFile.toString());
-            assertThat(tokenFile)
-                    .as("the token file is run-owned and lives next to the credential file")
-                    .isRegularFile();
-            assertThat(tokenFile.getParent())
-                    .isEqualTo(QoderCoreAdapter.credentialFile(run.environment()).getParent());
-            String token = Files.readString(tokenFile);
-            assertThat(token).as("the bridge reads the LF-framed run-owned file").endsWith("\n");
-            assertThat(run.actorTokens().resolveBearer("Bearer " + token.strip()))
-                    .as("the file carries the run-scoped worker bearer minted for this run")
-                    .get()
-                    .satisfies(actor -> assertThat(actor.runId()).isEqualTo(run.runId()));
+                    "--worker-mcp-run-id", run.runId().toString());
             for (String argument : run.launchProfile().argv()) {
-                assertThat(argument).as("a secret value must never appear in the launch argv")
-                        .doesNotContain(token.strip());
+                assertThat(argument)
+                        .as("Phase 1 names no transport credential on the launch argv")
+                        .doesNotContain("--worker-mcp-token-file");
             }
         }
     }
@@ -646,7 +635,7 @@ class CoreAdapterContractTest {
                     nodeExecutable(), bridgeEntry().toString(), nodeExecutable(),
                     List.of(qoderPeerScript().toString()), Map.of(), Map.of(),
                     QODER_CORE_VERSION, MODEL_PIN),
-                    new RunMcpWiring(new McpProperties(), new ActorTokenService()));
+                    new RunMcpWiring(new McpProperties()));
             SecretBundle credentials = new SecretBundle("fixture-credential-ref",
                     Map.of(QoderCoreAdapter.CONTROL_SECRET_ENVIRONMENT,
                             "core-adapter-contract-localhost-check"));
@@ -1070,7 +1059,6 @@ class CoreAdapterContractTest {
         private final RunFixture fixture;
         private final String secret;
         private final McpProperties mcp = new McpProperties();
-        private final ActorTokenService actorTokens = new ActorTokenService();
         private final QoderCoreAdapter adapter;
         private final LaunchProfile launchProfile;
         private final Process process;
@@ -1106,7 +1094,7 @@ class CoreAdapterContractTest {
                     Map.of(),
                     QODER_CORE_VERSION,
                     model),
-                    new RunMcpWiring(mcp, actorTokens));
+                    new RunMcpWiring(mcp));
             SecretBundle credentials = new SecretBundle("fixture-credential-ref", Map.of(
                     QODER_CREDENTIAL_VARIABLE, FIXTURE_CREDENTIAL,
                     QoderCoreAdapter.CONTROL_SECRET_ENVIRONMENT, secret));
@@ -1192,10 +1180,6 @@ class CoreAdapterContractTest {
 
         McpProperties mcp() {
             return mcp;
-        }
-
-        ActorTokenService actorTokens() {
-            return actorTokens;
         }
 
         LaunchProfile launchProfile() {
@@ -1339,7 +1323,7 @@ class CoreAdapterContractTest {
                             "ARIA_PEER_MODEL", model),
                     OPENCODE_CORE_VERSION,
                     model),
-                    new RunMcpWiring(new McpProperties(), new ActorTokenService()));
+                    new RunMcpWiring(new McpProperties()));
             SecretBundle credentials = new SecretBundle("fixture-credential-ref",
                     Map.of("DEEPSEEK_API_KEY", "fixture-provider-key"));
             launchProfile = adapter.launchProfile(fixture.spec(), fixture.environment(), credentials);

@@ -1,7 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
   apiCall,
-  establishOperatorSession,
   pollUntil,
   seedAdkAgent,
   seedKanbanItem,
@@ -50,7 +49,6 @@ test('approving from the Operations surface resolves the ask', async ({ page, re
   expect(ask).toBeTruthy();
   const approvalId = ask!.id;
 
-  await establishOperatorSession(page);
   await page.goto('/ops');
   const approvalCard = page.locator(`[data-approval-id="${approvalId}"]`);
   await expect(approvalCard).toBeVisible({ timeout: 15_000 });

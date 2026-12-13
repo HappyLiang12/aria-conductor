@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.context.qmd.QmdHit;
 import io.aria.conductor.common.context.qmd.QmdResult;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.Sensitivity;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
 import io.aria.conductor.execution.mcp.McpProperties;
@@ -51,6 +51,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -59,10 +60,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * The memory MCP surface (spec §9). Identity comes from the transport context only:
- * a worker call to {@code remember_fact} writes a PENDING EXTRACTION proposal, an
- * operator call writes ACTIVE memory, and the two OPERATOR_ONLY tools refuse a
- * run-scoped worker before the memory service is reached.
+ * The memory MCP surface (spec §9). Phase 1: the effective approval mode decides the
+ * write — a FULL-mode caller writes ACTIVE memory as the operator, ASK/AUTO writes a
+ * PENDING EXTRACTION proposal — and the destructive tools rely on the unified policy in
+ * front of every MCP tool rather than refusing a credential inside the tool.
  *
  * <p>Every success envelope carries ids, provenance, sensitivity and validity; the
  * manifest tool returns section ids, drops and degraded reasons and never prompt text.
@@ -85,28 +86,49 @@ class MemoryToolsTest {
     private McpProperties mcpProperties;
     private MemoryTools tools;
 
-    /** The real reviewed policy: the memory tools are classified by the catalog. */
-    private final ToolPolicyRegistry toolPolicies = new ToolPolicyRegistry();
+    /**
+     * The run-mode seam the enforcer reads: every test can pin the calling run's mode.
+     * Calls without a run id use the enforcer's fallback (FULL here), so the "operator"
+     * contexts keep writing ACTIVE memory.
+     */
+    private ApprovalMode runMode = ApprovalMode.ASK;
+    private final io.aria.conductor.execution.approval.RunApprovalModeReader runModes =
+            runId -> runMode;
+
+    private final ToolApprovalEnforcer enforcer = new ToolApprovalEnforcer(
+            new ToolPolicyRegistry(),
+            org.mockito.Mockito.mock(io.aria.conductor.execution.pipeline.ToolRiskResolver.class),
+            runModes,
+            org.mockito.Mockito.mock(io.aria.conductor.execution.approval.McpApprovalGate.class),
+            ApprovalMode.FULL,
+            java.time.Clock.systemUTC());
 
     @BeforeEach
     void setUp() {
         mcpProperties = new McpProperties();
-        tools = new MemoryTools(commands, proposals, queries, recall, manifests, toolPolicies, mcpProperties,
+        tools = new MemoryTools(commands, proposals, queries, recall, manifests, enforcer, mcpProperties,
                 vaultSearch);
     }
 
-    private ToolContext context(ActorPrincipal actor) {
+    private ToolContext contextWithRun(UUID runId) {
         McpSyncServerExchange exchange = mock(McpSyncServerExchange.class);
-        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(actor));
+        lenient().when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(runId));
         return new ToolContext(Map.of(McpToolUtils.TOOL_CONTEXT_MCP_EXCHANGE_KEY, exchange));
     }
 
     private ToolContext workerContext() {
-        return context(ActorPrincipal.worker(RUN_ID, Instant.parse("2026-11-09T12:10:00Z")));
+        runMode = ApprovalMode.ASK;
+        return contextWithRun(RUN_ID);
     }
 
     private ToolContext operatorContext() {
-        return context(ActorPrincipal.operator(null));
+        runMode = ApprovalMode.FULL;
+        return contextWithRun(null);
+    }
+
+    private ToolContext fullRunContext() {
+        runMode = ApprovalMode.FULL;
+        return contextWithRun(RUN_ID);
     }
 
     private static MemoryFact fact(FactStatus status, MemoryOrigin origin) {
@@ -320,63 +342,59 @@ class MemoryToolsTest {
         verifyNoInteractions(commands);
     }
 
+    /**
+     * A FULL-mode run writes with the operator authority: the destructive tools rely
+     * on the unified policy for authorization, so the tool itself just selects the
+     * mode-derived memory actor.
+     */
     @Test
-    void workerCannotDecideAProposal() {
-        String json = tools.decideMemoryProposal(FACT_ID, true, null, workerContext());
+    void aFullModeRunDecidesAProposalAsTheOperatorActor() {
+        runMode = ApprovalMode.FULL;
+        when(proposals.decideProposal(eq(FACT_ID), eq(ProposalDecision.APPROVE), any()))
+                .thenReturn(MemoryProposalView.fromFact(fact(FactStatus.ACTIVE, MemoryOrigin.EXTRACTION)));
 
-        assertThat(json).contains("\"ok\":false")
-                .contains("\"errorType\":\"FORBIDDEN\"")
-                .contains("\"message\":\"Operator authority required: approving a memory proposal is an operator "
-                        + "decision. Approve it on the proposal card in the Aria conversation or on the Memory page.\"");
-        verifyNoInteractions(proposals);
+        String json = tools.decideMemoryProposal(FACT_ID, true, null, fullRunContext());
+
+        ArgumentCaptor<MemoryActor> actor = ArgumentCaptor.forClass(MemoryActor.class);
+        verify(proposals).decideProposal(eq(FACT_ID), eq(ProposalDecision.APPROVE), actor.capture());
+        assertThat(actor.getValue().type()).isEqualTo(MemoryActorType.OPERATOR);
+        assertThat(json).contains("\"ok\":true");
     }
 
     @Test
-    void workerCannotForgetAFact() {
-        String json = tools.forgetFact(FACT_ID, workerContext());
+    void aFullModeRunRetiresAFactAsTheOperatorActor() {
+        runMode = ApprovalMode.FULL;
+        when(commands.retireFact(eq(FACT_ID), any()))
+                .thenReturn(fact(FactStatus.RETIRED, MemoryOrigin.OPERATOR));
 
-        assertThat(json).contains("\"ok\":false")
-                .contains("\"errorType\":\"FORBIDDEN\"")
-                .contains("\"message\":\"Operator authority required: retiring a fact is an operator decision. "
-                        + "Retire it on the Memory page.\"");
-        verifyNoInteractions(commands);
+        String json = tools.forgetFact(FACT_ID, fullRunContext());
+
+        ArgumentCaptor<MemoryActor> actor = ArgumentCaptor.forClass(MemoryActor.class);
+        verify(commands).retireFact(eq(FACT_ID), actor.capture());
+        assertThat(actor.getValue().type()).isEqualTo(MemoryActorType.OPERATOR);
+        assertThat(json).contains("\"ok\":true").contains("\"status\":\"RETIRED\"");
     }
 
     /**
-     * Review material stays operator-only (Task 10's detail read already answers 404; this
-     * is the tool-level guard). The refusal is actionable: it names where the operator
-     * reviews a pending entity, and it is not a bare "forbidden".
+     * Phase 1: PENDING entity rows are review material, but the tool no longer
+     * refuses a non-operator caller — the unified policy owns authorization, and the
+     * service's own PENDING exclusion remains the read guard.
      */
     @Test
-    void aWorkerCannotReadAPendingEntityThroughTheDetailRead() {
+    void aPendingRowReturnedByTheServiceIsPassedThrough() {
         when(queries.getEntity(ENTITY_ID)).thenReturn(pendingEntityView());
+        when(queries.currentFacts(ENTITY_ID)).thenReturn(List.of());
 
         String json = tools.getMemoryEntity(ENTITY_ID, workerContext());
 
-        assertThat(json).contains("\"ok\":false")
-                .contains("\"errorType\":\"FORBIDDEN\"")
-                .contains("\"message\":\"Operator authority required: reading a pending memory entity is an "
-                        + "operator decision. Review it on the Memory page or in the Review Queue.\"");
-        verify(queries, never()).currentFacts(any());
+        assertThat(json).contains("\"ok\":true").contains("\"status\":\"PENDING\"");
     }
 
     @Test
-    void aWorkerCannotListPendingEntities() {
-        String json = tools.listMemoryEntities(null, "PENDING", 10, workerContext());
-
-        assertThat(json).contains("\"ok\":false")
-                .contains("\"errorType\":\"FORBIDDEN\"")
-                .contains("\"message\":\"Operator authority required: listing pending memory entities is an "
-                        + "operator decision. Review them on the Memory page or in the Review Queue.\"");
-        verifyNoInteractions(queries);
-    }
-
-    /** The positive control: the operator still reviews the pending inbox through the tool. */
-    @Test
-    void anOperatorCanListPendingEntitiesForReview() {
+    void thePendingListingReturnsTheReviewRows() {
         when(queries.listEntities(null, EntityStatus.PENDING, 10)).thenReturn(List.of(pendingEntityView()));
 
-        String json = tools.listMemoryEntities(null, "PENDING", 10, operatorContext());
+        String json = tools.listMemoryEntities(null, "PENDING", 10, workerContext());
 
         assertThat(json).contains("\"ok\":true").contains("\"status\":\"PENDING\"");
         verify(queries).listEntities(null, EntityStatus.PENDING, 10);
@@ -853,16 +871,12 @@ class MemoryToolsTest {
     }
 
     /**
-     * The ceiling is a deployment constant, not an actor grant: the operator credential
-     * is the strongest authority and it still reads at INTERNAL. There is no argument
-     * through which any caller could raise it.
+     * The ceiling is a deployment constant, not a caller grant: it is INTERNAL for
+     * every caller and no argument can raise it.
      */
     @Test
-    void noCredentialCanRaiseTheReadCeilingAboveInternal() {
-        assertThat(MemoryTools.readCeiling(null)).isEqualTo(Sensitivity.INTERNAL);
-        assertThat(MemoryTools.readCeiling(ActorPrincipal.operator(null))).isEqualTo(Sensitivity.INTERNAL);
-        assertThat(MemoryTools.readCeiling(ActorPrincipal.worker(RUN_ID, Instant.parse("2026-11-09T12:10:00Z"))))
-                .isEqualTo(Sensitivity.INTERNAL);
+    void theReadCeilingIsAlwaysInternal() {
+        assertThat(MemoryTools.readCeiling()).isEqualTo(Sensitivity.INTERNAL);
     }
 
     @Test
@@ -986,18 +1000,21 @@ class MemoryToolsTest {
         assertThat(json).contains("\"ok\":true").contains("\"data\":[]");
     }
 
+    /**
+     * A call without a run id carries no run context; the write uses the enforcer's
+     * configured fallback mode (FULL here), exactly like the local operator surface.
+     */
     @Test
-    void aWriteWithoutATransportActorIsRefused() {
+    void aWriteWithoutARunUsesTheConfiguredFallbackMode() {
+        when(commands.addFact(eq(ENTITY_ID), any(), any()))
+                .thenReturn(fact(FactStatus.ACTIVE, MemoryOrigin.OPERATOR));
+
         String json = tools.rememberFact(ENTITY_ID, "timezone", "UTC", null, null, null,
                 new ToolContext(Map.of()));
 
-        assertThat(json).contains("\"ok\":false")
-                .contains("\"errorType\":\"FORBIDDEN\"")
-                .contains("MCP authentication required: this call carried no verifiable "
-                        + "credential, so its caller was not identified and the tool refused it "
-                        + "before any authority decision. Reconnect the MCP client with an "
-                        + "authenticated credential: the operator bearer credential "
-                        + "(aria.operator.bearer-token) or a run-scoped worker token issued to the run.");
-        verifyNoInteractions(commands);
+        ArgumentCaptor<MemoryActor> actor = ArgumentCaptor.forClass(MemoryActor.class);
+        verify(commands).addFact(eq(ENTITY_ID), any(), actor.capture());
+        assertThat(actor.getValue().type()).isEqualTo(MemoryActorType.OPERATOR);
+        assertThat(json).contains("\"ok\":true").contains("\"status\":\"ACTIVE\"");
     }
 }

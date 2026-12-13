@@ -51,12 +51,6 @@ jobs:
             echo "NOT VERIFIED: the live tier needs workflow_dispatch with live=true AND the DEEPSEEK_API_KEY secret."
           fi
 
-      - name: Generate the synthetic operator credential
-        if: steps.live.outputs.enabled == 'true'
-        run: |
-          set -euo pipefail
-          echo "ARIA_OPERATOR_BEARER_TOKEN=nightly-operator-$(openssl rand -hex 16)" >> "$GITHUB_ENV"
-
       - uses: actions/setup-java@v4
         if: steps.live.outputs.enabled == 'true'
         with:
@@ -100,18 +94,18 @@ jobs:
         # The runner has no container runtime, so the seeded SDD role agents are
         # pinned to the HOST-capable OpenCode selection through the production
         # agent route before the chain is instantiated. The workflow template
-        # resolves its steps by agent role (ba/dev/qa).
+        # resolves its steps by agent role (ba/dev/qa). Phase 1 removed human
+        # authentication: the loopback REST routes execute as the local operator.
         if: steps.live.outputs.enabled == 'true'
         run: |
           set -euo pipefail
           API=http://localhost:8080
-          AUTH="Authorization: Bearer ${ARIA_OPERATOR_BEARER_TOKEN}"
-          curl -sf -X POST -H "$AUTH" "$API/api/v1/maintenance/initialize-builtins"
+          curl -sf -X POST "$API/api/v1/maintenance/initialize-builtins"
           for role in ba dev qa; do
             AGENT_ID=$(curl -sf "$API/api/v1/agents" | jq -r --arg role "$role" '.[] | select(.role == $role) | .id' | head -1)
             test -n "$AGENT_ID" && test "$AGENT_ID" != "null"
             echo "pinning $role agent $AGENT_ID to opencode/HOST"
-            curl -sf -X PUT -H "$AUTH" -H 'Content-Type: application/json' \
+            curl -sf -X PUT -H 'Content-Type: application/json' \
               -d '{"adkProvider":"opencode","executionMode":"HOST"}' \
               "$API/api/v1/agents/$AGENT_ID" > /dev/null
           done

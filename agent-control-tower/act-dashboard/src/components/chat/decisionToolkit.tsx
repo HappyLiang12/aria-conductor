@@ -1,6 +1,5 @@
 import { defineToolkit } from '@assistant-ui/react';
-import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from '@/api/operatorSession';
-import { OPERATOR_REMEDY_COPY, crossSiteSessionMessage } from '@/api/errorPresentation';
+import { apiErrorMessage } from '@/api/operatorSession';
 import { ApprovalToolUI } from './ApprovalToolUI';
 import { ClarificationToolUI } from './ClarificationToolUI';
 import { MemoryProposalToolUI } from './MemoryProposalToolUI';
@@ -14,23 +13,8 @@ export function isUnsettleableAsk(error: unknown): boolean {
   return (error as { response?: { status?: number } } | undefined)?.response?.status === 409;
 }
 
-/**
- * The shared decision-failure copy the legacy `AriaApprovalCard` established:
- * a cross-site 403 and an operator-session 403 each name their own remedy and
- * say that nothing was decided; everything else keeps the backend's wording.
- */
-export function decisionErrorMessage(
-  error: unknown,
-  actionLabel: string,
-  fallback: string,
-): string {
-  if (isCrossOriginRejection(error)) {
-    return `${crossSiteSessionMessage(actionLabel)} Nothing was decided by the refused call.`;
-  }
-  if (isOperatorRejection(error)) {
-    return `Your operator session was refused this decision: ${apiErrorMessage(error, 'operator-only route')}. `
-      + `Decisions are operator-only. ${OPERATOR_REMEDY_COPY} Nothing was decided by the refused call.`;
-  }
+/** The shared decision-failure copy: the backend's own wording, or the fallback. */
+export function decisionErrorMessage(error: unknown, fallback: string): string {
   return apiErrorMessage(error, fallback);
 }
 

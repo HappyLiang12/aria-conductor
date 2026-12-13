@@ -1,13 +1,10 @@
 package io.aria.conductor.mcp;
 
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.common.tool.ToolDescriptor;
 import io.aria.conductor.common.tool.ToolPolicy;
 import io.aria.conductor.mcp.catalog.ToolCatalog;
 import io.aria.conductor.mcp.tools.ToolPolicyRegistry;
 import org.junit.jupiter.api.Test;
-
-import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -16,17 +13,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * The reviewed tool policy (spec §6.1): the classification is explicit in
  * {@link ToolCatalog} — never a naming heuristic — every tool the embedded
  * endpoint registers is covered, an unclassified name stays GATED, and only
- * explicitly classified read-only tools may be allowed automatically.
+ * explicitly classified read-only tools may be allowed automatically. Phase 1:
+ * the registry no longer refuses a caller for holding OPERATOR_ONLY; the
+ * unified approval policy governs every class by risk tier.
  */
 class ToolPolicyRegistryTest {
 
     private final ToolCatalog catalog = new ToolCatalog();
     private final ToolPolicyRegistry registry = new ToolPolicyRegistry(catalog);
-
-    private static final ActorPrincipal OPERATOR = ActorPrincipal.operator(null);
-    private static final ActorPrincipal WORKER =
-            ActorPrincipal.worker(java.util.UUID.fromString("00000000-0000-0000-0000-000000000601"),
-                    Instant.parse("2026-09-22T12:10:00Z"));
 
     @Test
     void everyRegisteredMcpToolIsExplicitlyClassified() {
@@ -70,24 +64,20 @@ class ToolPolicyRegistryTest {
         assertThat(registry.isAutomaticallyAllowed("not_a_registered_tool")).isFalse();
     }
 
+    /**
+     * Phase 1 keeps the reviewed OPERATOR_ONLY classification as the catalog's
+     * policy axis, but {@code test_llm_provider} is a read (it moves no
+     * credential), so it is no longer on the class.
+     */
     @Test
     void operatorOnlyClassificationIsExact() {
         assertThat(registry.classifiedToolNames().stream()
                 .filter(name -> registry.policyOf(name) == ToolPolicy.OPERATOR_ONLY))
                 .containsExactlyInAnyOrder("decide_approval", "retire_agent", "housekeeping_execute",
                         "create_llm_provider", "update_llm_provider", "delete_llm_provider",
-                        "activate_llm_provider", "test_llm_provider",
+                        "activate_llm_provider",
                         "forget_fact", "decide_memory_proposal");
-    }
-
-    @Test
-    void aWorkerIsRefusedOnAnOperatorOnlyToolAndTheOperatorIsNot() {
-        assertThatThrownBy(() -> registry.requireAuthority("decide_approval", WORKER))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Operator authority required");
-
-        registry.requireAuthority("decide_approval", OPERATOR);
-        assertThat(registry.requiresOperator("decide_approval")).isTrue();
+        assertThat(registry.policyOf("test_llm_provider")).isEqualTo(ToolPolicy.WORKER_READ);
     }
 
     /**
@@ -100,31 +90,22 @@ class ToolPolicyRegistryTest {
     void askIsApprovalRequiredNotAutoApprovedAndNotOperatorOnly() {
         assertThat(registry.policyOf("ask_knowledge")).isEqualTo(ToolPolicy.APPROVAL_REQUIRED);
         assertThat(registry.isAutomaticallyAllowed("ask_knowledge")).isFalse();
-        assertThat(registry.requiresOperator("ask_knowledge")).isFalse();
+        assertThat(registry.isApprovalRequired("ask_knowledge")).isTrue();
+        assertThat(registry.isApprovalRequired("list_runs")).isFalse();
     }
 
     /**
-     * The registry is the authority check, not the approval gate: an authenticated worker of a run
-     * reaches the gate exactly like the operator does, and the per-call decision is the gate's. A
-     * null actor (no transport credential) is still refused here.
+     * An unclassified name is the one class the registry still refuses: unknown
+     * tools are never guessed an authority.
      */
     @Test
-    void aWorkerCanReachTheGateWithoutBeingDeniedByTheRegistry() {
-        registry.requireAuthority("ask_knowledge", WORKER);
-        registry.requireAuthority("ask_knowledge", OPERATOR);
+    void aGatedToolIsRefusedAndAClassifiedToolIsNot() {
+        registry.requireClassified("list_runs");
+        registry.requireClassified("run_agent");
+        registry.requireClassified("decide_approval");
+        registry.requireClassified("ask_knowledge");
 
-        assertThatThrownBy(() -> registry.requireAuthority("ask_knowledge", null))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Missing actor for tool 'ask_knowledge'");
-    }
-
-    @Test
-    void readAndWriteToolsAcceptAWorkerAndAGatedToolRefuses() {
-        registry.requireAuthority("list_runs", WORKER);
-        registry.requireAuthority("run_agent", WORKER);
-        registry.requireAuthority("run_agent", OPERATOR);
-
-        assertThatThrownBy(() -> registry.requireAuthority("not_a_registered_tool", WORKER))
+        assertThatThrownBy(() -> registry.requireClassified("not_a_registered_tool"))
                 .isInstanceOf(SecurityException.class)
                 .hasMessage("Tool 'not_a_registered_tool' is not classified by the reviewed tool policy; unknown tools stay gated");
     }

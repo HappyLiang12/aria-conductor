@@ -73,17 +73,14 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Activate' }));
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i', async (status) => {
+  it.each([401, 403])('reports the backend error text for a %i activate', async (status) => {
     activate.mockRejectedValue({
       response: { status, data: { message: 'PROVIDER_RAW_SERVER_TEXT' } },
     });
 
     await activateProviderRow();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/changing llm providers is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    expect(screen.queryByText(/PROVIDER_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('PROVIDER_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/Failed to activate provider/)).not.toBeInTheDocument();
   });
 
@@ -107,7 +104,7 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
     expect(screen.queryByTestId('operator-session-notice')).not.toBeInTheDocument();
   });
 
-  it('renders the notice for a refused create, and no raw text in the dialog', async () => {
+  it('reports the backend text for a failed create', async () => {
     create.mockRejectedValue({
       response: { status: 403, data: { message: 'CREATE_RAW_SERVER_TEXT' } },
     });
@@ -123,9 +120,7 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
     fireEvent.change(fields[3], { target: { value: 'gpt-4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create' }));
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/changing llm providers is operator-only/i);
-    expect(screen.queryByText(/CREATE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('CREATE_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText(/Failed to create provider/)).not.toBeInTheDocument();
   });
 
@@ -138,7 +133,7 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
     return screen.getByRole('dialog', { name: /confirm delete/i });
   }
 
-  it('shows the delete refusal inside the Confirm Delete dialog that caused it', async () => {
+  it('shows a failed delete inside the Confirm Delete dialog that caused it', async () => {
     remove.mockRejectedValue({
       response: { status: 403, data: { message: 'DELETE_RAW_SERVER_TEXT' } },
     });
@@ -146,11 +141,8 @@ describe('SettingsPage LLM-provider refusals (Task 30)', () => {
     const dialog = await openDeleteDialog();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 
-    const notice = await within(dialog).findByTestId('operator-session-notice');
+    const notice = await within(dialog).findByText('DELETE_RAW_SERVER_TEXT');
     expect(notice).toBeVisible();
-    expect(notice).toHaveTextContent(/deleting the llm provider is operator-only/i);
-    // The refusal is not the server's raw wording, and it is not a toast.
-    expect(within(dialog).queryByText(/DELETE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Failed to delete provider/)).not.toBeInTheDocument();
     // The dialog is still up: the operator is deciding here, not on the page.
     expect(screen.getByRole('dialog', { name: /confirm delete/i })).toBeInTheDocument();

@@ -2,15 +2,9 @@ package io.aria.conductor.mcp.tools;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.aria.conductor.common.security.ActorPrincipal;
 import org.junit.jupiter.api.Test;
 
-import java.time.Instant;
-import java.util.UUID;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ToolResponsesTest {
 
@@ -58,45 +52,14 @@ class ToolResponsesTest {
     }
 
     /**
-     * The one refusal shape every operator-only tool speaks (spec C4/F9): a stable code, the
-     * named action and the named surface where the operator can actually do it. A bare
-     * "forbidden" is the defect this contract exists to prevent.
+     * The refusal shape the remaining authority-voiced helpers speak (spec C4/F9): a
+     * stable code, the named action and the named surface where the operator can act.
      */
     @Test
     void operatorOnly_namesTheActionAndTheSurface() {
         assertThat(ToolResponses.operatorOnly("retiring an agent", "Retire it on the Crew page."))
                 .isEqualTo("Operator authority required: retiring an agent is an operator decision. "
                         + "Retire it on the Crew page.");
-    }
-
-    @Test
-    void requireOperator_refusesAWorkerWithTheActionableRefusal() {
-        ActorPrincipal worker = ActorPrincipal.worker(UUID.randomUUID(), Instant.parse("2026-11-09T12:10:00Z"));
-
-        assertThatThrownBy(() -> ToolResponses.requireOperator(worker, "retiring an agent", "Retire it on the Crew page."))
-                .isInstanceOf(SecurityException.class)
-                .hasMessage("Operator authority required: retiring an agent is an operator decision. "
-                        + "Retire it on the Crew page.");
-    }
-
-    @Test
-    void requireOperator_refusesAnAbsentActor() {
-        // T48 (rev-mcp m3): an absent actor is not a caller that was identified and found not
-        // to be the operator, so it does not get the "is an operator decision" sentence. The
-        // reachable path to it is McpActorContext.require (it refuses before this helper), and
-        // this branch keeps the same truth for the same reason.
-        assertThatThrownBy(() -> ToolResponses.requireOperator(null, "retiring an agent", "Retire it on the Crew page."))
-                .isInstanceOf(SecurityException.class)
-                .hasMessageStartingWith("MCP authentication required")
-                .hasMessageEndingWith("Retire it on the Crew page.")
-                .hasMessageNotContaining("is an operator decision");
-    }
-
-    @Test
-    void requireOperator_acceptsTheOperatorCredential() {
-        assertThatCode(() -> ToolResponses.requireOperator(ActorPrincipal.operator(null),
-                "retiring an agent", "Retire it on the Crew page."))
-                .doesNotThrowAnyException();
     }
 
     @Test

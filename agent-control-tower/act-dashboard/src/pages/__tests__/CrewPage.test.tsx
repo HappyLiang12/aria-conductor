@@ -223,7 +223,7 @@ describe('CrewPage retire refusals (Task 30)', () => {
     return retireAgent as ReturnType<typeof vi.fn>;
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i', async (status) => {
+  it.each([401, 403])('reports the failure note with the backend text for a %i', async (status) => {
     const retireAgent = await import('../../api/agents').then((m) => m.retireAgent);
     (retireAgent as ReturnType<typeof vi.fn>).mockRejectedValue({
       response: { status, data: { message: 'RETIRE_RAW_SERVER_TEXT' } },
@@ -231,13 +231,10 @@ describe('CrewPage retire refusals (Task 30)', () => {
 
     await retireOne();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/retiring an agent is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    // Neither the axios transport text nor the server's own words may appear.
-    expect(screen.queryByText(/RETIRE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/some retires failed/i)).toBeInTheDocument();
+    expect(screen.getByText(/RETIRE_RAW_SERVER_TEXT/)).toBeInTheDocument();
+    // The axios transport text never reaches the note.
     expect(screen.queryByText(/Request failed with status code/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/some retires failed/i)).not.toBeInTheDocument();
   });
 
   it('keeps the ordinary failure note for a 500, not a session notice', async () => {

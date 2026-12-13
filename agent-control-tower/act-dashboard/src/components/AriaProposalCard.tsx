@@ -1,12 +1,6 @@
 import { useEffect, useState } from 'react';
 import { decideMemoryProposal, listMemoryProposals, type MemoryProposalDecision, type MemoryProposalView } from '../api/memory';
-import { OPERATOR_REMEDY_COPY, crossSiteSessionMessage, operatorSessionMessage } from '../api/errorPresentation';
-import {
-  apiErrorMessage,
-  applyOperatorHeaders,
-  isCrossOriginRejection,
-  isOperatorRejection,
-} from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -170,7 +164,7 @@ function batchSignature(batch: BatchRead | null | undefined): string | null {
 /**
  * The in-conversation memory proposal card (spec C1/C2): Aria proposes a
  * memory entity or fact from inside the chat, and the operator decides it right
- * there through the operator-only memory route.
+ * there through the memory route.
  *
  * The card is presentational over Task 4's `proposal` item: the item's
  * `factKey`/`valueText` carry `canonicalKey`/`displayName` for an ENTITY
@@ -182,9 +176,8 @@ function batchSignature(batch: BatchRead | null | undefined): string | null {
  * same entity in between (Task 32). A set that changed since it was rendered is
  * shown and the decision waits for a fresh confirmation, so no value is ever
  * promoted that the operator did not see. A decision is authoritative on the
- * server; the card flips to the settled state only after the call resolves, and
- * a 401/403 renders the local operator-session notice instead of pretending the
- * proposal was decided. A proposal settled as `decided-elsewhere` (the panel's
+ * server; the card flips to the settled state only after the call resolves. A
+ * proposal settled as `decided-elsewhere` (the panel's
  * PENDING reconcile no longer listed it) has no known outcome; the card reports
  * exactly that and offers no decision.
  */
@@ -193,11 +186,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
   // settled item wins, so the panel stays the single owner of restored history.
   const [local, setLocal] = useState<ProposalSettledState | null>(null);
   const [inFlight, setInFlight] = useState<MemoryProposalDecision | null>(null);
-  const [error, setError] = useState<{
-    text: string;
-    operatorRejected: boolean;
-    crossOriginRejected: boolean;
-  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   // The entity whose pending proposal owns this card's decision, when the server
   // refused it for that reason. Empty string: the marker matched, the id did not.
   const [blockedEntityId, setBlockedEntityId] = useState<string | null>(null);
@@ -262,14 +251,12 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
           fresh = { facts: entityFactsOf(await listMemoryProposals('PENDING', entityId), entityId) };
         } catch (err: unknown) {
           setBatch({ unreadable: true });
-          setError({
-            text: apiErrorMessage(
+          setError(
+            apiErrorMessage(
               err,
               'The pending facts this decision also decides could not be re-read, so nothing was decided — retry.',
             ),
-            operatorRejected: isOperatorRejection(err),
-            crossOriginRejected: isCrossOriginRejection(err),
-          });
+          );
           return;
         }
         if (batchSignature(fresh) !== batchSignature(batch)) {
@@ -282,10 +269,6 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
         }
         setBatchConfirm(null);
       }
-      // Operator-only route: carry the locally established session's CSRF token
-      // at the moment of the click (the mutation also applies it; this is the
-      // same belt-and-braces posture ReviewPanels takes for approvals).
-      applyOperatorHeaders();
       await decideMemoryProposal(item.proposalId, decision);
       const next = decision === 'APPROVE' ? 'approved' : 'rejected';
       setLocal(next);
@@ -315,11 +298,7 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
         onSettled?.(item.proposalId, 'blocked-on-entity');
         return;
       }
-      setError({
-        text: apiErrorMessage(err, 'The proposal was not decided — retry.'),
-        operatorRejected: isOperatorRejection(err),
-        crossOriginRejected: isCrossOriginRejection(err),
-      });
+      setError(apiErrorMessage(err, 'The proposal was not decided — retry.'));
     } finally {
       setInFlight(null);
     }
@@ -498,62 +477,14 @@ export function AriaProposalCard({ item, onSettled }: AriaProposalCardProps) {
       )}
 
       {error && (
-        <>
-          <div className="error-text text-sm text-destructive" role="alert">
-            {error.text}
-          </div>
-          {error.operatorRejected && (
-            // The operator case keeps the memory-decision wording this card has
-            // always shown (T35's pin); the cross-site case names no action it
-            // cannot attribute and uses the origin remedy.
-            <OperatorSessionNotice crossOrigin={error.crossOriginRejected} />
-          )}
-        </>
+        <div className="error-text text-sm text-destructive" role="alert">
+          {error}
+        </div>
       )}
       </div>
     </Card>
   );
 }
 
-/**
- * The operator-session notice every refusal surface shows: one component, one
- * remedy (`OPERATOR_REMEDY_COPY`), so the copy can no longer drift into a
- * second answer that does not work. MemoryPage and `ErrorNotice` render it too.
- *
- * `actionLabel` names the refused action ("Applying the fleet runtime"); a
- * caller with no single action to name omits it and keeps the memory wording,
- * which covers the Memory page's refused reads as well as its decisions.
- *
- * `crossOrigin` selects the cross-site remedy instead: the 403 said the request
- * came from a page the backend does not trust, so the operator-session remedy
- * would answer the wrong question. Same notice, same testid, one copy each.
- *
- * The root is a `<span>` with `role="status"` rather than a `<div>`: one caller
- * (the decide-proposal confirmation, `ConfirmDialog`) renders its message inside
- * a `<p>`, where a block element is invalid HTML, and a refusal must be
- * announced, not merely drawn — the ordinary error path beside it is
- * `role="alert"`. Every other caller places it as the only child of a block
- * container, so it still occupies its own line.
- */
-export function OperatorSessionNotice({
-  actionLabel,
-  crossOrigin,
-}: { actionLabel?: string; crossOrigin?: boolean } = {}) {
-  const text = crossOrigin
-    ? crossSiteSessionMessage(actionLabel ?? 'This change')
-    : actionLabel === undefined
-      ? `Memory decisions are operator-only. ${OPERATOR_REMEDY_COPY}`
-      : operatorSessionMessage(actionLabel);
-  return (
-    <span
-      className="ask-ctx inline-block rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-sm text-warning"
-      data-testid="operator-session-notice"
-      role="status"
-    >
-      {text}{' '}
-      Nothing was changed by the refused call.
-    </span>
-  );
-}
-
 export default AriaProposalCard;
+

@@ -5,7 +5,7 @@ import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills,
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
 import { presentError, type PresentedError } from '../api/errorPresentation';
-import { isOperatorRejection, apiErrorMessage } from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import { sanitizeTechnicalText } from '../utils/reference';
 import { TOKEN_COUNT_NOT_REPORTED } from '../utils/tokenUsage';
 import type {
@@ -181,9 +181,6 @@ export default function CrewPage() {
   const [retireBusy, setRetireBusy] = useState(false);
   const [retireNote, setRetireNote] = useState<string | null>(null);
   const [retireNoteFailed, setRetireNoteFailed] = useState(false);
-  // retireAgent is operator-only server-side; a refusal is rendered as the
-  // operator-session notice (what to do), never as the transport message.
-  const [retireRefusal, setRetireRefusal] = useState<unknown | null>(null);
   // Bulk retire is destructive, so it is gated behind a confirmation: the
   // Retire selected… control only opens this flag, never the retire itself.
   const [confirmingRetire, setConfirmingRetire] = useState(false);
@@ -439,39 +436,28 @@ export default function CrewPage() {
   const retireSelected = async () => {
     setRetireBusy(true);
     setRetireNote(null);
-    setRetireRefusal(null);
     const failures: string[] = [];
-    let refusal: unknown | null = null;
     for (const id of [...selectedAgents]) {
       try {
         await retireAgent(id);
       } catch (e) {
-        // A refused call is an authority problem, not a failed agent: it gets the
-        // operator-session notice, and the transport text stays out of the note.
-        if (isOperatorRejection(e)) {
-          refusal = refusal ?? e;
-        } else {
-          // Not a refusal: the backend's own text, never the bare transport message.
-          // UX-03: name the agent from the roster; an unknown one is human text,
-          // never an eight-character slice of a technical id.
-          const agentName =
-            activeAgents.find((a) => a.id === id)?.name?.trim() || 'Unknown agent';
-          failures.push(
-            `${agentName}: ${sanitizeTechnicalText(apiErrorMessage(e, (e as Error)?.message ?? 'failed'))}`,
-          );
-        }
+        // The backend's own text, never the bare transport message.
+        // UX-03: name the agent from the roster; an unknown one is human text,
+        // never an eight-character slice of a technical id.
+        const agentName =
+          activeAgents.find((a) => a.id === id)?.name?.trim() || 'Unknown agent';
+        failures.push(
+          `${agentName}: ${sanitizeTechnicalText(apiErrorMessage(e, (e as Error)?.message ?? 'failed'))}`,
+        );
       }
     }
     setSelectedAgents(new Set());
     setRetireBusy(false);
-    setRetireRefusal(refusal);
     setRetireNoteFailed(failures.length > 0);
     setRetireNote(
       failures.length
         ? `Some retires failed — ${failures.join('; ')}`
-        : refusal
-          ? null
-          : 'Selected agents retired.',
+        : 'Selected agents retired.',
     );
     queryClient.invalidateQueries({ queryKey: ['agents'] });
   };
@@ -758,15 +744,6 @@ export default function CrewPage() {
                 ? <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                 : <Eraser className="mt-0.5 size-4 shrink-0" aria-hidden="true" />}
               <span className="min-w-0 break-words wrap-anywhere">{retireNote}</span>
-            </div>
-          )}
-          {retireRefusal != null && (
-            <div className="mt-2">
-              <ErrorNotice
-                presented={presentError(retireRefusal, 'The retire was refused.')}
-                operatorSession
-                actionLabel="Retiring an agent"
-              />
             </div>
           )}
         </SectionCard>

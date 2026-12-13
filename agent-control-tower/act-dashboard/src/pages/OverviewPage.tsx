@@ -13,7 +13,6 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { useDrawerContext } from '../components/DrawerContext';
 import { approveApproval, answerAsk, rejectApproval } from '../api/approvals';
 import { transitionKanbanItem } from '../api/kanban';
-import { applyOperatorHeaders } from '../api/operatorSession';
 import { openConfigure, presentError, type PresentedError } from '../api/errorPresentation';
 import { useDecisionQueue, type DecisionRow } from '../hooks/useDecisionQueue';
 import { useAttentionQueue, type AttentionRow } from '../hooks/useAttentionQueue';
@@ -66,17 +65,13 @@ export default function OverviewPage() {
   };
 
   const decideMutation = useMutation({
-    mutationFn: async ({ row, approved }: { row: DecisionRow; approved: boolean }) => {
-      applyOperatorHeaders();
-      return approved ? approveApproval(row.approvalId) : rejectApproval(row.approvalId);
-    },
+    mutationFn: async ({ row, approved }: { row: DecisionRow; approved: boolean }) =>
+      approved ? approveApproval(row.approvalId) : rejectApproval(row.approvalId),
   });
 
   const answerMutation = useMutation({
-    mutationFn: async ({ row, answer }: { row: DecisionRow; answer: string }) => {
-      applyOperatorHeaders();
-      return answerAsk(row.approvalId, { answer, approved: true });
-    },
+    mutationFn: async ({ row, answer }: { row: DecisionRow; answer: string }) =>
+      answerAsk(row.approvalId, { answer, approved: true }),
   });
 
   const runDecision = (row: DecisionRow, approved: boolean) => {

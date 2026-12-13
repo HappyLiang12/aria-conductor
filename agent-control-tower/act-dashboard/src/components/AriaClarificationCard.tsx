@@ -1,12 +1,6 @@
 import { useState } from 'react';
 import { answerAsk } from '../api/approvals';
-import { OPERATOR_REMEDY_COPY, crossSiteSessionMessage } from '../api/errorPresentation';
-import {
-  apiErrorMessage,
-  applyOperatorHeaders,
-  isCrossOriginRejection,
-  isOperatorRejection,
-} from '../api/operatorSession';
+import { apiErrorMessage } from '../api/operatorSession';
 import type { PanelItem } from './ariaPanelState';
 import { runRef } from '../utils/reference';
 import { CopyReferenceButton } from './TechnicalReference';
@@ -51,7 +45,6 @@ export function AriaClarificationCard({
     if (settled || submitting || text === '') return;
     setSubmitting(true);
     setError(null);
-    applyOperatorHeaders();
     try {
       await answerAsk(item.approvalId, { approved: true, answer: text });
       onSettled('answered');
@@ -64,20 +57,7 @@ export function AriaClarificationCard({
         onSettled('expired', apiErrorMessage(err, 'This question is no longer waiting for an answer.'));
         return;
       }
-      setError(
-        isCrossOriginRejection(err)
-          // Task 37: the cross-origin 403 is not an authority refusal; its remedy
-          // is the trusted origin, not a grant.
-          ? `${crossSiteSessionMessage('Answering this question')} Nothing was sent by the refused call.`
-          : isOperatorRejection(err)
-          // Same posture as the Review panels: say the refusal, say what the
-          // operator can do about it, and say that nothing was sent. The remedy
-          // is the shared copy (Task 35) — a reload cannot restore an operator
-          // session, so this card must not suggest one.
-          ? `Your operator session was refused this answer: ${apiErrorMessage(err, 'operator-only route')}. `
-            + `Answering is operator-only. ${OPERATOR_REMEDY_COPY} Nothing was sent by the refused call.`
-          : apiErrorMessage(err, 'The answer could not be sent — the question is still waiting; retry.'),
-      );
+      setError(apiErrorMessage(err, 'The answer could not be sent — the question is still waiting; retry.'));
     } finally {
       setSubmitting(false);
     }

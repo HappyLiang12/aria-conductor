@@ -163,19 +163,16 @@ describe('ConfigureModal runtime apply refusals (Task 30)', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Confirm$/ }));
   }
 
-  it.each([401, 403])('renders the operator-session notice for a %i', async (status) => {
+  it.each([401, 403])('renders the backend error text for a %i', async (status) => {
     mockedApply.mockRejectedValue({
       response: { status, data: { message: 'RUNTIME_RAW_SERVER_TEXT' } },
     });
 
     await applyRuntime();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/applying the fleet runtime is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    // The old pane printed `Apply failed: <axios message>`; neither half may survive.
+    expect(await screen.findByText('RUNTIME_RAW_SERVER_TEXT')).toBeInTheDocument();
+    // The old pane printed `Apply failed: <axios message>`; that wrapper is gone.
     expect(screen.queryByText(/Apply failed/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/RUNTIME_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
   });
 
   it('keeps the ordinary error path for a 500', async () => {
@@ -222,7 +219,7 @@ describe('ConfigureModal runtime apply refusal visibility (Task 33)', () => {
     screen.queryByRole('dialog', { name: /apply runtime/i, hidden: true });
 
   it.each([401, 403])(
-    'closes the confirm dialog and puts the %i refusal in the Configure pane',
+    'closes the confirm dialog and puts the %i error in the Configure pane',
     async (status) => {
       mockedApply.mockRejectedValue({
         response: { status, data: { message: 'RUNTIME_RAW_SERVER_TEXT' } },
@@ -230,10 +227,9 @@ describe('ConfigureModal runtime apply refusal visibility (Task 33)', () => {
 
       await confirmApply();
 
-      const notice = await within(configureDialog()).findByTestId('operator-session-notice');
+      const notice = await within(configureDialog()).findByText('RUNTIME_RAW_SERVER_TEXT');
       // In the pane the operator is left in, and really visible there.
       expect(notice).toBeVisible();
-      expect(notice).toHaveTextContent(/applying the fleet runtime is operator-only/i);
       expect(applyConfirmDialog()).not.toBeInTheDocument();
     },
   );

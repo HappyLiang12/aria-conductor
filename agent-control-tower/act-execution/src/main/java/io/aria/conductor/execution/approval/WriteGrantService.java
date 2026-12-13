@@ -2,7 +2,6 @@ package io.aria.conductor.execution.approval;
 
 import io.aria.conductor.common.model.AcpPermissionRequest;
 import io.aria.conductor.common.repository.AcpPermissionRequestRepository;
-import io.aria.conductor.common.security.ActorPrincipal;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -26,9 +25,9 @@ import java.util.UUID;
  * be repeated a second time through the platform MCP boundary.
  *
  * <p>Neither method accepts a caller-supplied actor identity: a grant is bound
- * to the run, and {@link #grant(ActorPrincipal, UUID, String, String, Instant)}
- * requires the authenticated operator principal that the decision surface
- * resolved from its own transport. The grant is a ledger row (kind
+ * to the run, and the grant ledger is written only by the decision path that
+ * has already settled the approval (the REST route, or the MCP approval gate
+ * after an approved operator card). The grant is a ledger row (kind
  * {@code WRITE_GRANT}, correlation key {@code platform-mcp / grant:<digest>}),
  * so the one-use property is enforced by the database: {@code consumed_at} is
  * written once under the row's optimistic lock, and a lost race reports the
@@ -58,29 +57,14 @@ public class WriteGrantService {
     }
 
     /**
-     * Operator-authorized one-use authorization for exactly one matching call.
+     * Ledger primitive: records — or refreshes — the single authorization for the
+     * identical {@code (run, tool, digest)} call. A refresh replaces the previous,
+     * already consumed authorization; it never accumulates a second outstanding
+     * use for the identical call.
      *
-     * @throws SecurityException when the principal is not an active operator
-     */
-    public void grant(ActorPrincipal operator, UUID runId, String toolName, String argumentsDigest,
-                      Instant expiresAt) {
-        ActorPrincipal principal = Objects.requireNonNull(operator, "operator");
-        principal.requireOperator();
-        principal.requireActive(clock.instant());
-        grant(runId, toolName, argumentsDigest, expiresAt);
-    }
-
-    /**
-     * Ledger primitive behind {@link #grant(ActorPrincipal, UUID, String, String, Instant)}
-     * and the coordinator's decision path (which has already verified the
-     * operator): records — or refreshes — the single authorization for the
-     * identical {@code (run, tool, digest)} call. A refresh replaces the
-     * previous, already consumed authorization; it never accumulates a second
-     * outstanding use for the identical call.
-     *
-     * <p>Package-visible on purpose: the only production caller is the
-     * permission coordinator, which reaches it after {@code requireOperator()},
-     * so an authorization can never be created without an authenticated operator.
+     * <p>Package-visible on purpose: the only production caller is the permission
+     * coordinator after a settled approval, so an authorization can never be
+     * created without a decision.
      */
     synchronized void grant(UUID runId, String toolName, String argumentsDigest, Instant expiresAt) {
         Objects.requireNonNull(runId, "runId");

@@ -1,4 +1,4 @@
-import { apiErrorMessage, isCrossOriginRejection, isOperatorRejection } from './operatorSession';
+import { apiErrorMessage } from './operatorSession';
 import { sanitizeTechnicalText } from '../utils/reference';
 
 export type ConfigureTab = 'llm' | 'runtime' | 'config';
@@ -36,20 +36,6 @@ export interface PresentedError {
   remedy?: string;
   /** The backend's stable failure identity, when it served one. */
   code?: string;
-  /**
-   * The route refused the call for want of the local operator (401/403). A
-   * caller whose action is operator-only renders the operator-session notice
-   * for this instead of `text`, which on a refusal points at nothing. Set only
-   * when the server refused, so every other presentation shape is unchanged.
-   */
-  operatorRejected?: true;
-  /**
-   * The 403 carried the cross-origin marker: the request came from a page the
-   * backend does not trust, which is not an authority problem. Callers that
-   * render the operator-session notice render the cross-site remedy for this
-   * instead. Absent (never false) on every other presentation.
-   */
-  crossOriginRejected?: true;
 }
 
 const LLM_ACTION: ErrorAction = { tab: 'llm', label: 'Open Configure → LLM Providers' };
@@ -193,61 +179,5 @@ export function presentError(error: unknown, fallback: string): PresentedError {
     action: errorActionForSurface(surface) ?? errorActionFor(text),
     code,
     ...(remedy !== null ? { remedy } : {}),
-    // Absent rather than false: a presented error keeps its exact previous shape
-    // unless the server actually refused, so no consumer reads a new key.
-    ...(isOperatorRejection(error) ? { operatorRejected: true as const } : {}),
-    ...(isCrossOriginRejection(error) ? { crossOriginRejected: true as const } : {}),
   };
-}
-
-/**
- * The ONE remedy for an operator-only route's 401/403 refusal.
- *
- * The resolver's documented deployment is single-operator localhost, so a
- * loopback request is the operator automatically; a remote operator is refused
- * by design and there is no token entry in the dashboard. A reload cannot
- * change who the server thinks the operator is, so "reload the page and retry"
- * was advice that could not work — the operator reloaded, was refused again,
- * and the notice was indistinguishable from a decoration.
- *
- * Every surface that reports a refusal composes this constant instead of
- * restating the remedy: the shared notice, the approval and clarification
- * cards, the Review panel and the error notice. `errorPresentation.test.ts`
- * pins it as the working remedy and pins both bad phrases out.
- */
-export const OPERATOR_REMEDY_COPY = (
-  'Open the dashboard on the machine that runs the backend — loopback requests are the operator '
-  + 'automatically. From another machine, the operator who runs the backend must grant access with '
-  + 'the server\'s operator credential; the dashboard has no token entry. Reloading the page cannot '
-  + 'change who the server thinks you are.'
-);
-
-/**
- * What an operator reads when an operator-only route refused a named action
- * (401/403). The producer of the shared notice; it builds on
- * `OPERATOR_REMEDY_COPY` so the remedy has exactly one source.
- */
-export function operatorSessionMessage(actionLabel: string): string {
-  return `${actionLabel} is operator-only, so the server refused it. ${OPERATOR_REMEDY_COPY}`;
-}
-
-/**
- * The OTHER refusal the operator routes serve with a 403: the request's Origin
- * named a page the backend does not trust (`CROSS_ORIGIN_REJECTION_MARKER`). It
- * is not an authority problem, so the operator remedy — "the operator who runs
- * the backend must grant access" — answers the wrong question: no grant makes a
- * forged cross-site request trusted. The fix is to use an origin the backend
- * allows, which is what this says. One copy, composed by every refusal surface
- * that distinguishes the two cases.
- */
-export const CROSS_SITE_REMEDY_COPY = (
-  'The request came from a page whose origin the backend does not trust, so it refused the change '
-  + '— this is not a missing operator session. Open the dashboard on the origin the backend trusts '
-  + '(the front end it was started with) and make the change there.'
-);
-
-/** The cross-site refusal for a named action; builds on `CROSS_SITE_REMEDY_COPY`. */
-export function crossSiteSessionMessage(actionLabel: string): string {
-  return `${actionLabel} was refused as a cross-site request, not for want of the operator. `
-    + CROSS_SITE_REMEDY_COPY;
 }

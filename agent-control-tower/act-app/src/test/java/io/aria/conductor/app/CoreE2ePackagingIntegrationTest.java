@@ -147,7 +147,6 @@ class CoreE2ePackagingIntegrationTest {
                     // talks to instead of api.github.com.
                     "harness/io/aria/conductor/app/e2e/CoreE2eGitHubMock.class",
                     "harness/io/aria/conductor/app/e2e/CoreE2eScenarios.class",
-                    "harness/io/aria/conductor/app/e2e/CoreE2eWorkerTokens.class",
                     "harness/io/aria/conductor/app/e2e/CoreE2eProcessBackend.class",
                     "harness/io/aria/conductor/app/e2e/CoreE2eProcessBackend$State.class",
                     "harness/io/aria/conductor/app/e2e/CoreE2eOpenCodeAdapter.class",

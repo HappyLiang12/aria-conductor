@@ -6,18 +6,10 @@ import AriaActivityStrip from '../AriaActivityStrip';
 import AriaApprovalCard from '../AriaApprovalCard';
 import AriaClarificationCard from '../AriaClarificationCard';
 import AriaProposalCard from '../AriaProposalCard';
-import { OperatorSessionNotice } from '../AriaProposalCard';
 import { AriaMessage } from './AriaMessage';
 
 type ApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 type ClarificationItem = Extract<PanelItem, { kind: 'clarification' }>;
-
-/** What the panel reports for one reconcile read that was refused or failed. */
-export interface AriaReconcileFailure {
-  text: string;
-  operatorRejected: boolean;
-  action: string;
-}
 
 /**
  * The scrollable transcript: empty state, read failures, every conversation
@@ -35,9 +27,7 @@ export function AriaThread({
   busy,
   isEmpty,
   historyError,
-  reconcileFailure,
   reconcileFaultText,
-  refusedReadsLabel,
   suggestions,
   sendDisabled,
   stackRef,
@@ -55,9 +45,7 @@ export function AriaThread({
   busy: boolean;
   isEmpty: boolean;
   historyError: string | null;
-  reconcileFailure: AriaReconcileFailure[];
   reconcileFaultText: string | null;
-  refusedReadsLabel: string | null;
   suggestions: string[];
   sendDisabled: boolean;
   stackRef: RefObject<HTMLDivElement | null>;
@@ -96,17 +84,10 @@ export function AriaThread({
         </div>
       )}
 
-      {/* A reconcile read that failed. A refusal is an authority problem with a
-          remedy, so it reads as the shared notice (naming the read that was
-          refused); a fault keeps the server's own text. */}
-      {reconcileFailure.some((failure) => !failure.operatorRejected) && (
+      {/* A reconcile read that failed, reported with the server's own text. */}
+      {reconcileFaultText && (
         <div role="alert" className="mx-3 my-2 text-sm leading-[22px] text-destructive">
           {reconcileFaultText}
-        </div>
-      )}
-      {reconcileFailure.some((failure) => failure.operatorRejected) && refusedReadsLabel !== null && (
-        <div className="mx-3 my-2">
-          <OperatorSessionNotice actionLabel={refusedReadsLabel} />
         </div>
       )}
 

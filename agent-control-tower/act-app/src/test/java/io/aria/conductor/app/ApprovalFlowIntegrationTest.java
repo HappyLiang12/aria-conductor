@@ -14,13 +14,9 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.TestPropertySource;
 
 import java.time.Instant;
 import java.util.List;
@@ -39,22 +35,12 @@ import static org.assertj.core.api.Assertions.assertThat;
  * pending approval triplet is seeded through the repositories against a REST-created
  * agent, and the journey continues over the real endpoints from there.
  * <p>
- * The decision route is operator-only (spec §6.2): the journeys present the
- * separately configured operator bearer credential — a worker credential would
- * be 403, and an anonymous or unverifiable-bearer request from the loopback
- * harness resolves as the operator by design (loopback auto-authority); a
- * forwarded non-loopback client is still 401.
+ * Phase 1 removed human authentication: every REST route executes directly as
+ * the local operator, so the journey (and the retry/terminal cases) carries no
+ * credential at all.
  */
 @Import(NoopLlmTestConfig.class)
-@TestPropertySource(properties = {
-        "aria.operator.bearer-token=" + ApprovalFlowIntegrationTest.OPERATOR_CREDENTIAL,
-        // The loopback harness peer is a trusted proxy so a test can forward an
-        // X-Forwarded-For client address and exercise the non-loopback refusal.
-        "aria.operator.trusted-proxies=127.0.0.1"
-})
 class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
-
-    static final String OPERATOR_CREDENTIAL = "approval-flow-operator-credential";
 
     @Autowired
     TestRestTemplate restTemplate;
@@ -68,19 +54,13 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
     @Autowired
     ApprovalRepository approvalRepository;
 
-    @Autowired
-    org.springframework.context.ApplicationContext applicationContext;
-
     // ---- helpers ----
 
-    /** The one authenticated operator of this installation; never a worker token. */
+    /** Phase 1: no human authentication — the decision route takes the plain body. */
     private ResponseEntity<Map> decide(UUID approvalId, boolean approved, String reason) {
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(OPERATOR_CREDENTIAL);
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        return restTemplate.exchange(
-                "/api/v1/approvals/" + approvalId + "/decide", HttpMethod.POST,
-                new HttpEntity<>(Map.of("approved", approved, "reason", reason), headers), Map.class);
+        return restTemplate.postForEntity(
+                "/api/v1/approvals/" + approvalId + "/decide",
+                Map.of("approved", approved, "reason", reason), Map.class);
     }
 
     private String createAgent(String name) {
@@ -187,8 +167,8 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
         Map<String, Object> detail = findById(listPending(), approval.getId());
         assertThat(detail).as("seeded approval must appear in pending list").isNotNull();
         assertThat(detail.get("riskTier"))
-                .as("catalog OPERATOR_ONLY maps to PUSH; the no-catalog fallback is READ")
-                .isEqualTo("PUSH");
+                .as("catalog OPERATOR_ONLY maps to DESTRUCTIVE; the no-catalog fallback is READ")
+                .isEqualTo("DESTRUCTIVE");
         assertThat(detail.get("toolPolicy"))
                 .as("the catalog's policy is carried; the no-catalog fallback is null")
                 .isEqualTo("OPERATOR_ONLY");
@@ -241,96 +221,6 @@ class ApprovalFlowIntegrationTest extends BaseH2IntegrationTest {
         ResponseEntity<Map> response = decide(UUID.randomUUID(), true, "n/a");
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody().get("error")).asString().contains("Approval not found");
-    }
-
-    /**
-     * An explicit but unverifiable bearer counts as "no identity presented"
-     * (local-authority simplification): from the loopback harness it falls
-     * through to the loopback operator rule and the decision is processed.
-     */
-    @Test
-    void decide_withAnUnverifiableBearerFallsThroughToLoopbackAuthority() {
-        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth("not-a-real-credential");
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        ResponseEntity<Map> response = restTemplate.exchange(
-                "/api/v1/approvals/" + approval.getId() + "/decide", HttpMethod.POST,
-                new HttpEntity<>(Map.of("approved", true, "reason", "forged attempt"), headers), Map.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody().get("status")).isEqualTo("processed");
-        Approval decided = approvalRepository.findById(approval.getId()).orElseThrow();
-        assertThat(decided.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
-    }
-
-    /**
-     * A request forwarded from a trusted loopback proxy for a non-loopback
-     * client has no identity at all: the decision route is closed (401) and the
-     * ask stays untouched. This is the tier that pins the refusal for callers
-     * outside the local operator's machine.
-     */
-    @Test
-    void decide_fromANonLoopbackClientWithoutCredentials_returns401AndLeavesTheAskPending() {
-        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth("not-a-real-credential");
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("X-Forwarded-For", "203.0.113.7");
-        ResponseEntity<Map> response = restTemplate.exchange(
-                "/api/v1/approvals/" + approval.getId() + "/decide", HttpMethod.POST,
-                new HttpEntity<>(Map.of("approved", true, "reason", "forged attempt"), headers), Map.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(response.getBody().get("error")).isEqualTo("Operator session required");
-        assertThat(approvalRepository.findById(approval.getId()).orElseThrow().getStatus())
-                .isEqualTo(ApprovalStatus.PENDING);
-    }
-
-    /**
-     * Loopback auto-authority (local-authority simplification): an anonymous
-     * request from the loopback harness resolves as the operator by design, so
-     * the decision is processed at the integration tier.
-     */
-    @Test
-    void decide_fromLoopbackWithoutCredentials_isOperatorAuthorized() {
-        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
-
-        ResponseEntity<Map> response = restTemplate.postForEntity(
-                "/api/v1/approvals/" + approval.getId() + "/decide",
-                Map.of("approved", true, "reason", "anonymous"), Map.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody().get("approvalId")).isEqualTo(approval.getId().toString());
-        assertThat(response.getBody().get("approved")).isEqualTo(true);
-        assertThat(response.getBody().get("status")).isEqualTo("processed");
-
-        Approval decided = approvalRepository.findById(approval.getId()).orElseThrow();
-        assertThat(decided.getStatus()).isEqualTo(ApprovalStatus.APPROVED);
-        assertThat(decided.getDecidedAt()).isNotNull();
-    }
-
-    /** A valid worker credential is authenticated but never operator-authorized (403). */
-    @Test
-    void decide_withWorkerCredential_returns403AndLeavesTheApprovalPending() {
-        Approval approval = seedPendingApproval("shell_exec", "{\"cmd\":\"ls\"}");
-        io.aria.conductor.execution.security.ActorTokenService actorTokens =
-                applicationContext.getBean(io.aria.conductor.execution.security.ActorTokenService.class);
-        String workerToken = actorTokens.issueWorker(approval.getRunId(), Instant.now().plusSeconds(600));
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(workerToken);
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        ResponseEntity<Map> response = restTemplate.exchange(
-                "/api/v1/approvals/" + approval.getId() + "/decide", HttpMethod.POST,
-                new HttpEntity<>(Map.of("approved", true, "reason", "self-approval"), headers), Map.class);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
-        assertThat(response.getBody().get("error")).isEqualTo("Operator authority required");
-        assertThat(approvalRepository.findById(approval.getId()).orElseThrow().getStatus())
-                .isEqualTo(ApprovalStatus.PENDING);
     }
 
     @Test

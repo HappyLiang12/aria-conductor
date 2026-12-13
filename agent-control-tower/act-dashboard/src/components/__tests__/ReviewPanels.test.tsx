@@ -114,10 +114,8 @@ describe('DecisionPanel', () => {
     expect(await screen.findByText('Action rejected — please retry.')).toBeInTheDocument();
   });
 
-  // Task 35: a refused decision names the one remedy that can work. The panel
-  // keeps its own sentence structure (the server's wording, "nothing was
-  // decided") but the remedy clause is the shared constant, not a reload.
-  it('names the remedy that can work when the operator session is refused', async () => {
+  // A refused decision reports the backend's own text.
+  it('shows the backend text when a decision is refused', async () => {
     mockedApprove.mockRejectedValue({
       response: { status: 403, data: { message: 'Operator session required' } },
     });
@@ -127,11 +125,7 @@ describe('DecisionPanel', () => {
 
     await userEvent.click(screen.getAllByRole('button', { name: 'Approve' })[0]);
 
-    const refusal = await screen.findByText(/Approvals are operator-only/i);
-    expect(refusal).toHaveTextContent(/open the dashboard on the machine that runs the backend/i);
-    expect(refusal).toHaveTextContent(/nothing was decided by the refused call/i);
-    expect(refusal).not.toHaveTextContent(/reload the page and retry/i);
-    expect(refusal).not.toHaveTextContent(/reload and try again/i);
+    expect(await screen.findByText('Operator session required')).toBeInTheDocument();
   });
 
   it('resolving an ask also invalidates the kanban-items cache', async () => {
@@ -466,11 +460,8 @@ describe('DecisionPanel CLARIFICATION asks (waiting input)', () => {
     expect(await screen.findByText('Finalize rejected — please retry.')).toBeInTheDocument();
   });
 
-  // Task 41 m4: Finalize is not operator-gated, so the only refusal it can
-  // receive is RunController's cross-site 403 `{error: <marker>}` — the panel
-  // used to print the bare marker with no remedy. The cross-site notice names
-  // the action that was actually refused (finalizing, not approving).
-  it('gives the cross-site remedy when finalize is refused for its origin', async () => {
+  // Finalize's refusal reports the backend's own text.
+  it('shows the server text when finalize is refused', async () => {
     mockedFinalize.mockRejectedValue({
       response: { status: 403, data: { error: 'Cross-origin operator mutation rejected' } },
     });
@@ -478,13 +469,7 @@ describe('DecisionPanel CLARIFICATION asks (waiting input)', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /finalize/i }));
 
-    const refusal = await screen.findByText(/refused as a cross-site request/i);
-    expect(refusal).toHaveTextContent(/finalizing this run/i);
-    expect(refusal).toHaveTextContent(/origin the backend trusts/i);
-    expect(refusal).toHaveTextContent(/not a missing operator session/i);
-    // Neither the bare server marker nor the generic retry line survives.
-    expect(screen.queryByText(/Cross-origin operator mutation rejected/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Finalize rejected — please retry.')).not.toBeInTheDocument();
+    expect(await screen.findByText('Cross-origin operator mutation rejected')).toBeInTheDocument();
   });
 });
 

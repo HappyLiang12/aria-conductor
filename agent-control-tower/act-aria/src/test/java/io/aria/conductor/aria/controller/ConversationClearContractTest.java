@@ -8,27 +8,21 @@ import io.aria.conductor.aria.service.AriaService;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
 import io.aria.conductor.test.DataJpaTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
-import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * The user-visible Clear contract, on the shipped repositories (embedded H2), not on
@@ -64,17 +58,13 @@ class ConversationClearContractTest extends DataJpaTestBase {
     private final AriaService ariaService = mock(AriaService.class);
     private final io.aria.conductor.agent.service.RunService runService =
             mock(io.aria.conductor.agent.service.RunService.class);
-    private final OperatorAuthorityResolver operatorAuthority = mock(OperatorAuthorityResolver.class);
 
     private AriaConversationController controller;
 
     @BeforeEach
     void setUp() {
         controller = new AriaConversationController(runs, conversationRuns, trajectories, auditEvents,
-                toolCalls, ariaService, runService, mock(ApprovalRepository.class), liveTranscripts,
-                operatorAuthority);
-        when(operatorAuthority.resolveOperator(any(), anyBoolean()))
-                .thenReturn(ActorPrincipal.operator(null));
+                toolCalls, ariaService, runService, mock(ApprovalRepository.class), liveTranscripts);
     }
 
     @Test
@@ -97,8 +87,7 @@ class ConversationClearContractTest extends DataJpaTestBase {
         assertThat(before.getRunCount()).isEqualTo(1);
         assertThat(controller.getTimeline("conv-cleared").getBody()).hasSize(1);
 
-        ResponseEntity<Object> deleted = controller.deleteConversation("conv-cleared",
-                new MockHttpServletRequest());
+        ResponseEntity<Object> deleted = controller.deleteConversation("conv-cleared");
         assertThat(deleted.getStatusCode().value()).isEqualTo(204);
         flushAndClear();
 
@@ -135,7 +124,7 @@ class ConversationClearContractTest extends DataJpaTestBase {
                 "conv-live-y", "user", "other", base));
         flushAndClear();
 
-        assertThat(controller.deleteConversation("conv-live-x", new MockHttpServletRequest())
+        assertThat(controller.deleteConversation("conv-live-x")
                 .getStatusCode().value()).isEqualTo(204);
         flushAndClear();
 

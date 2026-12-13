@@ -2,7 +2,6 @@ package io.aria.conductor.mcp.tools;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
-import io.aria.conductor.common.security.ActorPrincipal;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.LinkedHashMap;
@@ -87,28 +86,6 @@ public final class ToolResponses {
         return "MCP authentication required: this call carried no verifiable credential, so its "
                 + "caller was not identified and the tool refused it before any authority "
                 + "decision. " + surface;
-    }
-
-    /**
-     * Applies the operator authority boundary before any service call: only the
-     * transport-resolved OPERATOR passes, and an absent actor fails closed (there is no
-     * credential to honour).
-     *
-     * <p>{@link #operatorOnly}'s "is an operator decision" is reserved for the worker case, the
-     * one caller the platform actually identified and then refused (T48 / rev-mcp m3). An absent
-     * actor gets {@link #unauthenticated}: nothing was decided about it, because nothing
-     * identified it.
-     *
-     * @throws SecurityException carrying {@link #operatorOnly} for a worker, {@link #unauthenticated}
-     *                           for an absent actor
-     */
-    static void requireOperator(ActorPrincipal actor, String action, String surface) {
-        if (actor == null) {
-            throw new SecurityException(unauthenticated(surface));
-        }
-        if (actor.role() != ActorPrincipal.Role.OPERATOR) {
-            throw new SecurityException(operatorOnly(action, surface));
-        }
     }
 
     private static String write(Map<String, Object> body) {

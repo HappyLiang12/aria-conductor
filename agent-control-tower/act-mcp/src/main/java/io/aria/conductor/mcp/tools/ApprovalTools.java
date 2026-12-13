@@ -1,11 +1,12 @@
 package io.aria.conductor.mcp.tools;
 
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.approval.ApprovalQueryService;
 import io.aria.conductor.execution.approval.PermissionChoice;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import io.aria.conductor.execution.mcp.McpProperties;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.mcp.McpActorContext;
 import io.aria.conductor.mcp.catalog.ToolCatalog;
 import lombok.RequiredArgsConstructor;
@@ -19,12 +20,11 @@ import java.util.UUID;
 
 /**
  * Approval surfaces of the platform MCP endpoint. {@code decide_approval} is
- * OPERATOR_ONLY in the reviewed {@link ToolPolicyRegistry}: the MCP transports
- * carry run-scoped worker credentials only, so a worker can never approve
- * itself. The tool resolves identity exclusively from the transport context
- * (never from tool JSON) and dispatches the decision to the permission
- * coordinator, which owns the operator check, the state/expiry re-check and the
- * delivery tracking of native permission asks.
+ * DESTRUCTIVE in the reviewed catalog, so the unified policy in front of every
+ * MCP tool governs it (FULL executes immediately; ASK/AUTO gate the decision
+ * itself). One anti-deadlock guard stays in the tool: the run a call is bound
+ * to may never decide that same run's approval, so a caller cannot approve
+ * itself even in FULL mode.
  */
 @Slf4j
 @Component
@@ -36,7 +36,7 @@ public class ApprovalTools implements McpTool {
     private final ApprovalQueryService approvalQueryService;
     private final io.aria.conductor.execution.approval.ApprovalGate approvalGate;
     private final PermissionCoordinator permissionCoordinator;
-    private final ToolPolicyRegistry toolPolicies;
+    private final ApprovalRepository approvalRepository;
     private final McpProperties mcpProperties;
 
     @Tool(name = "list_approvals",
@@ -54,8 +54,8 @@ public class ApprovalTools implements McpTool {
     }
 
     @Tool(name = "decide_approval",
-            description = "Decide a PENDING approval gate (approve or deny). Operator authority only: the transport-resolved caller must be the authenticated OPERATOR — a run-scoped worker credential is refused with FORBIDDEN and no approval changes state."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
+            description = "Decide a PENDING approval gate (approve or deny). A caller bound to a run may not decide that same run's approval."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
     public String decideApproval(
             @ToolParam(description = "Approval id") UUID approvalId,
             @ToolParam(description = "true = approve, false = deny") boolean approved,
@@ -63,18 +63,22 @@ public class ApprovalTools implements McpTool {
                     required = false) String reason,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            // Reviewed tool policy: decide_approval is OPERATOR_ONLY, and an
-            // unclassified tool name stays gated. The MCP surface is the worker
-            // surface, so this refuses every run-scoped credential — with the
-            // actionable refusal that names where the operator decides, then the
-            // catalog check, so a future misclassification cannot widen authority.
-            ToolResponses.requireOperator(actor, "deciding an approval", "Decide it in the Review Queue.");
-            toolPolicies.requireAuthority(DECIDE_APPROVAL, actor);
+            UUID callerRunId = McpActorContext.runIdOf(toolContext);
+            if (callerRunId != null) {
+                // The single anti-deadlock guard: a run may decide other runs' gates,
+                // never its own.
+                UUID ownerRunId = approvalRepository.findById(approvalId)
+                        .map(Approval::getRunId)
+                        .orElse(null);
+                if (callerRunId.equals(ownerRunId)) {
+                    throw new SecurityException("Run " + callerRunId + " cannot decide its own approval gate "
+                            + approvalId + "; another caller must decide it");
+                }
+            }
             log.info("MCP approval decision requested: id={}, approved={}, reason={}", approvalId, approved, reason);
             if (permissionCoordinator.isNativePermissionRequest(approvalId)) {
                 permissionCoordinator.decide(approvalId,
-                        approved ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY, actor);
+                        approved ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY);
             } else {
                 // A gate approval (workflow, kanban, tool call) keeps its decision
                 // semantics: the same authority the REST route delegates to, so an

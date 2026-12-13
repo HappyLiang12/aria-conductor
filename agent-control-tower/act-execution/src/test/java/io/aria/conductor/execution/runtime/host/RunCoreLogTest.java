@@ -10,7 +10,6 @@ import io.aria.conductor.execution.runtime.LaunchProfile;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
-import io.aria.conductor.execution.security.ActorTokenService;
 import io.aria.conductor.execution.tool.WorkspaceManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -840,8 +839,8 @@ class RunCoreLogTest {
     /**
      * The input comes from the launch object, not a parallel list: the real
      * OpenCode adapter builds the profile, and the log opened from that very
-     * profile masks exactly the credential-bundle value and the minted
-     * {@code ARIA_MCP_TOKEN} it carries, while the run-owned XDG root and the
+     * profile masks exactly the credential-bundle value and the reviewed provider
+     * environment value it carries, while the run-owned XDG root and the
      * credential-shaped provider key are handled by their own rules.
      */
     @Test
@@ -858,9 +857,8 @@ class RunCoreLogTest {
                 "host-" + runId, workspace.toString(), configuration.toString(),
                 URI.create("http://127.0.0.1:46321/"));
         McpProperties mcp = new McpProperties();
-        mcp.setAuthMode("actor");
         mcp.setPort(4815);
-        RunMcpWiring wiring = new RunMcpWiring(mcp, new ActorTokenService());
+        RunMcpWiring wiring = new RunMcpWiring(mcp);
         OpenCodeCoreAdapter adapter = new OpenCodeCoreAdapter(
                 new OpenCodeCoreAdapter.OpenCodeProfile("opencode", List.of(),
                         Map.of("LLM_API_KEY", "test-key"), "1.14.31", "efficient"), wiring);
@@ -868,18 +866,18 @@ class RunCoreLogTest {
 
         LaunchProfile profile = adapter.launchProfile(spec, environment,
                 new SecretBundle("opencode:provider-key", Map.of("DEEPSEEK_ACCESS", providerAuth)));
-        String token = profile.env().get("ARIA_MCP_TOKEN");
-        assertThat(token).as("the wired Aria run must carry its run bearer").isNotBlank();
+        assertThat(profile.env())
+                .as("Phase 1 carries no transport credential on the run's environment")
+                .doesNotContainKey("ARIA_MCP_TOKEN");
         assertThat(profile.secretValues())
-                .as("the profile declares the credential value and the run bearer; the operator's"
-                        + " provider environment value is part of the launch's secrets too")
-                .containsExactlyInAnyOrder(providerAuth, token, "test-key");
+                .as("the profile declares the credential value and the reviewed provider environment value"
+                        + " as the launch's secrets")
+                .containsExactlyInAnyOrder(providerAuth, "test-key");
 
         Path runRoot = workingDirectory();
         RunCoreLog coreLog = RunCoreLog.open(runRoot, runId, profile);
         String xdg = profile.env().get("XDG_CONFIG_HOME");
         byte[] line = ("out-DEEPSEEK_ACCESS=" + providerAuth
-                + " out-ARIA_MCP_TOKEN=" + token
                 + " out-LLM_API_KEY=test-key"
                 // The ~end sentinel cannot be the start of any secret (base64url, sk-,
                 // test-key), so the documented tail trim cannot eat into the path.
@@ -892,11 +890,9 @@ class RunCoreLogTest {
 
         String content = Files.readString(coreLog.path());
         assertThat(content)
-                .as("the credential-bundle value and the run bearer are not evidence")
+                .as("the credential-bundle value is not evidence")
                 .doesNotContain(providerAuth)
-                .doesNotContain(token)
-                .contains("out-DEEPSEEK_ACCESS=[redacted]")
-                .contains("out-ARIA_MCP_TOKEN=[redacted]");
+                .contains("out-DEEPSEEK_ACCESS=[redacted]");
         assertThat(content)
                 .as("the provider key is credential-shaped and masked by name")
                 .contains("out-LLM_API_KEY=[redacted]");

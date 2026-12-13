@@ -2,6 +2,7 @@ package io.aria.conductor.execution.runtime;
 
 import io.aria.conductor.agent.repository.LlmProviderRepository;
 import io.aria.conductor.common.model.LlmProvider;
+import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
 import org.junit.jupiter.api.Test;
 
@@ -53,6 +54,39 @@ class CoreRuntimeConfigurationTest {
                 .build();
         assertThat(CoreRuntimeConfiguration.openCodeModelProvider(repositoryWith(blank)))
                 .isEqualTo(OpenCodeCoreAdapter.ModelProvider.deepseekFallback());
+    }
+
+    @Test
+    void openCodeModelProviderCarriesTheActiveRowsApiKey() {
+        LlmProvider active = LlmProvider.builder()
+                .name("Acme Gateway").baseUrl("https://gw.example.com/v1")
+                .defaultModel("acme-flash").apiKey("sk-active-db-key").active(true)
+                .build();
+
+        assertThat(CoreRuntimeConfiguration.openCodeModelProvider(repositoryWith(active)).apiKey())
+                .as("the activated provider's stored key must reach the launch")
+                .isEqualTo("sk-active-db-key");
+    }
+
+    @Test
+    void openCodeModelProviderTreatsABlankApiKeyAsAbsent() {
+        LlmProvider active = LlmProvider.builder()
+                .name("Acme Gateway").baseUrl("https://gw.example.com/v1")
+                .defaultModel("acme-flash").apiKey("  ").active(true)
+                .build();
+
+        assertThat(CoreRuntimeConfiguration.openCodeModelProvider(repositoryWith(active)).apiKey())
+                .as("a blank stored key must fall back to the static launch environment")
+                .isNull();
+    }
+
+    @Test
+    void theProductionCatalogAdmitsQoderOnTheHostOnly() {
+        CoreCatalog catalog = new CoreRuntimeConfiguration().coreCatalog();
+
+        assertThat(catalog.modesFor("qoder")).containsExactly(ExecutionMode.HOST);
+        assertThat(catalog.modesFor("opencode"))
+                .containsExactlyInAnyOrder(ExecutionMode.HOST, ExecutionMode.SANDBOX);
     }
 
     private static LlmProviderRepository repositoryWith(LlmProvider provider) {

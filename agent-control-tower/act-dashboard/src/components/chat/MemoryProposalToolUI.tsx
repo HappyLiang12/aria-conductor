@@ -34,15 +34,12 @@ export const MemoryProposalToolUI: ToolCallMessagePartComponent<MemoryProposalAr
     inFlight.current = true;
     setState('submitting');
     try {
-      // `decideMemoryProposal` applies the operator session headers itself, so
-      // the card must not repeat that mutation of the shared axios defaults.
       await decideMemoryProposal(args.id, decision);
       setError(null);
       setState(decision);
     } catch (failure) {
       setError(decisionErrorMessage(
         failure,
-        'Deciding this proposal',
         'The decision could not be recorded — the proposal is still pending; retry.',
       ));
       setState('error');

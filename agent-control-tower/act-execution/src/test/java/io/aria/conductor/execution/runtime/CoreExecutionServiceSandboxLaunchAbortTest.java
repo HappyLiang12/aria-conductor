@@ -13,7 +13,6 @@ import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.runtime.sandbox.LaunchObservation;
 import io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackend;
 import io.aria.conductor.execution.runtime.sandbox.SandboxLifecycle;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -243,7 +242,7 @@ class CoreExecutionServiceSandboxLaunchAbortTest {
         RunInputCoordinator coordinator = new RunInputCoordinator(noEvents());
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
                 new RunFinalizer(workspaces, CLOCK), runtimes, mock(PermissionCoordinator.class),
-                mock(CoreCredentialService.class), mock(ActorTokenService.class), bindings, CLOCK,
+                mock(CoreCredentialService.class), bindings, CLOCK,
                 Duration.ofMinutes(5), Executors.newSingleThreadScheduledExecutor(), coordinator,
                 noEvents(), new TaskDeadlineProperties());
     }

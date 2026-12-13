@@ -14,7 +14,6 @@ import io.aria.conductor.execution.runtime.HostFileAccessProperties;
 import io.aria.conductor.execution.runtime.LaunchProfile;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
 import io.aria.conductor.execution.runtime.SecretBundle;
-import io.aria.conductor.execution.security.ActorTokenService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -37,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * restored platform-MCP wiring: the unwired document is byte-identical to the
  * document the core adapter ships (the permission policy plus the resolved
  * provider block), and a wired Aria run adds exactly the
- * {@code mcp.aria-conductor} block with the run-scoped bearer.
+ * {@code mcp.aria-conductor} block with the plain {@code X-Aria-Run-Id} header.
  */
 class OpenCodeLaunchProfileTest {
 
@@ -93,8 +92,7 @@ class OpenCodeLaunchProfileTest {
     private static final List<String> WORKSPACE_WRITE_TOOLS = List.of("edit", "write", "patch", "bash");
 
     private final McpProperties mcp = new McpProperties();
-    private final ActorTokenService actorTokens = new ActorTokenService();
-    private final RunMcpWiring wiring = new RunMcpWiring(mcp, actorTokens);
+    private final RunMcpWiring wiring = new RunMcpWiring(mcp);
 
     private Path root;
 
@@ -299,8 +297,9 @@ class OpenCodeLaunchProfileTest {
         assertThat(mcpBlock.path("url").asText())
                 .as("a sandbox run dials the operator's configured sandbox-reachable host")
                 .isEqualTo("http://host.containers.internal:4815/mcp");
-        assertThat(mcpBlock.path("headers").path("Authorization").asText())
-                .isEqualTo("Bearer {env:ARIA_MCP_TOKEN}");
+        assertThat(mcpBlock.path("headers").path("X-Aria-Run-Id").asText())
+                .as("the run identifies itself with the plain X-Aria-Run-Id header, no credential")
+                .isEqualTo(fixture.runId().toString());
         JsonNode permission = document.path("permission");
         assertThat(permission.path("*").asText()).isEqualTo("deny");
         for (String tool : WORKSPACE_WRITE_TOOLS) {
@@ -308,12 +307,9 @@ class OpenCodeLaunchProfileTest {
                     .as("the wired Aria run stays read-only: %s", tool)
                     .isEqualTo("deny");
         }
-        String token = profile.env().get("ARIA_MCP_TOKEN");
-        assertThat(token).isNotNull();
-        assertThat(actorTokens.resolveBearer("Bearer " + token))
-                .as("the sandbox Aria run's environment carries the run-scoped bearer minted for this run")
-                .get()
-                .satisfies(actor -> assertThat(actor.runId()).isEqualTo(fixture.runId()));
+        assertThat(profile.env())
+                .as("no transport credential rides the run's environment")
+                .doesNotContainKey("ARIA_MCP_TOKEN");
     }
 
     /**
@@ -470,14 +466,12 @@ class OpenCodeLaunchProfileTest {
     }
 
     /**
-     * A wired Aria run in actor mode: the block names the platform endpoint, the
-     * header references the server environment token, and that token is the
-     * run-scoped bearer minted for this run — the only kind of token the actor mode
-     * accepts.
+     * A wired HOST Aria run: the block names the loopback platform endpoint and
+     * carries the run-context header {@code X-Aria-Run-Id} (no credential), and
+     * the governed policy survives the wiring.
      */
     @Test
-    void theAriaActorModeRunCarriesTheMcpBlockWithTheRunBearer() throws Exception {
-        mcp.setAuthMode("actor");
+    void theAriaHostRunCarriesTheMcpBlockWithTheRunId() throws Exception {
         mcp.setPort(4815);
         Fixture fixture = fixture(AriaConstants.ARIA_AGENT_ID, Instant.now().plusSeconds(2700));
 
@@ -488,61 +482,21 @@ class OpenCodeLaunchProfileTest {
         assertThat(mcpBlock.path("type").asText()).isEqualTo("remote");
         assertThat(mcpBlock.path("url").asText()).isEqualTo("http://127.0.0.1:4815/mcp");
         assertThat(mcpBlock.path("enabled").asBoolean()).isTrue();
-        assertThat(mcpBlock.path("headers").path("Authorization").asText())
-                .isEqualTo("Bearer {env:ARIA_MCP_TOKEN}");
+        assertThat(mcpBlock.path("headers").path("X-Aria-Run-Id").asText())
+                .as("the run identifies itself with the plain X-Aria-Run-Id header, no credential")
+                .isEqualTo(fixture.runId().toString());
+        assertThat(mcpBlock.path("headers").has("Authorization"))
+                .as("Phase 1 carries no transport credential")
+                .isFalse();
         assertThat(document.path("permission").path("*").asText())
                 .as("the governed policy survives the wiring")
                 .isEqualTo("deny");
         assertThat(document.path("permission").path("aria-conductor*").asText())
                 .as("the sanctioned Conductor surface stays visible to the run")
                 .isEqualTo("allow");
-
-        String token = profile.env().get("ARIA_MCP_TOKEN");
-        assertThat(token).isNotNull();
-        assertThat(actorTokens.resolveBearer("Bearer " + token))
-                .as("the environment carries the run-scoped bearer minted for this run")
-                .get()
-                .satisfies(actor -> assertThat(actor.runId()).isEqualTo(fixture.runId()));
-    }
-
-    /**
-     * Without an authenticating mode the block still carries the run bearer: the
-     * endpoint ignores it in {@code none} mode, and one shape for every wired run
-     * keeps the wiring from depending on the mode it was read under.
-     */
-    @Test
-    void theAriaNoneModeRunCarriesTheMcpBlockWithTheRunBearer() throws Exception {
-        mcp.setPort(4815);
-        Fixture fixture = fixture(AriaConstants.ARIA_AGENT_ID, Instant.now().plusSeconds(2700));
-
-        LaunchProfile profile = launch(fixture, new OpenCodeCoreAdapter(profile(), wiring));
-
-        JsonNode mcpBlock = governedConfig(fixture).path("mcp").path("aria-conductor");
-        assertThat(mcpBlock.path("url").asText()).isEqualTo("http://127.0.0.1:4815/mcp");
-        assertThat(mcpBlock.path("enabled").asBoolean()).isTrue();
-        assertThat(mcpBlock.path("headers").path("Authorization").asText())
-                .isEqualTo("Bearer {env:ARIA_MCP_TOKEN}");
-        String token = profile.env().get("ARIA_MCP_TOKEN");
-        assertThat(token).isNotNull();
-        assertThat(actorTokens.resolveBearer("Bearer " + token)).isPresent();
-    }
-
-    /**
-     * The legacy static-token mode authenticates with the platform's long-lived
-     * token, which is never handed to a run: the Aria run is left unwired instead of
-     * carrying a bearer the endpoint must refuse.
-     */
-    @Test
-    void theLegacyTokenModeLeavesTheAriaRunUnwired() throws Exception {
-        mcp.setAuthMode("token");
-        mcp.setToken("static-legacy-bearer");
-        mcp.setPort(4815);
-        Fixture fixture = fixture(AriaConstants.ARIA_AGENT_ID, Instant.now().plusSeconds(2700));
-
-        LaunchProfile profile = launch(fixture, new OpenCodeCoreAdapter(profile(), wiring));
-
-        assertThat(governedConfig(fixture).has("mcp")).isFalse();
-        assertThat(profile.env()).doesNotContainKey("ARIA_MCP_TOKEN");
+        assertThat(profile.env())
+                .as("no transport credential rides the run's environment")
+                .doesNotContainKey("ARIA_MCP_TOKEN");
     }
 
     /**
@@ -568,6 +522,51 @@ class OpenCodeLaunchProfileTest {
         assertThat(profile.secretValues())
                 .as("the provider environment value must be declared secret, not merely carried")
                 .contains(value);
+    }
+
+    /**
+     * The activated provider's stored key is the run's LLM credential: it wins
+     * over the reviewed static {@code LLM_API_KEY} of the profile environment and
+     * is declared a launch secret, so the run log masks it by value.
+     */
+    @Test
+    void theResolvedProviderApiKeyOverridesTheStaticLaunchEnvironmentAndIsDeclaredSecret() throws Exception {
+        Fixture fixture = fixture(UUID.randomUUID(), null);
+        OpenCodeCoreAdapter.ModelProvider provider = new OpenCodeCoreAdapter.ModelProvider(
+                "acme-gateway", "acme-flash", "https://gw.example.com/v1", "sk-active-db-key");
+        OpenCodeCoreAdapter adapter = new OpenCodeCoreAdapter(
+                new OpenCodeCoreAdapter.OpenCodeProfile("opencode", List.of(),
+                        Map.of("LLM_API_KEY", "sk-static-env-key"), "1.14.31", "efficient"),
+                wiring, () -> provider);
+
+        LaunchProfile profile = adapter.launchProfile(fixture.spec(), fixture.environment(),
+                new SecretBundle(null, Map.of()));
+
+        assertThat(profile.env())
+                .as("the activated provider's key must override the static environment")
+                .containsEntry("LLM_API_KEY", "sk-active-db-key");
+        assertThat(profile.secretValues())
+                .as("the injected key must be declared secret")
+                .contains("sk-active-db-key");
+    }
+
+    /**
+     * With no stored key the launch keeps the reviewed static environment: an
+     * absent database key never blanks a working credential.
+     */
+    @Test
+    void aProviderWithoutAKeyKeepsTheStaticLaunchEnvironment() throws Exception {
+        Fixture fixture = fixture(UUID.randomUUID(), null);
+        OpenCodeCoreAdapter adapter = new OpenCodeCoreAdapter(
+                new OpenCodeCoreAdapter.OpenCodeProfile("opencode", List.of(),
+                        Map.of("LLM_API_KEY", "sk-static-env-key"), "1.14.31", "efficient"),
+                wiring);
+
+        LaunchProfile profile = adapter.launchProfile(fixture.spec(), fixture.environment(),
+                new SecretBundle(null, Map.of()));
+
+        assertThat(profile.env()).containsEntry("LLM_API_KEY", "sk-static-env-key");
+        assertThat(profile.secretValues()).contains("sk-static-env-key");
     }
 
     /**

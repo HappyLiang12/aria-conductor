@@ -2,13 +2,10 @@ package io.aria.conductor.dashboard.memory;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.Sensitivity;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.dashboard.memory.dto.VaultSourceStatusView;
 import io.aria.conductor.dashboard.memory.dto.VaultStatusView;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import io.aria.conductor.memory.dto.MemoryActor;
 import io.aria.conductor.memory.dto.MemoryProposalView;
 import io.aria.conductor.memory.dto.RecallResult;
@@ -36,7 +33,6 @@ import io.aria.conductor.memory.service.MemoryProposalService;
 import io.aria.conductor.memory.service.MemoryQueryService;
 import io.aria.conductor.memory.service.MemoryRecallService;
 import io.aria.conductor.memory.service.MemoryValidationException;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -115,17 +111,9 @@ class MemoryControllerTest {
     private MemoryAssertionRepository assertions;
 
     @MockitoBean
-    private OperatorAuthorityResolver operatorAuthority;
-
-    @MockitoBean
     private VaultStatusService vaultStatus;
 
     private static final Instant NOW = Instant.parse("2026-11-09T12:00:00Z");
-
-    @BeforeEach
-    void operatorResolves() {
-        when(operatorAuthority.resolveOperator(any(), eq(true))).thenReturn(ActorPrincipal.operator(null));
-    }
 
     private static MemoryEntity entity(UUID id, String displayName) {
         return entity(id, displayName, EntityStatus.ACTIVE);
@@ -372,28 +360,6 @@ class MemoryControllerTest {
                 .andExpect(jsonPath("$.ok").value(false))
                 .andExpect(jsonPath("$.errorType").value("NOT_FOUND"));
         verify(query).getEntity(id, false);
-    }
-
-    /**
-     * Review material is not silently downgraded for a worker: a request that asks for
-     * status=PENDING is refused (403) before the read, exactly like the MCP surface's refusal.
-     */
-    @Test
-    void aWorkerCannotRequestThePendingDetail() throws Exception {
-        UUID id = UUID.randomUUID();
-        when(operatorAuthority.resolveOperator(any(), eq(false)))
-                .thenThrow(new OperatorSessionService.ForbiddenMutationException(
-                        "Operator authority required: reading a pending memory entity is an operator decision. "
-                                + "Review it on the Memory page or in the Review Queue."));
-
-        mvc.perform(get("/api/v1/memory/entities/{id}", id).param("status", "PENDING"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.ok").value(false))
-                .andExpect(jsonPath("$.errorType").value("FORBIDDEN"))
-                .andExpect(jsonPath("$.message").value(
-                        "Operator authority required: reading a pending memory entity is an operator decision. "
-                                + "Review it on the Memory page or in the Review Queue."));
-        verify(query, never()).getEntity(any(), eq(true));
     }
 
     /**
@@ -801,20 +767,6 @@ class MemoryControllerTest {
                 .andExpect(content().string(not(containsString("22001"))))
                 .andExpect(content().string(not(containsString("SQLException"))))
                 .andExpect(content().string(not(containsString("constraint"))));
-    }
-
-    @Test
-    void mapsNonOperatorCallerTo403() throws Exception {
-        when(operatorAuthority.resolveOperator(any(), eq(true)))
-                .thenThrow(new OperatorSessionService.ForbiddenMutationException("Operator authority required"));
-
-        mvc.perform(post("/api/v1/memory/entities")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"kind\":\"PERSON\",\"canonicalKey\":\"operator\"}"))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.ok").value(false))
-                .andExpect(jsonPath("$.errorType").value("FORBIDDEN"))
-                .andExpect(content().string(not(containsString("SECRET"))));
     }
 
     @Test

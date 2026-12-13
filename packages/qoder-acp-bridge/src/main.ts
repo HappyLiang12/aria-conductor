@@ -10,7 +10,7 @@
 //     [--child-env KEY=VALUE ...] \
 //     [--child-env-file <abs path>] \
 //     [--credential-env NAME --credential-file <abs path>] \
-//     [--worker-mcp-name <name> --worker-mcp-url <url> --worker-mcp-token-file <abs path>] \
+//     [--worker-mcp-name <name> --worker-mcp-url <url> --worker-mcp-run-id <uuid>] \
 //     [--host 127.0.0.1] [--port 0] [--max-frame-bytes N] [--event-buffer-size N] \
 //     [--permission-timeout-ms N] [--request-timeout-ms N] [--cancel-confirm-ms N]
 //
@@ -68,7 +68,7 @@ interface BridgeOptions {
   controlSecretFile: string;
   childEnv: Record<string, string>;
   credential: { name: string; value: string } | null;
-  workerMcp: { name: string; url: string; token: string } | null;
+  workerMcp: { name: string; url: string; runId: string } | null;
   host: string;
   port: number;
   maxFrameBytes: number;
@@ -93,7 +93,7 @@ export function parseArgs(argv: string[]): BridgeOptions {
     'child-env-file',
     'worker-mcp-name',
     'worker-mcp-url',
-    'worker-mcp-token-file',
+    'worker-mcp-run-id',
     'host',
     'port',
     'max-frame-bytes',
@@ -161,9 +161,9 @@ export function parseArgs(argv: string[]): BridgeOptions {
   }
 
   const workerUrl = values.get('worker-mcp-url') ?? null;
-  const workerTokenFile = values.get('worker-mcp-token-file') ?? null;
-  if ((workerUrl === null) !== (workerTokenFile === null)) {
-    fail('--worker-mcp-url and --worker-mcp-token-file must be given together');
+  const workerRunId = values.get('worker-mcp-run-id') ?? null;
+  if ((workerUrl === null) !== (workerRunId === null)) {
+    fail('--worker-mcp-url and --worker-mcp-run-id must be given together');
   }
 
   return {
@@ -179,11 +179,11 @@ export function parseArgs(argv: string[]): BridgeOptions {
         ? { name: credentialEnv, value: readSecretFile(credentialFile, '--credential-file') }
         : null,
     workerMcp:
-      workerUrl !== null && workerTokenFile !== null
+      workerUrl !== null && workerRunId !== null
         ? {
             name: values.get('worker-mcp-name') ?? 'aria-worker',
             url: workerUrl,
-            token: readSecretFile(workerTokenFile, '--worker-mcp-token-file'),
+            runId: workerRunId,
           }
         : null,
     host,
@@ -287,7 +287,7 @@ async function main(): Promise<void> {
   if (controlSecret.length < 16) {
     throw new BridgeError(BRIDGE_ERROR_CODES.config, 'The control secret must be at least 16 characters');
   }
-  const secrets = [controlSecret, options.credential?.value ?? '', options.workerMcp?.token ?? ''].filter(
+  const secrets = [controlSecret, options.credential?.value ?? ''].filter(
     (secret) => secret.length > 0,
   );
   observedSecrets.splice(0, observedSecrets.length, ...secrets);
@@ -306,8 +306,10 @@ async function main(): Promise<void> {
            * The ACP contract of the pinned CLI: `headers` is a required ARRAY of
            * {name, value} pairs. An object map is rejected with -32602 Invalid
            * params at session/new (probed 2026-09-18, e2e/qoder/slice-a/03-mcp-auth.md).
+           * Phase 1: the platform MCP identifies the run with this plain header;
+           * no credential is sent.
            */
-          headers: [{ name: 'Authorization', value: `Bearer ${options.workerMcp.token}` }],
+          headers: [{ name: 'X-Aria-Run-Id', value: options.workerMcp.runId }],
         },
       ]
     : [];

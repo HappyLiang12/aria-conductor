@@ -458,7 +458,7 @@ describe('AriaPanel run-uncertain reporting (timeout / dropped stream)', () => {
     }
   });
 
-  it('a refused pending-approval check (401, operator-only) reports honestly and keeps the conversation id', async () => {
+  it('a failed pending-approval check reports honestly and keeps the conversation id', async () => {
     vi.useFakeTimers();
     try {
       mockListApprovals.mockRejectedValue({ response: { status: 401 } });
@@ -466,15 +466,6 @@ describe('AriaPanel run-uncertain reporting (timeout / dropped stream)', () => {
 
       expect(screen.getByText(/may be waiting for your approval/)).toBeInTheDocument();
       expect(screen.getByText(/open the Review Queue to check/)).toBeInTheDocument();
-      expect(screen.getByText(/refused \(operator-only\)/)).toBeInTheDocument();
-      // Task 37 / Item 6 (T35 audit row 15): saying the check was refused without
-      // naming a remedy left the operator at a dead end. The report now carries
-      // the shared remedy — and never the advice that cannot work.
-      expect(
-        screen.getByText(/open the dashboard on the machine that runs the backend/i),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/reload the page and retry/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/please try again/i)).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
       expect(screen.getByText(/Conversation ID/)).toBeInTheDocument();
       expect(screen.getByText(/include this when reporting issues/)).toBeInTheDocument();
@@ -2524,13 +2515,12 @@ describe('AriaPanel cleared-conversation guard on the REST plane', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 37 review fold-in: both REST reconciles swallowed an operator refusal —
-// the only effect was a suppressed console line, so the operator saw a panel
-// that simply had no approvals and no proposals. The panel keeps its own error
-// surface: a refusal there reads as the shared notice, a fault as its text.
+// Both REST reconciles report a failure on the panel's own error surface with
+// the server's text, instead of leaving a panel that silently has no approvals
+// and no proposals.
 // ---------------------------------------------------------------------------
 
-describe('AriaPanel reconcile refusals (Task 37 review fold-in)', () => {
+describe('AriaPanel reconcile failures', () => {
   const timelineWithRun = [
     { role: 'user', content: 'brief me', timestamp: '2026-09-30T10:00:00Z', runId: 'run-1' },
   ];
@@ -2541,7 +2531,7 @@ describe('AriaPanel reconcile refusals (Task 37 review fold-in)', () => {
     await openPanel();
   }
 
-  it('shows the operator notice when the pending-approval read is refused', async () => {
+  it('shows the backend text when the pending-approval read fails', async () => {
     mockGetLatest.mockResolvedValue(summary());
     mockGetTimeline.mockResolvedValue(timelineWithRun);
     mockListApprovals.mockRejectedValue({
@@ -2550,28 +2540,22 @@ describe('AriaPanel reconcile refusals (Task 37 review fold-in)', () => {
 
     await reconcileOnce();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/reading the approval queue is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    expect(screen.queryByText(/RECONCILE_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/RECONCILE_RAW_SERVER_TEXT/)).toBeInTheDocument();
   });
 
-  it('shows the operator notice when the pending-proposal read is refused', async () => {
+  it('shows the backend text when the pending-proposal read fails', async () => {
     mockGetLatest.mockResolvedValue(summary());
     mockGetTimeline.mockResolvedValue(timelineWithRun);
     mockListMemoryProposals.mockRejectedValue({ response: { status: 401, data: {} } });
 
     await reconcileOnce();
 
-    expect(await screen.findByTestId('operator-session-notice'))
-      .toHaveTextContent(/reading the memory proposal inbox is operator-only/i);
+    expect(await screen.findByText(/The memory proposal inbox could not be refreshed/)).toBeInTheDocument();
   });
 
-  // Task 41 m1: with BOTH reads refused (the ordinary no-session case) the two
-  // labels were joined with "and" and fed to one sentence, producing
-  // "Reading the approval queue and Reading the memory proposal inbox is
-  // operator-only" — a capital mid-sentence and a singular verb for two reads.
-  it('joins both refused reads into one grammatical notice', async () => {
+  // Both reads failing shows both messages, so neither the queue nor the inbox
+  // silently disappears from the panel.
+  it('shows both failed reads', async () => {
     mockGetLatest.mockResolvedValue(summary());
     mockGetTimeline.mockResolvedValue(timelineWithRun);
     mockListApprovals.mockRejectedValue({ response: { status: 401, data: {} } });
@@ -2579,30 +2563,25 @@ describe('AriaPanel reconcile refusals (Task 37 review fold-in)', () => {
 
     await reconcileOnce();
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(
-      /reading the approval queue or the memory proposal inbox is operator-only/i,
-    );
-    // Positive control: the old joined form (and its stray capital) is gone.
-    expect(notice).not.toHaveTextContent(/and Reading/i);
+    const alert = await screen.findByText(/The pending approvals could not be refreshed/);
+    expect(alert).toHaveTextContent(/The memory proposal inbox could not be refreshed/);
   });
 
-  // Task 41 m2: a refusal from the cleared conversation stayed on screen in the
-  // brand-new, empty transcript until the next reconcile (which a fresh
-  // conversation runs only after a turn is sent).
-  it('clears a reconcile refusal together with its conversation', async () => {
+  // A reconcile failure clears together with its conversation, so a brand-new,
+  // empty transcript does not keep the previous conversation's error on screen.
+  it('clears a reconcile failure together with its conversation', async () => {
     mockGetLatest.mockResolvedValue(summary());
     mockGetTimeline.mockResolvedValue(timelineWithRun);
     mockListApprovals.mockRejectedValue({ response: { status: 401, data: {} } });
 
     await reconcileOnce();
-    expect(await screen.findByTestId('operator-session-notice')).toBeInTheDocument();
+    expect(await screen.findByText(/The pending approvals could not be refreshed/)).toBeInTheDocument();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Clear and start new conversation' }));
     });
 
-    expect(screen.queryByTestId('operator-session-notice')).not.toBeInTheDocument();
+    expect(screen.queryByText(/The pending approvals could not be refreshed/)).not.toBeInTheDocument();
   });
 
   // Positive controls: a fault is not a refusal. It keeps the server's text and
@@ -2635,19 +2614,15 @@ describe('AriaPanel reconcile refusals (Task 37 review fold-in)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// T48 Item 1 (P1, re-review N1). Clear's DELETE resolves operator authority for
-// a MUTATION (`AriaConversationController.java:193-203`), and a browser holding
-// the operator session cookie has the call validated against `X-CSRF-Token`
-// (`OperatorAuthorityResolver`: the cookie branch runs before the loopback one).
-// The old call was a bare `fetch`, so it never carried the token, and the
-// panel's silent `.catch` cleared the transcript anyway — the title promised a
-// server-side purge that never happened and the operator saw no error at all.
+// T48 Item 1 (P1, re-review N1). The panel's old Clear swallowed the DELETE's
+// failure and cleared the transcript anyway — the title promised a server-side
+// purge that never happened and the operator saw no error at all.
 //
-// A refused (or failed) Clear now keeps this transcript, because the server
-// still holds it, and reports the refusal where the operator is looking: the
-// action, the fact that nothing was cleared, the remedy, and the control that
-// retries it (the Clear button itself — never a "Retry" that would resend a
-// prompt). The success path above is the positive control for the retention.
+// A failed Clear now keeps this transcript, because the server still holds it,
+// and reports the failure where the operator is looking: the server's wording,
+// the fact that nothing was cleared, and the control that retries it (the Clear
+// button itself — never a "Retry" that would resend a prompt). The success path
+// above is the positive control for the retention.
 // ---------------------------------------------------------------------------
 describe('AriaPanel Clear refusal (T48 Item 1)', () => {
   async function openConversationWithOneTurn() {
@@ -2672,7 +2647,7 @@ describe('AriaPanel Clear refusal (T48 Item 1)', () => {
     });
   }
 
-  it('keeps the transcript and names the operator remedy when the server refuses Clear', async () => {
+  it('keeps the transcript and shows the server text when Clear is refused', async () => {
     const { container } = await openConversationWithOneTurn();
     mockDeleteConversation.mockRejectedValue({
       response: {
@@ -2692,11 +2667,9 @@ describe('AriaPanel Clear refusal (T48 Item 1)', () => {
     expect(conversationIdOf(container)).toBe('conv-1');
 
     const bubble = await screen.findByText(/nothing was cleared/i);
-    // Names the action that was refused, as the authority contract does…
-    expect(bubble).toHaveTextContent(/clearing the conversation is operator-only/i);
-    // …and the remedy plus the control that retries, which is the point of not
-    // swallowing it: an error must point at the place that fixes it.
-    expect(bubble).toHaveTextContent(/loopback requests are the operator automatically/i);
+    // The server's own wording for the refusal…
+    expect(bubble).toHaveTextContent(/deleting a conversation is an operator decision/i);
+    // …and the control that retries, which is the point of not swallowing it.
     expect(bubble).toHaveTextContent(/press Clear again/i);
     // No "Retry" that would resend a prompt: this failure is not a turn.
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();

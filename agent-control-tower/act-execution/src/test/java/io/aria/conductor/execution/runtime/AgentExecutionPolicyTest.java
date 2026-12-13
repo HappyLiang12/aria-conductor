@@ -32,7 +32,7 @@ class AgentExecutionPolicyTest {
 
     private static CoreCatalog productionCatalog() {
         return new CoreCatalog(Map.of(
-                "qoder", Set.of(ExecutionMode.HOST, ExecutionMode.SANDBOX),
+                "qoder", Set.of(ExecutionMode.HOST),
                 "opencode", Set.of(ExecutionMode.HOST, ExecutionMode.SANDBOX)));
     }
 

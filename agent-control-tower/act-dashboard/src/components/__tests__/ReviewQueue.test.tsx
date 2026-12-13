@@ -5,7 +5,6 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import ReviewQueue from '../ReviewQueue';
 import client from '../../api/client';
-import { OPERATOR_CSRF_HEADER, OPERATOR_SESSION_STORAGE_KEY } from '../../api/operatorSession';
 import { formatTimestamp } from '../../utils/formatTime';
 import { sanitizeTechnicalText, UUID_PATTERN } from '../../utils/reference';
 import type { Approval } from '../../types';
@@ -142,13 +141,13 @@ describe('ReviewQueue normalized native asks (Task 15 fix round 1)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders the permission kind, tool, request and expiry of a native ask exactly as the panels do', async () => {
@@ -166,15 +165,8 @@ describe('ReviewQueue normalized native asks (Task 15 fix round 1)', () => {
     expect(screen.getByText('Review')).toBeInTheDocument();
   });
 
-  it('carries the operator session CSRF header on the native ask decision', async () => {
+  it('decides a native ask through the decide route', async () => {
     serve([nativeAsk()]);
-    localStorage.setItem(
-      OPERATOR_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        csrfToken: 'csrf-fixture-token',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      }),
-    );
     ui();
     await screen.findByText('Native permission · NATIVE_TOOL');
 
@@ -183,19 +175,10 @@ describe('ReviewQueue normalized native asks (Task 15 fix round 1)', () => {
     await waitFor(() =>
       expect(requests.some((r) => r.url === '/api/v1/approvals/a-native/decide')).toBe(true),
     );
-    const decide = requests.find((r) => r.url === '/api/v1/approvals/a-native/decide');
-    expect(decide?.headers.get(OPERATOR_CSRF_HEADER)).toBe('csrf-fixture-token');
   });
 
-  it('carries the operator session CSRF header on every decide, not only native asks', async () => {
+  it('decides a non-native ask through the decide route', async () => {
     serve([gateAsk()]);
-    localStorage.setItem(
-      OPERATOR_SESSION_STORAGE_KEY,
-      JSON.stringify({
-        csrfToken: 'csrf-fixture-token',
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      }),
-    );
     ui();
     await screen.findByText('Review');
 
@@ -204,8 +187,6 @@ describe('ReviewQueue normalized native asks (Task 15 fix round 1)', () => {
     await waitFor(() =>
       expect(requests.some((r) => r.url === '/api/v1/approvals/a-gate/decide')).toBe(true),
     );
-    const decide = requests.find((r) => r.url === '/api/v1/approvals/a-gate/decide');
-    expect(decide?.headers.get(OPERATOR_CSRF_HEADER)).toBe('csrf-fixture-token');
   });
 });
 
@@ -220,13 +201,13 @@ describe('ReviewQueue non-native rows (review-flow-ux Task 9)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders a REVIEW_REQUEST row with its accurate label and ask content, not the stale fallback', async () => {
@@ -301,13 +282,13 @@ describe('ReviewQueue hides technical ids (no-id contract)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
   });
 
@@ -410,13 +391,13 @@ describe('ReviewQueue CLARIFICATION rows (waiting input)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('replaces Approve/Deny with the answer-on-kanban hint for a CLARIFICATION ask', async () => {
@@ -460,13 +441,13 @@ describe('ReviewQueue approval tool details (F7)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders the tool name and the formatted, redacted arguments', async () => {
@@ -519,13 +500,13 @@ describe('ReviewQueue sparse approval payloads (T51)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   it('renders the row with an unknown run instead of throwing when runId is absent', async () => {
@@ -599,36 +580,32 @@ describe('ReviewQueue operator refusals (Task 37)', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
   afterEach(() => {
     client.defaults.adapter = originalAdapter;
     localStorage.clear();
-    delete client.defaults.headers.common[OPERATOR_CSRF_HEADER];
+
   });
 
-  it('renders the operator notice for a refused approve, not the server text', async () => {
+  it('renders the backend text for a failed approve', async () => {
     serveDecideFailure([gateAsk()], 403, 'REVIEW_RAW_SERVER_TEXT');
     ui();
 
     await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
 
-    const notice = await screen.findByTestId('operator-session-notice');
-    expect(notice).toHaveTextContent(/approving the ask is operator-only/i);
-    expect(notice).toHaveTextContent(/loopback requests are the operator automatically/i);
-    expect(screen.queryByText(/REVIEW_RAW_SERVER_TEXT/)).not.toBeInTheDocument();
+    expect(await screen.findByText('REVIEW_RAW_SERVER_TEXT')).toBeInTheDocument();
     expect(screen.queryByText('Approve failed.')).not.toBeInTheDocument();
   });
 
-  it('names denying for a refused deny', async () => {
+  it('renders the backend text for a failed deny', async () => {
     serveDecideFailure([gateAsk()], 401, 'REVIEW_RAW_SERVER_TEXT');
     ui();
 
     await userEvent.click(await screen.findByRole('button', { name: 'Deny' }));
 
-    expect(await screen.findByTestId('operator-session-notice'))
-      .toHaveTextContent(/denying the ask is operator-only/i);
+    expect(await screen.findByText('REVIEW_RAW_SERVER_TEXT')).toBeInTheDocument();
   });
 
   // Positive control: a 500 is a fault, not an authority problem.

@@ -18,13 +18,9 @@ import io.aria.conductor.common.model.ToolCallStatus;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
 import io.aria.conductor.execution.repository.ToolCallRepository;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import io.aria.conductor.execution.telemetry.RunTelemetryService;
-import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -55,7 +51,6 @@ public class AriaConversationController {
     private final ApprovalRepository approvalRepository;
     /** Issue #166: the live turns that have no run to replay them. */
     private final io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts;
-    private final OperatorAuthorityResolver operatorAuthority;
 
     public AriaConversationController(RunRepository runRepository,
                                        ConversationRunRepository conversationRunRepository,
@@ -65,8 +60,7 @@ public class AriaConversationController {
                                        AriaService ariaService,
                                        io.aria.conductor.agent.service.RunService runService,
                                        ApprovalRepository approvalRepository,
-                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts,
-                                       OperatorAuthorityResolver operatorAuthority) {
+                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts) {
         this.runRepository = runRepository;
         this.conversationRunRepository = conversationRunRepository;
         this.trajectoryRepository = trajectoryRepository;
@@ -76,7 +70,6 @@ public class AriaConversationController {
         this.runService = runService;
         this.approvalRepository = approvalRepository;
         this.liveTranscripts = liveTranscripts;
-        this.operatorAuthority = operatorAuthority;
     }
 
     /**
@@ -137,27 +130,6 @@ public class AriaConversationController {
                         approval.getContent(), approval.getContextMd()))
                 .toList();
         return ResponseEntity.ok(new ActiveRun(active.getId(), active.getStatus(), approvals));
-    }
-
-    /**
-     * The same authority decision the other operator-gated controllers make: 403 for a worker
-     * credential (or a forged cookie mutation), 401 with no verifiable identity. Null means the
-     * caller is the operator; call this before any side effect.
-     */
-    private ResponseEntity<Object> rejectNonOperator(HttpServletRequest request, String action,
-                                                     String surface) {
-        try {
-            operatorAuthority.resolveOperator(request, true);
-        } catch (OperatorSessionService.ForbiddenMutationException e) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", refusal(action, surface)));
-        } catch (SecurityException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("error", refusal(action, surface)));
-        }
-        return null;
-    }
-
-    private static String refusal(String action, String surface) {
-        return "Operator authority required: " + action + " is an operator decision. " + surface;
     }
 
     /** The longest title the switcher shows before clipping; one line, first prompt. */
@@ -416,25 +388,13 @@ public class AriaConversationController {
      * the audit purge is keyed to the conversation ({@code deleteByConversationId}), so the
      * conversation-scoped audit rows go with the conversation, a late run's included.
      * <p>
-     * T42 Item 4: this route purges history and cancels runs, and it resolved no authority at all,
-     * so a run-scoped worker bearer was ignored and an anonymous remote caller was not refused
-     * either. It is reachable from a sandbox because {@code RunMcpWiring} gives the core the same
-     * host and port the REST API is served on. The same {@code resolveOperator} mechanism every
-     * other destructive route uses now gates it, before the first read and before any side effect.
-     * A worker bearer is refused 403 with the action named, so the operator never sees the surface
-     * as "uniformly closed" while a worker can wipe a conversation.
+     * <p>Phase 1 removed human authentication: every REST route executes directly
+     * as the local operator, so this route proceeds straight to the verified
+     * cancels and the purge.
      */
     @DeleteMapping("/{conversationId}")
     @Transactional
-    public ResponseEntity<Object> deleteConversation(@PathVariable String conversationId,
-                                                     HttpServletRequest request) {
-        ResponseEntity<Object> refusal = rejectNonOperator(request,
-                "deleting a conversation",
-                "Deleting a conversation cancels its runs and destroys its history; do it from the "
-                        + "dashboard as the local operator.");
-        if (refusal != null) {
-            return refusal;
-        }
+    public ResponseEntity<Object> deleteConversation(@PathVariable String conversationId) {
         List<Run> runs = runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
         if (runs.isEmpty()) {
             return ResponseEntity.notFound().build();

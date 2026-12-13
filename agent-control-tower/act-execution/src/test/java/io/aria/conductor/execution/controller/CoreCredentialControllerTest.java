@@ -1,15 +1,11 @@
 package io.aria.conductor.execution.controller;
 
 import io.aria.conductor.common.model.CoreCredential;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.credential.CredentialProbe;
 import io.aria.conductor.execution.repository.CoreCredentialRepository;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.UsageSnapshot;
-import io.aria.conductor.execution.security.ActorTokenService;
-import io.aria.conductor.execution.security.OperatorAuthorityResolver;
-import io.aria.conductor.execution.security.OperatorSessionService;
 import io.aria.conductor.test.WebMvcTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +20,6 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -49,10 +44,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * Operator boundary and masking contract of the plain core credential surface
- * (2026-10-05 simplification): loopback operator resolution through the shared
- * {@link OperatorAuthorityResolver}, masked reads that never echo the stored
- * value, revocation, and a bounded test that is the only model-spending path.
+ * Masking contract of the plain core credential surface (2026-10-05
+ * simplification; Phase 1 runs every route directly as the local operator):
+ * masked reads that never echo the stored value, revocation, and a bounded test
+ * that is the only model-spending path.
  */
 class CoreCredentialControllerTest extends WebMvcTestBase {
 
@@ -64,10 +59,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
     /** The store behind the mocked repository, so put -> metadata round trips are real. */
     private final Map<String, CoreCredential> store = new HashMap<>();
     private final CoreCredentialService credentials = new CoreCredentialService(repository, CLOCK);
-    private final ActorTokenService actorTokens = mock(ActorTokenService.class);
     private final CredentialProbe probe = mock(CredentialProbe.class);
-    private final OperatorSessionService operatorSessions = new OperatorSessionService(
-            "operator-bearer-secret", Duration.ofHours(8), "http://localhost:5173", false, CLOCK);
     private MockMvc mvc;
 
     @BeforeEach
@@ -81,8 +73,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
                 invocation -> Optional.ofNullable(store.get(invocation.getArgument(0))));
         doAnswer(invocation -> store.remove((String) invocation.getArgument(0)))
                 .when(repository).deleteById(anyString());
-        mvc = mockMvcFor(new CoreCredentialController(credentials,
-                new OperatorAuthorityResolver(operatorSessions, actorTokens, ""), probe,
+        mvc = mockMvcFor(new CoreCredentialController(credentials, probe,
                 CoreCredentialController.TEST_TIMEOUT));
     }
 
@@ -114,7 +105,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
 
     @Test
     void getReturnsMaskedMetadataAndNeverTheValue() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
 
         mvc.perform(get("/api/v1/cores/qoder/credential").with(loopback()))
                 .andExpect(status().isOk())
@@ -134,58 +125,11 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
         verify(repository, never()).save(any(CoreCredential.class));
     }
 
-    // ------------------------------------------------------- authority boundary
-
-    @Test
-    void anonymousRemotePutIsUnauthorized() throws Exception {
-        mvc.perform(put("/api/v1/cores/qoder/credential")
-                        .with(request -> {
-                            request.setRemoteAddr("203.0.113.7");
-                            return request;
-                        })
-                        .contentType("application/json")
-                        .content(SECRET))
-                .andExpect(status().isUnauthorized());
-        verify(repository, never()).save(any(CoreCredential.class));
-    }
-
-    /**
-     * A resolvable worker bearer is authenticated but never promoted to
-     * operator -- not even from loopback; the refusal is the fixed 403.
-     */
-    @Test
-    void workerBearerPutRemainsForbidden() throws Exception {
-        when(actorTokens.resolveBearer("Bearer worker-token")).thenReturn(Optional.of(
-                ActorPrincipal.worker(UUID.randomUUID(), NOW.plus(Duration.ofHours(1)))));
-
-        mvc.perform(put("/api/v1/cores/qoder/credential").with(loopback())
-                        .header("Authorization", "Bearer worker-token")
-                        .contentType("application/json")
-                        .content(SECRET))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.error").value("Operator authority required"));
-        verify(repository, never()).save(any(CoreCredential.class));
-    }
-
-    @Test
-    void cookieMutationWithoutCsrfTokenIsForbidden() throws Exception {
-        OperatorSessionService.OperatorSession session = operatorSessions.createSession();
-
-        mvc.perform(put("/api/v1/cores/qoder/credential").with(loopback())
-                        .cookie(new jakarta.servlet.http.Cookie(
-                                OperatorSessionService.COOKIE_NAME, session.sessionId()))
-                        .header("Origin", "http://localhost:5173")
-                        .contentType("application/json")
-                        .content(SECRET))
-                .andExpect(status().isForbidden());
-        verify(repository, never()).save(any(CoreCredential.class));
-    }
-
     // ----------------------------------------------------------------- delete
 
     @Test
     void deleteRevokesFutureResolution() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
 
         mvc.perform(delete("/api/v1/cores/qoder/credential").with(loopback()))
                 .andExpect(status().isNoContent());
@@ -241,10 +185,9 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
      */
     @Test
     void withoutAProbeTheViewStatesWhySaveTimeValidationIsUnavailable() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
         MockMvc noProbeMvc = mockMvcFor(new CoreCredentialController(credentials,
-                new OperatorAuthorityResolver(operatorSessions, actorTokens, ""), null,
-                CoreCredentialController.TEST_TIMEOUT));
+                null, CoreCredentialController.TEST_TIMEOUT));
 
         noProbeMvc.perform(get("/api/v1/cores/qoder/credential").with(loopback()))
                 .andExpect(status().isOk())
@@ -266,8 +209,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
     @Test
     void withoutAProbeAnUnconfiguredCredentialStillCarriesTheUnavailableReason() throws Exception {
         MockMvc noProbeMvc = mockMvcFor(new CoreCredentialController(credentials,
-                new OperatorAuthorityResolver(operatorSessions, actorTokens, ""), null,
-                CoreCredentialController.TEST_TIMEOUT));
+                null, CoreCredentialController.TEST_TIMEOUT));
 
         noProbeMvc.perform(get("/api/v1/cores/qoder/credential").with(loopback()))
                 .andExpect(status().isOk())
@@ -281,7 +223,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
     /** The other half of the contract: a wired probe means no unavailable reason is reported. */
     @Test
     void withAProbeTheViewReportsNoUnavailableReason() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
 
         mvc.perform(get("/api/v1/cores/qoder/credential").with(loopback()))
                 .andExpect(status().isOk())
@@ -291,10 +233,9 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
 
     @Test
     void testWithoutProbeMakesNoCallAndReportsNoResult() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
         MockMvc noProbeMvc = mockMvcFor(new CoreCredentialController(credentials,
-                new OperatorAuthorityResolver(operatorSessions, actorTokens, ""), null,
-                CoreCredentialController.TEST_TIMEOUT));
+                null, CoreCredentialController.TEST_TIMEOUT));
 
         noProbeMvc.perform(post("/api/v1/cores/qoder/credential/test").with(loopback()))
                 .andExpect(status().isServiceUnavailable())
@@ -304,7 +245,7 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
 
     @Test
     void testUsesTheBoundedProbeAndReportsUnknownUsageAsUnknown() throws Exception {
-        credentials.put("qoder", SECRET, ActorPrincipal.operator(null));
+        credentials.put("qoder", SECRET);
         when(probe.test(any(SecretBundle.class), any(Duration.class))).thenReturn(
                 new CredentialProbe.CredentialTestOutcome(true, "efficient", "session accepted",
                         new UsageSnapshot(null, null, null, "efficient")));

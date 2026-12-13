@@ -490,8 +490,6 @@ export default function KanbanBoard() {
       {clearError != null && (
         <ErrorNotice
           presented={presentError(clearError, 'Clearing the finished cards failed.')}
-          operatorSession
-          actionLabel="Clearing finished kanban cards"
         />
       )}
 

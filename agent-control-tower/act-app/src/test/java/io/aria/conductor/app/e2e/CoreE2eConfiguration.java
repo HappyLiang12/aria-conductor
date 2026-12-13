@@ -218,9 +218,9 @@ public class CoreE2eConfiguration {
 
     /*
      * The harness control surface ({@link CoreE2eController}: the peer-scenario
-     * selection route and the run-worker-credential route the Playwright
-     * fixtures call) is NOT registered here: it is a {@code @RestController} on
-     * the test classpath and carries {@code @Profile("core-e2e")} itself, so the
+     * selection route and the read-only binding route the Playwright fixtures
+     * call) is NOT registered here: it is a {@code @RestController} on the test
+     * classpath and carries {@code @Profile("core-e2e")} itself, so the
      * application component scan registers it in exactly this context. An extra
      * @Bean method would duplicate the scanned definition under the same name.
      */
@@ -236,22 +236,14 @@ public class CoreE2eConfiguration {
         return new CoreE2eScenarios(settings.scenarioManifest(), peerControlToken);
     }
 
-    /** The run-scoped worker credential custody: minted once per run, shared by the route and the launch. */
-    @Bean
-    public CoreE2eWorkerTokens coreE2eWorkerTokens(
-            io.aria.conductor.execution.security.ActorTokenService actorTokens) {
-        return new CoreE2eWorkerTokens(actorTokens);
-    }
-
     /**
      * The shared run-owned state of the harness process transport, plus the two
      * backend views (one per placement mode) the registry consumes.
      */
     @Bean(destroyMethod = "close")
-    public CoreE2eProcessBackend.State coreE2ePeerProcesses(CoreE2eWorkerTokens workerTokens) {
+    public CoreE2eProcessBackend.State coreE2ePeerProcesses() {
         return new CoreE2eProcessBackend.State(
-                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform(),
-                workerTokens);
+                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform());
     }
 
     @Bean

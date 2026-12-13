@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { approveApproval, listApprovals, rejectApproval } from '../api/approvals';
-import { applyOperatorHeaders } from '../api/operatorSession';
 import { presentError } from '../api/errorPresentation';
 import { sanitizeTechnicalText } from '../utils/reference';
 import { ErrorNotice } from './ErrorNotice';
@@ -38,11 +37,8 @@ function timeAgo(iso: string): string {
  */
 export default function ReviewQueue({ runId }: { runId?: string } = {}) {
   const queryClient = useQueryClient();
-  // Task 37 / Item 6: the refusal keeps the error itself, not its message, so the
-  // shared operator notice can classify it. A 401/403 is a session problem with
-  // a remedy; anything else renders the server's text.
   const [actionError, setActionError] = useState<
-    { error: unknown; action: string; fallback: string } | null
+    { error: unknown; fallback: string } | null
   >(null);
 
   const { data: approvals, isLoading, error } = useQuery({
@@ -52,11 +48,7 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
   });
 
   const approveMutation = useMutation({
-    mutationFn: (id: string) => {
-      // /decide is operator-only (Task 12): carry the local session's CSRF token.
-      applyOperatorHeaders();
-      return approveApproval(id);
-    },
+    mutationFn: (id: string) => approveApproval(id),
     onSuccess: () => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['approvals'] });
@@ -64,16 +56,12 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
     },
     onError: (err: unknown) => setActionError({
       error: err,
-      action: 'Approving the ask',
       fallback: 'Approve failed.',
     }),
   });
 
   const rejectMutation = useMutation({
-    mutationFn: (id: string) => {
-      applyOperatorHeaders();
-      return rejectApproval(id);
-    },
+    mutationFn: (id: string) => rejectApproval(id),
     onSuccess: () => {
       setActionError(null);
       queryClient.invalidateQueries({ queryKey: ['approvals'] });
@@ -81,7 +69,6 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
     },
     onError: (err: unknown) => setActionError({
       error: err,
-      action: 'Denying the ask',
       fallback: 'Reject failed.',
     }),
   });
@@ -102,8 +89,6 @@ export default function ReviewQueue({ runId }: { runId?: string } = {}) {
         <div className="px-4 pt-3">
           <ErrorNotice
             presented={presentError(actionError.error, actionError.fallback)}
-            operatorSession
-            actionLabel={actionError.action}
           />
         </div>
       )}

@@ -97,8 +97,7 @@ class CoreE2eQoderAdapterTest {
         CoreE2eScenarios scenarios = new CoreE2eScenarios(
                 Path.of(getClass().getResource("/e2e/scenarios.json").toURI()), "fixture-control-token-0123456789");
         CoreE2eProcessBackend.State state = new CoreE2eProcessBackend.State(
-                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform(),
-                new CoreE2eWorkerTokens(new io.aria.conductor.execution.security.ActorTokenService()));
+                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform());
         UUID agentId = UUID.randomUUID();
         scenarios.select(agentId, "reported-usage");
         CoreE2eQoderAdapter adapter = new CoreE2eQoderAdapter(scenarios, state, configured,
@@ -134,8 +133,7 @@ class CoreE2eQoderAdapterTest {
         CoreE2eScenarios scenarios = new CoreE2eScenarios(
                 Path.of(getClass().getResource("/e2e/scenarios.json").toURI()), "fixture-control-token-0123456789");
         CoreE2eProcessBackend.State state = new CoreE2eProcessBackend.State(
-                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform(),
-                new CoreE2eWorkerTokens(new io.aria.conductor.execution.security.ActorTokenService()));
+                io.aria.conductor.execution.runtime.host.OwnedProcessController.forCurrentPlatform());
 
         assertThatThrownBy(() -> new CoreE2eQoderAdapter(scenarios, state, "node", "node",
                 bridgeEntry, peerScript))

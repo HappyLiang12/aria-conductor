@@ -252,8 +252,9 @@ body.light {
 /* Shared decision-row spacing (Memory and the Aria cards). Both consumers
    declare their own flex/gap utilities; only the authored top margin remains. */
 .ask-actions { margin-top: 6px; }
-/* OperatorSessionNotice renders a span inside a <p>; block display makes its
-   authored margin apply. Colour/type come from the caller's token utilities. */
+/* `.ask-ctx` is the supporting-context line under a decision card; block display
+   keeps it on its own line so its authored margin applies. Colour/type come from
+   the caller's token utilities. */
 .ask-ctx { margin-bottom: 6px; display: block; }
 
 /* ---------- shadcn/Tailwind theme bridge (Task 1) ----------

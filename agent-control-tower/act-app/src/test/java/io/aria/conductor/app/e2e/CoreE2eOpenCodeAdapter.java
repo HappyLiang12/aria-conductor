@@ -22,7 +22,6 @@ import io.aria.conductor.execution.runtime.RuntimeHandle;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
 import io.aria.conductor.execution.runtime.core.OpenCodeCoreSession;
-import io.aria.conductor.execution.security.ActorTokenService;
 
 import java.io.IOException;
 import java.net.URI;
@@ -138,14 +137,15 @@ final class CoreE2eOpenCodeAdapter implements CoreAdapter {
         if (AR_RENDER_SCENARIO.equals(scenario)) {
             // The peer must invoke the real tool over the same run-scoped MCP endpoint
             // opencode would use; a launch without it would make the scenario prove
-            // nothing, so it is refused rather than degraded.
+            // nothing, so it is refused rather than degraded. Phase 1 carries no
+            // credential: the call identifies its run with the plain X-Aria-Run-Id
+            // header the peer emits from ARIA_PEER_MCP_RUN_ID.
             RunMcpWiring.Endpoint endpoint = runMcp.forRun(spec, environment)
                     .orElseThrow(() -> new IllegalStateException(
                             "The ar-render harness scenario needs the platform MCP endpoint: enable"
-                                    + " aria.mcp, keep auth-mode other than token, and give a SANDBOX"
-                                    + " placement aria.mcp.sandbox-host-address"));
+                                    + " aria.mcp and give a SANDBOX placement aria.mcp.sandbox-host-address"));
             env.put("ARIA_PEER_MCP_URL", endpoint.url());
-            env.put("ARIA_PEER_MCP_TOKEN", endpoint.token());
+            env.put("ARIA_PEER_MCP_RUN_ID", spec.runId().toString());
         }
         return new LaunchProfile(argv, env, workingDirectory.toString());
     }
@@ -170,7 +170,7 @@ final class CoreE2eOpenCodeAdapter implements CoreAdapter {
         harnessMcp.setEnabled(false);
         OpenCodeCoreAdapter delegate = new OpenCodeCoreAdapter(new OpenCodeCoreAdapter.OpenCodeProfile(
                 nodeExecutable, List.of(peerScript.toString()), Map.of(), FIXTURE_VERSION, FIXTURE_MODEL),
-                new RunMcpWiring(harnessMcp, new ActorTokenService()));
+                new RunMcpWiring(harnessMcp));
         CoreSession nativeSession = delegate.open(handle, spec, credentials);
         return new PeerSession(spec, nativeSession, handle.endpoint(), scenarios.peerControlToken(), peers);
     }

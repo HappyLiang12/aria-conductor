@@ -306,8 +306,6 @@ export default function HousekeepingPanel() {
               executeError,
               'The cleanup batch failed — nothing was confirmed as cleared.',
             )}
-            operatorSession
-            actionLabel="Running housekeeping"
           />
         )}
       </CardContent>

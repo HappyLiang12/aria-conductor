@@ -1,6 +1,5 @@
 package io.aria.conductor.mcp.tools;
 
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.engine.ArRenderSignals;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.mcp.McpActorContext;
@@ -84,9 +83,7 @@ public class ArRenderTools implements McpTool {
                 return ToolResponses.error("VALIDATION",
                         "anchor must be screen or heading", null, mcpProperties.isDebug());
             }
-            UUID runId = McpActorContext.find(toolContext)
-                    .map(ActorPrincipal::runId)
-                    .orElse(null);
+            UUID runId = McpActorContext.runIdOf(toolContext);
             boolean delivered = runId != null && signals.emit(runId, renderMap(render, target, text,
                     directionDeg, distanceM, durationS, anchor, confidence));
             return ToolResponses.ok(Map.of("ack", true, "primitive", render, "delivered", delivered));

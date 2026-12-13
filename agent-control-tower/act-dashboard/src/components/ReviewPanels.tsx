@@ -3,11 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Pencil, Play, Square, TriangleAlert } from 'lucide-react';
 import { transitionKanbanItem } from '../api/kanban';
 import { answerAsk, approveApproval, finalizeRun, rejectApproval } from '../api/approvals';
-import { applyOperatorHeaders, isCrossOriginRejection, isOperatorRejection } from '../api/operatorSession';
 import {
   presentError,
-  OPERATOR_REMEDY_COPY,
-  crossSiteSessionMessage,
   type PresentedError,
 } from '../api/errorPresentation';
 import ErrorNotice from './ErrorNotice';
@@ -67,13 +64,6 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [requestFeedback, setRequestFeedback] = useState('');
   const [error, setError] = useState<PresentedError | null>(null);
-  const [operatorRejected, setOperatorRejected] = useState(false);
-  // Task 37: the 403 that carries the cross-origin marker is not an authority
-  // refusal, so it must not be answered with the operator-grant remedy.
-  const [crossOriginRejected, setCrossOriginRejected] = useState(false);
-  // Task 41 m4: which mutation was refused, so the cross-site notice names it
-  // (Finalize is not operator-gated; Approve/Deny is the other caller).
-  const [refusedAction, setRefusedAction] = useState('Approving this ask');
 
   // A native permission ask is authorizable exactly once, never in bulk: the
   // batch control below skips them so a batch action can never stand in for a
@@ -95,8 +85,6 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
       approved: boolean;
       answer?: string;
     }): Promise<Approval | ApprovalDecisionReceipt> => {
-      // Operator-only routes: carry the locally established session's CSRF token.
-      applyOperatorHeaders();
       return ask.askType === 'QUESTION'
         ? answerAsk(ask.id, { approved, answer })
         : approved
@@ -113,9 +101,6 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
     },
     onError: (err: unknown) => {
-      setRefusedAction('Approving this ask');
-      setOperatorRejected(isOperatorRejection(err));
-      setCrossOriginRejected(isCrossOriginRejection(err));
       setError(presentError(err, 'Action rejected — please retry.'));
     },
   });
@@ -130,22 +115,14 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
       queryClient.invalidateQueries({ queryKey: ['runs'] });
     },
     onError: (err: unknown) => {
-      // Finalize is not operator-gated (spec D6), so its only refusal is the
-      // cross-site 403; without these two lines the operator read the bare
-      // marker in the plain error notice, with no remedy at all.
-      setRefusedAction('Finalizing this run');
-      setOperatorRejected(isOperatorRejection(err));
-      setCrossOriginRejected(isCrossOriginRejection(err));
       setError(presentError(err, 'Finalize rejected — please retry.'));
     },
   });
   // Card-level fallback (spec 10.1): send the whole card back to the agent
   // with feedback even while asks are still pending on it.
   const requestChanges = useMutation({
-    mutationFn: (feedback: string) => {
-      applyOperatorHeaders();
-      return transitionKanbanItem(item.id, { status: 'TODO', feedback: feedback.trim() || undefined });
-    },
+    mutationFn: (feedback: string) =>
+      transitionKanbanItem(item.id, { status: 'TODO', feedback: feedback.trim() || undefined }),
     onSuccess: () => {
       // Task 07: the draft is cleared only once the move is acknowledged — a
       // refused request-changes must keep the operator's reason for a retry.
@@ -159,7 +136,6 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
 
   const resolve = (args: { ask: Approval; approved: boolean; answer?: string }) => {
     setError(null);
-    setOperatorRejected(false);
     resolveAsk.mutate(args);
   };
 
@@ -274,28 +250,7 @@ export function DecisionPanel({ item, pendingAsks }: PanelProps) {
             <Pencil aria-hidden="true" />
             Request changes (starts 1 fresh run)
           </Button>
-          {/* A refusal is answered by the remedy below, not by the server's wording
-              (on a refusal that wording points at no fix — Task 41 m4: Finalize's
-              bare marker was the only thing shown). A fault keeps its text. */}
-          {error && !operatorRejected && <ErrorNotice className="kanban-form-error" presented={error} />}
-          {/* Task 35: the remedy clause is the shared `OPERATOR_REMEDY_COPY`; the
-              panel keeps its own frame (what was refused, and that it decided
-              nothing) because a refusal here may also carry the server's wording. */}
-          {operatorRejected && (
-            <div className="rounded-md border border-border bg-muted/40 p-3 text-xs leading-[18px] text-muted-foreground">
-              {crossOriginRejected ? (
-                <>
-                  {crossSiteSessionMessage(refusedAction)} Nothing was decided by the refused
-                  call.
-                </>
-              ) : (
-                <>
-                  Approvals are operator-only. {OPERATOR_REMEDY_COPY} Nothing was decided by the
-                  refused call.
-                </>
-              )}
-            </div>
-          )}
+          {error && <ErrorNotice className="kanban-form-error" presented={error} />}
         </CardContent>
       </Card>
     </div>

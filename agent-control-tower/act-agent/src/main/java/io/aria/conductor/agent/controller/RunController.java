@@ -34,22 +34,18 @@ public class RunController {
      * honest 409 refusal.
      */
     private final ObjectProvider<RunInputPort> runInputProvider;
-    /** The browser-grade defense for the deliberately unauthenticated finalize route. */
-    private final io.aria.conductor.common.security.OperatorOriginGuard originGuard;
 
     /** Direct-instantiation (test) constructor: no run-input port, finalize honestly refuses. */
     public RunController(RunService runService, RunProgressEventRepository progressRepository) {
-        this(runService, progressRepository, null, new io.aria.conductor.common.security.OperatorOriginGuard(""));
+        this(runService, progressRepository, null);
     }
 
     @Autowired
     public RunController(RunService runService, RunProgressEventRepository progressRepository,
-                         ObjectProvider<RunInputPort> runInputProvider,
-                         io.aria.conductor.common.security.OperatorOriginGuard originGuard) {
+                         ObjectProvider<RunInputPort> runInputProvider) {
         this.runService = runService;
         this.progressRepository = progressRepository;
         this.runInputProvider = runInputProvider;
-        this.originGuard = originGuard;
     }
 
     @PostMapping
@@ -123,19 +119,11 @@ public class RunController {
      * settles it honestly. 202 means the signal was delivered to a run parked
      * in this process; 409 means it was not (already finalized, no such park,
      * or no deployment owns the run) — nothing is claimed for a run the port
-     * refused. Deliberately NOT operator-gated (spec D6): the local operator's
-     * loopback authority is automatic and remote callers use the system's
-     * existing auth posture.
+     * refused. Phase 1: no human authentication; every REST route executes
+     * directly as the local operator.
      */
     @PostMapping("/{id}/finalize")
-    public ResponseEntity<Object> finalizeRun(@PathVariable UUID id,
-                                              jakarta.servlet.http.HttpServletRequest httpRequest) {
-        // D6: deliberately unauthenticated — but a browser-grade defense still
-        // applies: a cross-site page's forged POST carries a foreign Origin.
-        if (originGuard.isCrossSite(httpRequest.getHeader("Origin"))) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                    .body(Map.of("error", "Cross-origin operator mutation rejected"));
-        }
+    public ResponseEntity<Object> finalizeRun(@PathVariable UUID id) {
         RunInputPort inputPort = runInputProvider == null ? null : runInputProvider.getIfAvailable();
         if (inputPort == null || !inputPort.requestFinalize(id)) {
             return ResponseEntity.status(HttpStatus.CONFLICT)

@@ -1,7 +1,6 @@
 package io.aria.conductor.execution.mcp;
 
 import lombok.Data;
-import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -11,6 +10,10 @@ import java.util.List;
 /**
  * Backend-embedded MCP endpoint configuration (aria.mcp.*).
  * Consumed by act-execution (opencode.json wiring) and act-mcp (server config).
+ *
+ * <p>Phase 1 has no transport authentication: a run-owned core identifies itself
+ * with the plain {@code X-Aria-Run-Id} header, and tool authorization is the
+ * unified approval policy ({@code aria.approvals.default-mode} × risk tier).
  */
 @Data
 @Component
@@ -20,23 +23,11 @@ public class McpProperties {
     private boolean enabled = true;
 
     /**
-     * {@code none} (v1 default, auth deferred), {@code token} (legacy static Bearer
-     * filter), or {@code actor} (run-scoped worker tokens verified through
-     * ActorTokenService, with the MCP session bound to the authenticated actor).
-     */
-    private String authMode = "none";
-
-    /**
      * When true, a failed tool call logs its cause with the full stack server-side.
      * A tool error response itself is always the uniform
      * {@code ok/errorType/message} envelope and never carries the stack.
      */
     private boolean debug = false;
-
-    /** Bearer token; only used when auth-mode=token. */
-    // never appear in logs via toString (Task 11 filter logs)
-    @ToString.Exclude
-    private String token = "";
 
     /** Sandbox-reachable host for run-owned cores; blank leaves the run without the platform MCP (the address is never guessed). */
     private String sandboxHostAddress = "";
@@ -76,8 +67,4 @@ public class McpProperties {
             // 2026-11-21 glasses: ar_render changes no platform state (D3).
             "ar_render",
             "WebSearch", "WebFetch"));
-
-    public boolean isTokenMode() {
-        return "token".equalsIgnoreCase(authMode);
-    }
 }

@@ -83,11 +83,11 @@ test('only the boolean true counts as verified', () => {
 test('unrelated extra rows and checks cannot satisfy or relax a requirement', () => {
   const rows = [
     ...verifiedMatrix(),
-    { core: 'qoder', mode: 'SANDBOX', checks: { handshake: true } },
+    { core: 'qoder', mode: 'HOST', checks: { handshake: true } },
     { core: 'extra', mode: 'HOST', checks: Object.fromEntries(REQUIRED_CHECKS.map((c) => [c, true])) },
   ];
-  // A second qoder/SANDBOX row is ambiguous, not a substitute for evidence.
-  assert.throws(() => requireCapabilities(rows), /qoder\/SANDBOX.*ambiguous/);
+  // A second qoder/HOST row is ambiguous, not a substitute for evidence.
+  assert.throws(() => requireCapabilities(rows), /qoder\/HOST.*ambiguous/);
 });
 
 test('extra unmeasured checks on a row do not weaken the required set', () => {

@@ -1,6 +1,6 @@
 // Cross-core (Host/Sandbox) capability gate.
 //
-// The four core/mode combinations below are the supported delivery matrix for
+// The three core/mode combinations below are the supported delivery matrix for
 // the Agent Core execution modes program. Each combination must carry OBSERVED
 // evidence for every required check before adapters may be built on it. A
 // combination whose checks were not observed is BLOCKED, never "skipped": the
@@ -23,7 +23,6 @@ import { pathToFileURL } from 'node:url';
 /** Required core/mode combinations, in report order. */
 export const REQUIRED_PAIRS = Object.freeze([
   'qoder/HOST',
-  'qoder/SANDBOX',
   'opencode/HOST',
   'opencode/SANDBOX',
 ]);

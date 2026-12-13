@@ -213,7 +213,7 @@ class AgentLoopEngineCoreDispatchTest {
     private CoreRunLauncher coreRunLauncher() {
         Map<String, Set<ExecutionMode>> modes = new LinkedHashMap<>();
         modes.put("opencode", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
-        modes.put("qoder", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
+        modes.put("qoder", EnumSet.of(ExecutionMode.HOST));
         DefaultAgentExecutionPolicy policy = new DefaultAgentExecutionPolicy(new CoreCatalog(modes));
         CoreAdapters adapters = new CoreAdapters(List.of(adapter("opencode"), adapter("qoder")));
         return new CoreRunLauncher(policy, adapters, coordinator, bindings, taskDeadlineProperties,

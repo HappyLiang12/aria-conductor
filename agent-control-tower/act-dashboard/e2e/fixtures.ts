@@ -8,16 +8,13 @@ import type { APIRequestContext, Locator, Page } from '@playwright/test';
  * never through the UI. API_URL parameterizes the backend for isolated stacks
  * (worktrees / the core E2E harness), matching the existing workflow specs.
  *
- * Operator authority (Tasks 4/12): `/approvals/{id}/decide`, the credentials
- * surface and the harness scenario control are operator-only. The backend
- * accepts the environment-supplied synthetic operator credential
- * (`ARIA_OPERATOR_BEARER_TOKEN`) directly as a bearer header
- * (`Authorization: Bearer <credential>`, ActorAuthenticationFilter step 1 --
- * the header-authenticated operator branch, no CSRF surface). These fixtures
- * therefore authenticate with that header. The browser client is a different
- * flow: `src/api/operatorSession.ts` exchanges the credential once for an
- * HttpOnly session cookie plus `X-CSRF-Token`. Helpers that need operator
- * authority fail loudly when the credential is absent instead of silently
+ * Operator authority (Tasks 4/12): the harness accepts the environment-supplied
+ * synthetic operator credential (`ARIA_OPERATOR_BEARER_TOKEN`) directly as a
+ * bearer header (`Authorization: Bearer <credential>`). These fixtures
+ * authenticate with that header. The dashboard itself runs the backend's
+ * unified, unauthenticated policy: a browser makes the same decisions directly,
+ * with no session bootstrap and no CSRF surface. Helpers that need the API-side
+ * operator header fail loudly when the credential is absent instead of silently
  * issuing an unauthenticated call.
  */
 export const BACKEND = `${process.env.API_URL || 'http://localhost:8080'}/api/v1`;
@@ -34,51 +31,6 @@ export function operatorHeaders(): Record<string, string> {
     );
   }
   return { Authorization: `Bearer ${OPERATOR_BEARER_TOKEN}` };
-}
-
-/** The per-tab operator session record key (src/api/operatorSession.ts). */
-const OPERATOR_SESSION_STORAGE_KEY = 'aria.operator.session';
-
-/**
- * The UI's operator authority for BROWSER-driven decisions (Tasks 4/15). The API
- * fixtures above carry the credential as a bearer header; the browser client
- * instead exchanges it once for an HttpOnly session cookie plus a CSRF token
- * (`POST /api/v1/operator/session`) and rides the CSRF header on every operator
- * mutation. A spec that clicks a decision control must therefore establish that
- * session first: without it the click is refused (401/403) and the ask stays
- * PENDING — a missing session, never a backend defect.
- *
- * The exchange runs at the app's own origin (so the browser holds the cookie),
- * and the returned record is seeded through an init script so the app's loader
- * applies the CSRF header on every later navigation.
- */
-export async function establishOperatorSession(page: Page) {
-  if (OPERATOR_BEARER_TOKEN === '') {
-    throw new Error(
-      'ARIA_OPERATOR_BEARER_TOKEN is not set: a browser decision needs the operator session '
-        + 'the harness exchanges from that credential',
-    );
-  }
-  if (page.url() === 'about:blank') {
-    // The exchange must run at the app's own origin (relative fetch + cookie).
-    await page.goto('/');
-  }
-  const session = await page.evaluate(async (credential) => {
-    const res = await fetch('/api/v1/operator/session', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${credential}` },
-    });
-    if (!res.ok) {
-      throw new Error(`operator session exchange failed: HTTP ${res.status}`);
-    }
-    return (await res.json()) as { csrfToken: string; expiresAt: string };
-  }, OPERATOR_BEARER_TOKEN);
-  await page.addInitScript(
-    ({ key, record }) => localStorage.setItem(key, JSON.stringify(record)),
-    { key: OPERATOR_SESSION_STORAGE_KEY, record: session },
-  );
-  await page.reload();
-  return session;
 }
 
 export interface ApiResult<T = any> {

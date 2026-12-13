@@ -4,8 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.context.qmd.QmdHit;
 import io.aria.conductor.common.context.qmd.QmdResult;
+import io.aria.conductor.common.model.ApprovalMode;
 import io.aria.conductor.common.model.Sensitivity;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.context.ContextManifest;
 import io.aria.conductor.execution.context.ContextManifestRepository;
 import io.aria.conductor.execution.mcp.McpProperties;
@@ -47,12 +47,13 @@ import java.util.UUID;
  * merged act-memory services: the write path, the proposal review path, the read model,
  * recall, and the run's own context manifest.
  *
- * <p>Identity is transport-owned. A worker calling {@code remember_fact} is an EXTRACTION
- * actor, so the service writes a PENDING proposal; the operator credential is an OPERATOR
- * actor, so the same call writes ACTIVE memory. {@code decide_memory_proposal} and
- * {@code forget_fact} are OPERATOR_ONLY in the reviewed catalog: the tool re-checks the
- * policy against the transport actor and refuses a run-scoped worker before any memory
- * service is reached (a worker may never approve its own proposal).
+ * <p>Identity is the transport-owned run context ({@code X-Aria-Run-Id}) plus the
+ * unified approval policy. The effective approval mode decides the fact write: a
+ * {@code FULL} run writes ACTIVE memory as the operator would, while {@code ASK} and
+ * {@code AUTO} runs record a PENDING extraction proposal that an operator must approve.
+ * {@code forget_fact} and {@code decide_memory_proposal} are DESTRUCTIVE in the reviewed
+ * catalog, so the unified policy gates them in {@code ASK}/{@code AUTO} and executes them
+ * immediately only in {@code FULL}.
  *
  * <p>Every response is the uniform {@code ok/errorType/message} envelope and carries ids,
  * provenance, sensitivity and validity; error messages name the field, never a value, so a
@@ -62,9 +63,7 @@ import java.util.UUID;
  *
  * <p>Every read is clamped to the deployment ceiling {@link #READ_CEILING} (INTERNAL):
  * facts, relations and proposals above it, and entities themselves above it, are removed
- * before the response is built. The actor of the call may only lower that ceiling — the
- * operator credential is the strongest authority on this surface and still reads at
- * INTERNAL — so no credential and no tool argument can widen a read.
+ * before the response is built, so no caller and no tool argument can widen a read.
  */
 @Component
 @RequiredArgsConstructor
@@ -96,7 +95,7 @@ public class MemoryTools implements McpTool {
     private final MemoryQueryService queries;
     private final MemoryRecallService recall;
     private final ContextManifestRepository manifests;
-    private final ToolPolicyRegistry toolPolicies;
+    private final ToolApprovalEnforcer approvals;
     private final McpProperties mcpProperties;
     private final QmdToolSearch vaultSearch;
 
@@ -121,7 +120,7 @@ public class MemoryTools implements McpTool {
     }
 
     @Tool(name = "remember_fact",
-            description = "Record one fact about a memory entity, in exactly one of two shapes: (entityId) adds the fact to an existing entity, (kind, canonicalKey) resolves the key first — kind is case-insensitive (person and PERSON name the same entity kind; accepted kinds PERSON, PROJECT, REPO, MACHINE, AGENT, TASK, ORG; an unknown kind is refused with VALIDATION); a new key creates the entity and its first fact as one proposal batch (the fact proposal commits in its own transaction); an existing ACTIVE key adds the fact to that entity, and an existing PENDING key takes only a worker's PENDING proposal (an operator call on a PENDING key is refused as a conflict). A RETIRED or MERGED key is re-proposed to PENDING by a worker's call, which retires that key's live ACTIVE and PENDING facts and ACTIVE relations so the new proposal decides only what it adds; an operator call on a decided key is refused as a conflict. A worker call is recorded as a PENDING extraction proposal that an operator must approve; an operator call writes ACTIVE memory. One operator decision on the entity proposal promotes the new entity and its first fact together. Returns the fact with id, status, origin, sensitivity and validity.")
+            description = "Record one fact about a memory entity, in exactly one of two shapes: (entityId) adds the fact to an existing entity, (kind, canonicalKey) resolves the key first — kind is case-insensitive (person and PERSON name the same entity kind; accepted kinds PERSON, PROJECT, REPO, MACHINE, AGENT, TASK, ORG; an unknown kind is refused with VALIDATION); a new key creates the entity and its first fact as one proposal batch (the fact proposal commits in its own transaction); an existing ACTIVE key adds the fact to that entity, and an existing PENDING key takes only a PENDING proposal (a FULL-mode active write on a PENDING key is refused as a conflict). A RETIRED or MERGED key is re-proposed to PENDING, which retires that key's live ACTIVE and PENDING facts and ACTIVE relations so the new proposal decides only what it adds; a FULL-mode active write on a decided key is refused as a conflict. The calling run's approval mode decides the write: FULL writes ACTIVE memory, while ASK and AUTO record a PENDING extraction proposal that an operator must approve. One operator decision on the entity proposal promotes the new entity and its first fact together. Returns the fact with id, status, origin, sensitivity and validity.")
     public String rememberFact(
             @ToolParam(description = "Existing memory entity id (UUID); supply this or kind + canonicalKey, not both",
                     required = false)
@@ -140,14 +139,14 @@ public class MemoryTools implements McpTool {
             String canonicalKey,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            toolPolicies.requireAuthority(REMEMBER_FACT, actor);
+            UUID runId = McpActorContext.runIdOf(toolContext);
+            MemoryActor actor = memoryActor(approvals.effectiveMode(runId), runId);
             requireExactlyOneShape(entityId, kind, canonicalKey);
             AddFactCommand command = new AddFactCommand(factKey, valueText, null, null,
                     sourceRef == null || sourceRef.isBlank() ? DEFAULT_SOURCE_REF : sourceRef);
             MemoryFact fact = entityId == null
-                    ? commands.addFactByKey(kind, canonicalKey, command, memoryActor(actor))
-                    : commands.addFact(entityId, command, memoryActor(actor));
+                    ? commands.addFactByKey(kind, canonicalKey, command, actor)
+                    : commands.addFact(entityId, command, actor);
             return ToolResponses.ok(MemoryFactView.from(fact));
         } catch (SecurityException e) {
             return ToolResponses.error("FORBIDDEN", e.getMessage(), e, mcpProperties.isDebug());
@@ -170,7 +169,7 @@ public class MemoryTools implements McpTool {
             String focusRef,
             ToolContext toolContext) {
         try {
-            Sensitivity ceiling = readCeiling(actorOf(toolContext));
+            Sensitivity ceiling = READ_CEILING;
             RecallResult result = recall.recall(new RecallQuery(text, ceiling, focusRef));
             List<MemoryEntityView> entities = safe(result.entities()).stream()
                     .filter(entity -> withinCeiling(entity.sensitivity(), ceiling))
@@ -193,25 +192,17 @@ public class MemoryTools implements McpTool {
     }
 
     @Tool(name = "list_memory_entities",
-            description = "List memory entities at or below the INTERNAL sensitivity ceiling. Optional kind, case-insensitive (e.g. person or PERSON; accepted kinds PERSON, PROJECT, REPO, MACHINE, AGENT, TASK, ORG) and status (ACTIVE/MERGED/RETIRED; default ACTIVE); limit defaults to 50 and is capped at 200. A blank kind lists every entity; an unknown kind is refused with VALIDATION rather than answered as an empty list, and a known kind with no matching rows is an empty list. A PENDING entity is review material: the explicit status=PENDING listing is operator authority only, and a run-scoped worker credential is refused with FORBIDDEN.")
+            description = "List memory entities at or below the INTERNAL sensitivity ceiling. Optional kind, case-insensitive (e.g. person or PERSON; accepted kinds PERSON, PROJECT, REPO, MACHINE, AGENT, TASK, ORG) and status (ACTIVE/MERGED/RETIRED; default ACTIVE); limit defaults to 50 and is capped at 200. A blank kind lists every entity; an unknown kind is refused with VALIDATION rather than answered as an empty list, and a known kind with no matching rows is an empty list. A PENDING entity is review material: the explicit status=PENDING listing returns the pending review rows.")
     public String listMemoryEntities(
             @ToolParam(description = "Entity kind, case-insensitive (e.g. person or PERSON); blank lists every "
                     + "entity; an unknown kind is refused", required = false) String kind,
-            @ToolParam(description = "ACTIVE, MERGED, RETIRED or PENDING (PENDING is operator authority only); "
+            @ToolParam(description = "ACTIVE, MERGED, RETIRED or PENDING (PENDING is the review listing); "
                     + "default ACTIVE", required = false) String status,
             @ToolParam(description = "Page size, default 50, max 200", required = false) Integer limit,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = actorOf(toolContext);
-            Sensitivity ceiling = readCeiling(actor);
+            Sensitivity ceiling = READ_CEILING;
             EntityStatus parsed = status == null || status.isBlank() ? null : parseEntityStatus(status);
-            if (parsed == EntityStatus.PENDING) {
-                // A pending entity is review material, not a read: the row exists and the
-                // operator reviews it, so a worker gets an actionable refusal rather than
-                // an empty list it might report as "nothing exists".
-                ToolResponses.requireOperator(actor, "listing pending memory entities",
-                        "Review them on the Memory page or in the Review Queue.");
-            }
             List<MemoryEntityView> entities = safe(queries.listEntities(kind, parsed, limit == null ? 0 : limit))
                     .stream()
                     .filter(entity -> withinCeiling(entity.sensitivity(), ceiling))
@@ -227,21 +218,13 @@ public class MemoryTools implements McpTool {
     }
 
     @Tool(name = "get_memory_entity",
-            description = "Get one memory entity with its current ACTIVE facts at or below the INTERNAL sensitivity ceiling: kind, canonical key, status, origin, sensitivity, version, and each fact's id, origin, sensitivity and validity. A PENDING entity is review material: this agent-facing detail read reports it as not found, and the operator reviews it with the explicit status=PENDING detail filter on the Memory page. Should a PENDING row still reach this read, an operator credential may see it and any other credential is refused with FORBIDDEN.")
+            description = "Get one memory entity with its current ACTIVE facts at or below the INTERNAL sensitivity ceiling: kind, canonical key, status, origin, sensitivity, version, and each fact's id, origin, sensitivity and validity. A PENDING entity is review material: this agent-facing detail read reports it as not found, and the operator reviews it with the explicit status=PENDING detail filter on the Memory page.")
     public String getMemoryEntity(
             @ToolParam(description = "Memory entity id (UUID)") UUID entityId,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = actorOf(toolContext);
-            Sensitivity ceiling = readCeiling(actor);
+            Sensitivity ceiling = READ_CEILING;
             MemoryEntityView entity = queries.getEntity(entityId);
-            if ("PENDING".equals(entity.status())) {
-                // Defence in depth over the service's own PENDING exclusion: if a pending
-                // row ever reached this read, only the operator may see it, and everyone
-                // else gets the review surface rather than review material.
-                ToolResponses.requireOperator(actor, "reading a pending memory entity",
-                        "Review it on the Memory page or in the Review Queue.");
-            }
             if (!withinCeiling(entity.sensitivity(), ceiling)) {
                 // Over-ceiling entities are indistinguishable from missing ones: the
                 // refusal must not confirm that a CONFIDENTIAL entity exists.
@@ -276,16 +259,15 @@ public class MemoryTools implements McpTool {
      * would be a value read above the deployment ceiling by another name.
      */
     @Tool(name = "forget_fact",
-            description = "Retire one fact (valid_to=now) and record the retire assertion. Operator authority only: a run-scoped worker credential is refused with FORBIDDEN and the fact stays current."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
+            description = "Retire one fact (valid_to=now) and record the retire assertion."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
     public String forgetFact(
             @ToolParam(description = "Memory fact id (UUID)") UUID factId,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "retiring a fact", "Retire it on the Memory page.");
-            toolPolicies.requireAuthority(FORGET_FACT, actor);
-            MemoryFact fact = commands.retireFact(factId, memoryActor(actor));
+            UUID runId = McpActorContext.runIdOf(toolContext);
+            MemoryFact fact = commands.retireFact(factId,
+                    memoryActor(approvals.effectiveMode(runId), runId));
             return ToolResponses.ok(retireAck(fact));
         } catch (SecurityException e) {
             return ToolResponses.error("FORBIDDEN", e.getMessage(), e, mcpProperties.isDebug());
@@ -301,19 +283,18 @@ public class MemoryTools implements McpTool {
     }
 
     @Tool(name = "list_memory_proposals",
-            description = "List memory proposals awaiting review at or below the INTERNAL sensitivity ceiling: PENDING facts and relations newest first, each with subjectType, id, origin, sensitivity and creation time. status defaults to PENDING. An entity row is listed for status ACTIVE or RETIRED to any credential; a PENDING entity row, with its canonical key in factKey, is returned to an operator credential only.")
+            description = "List memory proposals awaiting review at or below the INTERNAL sensitivity ceiling: PENDING facts and relations newest first, each with subjectType, id, origin, sensitivity and creation time. status defaults to PENDING. An entity row is listed for status ACTIVE or RETIRED to any caller; a PENDING entity row, with its canonical key in factKey, is returned only when the calling run's approval mode is FULL.")
     public String listMemoryProposals(
             @ToolParam(description = "PENDING, ACTIVE or RETIRED; default PENDING", required = false) String status,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = actorOf(toolContext);
-            Sensitivity ceiling = readCeiling(actor);
+            UUID runId = McpActorContext.runIdOf(toolContext);
+            Sensitivity ceiling = READ_CEILING;
             FactStatus parsed = status == null || status.isBlank() ? FactStatus.PENDING : parseFactStatus(status);
-            // T11 C1: the inbox hides a PENDING entity's canonical key and display name from every
-            // non-operator read. This tool is an AUTO-APPROVED worker read, so it must hand the
-            // service the transport identity (the worker's run id) rather than let the read default
-            // to the operator view: list_memory_entities(status=PENDING) refuses the same rows.
-            MemoryActor reviewer = actor == null ? null : memoryActor(actor);
+            // T11 C1: the inbox hides a PENDING entity's canonical key and display name from
+            // a non-FULL caller. The actor derived from the effective mode carries exactly
+            // that fact: FULL reads as the operator, ASK/AUTO as the run's proposal actor.
+            MemoryActor reviewer = memoryActor(approvals.effectiveMode(runId), runId);
             List<MemoryProposalView> inbox = safe(proposals.listProposals(parsed, reviewer)).stream()
                     .filter(proposal -> withinCeiling(proposal.sensitivity(), ceiling))
                     .toList();
@@ -326,8 +307,8 @@ public class MemoryTools implements McpTool {
     }
 
     @Tool(name = "decide_memory_proposal",
-            description = "Approve or reject a PENDING memory proposal. Operator authority only: the transport-resolved caller must be the authenticated OPERATOR — a run-scoped worker credential is refused with FORBIDDEN and no proposal changes state. Approval promotes the subject to ACTIVE and retires a conflicting current value."
-                    + ToolCatalog.OPERATOR_SESSION_CLAUSE)
+            description = "Approve or reject a PENDING memory proposal. Approval promotes the subject to ACTIVE and retires a conflicting current value."
+                    + ToolCatalog.DESTRUCTIVE_APPROVAL_CLAUSE)
     public String decideMemoryProposal(
             @ToolParam(description = "Subject id of the PENDING proposal (fact or relation)") UUID proposalId,
             @ToolParam(description = "true = approve, false = reject") boolean approve,
@@ -337,13 +318,10 @@ public class MemoryTools implements McpTool {
                     + "(the memory service has no reason channel)", required = false) String reason,
             ToolContext toolContext) {
         try {
-            ActorPrincipal actor = McpActorContext.require(toolContext);
-            ToolResponses.requireOperator(actor, "approving a memory proposal",
-                    "Approve it on the proposal card in the Aria conversation or on the Memory page.");
-            toolPolicies.requireAuthority(DECIDE_MEMORY_PROPOSAL, actor);
+            UUID runId = McpActorContext.runIdOf(toolContext);
             MemoryProposalView decided = proposals.decideProposal(proposalId,
                     approve ? ProposalDecision.APPROVE : ProposalDecision.REJECT,
-                    memoryActor(actor));
+                    memoryActor(approvals.effectiveMode(runId), runId));
             return ToolResponses.ok(decided);
         } catch (SecurityException e) {
             return ToolResponses.error("FORBIDDEN", e.getMessage(), e, mcpProperties.isDebug());
@@ -419,38 +397,11 @@ public class MemoryTools implements McpTool {
     }
 
     /**
-     * The ceiling one read applies: the deployment ceiling, lowered by the caller's own
-     * grant when it is narrower. Both authorities hold the deployment ceiling today, so a
-     * run-scoped worker, the operator credential and the anonymous auth-mode=none session
-     * read identically — the clamp is the invariant, and it is the only place a future
-     * per-actor grant could narrow a read.
+     * The ceiling one read applies: the deployment ceiling. No caller holds more,
+     * and a caller can never widen it above INTERNAL.
      */
-    static Sensitivity readCeiling(ActorPrincipal actor) {
-        Sensitivity grant = actor == null ? READ_CEILING : grantOf(actor);
-        return grant.ordinal() < READ_CEILING.ordinal() ? grant : READ_CEILING;
-    }
-
-    /** The reviewed grant table: no authority holds more than the deployment ceiling yet. */
-    private static Sensitivity grantOf(ActorPrincipal actor) {
-        return switch (actor.role()) {
-            case OPERATOR, WORKER -> READ_CEILING;
-        };
-    }
-
-    /**
-     * Best-effort transport actor. A read does not require one — auth-mode=none publishes
-     * no actor and the read still runs at the deployment ceiling — and identity never
-     * comes from the tool arguments, so an absent actor cannot widen or narrow the result.
-     */
-    private static ActorPrincipal actorOf(ToolContext toolContext) {
-        if (toolContext == null) {
-            return null;
-        }
-        try {
-            return McpActorContext.require(toolContext);
-        } catch (SecurityException e) {
-            return null;
-        }
+    static Sensitivity readCeiling() {
+        return READ_CEILING;
     }
 
     /**
@@ -472,16 +423,17 @@ public class MemoryTools implements McpTool {
     }
 
     /**
-     * The actor's memory authority: the operator credential is OPERATOR (ACTIVE memory),
-     * every run-scoped worker is EXTRACTION (a PENDING proposal). The worker's run id is
-     * the audit reference, never caller-supplied JSON.
+     * The memory authority of the effective approval mode: a FULL run writes ACTIVE
+     * memory as the operator would; ASK/AUTO runs are EXTRACTION actors, so their
+     * writes are PENDING proposals. The run id is the audit reference, never
+     * caller-supplied JSON.
      */
-    private static MemoryActor memoryActor(ActorPrincipal actor) {
-        if (actor.role() == ActorPrincipal.Role.OPERATOR) {
+    private static MemoryActor memoryActor(ApprovalMode mode, UUID runId) {
+        if (mode == ApprovalMode.FULL) {
             return new MemoryActor(MemoryActorType.OPERATOR, null);
         }
         return new MemoryActor(MemoryActorType.EXTRACTION,
-                actor.runId() == null ? null : actor.runId().toString());
+                runId == null ? null : runId.toString());
     }
 
     /**

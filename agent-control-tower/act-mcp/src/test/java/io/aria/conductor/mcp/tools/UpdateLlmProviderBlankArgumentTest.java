@@ -4,27 +4,18 @@ import io.aria.conductor.agent.repository.LlmProviderRepository;
 import io.aria.conductor.agent.service.LlmProviderService;
 import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.model.LlmProviderType;
-import io.aria.conductor.common.security.ActorPrincipal;
 import io.aria.conductor.execution.mcp.McpProperties;
-import io.aria.conductor.mcp.McpActorContext;
-import io.modelcontextprotocol.server.McpSyncServerExchange;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.mcp.McpToolUtils;
 
-import java.time.Instant;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -43,7 +34,6 @@ import static org.mockito.Mockito.when;
 class UpdateLlmProviderBlankArgumentTest {
 
     private static final UUID PROVIDER_ID = UUID.fromString("00000000-0000-0000-0000-00000000c143");
-    private static final UUID RUN_ID = UUID.fromString("00000000-0000-0000-0000-00000000d143");
 
     /** Synthetic credential-shaped values only; no real key appears in this fixture. */
     private static final String STORED_KEY = "sk-stored-placeholder-0000";
@@ -61,8 +51,7 @@ class UpdateLlmProviderBlankArgumentTest {
     @BeforeEach
     void setUp() {
         McpProperties mcpProperties = new McpProperties();
-        tools = new ProviderTools(new LlmProviderService(providerRepository),
-                new ToolPolicyRegistry(), mcpProperties);
+        tools = new ProviderTools(new LlmProviderService(providerRepository), mcpProperties);
         stored = LlmProvider.builder()
                 .id(PROVIDER_ID)
                 .name(STORED_NAME)
@@ -81,23 +70,8 @@ class UpdateLlmProviderBlankArgumentTest {
     }
 
     private void update(String name, String type, String baseUrl, String apiKey, String defaultModel) {
-        String json = tools.updateLlmProvider(PROVIDER_ID, name, type, baseUrl, apiKey, defaultModel, null,
-                operatorContext());
+        String json = tools.updateLlmProvider(PROVIDER_ID, name, type, baseUrl, apiKey, defaultModel, null);
         assertThat(json).contains("\"ok\":true");
-    }
-
-    private ToolContext context(ActorPrincipal actor) {
-        McpSyncServerExchange exchange = mock(McpSyncServerExchange.class);
-        when(exchange.transportContext()).thenReturn(McpActorContext.transportContext(actor));
-        return new ToolContext(Map.of(McpToolUtils.TOOL_CONTEXT_MCP_EXCHANGE_KEY, exchange));
-    }
-
-    private ToolContext workerContext() {
-        return context(ActorPrincipal.worker(RUN_ID, Instant.parse("2026-11-09T12:10:00Z")));
-    }
-
-    private ToolContext operatorContext() {
-        return context(ActorPrincipal.operator(null));
     }
 
     // ---------------------------------------------------------------- name
@@ -234,26 +208,5 @@ class UpdateLlmProviderBlankArgumentTest {
         update(null, "", null, null, null);
 
         assertThat(stored.getType()).isEqualTo(LlmProviderType.OPENAI);
-    }
-
-    // ------------------------------------------------------------ authority
-
-    /**
-     * The worker refusal is the pin that keeps the blank-argument contract from passing
-     * vacuously: a run-scoped credential must not reach the service at all, so no field — blank
-     * or not — can be rewritten by a worker.
-     */
-    @Test
-    void aWorkerActorCannotBlankTheStoredConfiguration() {
-        String json = tools.updateLlmProvider(PROVIDER_ID, "", "", "", "", "", null, workerContext());
-
-        assertThat(json).contains("\"ok\":false").contains("\"errorType\":\"FORBIDDEN\"");
-        assertThat(stored.getName()).isEqualTo(STORED_NAME);
-        assertThat(stored.getBaseUrl()).isEqualTo(STORED_BASE_URL);
-        assertThat(stored.getApiKey()).isEqualTo(STORED_KEY);
-        assertThat(stored.getDefaultModel()).isEqualTo(STORED_MODEL);
-        assertThat(stored.getDefaultMaxTokens()).isEqualTo(4096);
-        assertThat(stored.getType()).isEqualTo(LlmProviderType.OPENAI);
-        verifyNoInteractions(providerRepository);
     }
 }

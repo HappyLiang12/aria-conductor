@@ -116,7 +116,7 @@ services:
       - ${SANDBOX_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
       # Containerized topology: sandbox containers join aria-sandbox-net and their
       # published ports are dialed via host.docker.internal.
-      - ./opensandbox-config.docker.toml:/etc/opensandbox/config.toml:ro
+      - ${OPENSANDBOX_CONFIG_FILE:-./opensandbox-config.docker.toml}:/etc/opensandbox/config.toml:ro
       # Persist server-managed metadata (SQLite store at ~/.opensandbox/opensandbox.db)
       - opensandbox_data:/root/.opensandbox
     networks:

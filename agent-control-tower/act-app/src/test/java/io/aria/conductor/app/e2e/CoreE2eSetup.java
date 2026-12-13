@@ -21,7 +21,7 @@ import java.util.Map;
  * context):
  *
  * <pre>
- * ARIA_OPERATOR_BEARER_TOKEN=&lt;synthetic operator credential&gt; \
+ * [ARIA_OPERATOR_BEARER_TOKEN=&lt;synthetic operator credential&gt;] \
  * java -cp "&lt;harness&gt;/app:&lt;harness&gt;/harness:&lt;harness&gt;/lib/*" \
  *     io.aria.conductor.app.e2e.CoreE2eSetup \
  *     [--base-url=http://127.0.0.1:8080] [--health-timeout-seconds=120]
@@ -54,16 +54,18 @@ import java.util.Map;
  * the first receipt line ({@code health OK <url>}), so a run log always shows
  * which base URL was used.
  *
- * <p>The synthetic operator credential is supplied by the environment
+ * <p>An optional synthetic operator credential is supplied by the environment
  * ({@value #OPERATOR_TOKEN_ENV}, the same variable the production operator
- * boundary reads); it is never generated, defaulted or logged. Operational
- * failures -- unreachable application, unexpected health body, refused
- * setup response -- exit non-zero with the observed
- * response, never with a silent success.
+ * boundary reads); when set, every setup call presents it as a Bearer
+ * credential, and when unset or blank the calls go out without an
+ * {@code Authorization} header. The value is never generated, defaulted or
+ * logged. Operational failures -- unreachable application, unexpected health
+ * body, refused setup response -- exit non-zero with the observed response,
+ * never with a silent success.
  */
 public final class CoreE2eSetup {
 
-    /** Environment variable carrying the synthetic operator bearer credential. */
+    /** Optional environment variable carrying the synthetic operator bearer credential. */
     public static final String OPERATOR_TOKEN_ENV = "ARIA_OPERATOR_BEARER_TOKEN";
 
     /**
@@ -105,12 +107,9 @@ public final class CoreE2eSetup {
     /** The whole setup; every refusal and failure aborts with no later step attempted. */
     static void run(List<String> args) throws IOException, InterruptedException {
         Map<String, String> options = parseOptions(args);
+        // Phase 1 removed human authentication: the maintenance routes accept direct calls, so
+        // the bearer credential is optional and only sent when the environment supplies one.
         String operatorToken = System.getenv(OPERATOR_TOKEN_ENV);
-        if (operatorToken == null || operatorToken.isBlank()) {
-            throw new SetupRefusal("no synthetic operator credential in the environment ("
-                    + OPERATOR_TOKEN_ENV + " is unset); refusing to call the operator-only"
-                    + " maintenance endpoints without it");
-        }
         // Precedence (see the class javadoc): --base-url, then E2E_BASE_URL, then the default.
         String baseUrl = stripTrailingSlash(options.getOrDefault(BASE_URL_ARG,
                 System.getenv().getOrDefault("E2E_BASE_URL", DEFAULT_BASE_URL)));
@@ -201,19 +200,21 @@ public final class CoreE2eSetup {
                 + "s at " + healthUri + " (last observation: " + lastObservation + ")");
     }
 
-    /** One operator-authenticated POST; any non-2xx is a loud failure with the observed body. */
+    /** One JSON POST (bearer added when supplied); any non-2xx is a loud failure with the observed body. */
     private static JsonNode postJson(HttpClient http, String url, String body, String operatorToken, String step)
             throws IOException, InterruptedException {
         return sendJson(http, "POST", url, body, operatorToken, step);
     }
 
-    /** One operator-authenticated JSON request; any non-2xx is a loud failure with the observed body. */
+    /** One JSON request (bearer added when supplied); any non-2xx is a loud failure with the observed body. */
     private static JsonNode sendJson(HttpClient http, String method, String url, String body,
             String operatorToken, String step) throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(60))
-                .header("Authorization", "Bearer " + operatorToken)
                 .header("Content-Type", "application/json");
+        if (operatorToken != null && !operatorToken.isBlank()) {
+            request.header("Authorization", "Bearer " + operatorToken);
+        }
         HttpRequest.BodyPublisher publisher = body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body);
         request.method(method, publisher);

@@ -477,10 +477,10 @@ describe('AriaProposalCard', () => {
     render(<AriaProposalCard item={entityItem()} onSettled={vi.fn()} />);
 
     const batch = await screen.findByTestId('proposal-batch');
-    expect(within(batch).getAllByRole('listitem')).toHaveLength(50);
     expect(await within(batch).findByTestId('proposal-batch-complete')).toHaveTextContent(
       /complete/i,
     );
+    expect(within(batch).getAllByRole('listitem')).toHaveLength(50);
     expect(within(batch).queryByText(/truncated|capped/i)).not.toBeInTheDocument();
   });
 

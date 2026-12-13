@@ -120,8 +120,8 @@ test('OpenCode core: create agent → runtime switch → run → verify', async 
   // (harness-only control; the peer is launched with it).
   await setScenario(request, agentId!, SCENARIO);
 
-  const setCore = async (core: string) => {
-    const put = await apiCall(request, 'PUT', `/agents/${agentId}`, { adkProvider: core });
+  const setCore = async (core: string, executionMode: 'HOST' | 'SANDBOX') => {
+    const put = await apiCall(request, 'PUT', `/agents/${agentId}`, { adkProvider: core, executionMode });
     expect(put.status, JSON.stringify(put.data)).toBe(200);
     const read = await apiCall(request, 'GET', `/agents/${agentId}`);
     expect(read.status).toBe(200);
@@ -129,9 +129,9 @@ test('OpenCode core: create agent → runtime switch → run → verify', async 
   };
 
   // opencode → qoder (core switch, persistence)
-  expect(await setCore('qoder'), 'after PUT adkProvider should be qoder').toBe('qoder');
+  expect(await setCore('qoder', 'HOST'), 'after PUT adkProvider should be qoder').toBe('qoder');
   // qoder → opencode (switch back)
-  expect(await setCore('opencode'), 'after PUT back adkProvider should be opencode').toBe('opencode');
+  expect(await setCore('opencode', 'SANDBOX'), 'after PUT back adkProvider should be opencode').toBe('opencode');
 
   // ── Step 3: Providers page ──
   await navigateTo(page, 'providers');

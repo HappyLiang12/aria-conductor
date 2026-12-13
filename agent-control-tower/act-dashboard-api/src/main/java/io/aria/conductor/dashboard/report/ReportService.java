@@ -24,7 +24,10 @@ import java.nio.file.Paths;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Generative-UI report orchestrator.
@@ -314,19 +317,46 @@ public class ReportService {
         return s == null ? "" : s;
     }
 
-    /** Strip a leading ```html / ``` markdown fence if the model added one. */
-    private static String stripFenceIfPresent(String s) {
-        String trimmed = s.trim();
-        if (trimmed.startsWith("```")) {
-            int firstNewline = trimmed.indexOf('\n');
-            if (firstNewline > 0) {
-                trimmed = trimmed.substring(firstNewline + 1);
-            }
-            if (trimmed.endsWith("```")) {
-                trimmed = trimmed.substring(0, trimmed.length() - 3);
-            }
-            return trimmed.trim();
+    /** A complete markdown fence, with an optional `html` hint, anywhere in the reply. */
+    private static final Pattern FENCED_BLOCK =
+            Pattern.compile("```(?:html)?\\s*([\\s\\S]*?)```", Pattern.CASE_INSENSITIVE);
+
+    /** The opening of an HTML document, wherever the model's prose put it. */
+    private static final Pattern HTML_DOCUMENT_START =
+            Pattern.compile("<!doctype\\s+html|<\\s*html[\\s>]", Pattern.CASE_INSENSITIVE);
+
+    private static final String HTML_DOCUMENT_END = "</html>";
+
+    /**
+     * Strip a leading ```html / ``` markdown fence if the model added one.
+     *
+     * <p>Models routinely wrap the answer in prose ("Here is the report…") before
+     * a fence, or emit the document bare after an introduction. Either shape would
+     * fail {@link #validateHtmlCompleteness} and render as literal prose, so the
+     * extraction is: a fenced block anywhere wins, then an HTML document that
+     * starts after the preamble, and only then the trimmed reply.
+     */
+    private static String stripFenceIfPresent(String raw) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.isEmpty()) {
+            return trimmed;
         }
+
+        Matcher fenced = FENCED_BLOCK.matcher(raw);
+        if (fenced.find()) {
+            return fenced.group(1).trim();
+        }
+
+        Matcher documentStart = HTML_DOCUMENT_START.matcher(raw);
+        if (documentStart.find()) {
+            int start = documentStart.start();
+            int end = raw.toLowerCase(Locale.ROOT).lastIndexOf(HTML_DOCUMENT_END);
+            String slice = end >= start
+                    ? raw.substring(start, end + HTML_DOCUMENT_END.length())
+                    : raw.substring(start);
+            return slice.trim();
+        }
+
         return trimmed;
     }
 

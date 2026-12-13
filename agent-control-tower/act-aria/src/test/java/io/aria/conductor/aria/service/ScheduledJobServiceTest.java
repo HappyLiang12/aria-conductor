@@ -12,6 +12,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,6 +40,52 @@ class ScheduledJobServiceTest {
         assertThat(result.status()).isEqualTo("ACTIVE");
         assertThat(result.title()).isEqualTo("Test Reminder");
         verify(schedulerPort).schedule(any());
+    }
+
+    @Test
+    void computeNextFireAt_normalizesStandardFiveFieldCron() {
+        Instant reference = Instant.parse("2026-12-13T00:00:00Z");
+
+        Instant next = ScheduledJobService.computeNextFireAt("RECURRING", "0 8 * * *", reference);
+
+        assertThat(next).isEqualTo(Instant.parse("2026-12-13T08:00:00Z"));
+    }
+
+    @Test
+    void computeNextFireAt_invalidOrPastExpressionsReturnNull() {
+        Instant reference = Instant.parse("2026-12-13T00:00:00Z");
+
+        assertThat(ScheduledJobService.computeNextFireAt("RECURRING", "  ", reference)).isNull();
+        assertThat(ScheduledJobService.computeNextFireAt("RECURRING", "not a cron", reference)).isNull();
+        assertThat(ScheduledJobService.computeNextFireAt("ONE_SHOT",
+                "2026-12-12T00:00:00Z", reference)).isNull();
+    }
+
+    @Test
+    void create_recurringJobPopulatesNextFireAt() {
+        ScheduledJobDto input = new ScheduledJobDto(null, "RECURRING", "REMINDER",
+                "Morning", "0 8 * * *", "Reminder!", null, null, null, null, null, null);
+
+        when(jobRepository.save(any(ScheduledJobEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(schedulerPort.schedule(any())).thenReturn("sched-key");
+
+        ScheduledJobDto result = scheduledJobService.create(input);
+
+        assertThat(result.nextFireAt()).isNotNull();
+    }
+
+    @Test
+    void pause_clearsNextFireAt() {
+        ScheduledJobEntity entity = new ScheduledJobEntity();
+        entity.setId("j1");
+        entity.setStatus("ACTIVE");
+        entity.setNextFireAt(Instant.parse("2026-12-13T08:00:00Z"));
+        when(jobRepository.findById("j1")).thenReturn(Optional.of(entity));
+        when(jobRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        ScheduledJobDto result = scheduledJobService.pause("j1");
+
+        assertThat(result.nextFireAt()).isNull();
     }
 
     @Test

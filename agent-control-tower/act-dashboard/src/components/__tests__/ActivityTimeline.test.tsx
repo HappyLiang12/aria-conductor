@@ -115,6 +115,20 @@ describe('ActivityTimeline', () => {
     expect(row.textContent).not.toContain('x'.repeat(61));
   });
 
+  it('drops the legacy ADK runtime epoch from created details', async () => {
+    getActivity.mockResolvedValue([
+      makeEvent({
+        resourceType: 'agent',
+        action: 'created',
+        details: "Agent 'Atlas' of type ADK created",
+      }),
+    ]);
+    renderTimeline();
+
+    expect(await screen.findByText(/Agent 'Atlas' created/)).toBeInTheDocument();
+    expect(screen.queryByText(/of type ADK/)).not.toBeInTheDocument();
+  });
+
   it('renders the shared em-dash placeholder for unparseable timestamps', async () => {
     getActivity.mockResolvedValue([makeEvent({ timestamp: 'not-a-date' })]);
     renderTimeline();

@@ -2,6 +2,9 @@ spring:
   application:
     name: aria-conductor
   jpa:
+    # SSE turns and NOT_SUPPORTED remote calls must never pin a JDBC connection
+    # to a request thread: no lazy loads may escape a transaction boundary.
+    open-in-view: false
     hibernate:
       ddl-auto: validate
     show-sql: false

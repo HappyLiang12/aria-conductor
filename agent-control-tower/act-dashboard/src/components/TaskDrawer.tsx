@@ -769,7 +769,7 @@ export function TaskDrawer() {
                 className="flex-1"
                 title={item?.pendingAskCount
                   ? `Decide the ${item.pendingAskCount} pending ask${item.pendingAskCount === 1 ? '' : 's'} first`
-                  : undefined}
+                  : 'Accept — move this card to Done'}
                 disabled={
                   !item
                   || transitionMutation.isPending
@@ -785,6 +785,7 @@ export function TaskDrawer() {
               <Button
                 variant="destructive"
                 className="flex-1"
+                title="Cancel task"
                 disabled={!item || transitionMutation.isPending || !validTransitions.includes('CANCELLED')}
                 onClick={() => setConfirmingReject(true)}
               >

@@ -5,10 +5,14 @@ import io.aria.conductor.aria.persistence.ScheduledJobEntity;
 import io.aria.conductor.aria.persistence.ScheduledJobRepository;
 import io.aria.conductor.common.model.ScheduledJob;
 import io.aria.conductor.common.port.SchedulerPort;
+import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.UUID;
 
@@ -29,6 +33,7 @@ public class ScheduledJobService {
 
     @Transactional
     public ScheduledJobDto create(ScheduledJobDto input) {
+        Instant now = Instant.now();
         ScheduledJobEntity entity = new ScheduledJobEntity();
         entity.setId(UUID.randomUUID().toString());
         entity.setScheduleType(input.scheduleType());
@@ -38,8 +43,9 @@ public class ScheduledJobService {
         entity.setNotificationTitle(input.notificationTitle());
         entity.setNotificationBody(input.notificationBody());
         entity.setStatus("ACTIVE");
-        entity.setCreatedAt(Instant.now());
-        entity.setUpdatedAt(Instant.now());
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        entity.setNextFireAt(computeNextFireAt(input.scheduleType(), input.scheduleExpression(), now));
         ScheduledJobEntity saved = jobRepository.save(entity);
 
         schedulerPort.schedule(toScheduledJob(saved));
@@ -51,6 +57,7 @@ public class ScheduledJobService {
         ScheduledJobEntity entity = jobRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found: " + id));
         entity.setStatus("PAUSED");
+        entity.setNextFireAt(null);
         entity.setUpdatedAt(Instant.now());
         ScheduledJobEntity saved = jobRepository.save(entity);
         schedulerPort.pause(id);
@@ -61,8 +68,10 @@ public class ScheduledJobService {
     public ScheduledJobDto resume(String id) {
         ScheduledJobEntity entity = jobRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found: " + id));
+        Instant now = Instant.now();
         entity.setStatus("ACTIVE");
-        entity.setUpdatedAt(Instant.now());
+        entity.setNextFireAt(computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now));
+        entity.setUpdatedAt(now);
         ScheduledJobEntity saved = jobRepository.save(entity);
         schedulerPort.resume(id);
         return toDto(saved);
@@ -84,7 +93,13 @@ public class ScheduledJobService {
         if (input.scheduleExpression() != null) entity.setScheduleExpression(input.scheduleExpression());
         if (input.notificationTitle() != null) entity.setNotificationTitle(input.notificationTitle());
         if (input.notificationBody() != null) entity.setNotificationBody(input.notificationBody());
-        entity.setUpdatedAt(Instant.now());
+        Instant now = Instant.now();
+        entity.setUpdatedAt(now);
+        // A paused job keeps no next fire; an active one recomputes from the
+        // (possibly changed) expression so the listing never shows a stale time.
+        entity.setNextFireAt("ACTIVE".equals(entity.getStatus())
+                ? computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now)
+                : null);
         ScheduledJobEntity saved = jobRepository.save(entity);
 
         schedulerPort.cancel(id);
@@ -120,6 +135,37 @@ public class ScheduledJobService {
                     .map(this::toDto).toList();
         }
         return jobRepository.findAll().stream().map(this::toDto).toList();
+    }
+
+    /**
+     * The next fire time for a job, or null when the expression is absent,
+     * malformed, or (for a ONE_SHOT) already past.
+     *
+     * <p>A RECURRING expression may be standard 5-field cron (`0 8 * * *`),
+     * which is normalized to Spring's 6-field form, or already 6-field. The
+     * reference is pinned to UTC so the listing does not shift with the
+     * operator's zone and the scheduled trigger (which also reads UTC).
+     */
+    public static Instant computeNextFireAt(String scheduleType, String expression, Instant reference) {
+        if (expression == null || expression.isBlank() || reference == null) {
+            return null;
+        }
+        String trimmed = expression.trim();
+        if ("ONE_SHOT".equalsIgnoreCase(scheduleType)) {
+            try {
+                Instant at = Instant.parse(trimmed);
+                return at.isAfter(reference) ? at : null;
+            } catch (DateTimeParseException e) {
+                return null;
+            }
+        }
+        try {
+            String cron = trimmed.split("\\s+").length == 5 ? "0 " + trimmed : trimmed;
+            ZonedDateTime next = CronExpression.parse(cron).next(reference.atZone(ZoneOffset.UTC));
+            return next == null ? null : next.toInstant();
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private ScheduledJob toScheduledJob(ScheduledJobEntity entity) {

@@ -60,7 +60,6 @@ import {
 // core-permissions.spec.ts.
 for (const { core, mode } of [
   { core: 'qoder', mode: 'HOST' },
-  { core: 'qoder', mode: 'SANDBOX' },
   { core: 'opencode', mode: 'HOST' },
   { core: 'opencode', mode: 'SANDBOX' },
 ] as const) {

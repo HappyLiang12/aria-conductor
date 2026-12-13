@@ -73,7 +73,21 @@ jobs:
       - name: Start the real OpenSandbox server
         # The server creates/kills sandbox containers through the mounted docker
         # socket; SANDBOX_SOCKET defaults to /var/run/docker.sock.
-        run: docker compose up -d --wait opensandbox-server
+        # The lane runs the host-topology config (opensandbox-config.toml) and
+        # publishes the server on the runner's loopback via a temporary override,
+        # so the committed docker-compose.yml keeps its production default
+        # (docker config, no host port) untouched.
+        env:
+          OPENSANDBOX_CONFIG_FILE: ./opensandbox-config.toml
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            'services:' \
+            '  opensandbox-server:' \
+            '    ports:' \
+            '      - "127.0.0.1:8090:8080"' \
+            > "${{ runner.temp }}/opensandbox-host-ci.yml"
+          docker compose -f docker-compose.yml -f "${{ runner.temp }}/opensandbox-host-ci.yml" up -d --wait opensandbox-server
       - name: Wait for the OpenSandbox server health
         run: |
           set -euo pipefail
@@ -102,7 +116,11 @@ jobs:
         run: timeout 1080 node --test e2e/agent-core/sandbox-lifecycle.test.mjs
       - name: Dump the OpenSandbox server logs (diagnose)
         if: failure()
-        run: docker compose logs --tail 300 opensandbox-server || true
+        env:
+          OPENSANDBOX_CONFIG_FILE: ./opensandbox-config.toml
+        run: docker compose -f docker-compose.yml -f "${{ runner.temp }}/opensandbox-host-ci.yml" logs --tail 300 opensandbox-server || true
       - name: Stop the OpenSandbox server
         if: always()
-        run: docker compose down || true
+        env:
+          OPENSANDBOX_CONFIG_FILE: ./opensandbox-config.toml
+        run: docker compose -f docker-compose.yml -f "${{ runner.temp }}/opensandbox-host-ci.yml" down || true

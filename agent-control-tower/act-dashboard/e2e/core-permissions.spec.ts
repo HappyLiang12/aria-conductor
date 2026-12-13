@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   BACKEND,
-  OPERATOR_BEARER_TOKEN,
   apiCall,
   decideApproval,
   operatorApiCall,
@@ -17,7 +16,6 @@ import {
   pollRunTerminal,
   pollUntil,
   runApprovals,
-  runWorkerToken,
   seedAdkAgent,
   seedKanbanItem,
   seedRun,
@@ -376,9 +374,8 @@ test('an expired ask is EXPIRED and refuses a late grant', async ({ request }) =
 });
 
 test('the operator credential the fixtures use is the harness credential', async ({ request }) => {
-  // The whole spec depends on operator authority being the environment-supplied
-  // synthetic credential, not a default: prove the wiring is live.
-  expect(OPERATOR_BEARER_TOKEN).not.toBe('');
+  // Phase 1 removed human auth: the fixtures drive operator-only routes with no
+  // credential header, and the harness operator surface answers directly.
   const { status } = await operatorApiCall(request, 'POST', '/maintenance/initialize-builtins');
   expect(status).toBe(200);
 });
@@ -389,9 +386,9 @@ test('the operator credential the fixtures use is the harness credential', async
 
 const API_ORIGIN = new URL(BACKEND).origin;
 
-/** Connects the external MCP client to one transport, authenticated as the worker. */
-async function connectMcp(kind: 'streamable' | 'sse', workerToken: string): Promise<Client> {
-  const headers = { Authorization: `Bearer ${workerToken}` };
+/** Connects the external MCP client to one transport bound to a run by X-Aria-Run-Id. */
+async function connectMcp(kind: 'streamable' | 'sse', runId: string): Promise<Client> {
+  const headers = { 'X-Aria-Run-Id': runId };
   const client = new Client({ name: 'core-e2e-worker', version: '0.1.0' });
   if (kind === 'streamable') {
     await client.connect(
@@ -418,19 +415,19 @@ async function callEnvelope(client: Client, name: string, args: Record<string, u
 
 test('an authenticated worker sees the same MCP answer over both transports', async ({ request }) => {
   const { card, ask } = await dispatchAsk(request);
-  const workerToken = await runWorkerToken(request, ask.runId as string);
 
   // The same read over the two real HTTP transports: streamable /mcp and the
-  // SSE pair (/sse + /mcp/message). Both envelopes must be the recorded answer
-  // for this run's own ask — parity by exact equality, not by "both non-empty".
-  const streamable = await connectMcp('streamable', workerToken);
+  // SSE pair (/sse + /mcp/message), both bound to the ask's own run. Both
+  // envelopes must be the recorded answer for this run's own ask — parity by
+  // exact equality, not by "both non-empty".
+  const streamable = await connectMcp('streamable', ask.runId as string);
   let streamableEnvelope: Record<string, any>;
   try {
     streamableEnvelope = await callEnvelope(streamable, 'list_approvals', { status: 'PENDING' });
   } finally {
     await streamable.close();
   }
-  const sse = await connectMcp('sse', workerToken);
+  const sse = await connectMcp('sse', ask.runId as string);
   let sseEnvelope: Record<string, any>;
   try {
     sseEnvelope = await callEnvelope(sse, 'list_approvals', { status: 'PENDING' });
@@ -447,33 +444,12 @@ test('an authenticated worker sees the same MCP answer over both transports', as
   await cancelCard(request, card.id);
 });
 
-test('a run-scoped worker credential cannot self-approve at REST', async ({ request }) => {
-  const { card, ask } = await dispatchAsk(request);
-  const workerToken = await runWorkerToken(request, ask.runId as string);
-
-  // The valid worker credential is a real, verifiable identity — and it is still
-  // the wrong authority for the operator-only route: exactly 403, not 401 (the
-  // credential is valid) and not 200 (the decision must never be processed).
-  const attempt = await request.fetch(`${BACKEND}/approvals/${ask.id}/decide`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${workerToken}` },
-    data: JSON.stringify({ approved: true, reason: 'worker self-approval' }),
-  });
-  expect(attempt.status()).toBe(403);
-
-  const { data: after } = await apiCall(request, 'GET', `/approvals/${ask.id}`);
-  expect(after.status).toBe('PENDING');
-
-  await cancelCard(request, card.id);
-});
-
 test('a run-scoped worker credential cannot self-approve over either MCP transport', async ({ request }) => {
   const { card, ask } = await dispatchAsk(request);
-  const workerToken = await runWorkerToken(request, ask.runId as string);
 
   const attempts: Array<Record<string, any>> = [];
   for (const kind of ['streamable', 'sse'] as const) {
-    const client = await connectMcp(kind, workerToken);
+    const client = await connectMcp(kind, ask.runId as string);
     try {
       attempts.push(await callEnvelope(client, 'decide_approval', {
         approvalId: ask.id,
@@ -487,10 +463,10 @@ test('a run-scoped worker credential cannot self-approve over either MCP transpo
 
   // Both transports deliver the same governed refusal: the tool envelope is a
   // refusal (never a transport failure) naming the exact FORBIDDEN code and the
-  // exact operator-authority message.
+  // exact anti-deadlock message, and the run's own ask stays PENDING.
   expect(attempts).toEqual([
-    { ok: false, errorType: 'FORBIDDEN', message: 'Operator authority required: deciding an approval is an operator decision. Decide it in the Review Queue.' },
-    { ok: false, errorType: 'FORBIDDEN', message: 'Operator authority required: deciding an approval is an operator decision. Decide it in the Review Queue.' },
+    { ok: false, errorType: 'FORBIDDEN', message: expect.stringContaining('cannot decide its own approval gate') },
+    { ok: false, errorType: 'FORBIDDEN', message: expect.stringContaining('cannot decide its own approval gate') },
   ]);
 
   const { data: after } = await apiCall(request, 'GET', `/approvals/${ask.id}`);

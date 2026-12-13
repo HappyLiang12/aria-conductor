@@ -1,7 +1,10 @@
 package io.aria.conductor.mcp;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.execution.mcp.McpProperties;
+import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.mcp.tools.McpTool;
 import io.aria.conductor.mcp.tools.ToolApprovalEnforcer;
 import io.aria.conductor.mcp.tools.ToolResponses;
@@ -71,13 +74,16 @@ public class McpServerConfig {
     private final ObjectMapper objectMapper;
     private final ToolApprovalEnforcer approvals;
     private final McpProperties properties;
+    private final ApprovalRepository approvalRepository;
 
     public McpServerConfig(List<McpTool> mcpTools, ObjectMapper objectMapper,
-                           ToolApprovalEnforcer approvals, McpProperties properties) {
+                           ToolApprovalEnforcer approvals, McpProperties properties,
+                           ApprovalRepository approvalRepository) {
         this.mcpTools = mcpTools;
         this.objectMapper = objectMapper;
         this.approvals = approvals;
         this.properties = properties;
+        this.approvalRepository = approvalRepository;
     }
 
     /**
@@ -216,11 +222,39 @@ public class McpServerConfig {
                                 ToolContext toolContext) {
         McpActorContext.rejectSuppliedIdentity(toolInput, objectMapper);
         UUID runId = McpActorContext.runIdOf(toolContext);
+        // A run in ASK/AUTO would otherwise block on the meta-approval gate raised
+        // for its own decide_approval call before ever reaching ApprovalTools'
+        // anti-deadlock guard. Refuse self-decisions here so the run cannot deadlock
+        // on its own gate.
+        if ("decide_approval".equals(toolName) && runId != null) {
+            UUID approvalId = parseApprovalId(toolInput);
+            if (approvalId != null
+                    && approvalRepository.findById(approvalId).map(Approval::getRunId).filter(runId::equals).isPresent()) {
+                return ToolResponses.error("FORBIDDEN",
+                        "Run " + runId + " cannot decide its own approval gate " + approvalId
+                                + "; another caller must decide it",
+                        null, properties.isDebug());
+            }
+        }
         try {
             approvals.enforce(toolName, runId, toolInput == null ? "" : toolInput);
         } catch (SecurityException e) {
             return ToolResponses.error("FORBIDDEN", e.getMessage(), e, properties.isDebug());
         }
         return toolContext == null ? delegate.call(toolInput) : delegate.call(toolInput, toolContext);
+    }
+
+    /** The approvalId argument of a decide_approval payload; null when absent or unparseable. */
+    private UUID parseApprovalId(String toolInput) {
+        if (toolInput == null || toolInput.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = objectMapper.readTree(toolInput).get("approvalId");
+            return node == null || node.isNull() ? null : UUID.fromString(node.asText());
+        } catch (Exception e) {
+            // Malformed input is left to the tool's own validation.
+            return null;
+        }
     }
 }

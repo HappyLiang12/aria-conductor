@@ -24,32 +24,15 @@ const RUN_TIMEOUT = Number(process.env.E2E_RUN_TIMEOUT_MS || 180_000);
 test.describe.configure({ mode: 'serial', timeout: Math.max(600_000, GATE_TIMEOUT + RUN_TIMEOUT + 30_000) });
 
 async function connectMcp(): Promise<Client> {
-  // The MCP endpoint authenticates its callers (aria.mcp.auth-mode): an external
-  // operator client presents the environment operator credential as a bearer on
-  // BOTH transports — without it a tool call is refused as a missing actor.
-  const headers = { Authorization: `Bearer ${operatorBearerToken()}` };
+  // Phase 1 removed human auth: an external MCP caller presents no credential
+  // and no run header, so it acts under the backend's default approval mode.
   const client = new Client({ name: 'mcp-e2e', version: '0.1.0' });
   try {
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${API_URL}/mcp`), {
-      requestInit: { headers },
-    }));
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${API_URL}/mcp`)));
   } catch {
-    await client.connect(new SSEClientTransport(new URL(`${API_URL}/sse`), {
-      requestInit: { headers },
-    }));
+    await client.connect(new SSEClientTransport(new URL(`${API_URL}/sse`)));
   }
   return client;
-}
-
-/** The synthetic operator credential the harness requires (never a real secret). */
-function operatorBearerToken(): string {
-  const token = (process.env.ARIA_OPERATOR_BEARER_TOKEN ?? '').trim();
-  if (token === '') {
-    throw new Error(
-      'ARIA_OPERATOR_BEARER_TOKEN is not set: the MCP endpoint needs operator authority',
-    );
-  }
-  return token;
 }
 
 type Json = Record<string, any>;

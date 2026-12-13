@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import AgentTeam, { isTestOrStaleAgent } from '../AgentTeam';
 import { listAgents } from '../../api/agents';
-import type { Agent, AgentHealthStatus } from '../../types';
+import type { Agent, AgentHealthStatus, LlmProvider } from '../../types';
 
 vi.mock('../../api/agents', () => ({
   listAgents: vi.fn(),
@@ -42,8 +42,7 @@ const real = [
 const testAgents = Array.from({ length: 30 }, (_, i) =>
   agent({ id: `t-${i}`, name: `e2e-agent-${i}` }));
 
-function ui() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function ui(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
@@ -52,6 +51,19 @@ function ui() {
     </QueryClientProvider>,
   );
 }
+
+const ACTIVE_PROVIDER: LlmProvider = {
+  id: 'p-1',
+  name: 'OpenAI',
+  type: 'OPENAI',
+  baseUrl: 'https://api.openai.com/v1',
+  apiKeyMasked: 'sk-…',
+  defaultModel: 'gpt-5',
+  defaultMaxTokens: 4096,
+  active: true,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: null,
+};
 
 const visibleRows = (container: HTMLElement) => container.querySelectorAll('.agent');
 
@@ -92,6 +104,27 @@ describe('AgentTeam identity (Task 09)', () => {
     // A missing model is stated, never rendered as an empty line.
     expect(screen.getByText('qa · no model selected')).toBeInTheDocument();
     expect(screen.getByText('No pickup')).toBeInTheDocument();
+  });
+
+  it('names the active provider default model when the agent records none', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'PA Agent', role: 'qa', model: '' }),
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData<LlmProvider[]>(['llm-providers'], [ACTIVE_PROVIDER]);
+    ui(qc);
+
+    expect(await screen.findByText('qa · gpt-5 (active)')).toBeInTheDocument();
+    expect(screen.queryByText('qa · no model selected')).not.toBeInTheDocument();
+  });
+
+  it('keeps no model selected when no active provider is cached', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'PA Agent', role: 'qa', model: '' }),
+    ]);
+    ui();
+
+    expect(await screen.findByText('qa · no model selected')).toBeInTheDocument();
   });
 
   it('labels an unnamed agent as a human "Unknown agent", not an id', async () => {

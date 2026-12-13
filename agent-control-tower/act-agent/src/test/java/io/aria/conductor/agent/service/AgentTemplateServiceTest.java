@@ -14,7 +14,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,19 +31,49 @@ class AgentTemplateServiceTest {
     @InjectMocks AgentTemplateService service;
 
     @Test
-    void listTemplates_exposesTheThreeBuiltInRoles() {
+    void listTemplates_exposesTheThreeSddRolesAndFourPaSpecialists() {
         List<AgentTemplateDTO> templates = service.listTemplates();
 
+        assertThat(templates).hasSize(7);
         assertThat(templates).extracting(AgentTemplateDTO::getId)
-                .containsExactlyInAnyOrder("ba", "dev", "qa");
-        assertThat(templates).allSatisfy(t -> {
-            assertThat(t.getAgentType()).isEqualTo(AgentType.ADK);
-            assertThat(t.getProvider()).isEqualTo("alibaba");
-            // Task 18 cutover: the removed langchain provider is never a template
-            // default; the templates seed the supported opencode core.
-            assertThat(t.getAdkProvider()).isEqualTo("opencode");
-            assertThat(t.getLabel()).isNotBlank();
-            assertThat(t.getDescription()).isNotBlank();
+                .containsExactlyInAnyOrder(
+                        "ba", "dev", "qa",
+                        "inbox", "calendar", "travel", "errands");
+        assertThat(templates)
+                .filteredOn(t -> List.of("ba", "dev", "qa").contains(t.getId()))
+                .allSatisfy(t -> {
+                    assertThat(t.getAgentType()).isEqualTo(AgentType.ADK);
+                    assertThat(t.getProvider()).isEqualTo("alibaba");
+                    // Task 18 cutover: the removed langchain provider is never a template
+                    // default; the templates seed the supported opencode core.
+                    assertThat(t.getAdkProvider()).isEqualTo("opencode");
+                    assertThat(t.getLabel()).isNotBlank();
+                    assertThat(t.getDescription()).isNotBlank();
+                });
+    }
+
+    @Test
+    void listTemplates_exposesThePaStarterPackMetadata() {
+        Map<String, AgentTemplateDTO> byId = service.listTemplates().stream()
+                .collect(Collectors.toMap(AgentTemplateDTO::getId, t -> t));
+
+        Map<String, String> expectedLabels = Map.of(
+                "inbox", "Inbox Triage Agent",
+                "calendar", "Calendar Planner Agent",
+                "travel", "Travel Concierge Agent",
+                "errands", "Errands Assistant Agent");
+        Map<String, String> expectedDescriptions = Map.of(
+                "inbox", "Triages email threads, drafts concise replies, and gates anything before sending.",
+                "calendar", "Resolves scheduling conflicts, proposes slots, and protects focus time.",
+                "travel", "Compares itineraries, checks budgets, and gates bookings before purchase.",
+                "errands", "Tracks packages, renewals, and everyday personal errands.");
+
+        expectedLabels.forEach((id, label) -> {
+            assertThat(byId.get(id)).isNotNull();
+            assertThat(byId.get(id).getLabel()).isEqualTo(label);
+            assertThat(byId.get(id).getRole()).isEqualTo(id);
+            assertThat(byId.get(id).getDescription()).isEqualTo(expectedDescriptions.get(id));
+            assertThat(byId.get(id).getModel()).isEmpty();
         });
     }
 

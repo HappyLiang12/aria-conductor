@@ -1,4 +1,6 @@
-import type { Agent, AgentHealthStatus, AgentTelemetry } from '../types';
+import { useQueryClient } from '@tanstack/react-query';
+import type { Agent, AgentHealthStatus, AgentTelemetry, LlmProvider } from '../types';
+import { effectiveModelLabel } from '../utils/effectiveModel';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { displayAgentRole } from '../utils/agentRole';
 import { formatTimestamp } from '../utils/formatTime';
@@ -110,6 +112,7 @@ function computeActivityLevel(runCount: number): number {
 }
 
 export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardProps) {
+  const queryClient = useQueryClient();
   const rawName = agent.name ?? '';
   const displayName = rawName.trim() || 'Unknown agent';
   const role = displayAgentRole(agent, 'Agent');
@@ -139,7 +142,11 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const runtime = agent.adkProvider ? effectiveRuntimeOf(agent) : null;
   const runtimeCore = runtime?.split('/')[0];
   const runtimeMode = runtime?.split('/')[1];
-  const modelLabel = agent.model?.trim();
+  const recordedModel = agent.model?.trim();
+  // Read-only cache lookup: the settings surface owns the providers query, so a
+  // card never fetches one and stays on "model not set" until that cache exists.
+  const providers = queryClient.getQueryData<LlmProvider[]>(['llm-providers']);
+  const modelLabel = effectiveModelLabel(agent.model, providers, '');
   const providerLabel = agent.provider?.trim();
   // L6 (live QA): the card had no model and no last-seen. The agent API serves
   // exactly two honest signals for that — the recorded model (or none) and the
@@ -291,7 +298,11 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
         {modelLabel ? (
           <span
             className="chip max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary"
-            title={`Model recorded on the agent: ${modelLabel}`}
+            title={
+              recordedModel
+                ? `Model recorded on the agent: ${recordedModel}`
+                : `Active LLM provider default — the agent records no model: ${modelLabel}`
+            }
           >
             {modelLabel}
           </span>

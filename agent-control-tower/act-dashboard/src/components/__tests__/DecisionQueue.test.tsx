@@ -249,3 +249,55 @@ describe('DecisionQueue', () => {
     expect(screen.getByText(/holds a run slot — open the card to answer/i)).toBeInTheDocument();
   });
 });
+
+describe('DecisionQueue structured SELECT options', () => {
+  it('renders multi-option choices with a Recommended badge and answers with the selected key', async () => {
+    const onAnswer = vi.fn();
+    const selectRow: DecisionRow = {
+      ...row,
+      id: 'ap-select',
+      approvalId: 'ap-select',
+      taskId: null,
+      state: 'UNKNOWN',
+      source: 'CLARIFICATION',
+      askType: 'QUESTION',
+      optionsJson: JSON.stringify([
+        { key: 'a', label: 'Option A', detail: 'Fastest route' },
+        { key: 'b', label: 'Option B', detail: 'Balanced route', recommended: true },
+        { key: 'c', label: 'Option C', detail: 'Cheapest route' },
+      ]),
+    };
+    renderQueue({ rows: [selectRow], count: 1, onAnswer });
+
+    expect(screen.getByText('Option A')).toBeInTheDocument();
+    expect(screen.getByText('Option B')).toBeInTheDocument();
+    expect(screen.getByText('Option C')).toBeInTheDocument();
+    expect(screen.getByText('Recommended')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('radio', { name: /option b/i }));
+    await userEvent.click(screen.getByRole('button', { name: /submit choice/i }));
+
+    expect(onAnswer).toHaveBeenCalledWith(selectRow, 'b');
+  });
+
+  it('never renders native permission options as SELECT cards', () => {
+    const nativeRow: DecisionRow = {
+      ...row,
+      id: 'ap-native',
+      approvalId: 'ap-native',
+      source: 'ACP_PERMISSION',
+      askType: 'APPROVAL',
+      isPermission: true,
+      toolName: 'Bash',
+      optionsJson: JSON.stringify([
+        { optionId: 'proceed_once', choice: 'ALLOW_ONCE' },
+        { optionId: 'cancel', choice: 'DENY' },
+      ]),
+    };
+    renderQueue({ rows: [nativeRow], count: 1 });
+
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /submit choice/i })).not.toBeInTheDocument();
+    expect(screen.queryByText('Recommended')).not.toBeInTheDocument();
+  });
+});

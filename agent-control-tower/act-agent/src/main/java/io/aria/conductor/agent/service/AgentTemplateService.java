@@ -44,6 +44,48 @@ public class AgentTemplateService {
                     .model("ali-copilot")
                     .provider("alibaba")
                     .adkProvider("opencode")
+                    .build(),
+            // PA Starter Pack: the personal-assistant specialists deliberately
+            // record no model, so the crew surfaces the active provider default.
+            "inbox", CreateAgentRequest.builder()
+                    .name("Inbox Triage Agent")
+                    .description("Triages email threads, drafts concise replies, "
+                            + "and gates anything before sending.")
+                    .agentType(AgentType.ADK)
+                    .role("inbox")
+                    .model("")
+                    .provider("alibaba")
+                    .adkProvider("opencode")
+                    .build(),
+            "calendar", CreateAgentRequest.builder()
+                    .name("Calendar Planner Agent")
+                    .description("Resolves scheduling conflicts, proposes slots, "
+                            + "and protects focus time.")
+                    .agentType(AgentType.ADK)
+                    .role("calendar")
+                    .model("")
+                    .provider("alibaba")
+                    .adkProvider("opencode")
+                    .build(),
+            "travel", CreateAgentRequest.builder()
+                    .name("Travel Concierge Agent")
+                    .description("Compares itineraries, checks budgets, "
+                            + "and gates bookings before purchase.")
+                    .agentType(AgentType.ADK)
+                    .role("travel")
+                    .model("")
+                    .provider("alibaba")
+                    .adkProvider("opencode")
+                    .build(),
+            "errands", CreateAgentRequest.builder()
+                    .name("Errands Assistant Agent")
+                    .description("Tracks packages, renewals, "
+                            + "and everyday personal errands.")
+                    .agentType(AgentType.ADK)
+                    .role("errands")
+                    .model("")
+                    .provider("alibaba")
+                    .adkProvider("opencode")
                     .build()
     );
 

@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { listAgents } from '../api/agents';
-import type { Agent, AgentHealthStatus } from '../types';
+import type { Agent, AgentHealthStatus, LlmProvider } from '../types';
 import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
+import { effectiveModelLabel } from '../utils/effectiveModel';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { displayAgentRole } from '../utils/agentRole';
 import { agentRef, referencePayload } from '../utils/reference';
@@ -58,11 +59,12 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
  * role/runtime line stay separate signals; an unknown name falls back to a
  * human label, never a technical id.
  */
-function AgentRow({ agent }: { agent: Agent }) {
+function AgentRow({ agent, providers }: { agent: Agent; providers?: LlmProvider[] }) {
   const displayName = (agent.name ?? '').trim() || 'Unknown agent';
   const role = displayAgentRole(agent, 'Agent');
   const health = healthPresentation(agent.healthStatus);
-  const taskLine = `${role} · ${agent.model?.trim() || 'no model selected'}`;
+  const modelLabel = effectiveModelLabel(agent.model, providers, 'no model selected');
+  const taskLine = `${role} · ${modelLabel}`;
 
   return (
     <div
@@ -108,8 +110,12 @@ function AgentRow({ agent }: { agent: Agent }) {
 
 export default function AgentTeam() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [showTestAgents, setShowTestAgents] = useState(false);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
+  // Read-only: the settings page owns the providers query, so the crew keeps
+  // its honest fallback until that cache exists (never an extra fetch here).
+  const providers = queryClient.getQueryData<LlmProvider[]>(['llm-providers']);
   const { data: agents, isLoading, error } = useQuery({
     queryKey: ['agents-all'],
     queryFn: listAgents,
@@ -139,7 +145,7 @@ export default function AgentTeam() {
             <div className="px-1 py-2 text-sm leading-[22px] text-muted-foreground">No agents registered yet.</div>
           )}
           {crewAgents.map((agent) => (
-            <AgentRow key={agent.id} agent={agent} />
+            <AgentRow key={agent.id} agent={agent} providers={providers} />
           ))}
           {!isLoading && !error && visibleAgents.length > 0 && crewAgents.length === 0 && (
             <div className="px-1 py-2 text-sm leading-[22px] text-muted-foreground">
@@ -176,7 +182,7 @@ export default function AgentTeam() {
               {showTestAgents && (
                 <div id="agent-test-list" className="mt-1 space-y-1">
                   {testAgents.map((agent) => (
-                    <AgentRow key={agent.id} agent={agent} />
+                    <AgentRow key={agent.id} agent={agent} providers={providers} />
                   ))}
                 </div>
               )}

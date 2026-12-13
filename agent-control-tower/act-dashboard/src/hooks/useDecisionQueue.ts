@@ -26,6 +26,8 @@ export interface DecisionRow {
   expiresAt: string | null;
   /** A clarification parks the run and keeps its admission slot until answered. */
   blocksRunSlot: boolean;
+  /** Structured SELECT choices; native permission decision sets are excluded by the renderer. */
+  optionsJson?: string | null;
 }
 
 const SUMMARY_MAX = 160;
@@ -162,6 +164,7 @@ export function useDecisionQueue(options: { locked: boolean }): {
         toolName: approval.toolName ?? null,
         expiresAt: approval.expiresAt ?? null,
         blocksRunSlot: approval.source === 'CLARIFICATION',
+        optionsJson: approval.optionsJson ?? null,
       };
     })
     // Dangerous first, then pushes, then the rest; oldest first inside a tier so

@@ -1428,17 +1428,19 @@ test(
 test(
   'launch failure redaction: the out-of-band stderr path redacts exactly like every other output path',
   async () => {
-    const workerToken = `worker-token-${randomBytes(16).toString('hex')}`;
+    const credentialSecret = `credential-secret-${randomBytes(16).toString('hex')}`;
     const secretRoot = mkdtempSync(join(tmpdir(), 'aria-stderr-redaction-'));
     roots.push(secretRoot);
     const credentialFile = join(secretRoot, 'credential.secret');
-    writeFileSync(credentialFile, 'credential-value-not-used-by-the-launch', 'utf8');
+    writeFileSync(credentialFile, credentialSecret, 'utf8');
     const bridge = startBridge({
       scenario: 'complete',
       // An invalid credential environment name fails the launch after the
       // secrets were read; that failure is printed by the out-of-band
       // main().catch path and must be redacted like every other output path.
-      extraArgs: ['--credential-env', workerToken, '--credential-file', credentialFile],
+      // observedSecrets carries the credential value from options.credential,
+      // so the credential secret is the value redaction must mask even here.
+      extraArgs: ['--credential-env', credentialSecret, '--credential-file', credentialFile],
     });
     const exited = await bridge.exit;
     expect(exited).toEqual({ code: 78, signal: null });
@@ -1450,7 +1452,7 @@ test(
       code: 'E_CONFIG',
       message: `Invalid credential environment name: ${REDACTED}`,
     });
-    expect(bridge.stderrText()).not.toContain(workerToken);
+    expect(bridge.stderrText()).not.toContain(credentialSecret);
   },
   15000,
 );

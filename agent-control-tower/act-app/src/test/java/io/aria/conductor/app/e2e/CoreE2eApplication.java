@@ -81,7 +81,11 @@ public final class CoreE2eApplication {
                         // environment/CLI value still wins.
                         "aria.mcp.sandbox-host-address", "127.0.0.1",
                         // Keep the HOST native-ask gate operator-decidable in the harness.
-                        "aria.host.files", "GATED")));
+                        "aria.host.files", "GATED",
+                        // Only governs EXTERNAL MCP callers that present no X-Aria-Run-Id
+                        // (e.g. mcp-sdd-workflow.api.spec.ts); run-bound MCP calls still use
+                        // the run's own approvalMode.
+                        "aria.approvals.default-mode", "FULL")));
     }
 
     private CoreE2eApplication() {

@@ -8,29 +8,23 @@ import type { APIRequestContext, Locator, Page } from '@playwright/test';
  * never through the UI. API_URL parameterizes the backend for isolated stacks
  * (worktrees / the core E2E harness), matching the existing workflow specs.
  *
- * Operator authority (Tasks 4/12): the harness accepts the environment-supplied
- * synthetic operator credential (`ARIA_OPERATOR_BEARER_TOKEN`) directly as a
- * bearer header (`Authorization: Bearer <credential>`). These fixtures
- * authenticate with that header. The dashboard itself runs the backend's
- * unified, unauthenticated policy: a browser makes the same decisions directly,
- * with no session bootstrap and no CSRF surface. Helpers that need the API-side
- * operator header fail loudly when the credential is absent instead of silently
- * issuing an unauthenticated call.
+ * Phase 1 removed human auth: the backend's unified, unauthenticated policy is
+ * the operator surface, and a browser (or this APIRequestContext) makes the
+ * same decisions directly with no session bootstrap and no CSRF surface. The
+ * operator helpers therefore add no credential header; they exist only to mark
+ * the routes that are operator-only.
  */
 export const BACKEND = `${process.env.API_URL || 'http://localhost:8080'}/api/v1`;
 
-/** The synthetic operator credential; empty when the environment did not supply one. */
+/**
+ * Retained for callers that still inspect the environment; Phase 1 removed the
+ * synthetic operator credential, so it stays empty and requires no header.
+ */
 export const OPERATOR_BEARER_TOKEN = (process.env.ARIA_OPERATOR_BEARER_TOKEN ?? '').trim();
 
-/** The operator session header contract: `Authorization: Bearer <credential>`. */
+/** No operator credential header: Phase 1's operator authority is the backend's own policy. */
 export function operatorHeaders(): Record<string, string> {
-  if (OPERATOR_BEARER_TOKEN === '') {
-    throw new Error(
-      'ARIA_OPERATOR_BEARER_TOKEN is not set: this call needs operator authority '
-        + '(the environment-supplied synthetic operator credential the core E2E harness requires)',
-    );
-  }
-  return { Authorization: `Bearer ${OPERATOR_BEARER_TOKEN}` };
+  return {};
 }
 
 export interface ApiResult<T = any> {
@@ -387,33 +381,6 @@ export async function setScenario(request: APIRequestContext, agentId: string, s
     throw new Error(`setScenario recorded a different selection: ${JSON.stringify(data)}`);
   }
   return data;
-}
-
-/**
- * The run-scoped worker credential of a live run, read from the harness-only
- * operator-authenticated surface (`GET /maintenance/core-e2e/worker-token?runId=…`,
- * returning `{runId, token}`). The token is inherently unrecoverable elsewhere:
- * the run lifecycle hands it only to that run's processes (the platform MCP
- * wiring documents it as `ACT_ACTOR_TOKEN`), so an E2E must ask the harness for the
- * exact value the peer received. Like {@link setScenario} this route drives no
- * database outcome — it echoes the credential the coordinator already minted.
- * The route is part of the T18 peer-launch wiring; until it is served the helper
- * fails loudly instead of fabricating a credential.
- */
-export const WORKER_TOKEN_CONTROL_PATH = '/maintenance/core-e2e/worker-token';
-
-export async function runWorkerToken(request: APIRequestContext, runId: string) {
-  const { status, data } = await operatorApiCall(
-    request,
-    'GET',
-    `${WORKER_TOKEN_CONTROL_PATH}?runId=${encodeURIComponent(runId)}`,
-  );
-  if (status !== 200 || data?.runId !== runId || typeof data?.token !== 'string' || data.token === '') {
-    throw new Error(
-      `runWorkerToken failed for run ${runId}: HTTP ${status} ${JSON.stringify(data)}`,
-    );
-  }
-  return data.token as string;
 }
 
 /** The offered native permission options of an ask, parsed from its recorded option set. */

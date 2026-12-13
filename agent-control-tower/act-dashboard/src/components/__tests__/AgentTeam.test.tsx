@@ -5,10 +5,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import AgentTeam, { isTestOrStaleAgent } from '../AgentTeam';
 import { listAgents } from '../../api/agents';
+import { listProviders } from '../../api/llmProviders';
 import type { Agent, AgentHealthStatus, LlmProvider } from '../../types';
 
 vi.mock('../../api/agents', () => ({
   listAgents: vi.fn(),
+}));
+
+vi.mock('../../api/llmProviders', () => ({
+  listProviders: vi.fn(),
 }));
 
 /**
@@ -69,6 +74,9 @@ const visibleRows = (container: HTMLElement) => container.querySelectorAll('.age
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // The crew shares the providers query with Overview/Settings; a cold load
+  // resolves it over the network rather than relying on a pre-seeded cache.
+  vi.mocked(listProviders).mockResolvedValue([]);
 });
 
 describe('AgentTeam identity (Task 09)', () => {

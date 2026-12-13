@@ -1,21 +1,31 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render as rtlRender, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactElement } from 'react';
 import { AgentCard } from '../AgentCard';
+import { listProviders } from '../../api/llmProviders';
 import { formatTimestamp } from '../../utils/formatTime';
 import type { Agent, AgentHealthStatus, LlmProvider } from '../../types';
 
+vi.mock('../../api/llmProviders', () => ({
+  listProviders: vi.fn(),
+}));
+
 /**
- * AgentCard reads the active provider from the shared query cache (never a
- * fetch), so every render needs a query client; tests that exercise the
- * effective-model label seed the `llm-providers` entry themselves.
+ * AgentCard reads the active provider through the shared `llm-providers`
+ * query, so every render needs a query client. Tests that exercise the
+ * effective-model label seed that cache; the rest resolve the mocked GET empty.
  */
 function testClient(providers?: LlmProvider[]): QueryClient {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   if (providers) qc.setQueryData<LlmProvider[]>(['llm-providers'], providers);
   return qc;
 }
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(listProviders).mockResolvedValue([]);
+});
 
 function render(ui: ReactElement, client: QueryClient = testClient()) {
   return rtlRender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);

@@ -1,9 +1,10 @@
 import type { LlmProvider } from '../types';
 
 /**
- * The active provider's default model from the shared query cache, when one is
- * cached. This never fetches: callers read `getQueryData(["llm-providers"])`
- * so a surface that has not loaded providers stays on its honest fallback.
+ * The active provider's default model from the providers a caller read via the
+ * shared `["llm-providers"]` query. Callers that share that query key let
+ * TanStack dedupe the single GET, and pass `undefined` until it resolves so the
+ * surface stays on its honest fallback.
  */
 export function activeProviderModel(
   providers: LlmProvider[] | undefined,

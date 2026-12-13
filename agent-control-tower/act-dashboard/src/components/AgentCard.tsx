@@ -1,5 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
-import type { Agent, AgentHealthStatus, AgentTelemetry, LlmProvider } from '../types';
+import { useQuery } from '@tanstack/react-query';
+import { listProviders } from '../api/llmProviders';
+import type { Agent, AgentHealthStatus, AgentTelemetry } from '../types';
 import { effectiveModelLabel } from '../utils/effectiveModel';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { displayAgentRole } from '../utils/agentRole';
@@ -112,7 +113,6 @@ function computeActivityLevel(runCount: number): number {
 }
 
 export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardProps) {
-  const queryClient = useQueryClient();
   const rawName = agent.name ?? '';
   const displayName = rawName.trim() || 'Unknown agent';
   const role = displayAgentRole(agent, 'Agent');
@@ -143,9 +143,15 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const runtimeCore = runtime?.split('/')[0];
   const runtimeMode = runtime?.split('/')[1];
   const recordedModel = agent.model?.trim();
-  // Read-only cache lookup: the settings surface owns the providers query, so a
-  // card never fetches one and stays on "model not set" until that cache exists.
-  const providers = queryClient.getQueryData<LlmProvider[]>(['llm-providers']);
+  // Shared with Overview and the settings surface: TanStack dedupes this one
+  // GET across every card, so a cold direct load still resolves the active
+  // provider and only falls back when the request fails or returns nothing.
+  const { data: providers } = useQuery({
+    queryKey: ['llm-providers'],
+    queryFn: listProviders,
+    staleTime: 60_000,
+    retry: false,
+  });
   const modelLabel = effectiveModelLabel(agent.model, providers, '');
   const providerLabel = agent.provider?.trim();
   // L6 (live QA): the card had no model and no last-seen. The agent API serves

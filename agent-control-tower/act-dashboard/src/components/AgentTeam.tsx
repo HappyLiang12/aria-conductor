@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { listAgents } from '../api/agents';
+import { listProviders } from '../api/llmProviders';
 import type { Agent, AgentHealthStatus, LlmProvider } from '../types';
 import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
 import { effectiveModelLabel } from '../utils/effectiveModel';
@@ -110,12 +111,17 @@ function AgentRow({ agent, providers }: { agent: Agent; providers?: LlmProvider[
 
 export default function AgentTeam() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [showTestAgents, setShowTestAgents] = useState(false);
   const { isCopied, copyToClipboard } = useCopyToClipboard();
-  // Read-only: the settings page owns the providers query, so the crew keeps
-  // its honest fallback until that cache exists (never an extra fetch here).
-  const providers = queryClient.getQueryData<LlmProvider[]>(['llm-providers']);
+  // Shared with the settings surface: TanStack dedupes this one GET, so a cold
+  // direct load still resolves the active provider instead of waiting for the
+  // Configure dialog to populate the cache first.
+  const { data: providers } = useQuery({
+    queryKey: ['llm-providers'],
+    queryFn: listProviders,
+    staleTime: 60_000,
+    retry: false,
+  });
   const { data: agents, isLoading, error } = useQuery({
     queryKey: ['agents-all'],
     queryFn: listAgents,

@@ -61,7 +61,7 @@ COPY --from=live-bridge /bridge/dist /opt/aria/qwen-live-bridge/dist
 COPY --from=live-bridge /bridge/node_modules /opt/aria/qwen-live-bridge/node_modules
 COPY --from=live-bridge /bridge/package.json /opt/aria/qwen-live-bridge/package.json
 RUN groupadd -r aria && useradd -m -r -g aria -s /bin/false aria
-RUN mkdir -p /workspaces && chown aria:aria /workspaces
+RUN mkdir -p /app/data /workspaces && chown -R aria:aria /app/data /workspaces
 USER aria
 WORKDIR /app
 COPY --from=build /build/act-app/target/act-app-*.jar /app/aria-conductor.jar

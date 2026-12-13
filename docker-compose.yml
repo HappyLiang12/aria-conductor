@@ -48,6 +48,8 @@ services:
       # The image entrypoint aliases LLM_API_KEY here only when LLM_BASE_URL is DeepSeek.
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       TOOLS_FILE_WORKSPACE_DIR: /workspaces
+      ARIA_WORKSPACES_RUNTIME_ROOT: /workspaces/runs
+      ARIA_WORKSPACES_RESULT_ROOT: /workspaces/results
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PACK_CREDENTIAL_KEY: ${PACK_CREDENTIAL_KEY:-}
       # OpenSandbox server API key (optional; insecure server mode in this compose file).

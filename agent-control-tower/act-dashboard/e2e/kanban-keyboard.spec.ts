@@ -213,7 +213,6 @@ test.describe('kanban keyboard contract', () => {
     // drag while Playwright's synthetic dragTo still succeeds.
     const hit = await card.evaluate((el) => {
       const title = el.querySelector('.t') as HTMLElement;
-      title.scrollIntoView({ inline: 'center', block: 'center' });
       const r = title.getBoundingClientRect();
       const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       const opener = target?.closest('.card-open');

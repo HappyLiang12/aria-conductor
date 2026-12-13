@@ -537,7 +537,7 @@ export default function KanbanBoard() {
               )}
             </Field>
           )}
-          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[repeat(5,minmax(210px,1fr))]'}>
+          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[repeat(5,minmax(140px,1fr))]'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
               // REVIEW is a decision lane: only cards with an open ask need a

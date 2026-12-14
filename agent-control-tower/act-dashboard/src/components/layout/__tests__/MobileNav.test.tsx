@@ -1,5 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileNav } from '../MobileNav';
 
@@ -67,5 +67,36 @@ describe('MobileNav', () => {
     expect(chat).toHaveClass('rail-btn', 'active', 'min-h-11', 'bg-accent', 'text-accent-foreground');
     expect(chat).not.toHaveClass('text-xs!');
     expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toHaveClass('rail-nav');
+  });
+
+  it('scrolls the active tab into view on navigation', async () => {
+    matchMobile();
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    render(
+      <MemoryRouter initialEntries={['/ops']}>
+        <MobileNav />
+        <Link to="/providers">go-providers</Link>
+      </MemoryRouter>,
+    );
+
+    const ops = await screen.findByRole('link', { name: /^Ops$/i });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1]).toBe(ops);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({
+      behavior: 'auto',
+      inline: 'center',
+      block: 'nearest',
+    });
+
+    scrollIntoView.mockClear();
+    fireEvent.click(screen.getByRole('link', { name: 'go-providers' }));
+    const providers = await screen.findByRole('link', { name: /^Providers$/i });
+    await waitFor(() => expect(providers).toHaveAttribute('aria-current', 'page'));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1]).toBe(providers);
   });
 });

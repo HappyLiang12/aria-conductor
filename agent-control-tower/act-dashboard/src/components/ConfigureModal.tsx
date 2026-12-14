@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
@@ -119,6 +119,32 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
     return () => document.body.classList.remove('configure-open');
   }, [open]);
 
+  const trapFocus = useCallback((e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    // A nested confirmation owns its own Tab trap while it is up.
+    if (document.querySelector('.modal-overlay')) return;
+    const dialog = modalRef.current;
+    if (!dialog) return;
+    const focusables = getFocusableElements(dialog);
+    if (focusables.length === 0) {
+      e.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey) {
+      if (active === first || !dialog.contains(active)) {
+        e.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !dialog.contains(active)) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, []);
+
   return (
     <>
       <div
@@ -143,6 +169,8 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
         // A closed layer must not be reachable by Tab even where the legacy
         // `.modal` CSS is not loaded (unit/jsdom); the paint rule stays too.
         inert={!open}
+        tabIndex={-1}
+        onKeyDown={trapFocus}
         style={{ width: 'min(720px, 94vw)' }}
       >
         <header
@@ -266,6 +294,23 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
         </footer>
       </div>
     </>
+  );
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  'textarea:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.tabIndex >= 0
+      && !el.hasAttribute('hidden')
+      && !el.closest('[hidden], [inert], [aria-hidden="true"]'),
   );
 }
 

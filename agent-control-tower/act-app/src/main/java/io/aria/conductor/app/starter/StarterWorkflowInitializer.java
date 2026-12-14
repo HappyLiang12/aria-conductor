@@ -66,46 +66,80 @@ public class StarterWorkflowInitializer {
                             """),
             new Starter("sdd-homelab-uat", "SDD Homelab UAT",
                     "Develop in the sandbox, deploy to homelab UAT, let QA verify (retrying development "
-                            + "up to three times), and merge only through the operator gate.",
+                            + "up to three times), escalate to the operator when QA keeps failing, "
+                            + "and merge only through the operator gate.",
                     WorkflowDefinition.Category.DEV, """
                             slug: sdd-homelab-uat
                             name: SDD Homelab UAT
                             description: Sandbox development, UAT deploy, QA verification, merge gate.
                             category: DEV
                             entry: sandbox_dev
+                            inputs:
+                              - name: task
+                                type: STRING
+                                required: true
+                                description: "What feature or bug fix should be implemented?"
+                              - name: repo_url
+                                type: STRING
+                                required: false
+                                description: "Target repository URL or owner/repo"
+                              - name: branch
+                                type: STRING
+                                required: false
+                                default: "main"
+                                description: "Base branch to work from"
                             nodes:
                               - id: sandbox_dev
                                 kind: AGENT
                                 title: Develop in the sandbox
                                 agent: dev
-                                prompt: "Implement the requested change on a feature branch in the sandbox."
+                                prompt: "Implement the requested change in the sandbox: {{inputs.task}} (repository: {{inputs.repo_url}}, base branch: {{inputs.branch}}). Address any QA feedback from the previous attempt: {{nodes.qa_verify.output.feedback}}"
                                 next: deploy_uat
                               - id: deploy_uat
                                 kind: TOOL
-                                title: Confirm the target fleet
+                                title: Verify UAT fleet readiness
                                 tool: list_agents
                                 next: qa_verify
                               - id: qa_verify
                                 kind: AGENT
                                 title: Verify on UAT
                                 agent: qa
-                                prompt: "Run the UAT verification and answer with verdict PASS or FAIL."
+                                prompt: 'Verify {{inputs.task}} from {{inputs.repo_url}} on the UAT fleet. Return JSON {"verdict": "PASS" | "FAIL", "feedback": "..."}.'
                                 routes:
                                   - when: output.verdict == 'FAIL'
                                     goto: sandbox_dev
                                     max_attempts: 3
-                                    on_exhausted: END
+                                    on_exhausted: escalate_gate
                                   - when: true
-                                    goto: merge_gate
+                                    goto: qa_report
+                              - id: qa_report
+                                kind: REPORT
+                                title: QA summary
+                                report: sdd-qa-summary
+                                prompt: "<h1>SDD QA summary</h1><p><strong>Task:</strong> {{inputs.task}}</p><p><strong>Development output:</strong> {{nodes.sandbox_dev.output.text}}</p><p><strong>QA verdict:</strong> {{nodes.qa_verify.output.verdict}}</p><p><strong>QA feedback:</strong> {{nodes.qa_verify.output.feedback}}</p>"
+                                next: merge_gate
                               - id: merge_gate
                                 kind: GATE
                                 title: Merge gate
-                                prompt: "QA verdict is in. Approve the merge or reject the change."
+                                prompt: "Review the change for {{inputs.task}}. QA feedback: {{nodes.qa_verify.output.feedback}}. QA report summary: {{nodes.qa_report.output.name}} (artifact {{nodes.qa_report.output.artifactId}}). Approve the merge or reject the change."
                                 gate:
                                   mode: APPROVE_REJECT
                                 routes:
                                   - when: decision == 'APPROVED'
                                     goto: END
+                                  - when: decision == 'REJECTED'
+                                    goto: sandbox_dev
+                                    max_attempts: 3
+                                    on_exhausted: END
+                              - id: escalate_gate
+                                kind: GATE
+                                title: "QA retry limit reached — operator decision"
+                                prompt: "QA still fails after three retries for {{inputs.task}}. Latest QA feedback: {{nodes.qa_verify.output.feedback}}. Approve to continue to the merge gate or reject to end the run."
+                                gate:
+                                  mode: APPROVE_REJECT
+                                routes:
+                                  - when: decision == 'APPROVED'
+                                    goto: merge_gate
                                   - when: decision == 'REJECTED'
                                     goto: END
                             """),
@@ -178,7 +212,9 @@ public class StarterWorkflowInitializer {
     public synchronized int seed() {
         int seeded = 0;
         for (Starter starter : STARTERS) {
-            if (!definitions.findBySlugOrderByVersionDesc(starter.slug()).isEmpty()) {
+            List<WorkflowDefinition> revisions =
+                    definitions.findBySlugOrderByVersionDesc(starter.slug());
+            if (!revisions.isEmpty() && !needsInputsUpgrade(starter, revisions)) {
                 continue;
             }
             try {
@@ -196,5 +232,22 @@ public class StarterWorkflowInitializer {
             log.info("starter workflows seeded: {}", seeded);
         }
         return seeded;
+    }
+
+    private static boolean needsInputsUpgrade(Starter starter,
+                                              List<WorkflowDefinition> revisions) {
+        if (!"sdd-homelab-uat".equals(starter.slug())) {
+            return false;
+        }
+        return revisions.stream()
+                .filter(definition ->
+                        definition.getStatus() == WorkflowDefinition.Status.ACTIVE)
+                .findFirst()
+                .map(definition -> {
+                    String inputsSchema = definition.getInputsSchemaJson();
+                    return inputsSchema == null || inputsSchema.isBlank()
+                            || "[]".equals(inputsSchema.trim());
+                })
+                .orElse(false);
     }
 }

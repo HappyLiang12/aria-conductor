@@ -2,6 +2,9 @@ package io.aria.conductor.app.starter;
 
 import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
+import io.aria.conductor.execution.workflow.dsl.InputParamSpec;
+import io.aria.conductor.execution.workflow.dsl.NodeSpec;
+import io.aria.conductor.execution.workflow.dsl.WorkflowSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
 import io.aria.conductor.execution.workflow.engine.WorkflowDefinitionService;
 import org.junit.jupiter.api.Test;
@@ -34,6 +37,104 @@ class StarterWorkflowInitializerTest {
                 assertThat(parser.parseAndValidate(starter.yaml()).slug())
                         .as("starter %s", starter.slug())
                         .isEqualTo(starter.slug()));
+    }
+
+    @Test
+    void sddHomelabUatDeclaresTaskInputQaReportAndEscalationGate() {
+        WorkflowYamlParser parser = new WorkflowYamlParser();
+        String yaml = StarterWorkflowInitializer.STARTERS.stream()
+                .filter(starter -> "sdd-homelab-uat".equals(starter.slug()))
+                .findFirst().orElseThrow().yaml();
+
+        WorkflowSpec spec = parser.parseAndValidate(yaml);
+
+        assertThat(spec.inputs()).extracting(InputParamSpec::name)
+                .containsExactly("task", "repo_url", "branch");
+        assertThat(spec.inputs()).filteredOn(input -> "task".equals(input.name()))
+                .singleElement()
+                .satisfies(input -> {
+                    assertThat(input.required()).isTrue();
+                    assertThat(input.description())
+                            .isEqualTo("What feature or bug fix should be implemented?");
+                });
+        assertThat(spec.inputs()).filteredOn(input -> "branch".equals(input.name()))
+                .singleElement()
+                .satisfies(input -> assertThat(input.defaultValue()).isEqualTo("main"));
+        assertThat(spec.nodes()).extracting(NodeSpec::id)
+                .contains("sandbox_dev", "deploy_uat", "qa_verify", "qa_report",
+                        "merge_gate", "escalate_gate");
+        assertThat(spec.nodes()).filteredOn(node -> "qa_verify".equals(node.id()))
+                .flatExtracting(NodeSpec::routes)
+                .anySatisfy(route -> {
+                    assertThat(route.when()).isEqualTo("output.verdict == 'FAIL'");
+                    assertThat(route.gotoTarget()).isEqualTo("sandbox_dev");
+                    assertThat(route.maxAttempts()).isEqualTo(3);
+                    assertThat(route.onExhausted()).isEqualTo("escalate_gate");
+                });
+    }
+
+    @Test
+    void upgradesAnExistingV1SddStubWithEmptyInputsArrayToV2() {
+        assertSddStubUpgrades("[]");
+    }
+
+    @Test
+    void upgradesAnExistingV1SddStubWithMissingInputsSchemaToV2() {
+        assertSddStubUpgrades(null);
+    }
+
+    @Test
+    void anActiveSddRevisionWithInputsIsNotUpgraded() {
+        when(definitions.findBySlugOrderByVersionDesc("sdd-homelab-uat"))
+                .thenReturn(List.of(WorkflowDefinition.builder()
+                        .id("sdd-v2")
+                        .slug("sdd-homelab-uat")
+                        .version(2)
+                        .status(WorkflowDefinition.Status.ACTIVE)
+                        .inputsSchemaJson("[{\"name\":\"task\",\"required\":true}]")
+                        .build()));
+        when(definitions.findBySlugOrderByVersionDesc(
+                org.mockito.ArgumentMatchers.argThat(slug -> !"sdd-homelab-uat".equals(slug))))
+                .thenReturn(List.of(WorkflowDefinition.builder()
+                        .slug("existing")
+                        .status(WorkflowDefinition.Status.ACTIVE)
+                        .inputsSchemaJson("[{\"name\":\"x\"}]")
+                        .build()));
+
+        assertThat(initializer.seed()).isZero();
+
+        verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
+    }
+
+    private void assertSddStubUpgrades(String inputsSchemaJson) {
+        when(definitions.findBySlugOrderByVersionDesc("sdd-homelab-uat"))
+                .thenReturn(List.of(WorkflowDefinition.builder()
+                        .id("sdd-v1")
+                        .slug("sdd-homelab-uat")
+                        .version(1)
+                        .status(WorkflowDefinition.Status.ACTIVE)
+                        .inputsSchemaJson(inputsSchemaJson)
+                        .build()));
+        when(definitions.findBySlugOrderByVersionDesc(
+                org.mockito.ArgumentMatchers.argThat(slug -> !"sdd-homelab-uat".equals(slug))))
+                .thenReturn(List.of(WorkflowDefinition.builder()
+                        .slug("existing")
+                        .status(WorkflowDefinition.Status.ACTIVE)
+                        .inputsSchemaJson("[{\"name\":\"x\"}]")
+                        .build()));
+        when(definitionService.createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(), any()))
+                .thenReturn(WorkflowDefinition.builder()
+                        .id("sdd-v2")
+                        .slug("sdd-homelab-uat")
+                        .version(2)
+                        .status(WorkflowDefinition.Status.DRAFT)
+                        .build());
+
+        assertThat(initializer.seed()).isEqualTo(1);
+
+        verify(definitionService).createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(),
+                eq(WorkflowDefinition.CreatedBy.ARIA));
+        verify(definitionService).publish("sdd-v2");
     }
 
     @Test

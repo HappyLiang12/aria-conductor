@@ -105,6 +105,21 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
     selected?.focus();
   }, [open]);
 
+  // Post-paint focus guard: another layer closing around the same event (the
+  // mobile Sheet) can restore focus to its trigger after the layout effect
+  // above ran. Re-assert focus inside the dialog once the frame settles.
+  useEffect(() => {
+    if (!open) return;
+    const dialog = modalRef.current;
+    if (!dialog) return;
+    const raf = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active instanceof Node && dialog.contains(active)) return;
+      dialog.focus();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [open]);
+
   useEffect(() => {
     if (open) return;
     const opener = openerRef.current;

@@ -39,6 +39,7 @@ class LessonMemoryPromotionAdapterTest {
                 org.mockito.ArgumentMatchers.eq("person:operator"), any(AddFactCommand.class),
                 any(MemoryActor.class))).thenReturn(MemoryFact.builder().id(factId).build());
         DecisionLesson lesson = lesson("Never deploy to the homelab on a Friday");
+        lesson.setDomain(null);
 
         assertThat(adapter.promoteVerifiedLesson(lesson)).contains(factId);
 
@@ -52,15 +53,48 @@ class LessonMemoryPromotionAdapterTest {
     }
 
     @Test
-    void alsoRecordsTheLessonOnTheWorkflowDomainEntity() {
+    void alsoRecordsTheLessonOnTheWorkflowDomainEntityAndPrefersThatFactId() {
+        UUID personFactId = UUID.randomUUID();
+        UUID workflowFactId = UUID.randomUUID();
+        when(commands.addFactByKey(org.mockito.ArgumentMatchers.eq("PERSON"), anyString(),
+                any(AddFactCommand.class), any(MemoryActor.class)))
+                .thenReturn(MemoryFact.builder().id(personFactId).build());
+        when(commands.addFactByKey(org.mockito.ArgumentMatchers.eq("WORKFLOW"),
+                org.mockito.ArgumentMatchers.eq("workflow:homelab-uat"), any(AddFactCommand.class),
+                any(MemoryActor.class))).thenReturn(MemoryFact.builder().id(workflowFactId).build());
         DecisionLesson lesson = lesson("Always run the QA agent twice");
 
-        adapter.promoteVerifiedLesson(lesson);
+        assertThat(adapter.promoteVerifiedLesson(lesson)).contains(workflowFactId);
 
         ArgumentCaptor<AddFactCommand> command = ArgumentCaptor.forClass(AddFactCommand.class);
         verify(commands).addFactByKey(org.mockito.ArgumentMatchers.eq("WORKFLOW"),
                 org.mockito.ArgumentMatchers.eq("workflow:homelab-uat"), command.capture(), any(MemoryActor.class));
         assertThat(command.getValue().valueText()).isEqualTo("Always run the QA agent twice");
+    }
+
+    /**
+     * QA F2 (live MariaDB): {@code person:operator} was RETIRED, so the operator
+     * write was refused. The workflow-domain write must still run and its fact id
+     * must be returned instead of {@link Optional#empty()}.
+     */
+    @Test
+    void theWorkflowFactStillLandsWhenTheOperatorEntityIsUnavailable() {
+        UUID workflowFactId = UUID.randomUUID();
+        when(commands.addFactByKey(org.mockito.ArgumentMatchers.eq("PERSON"),
+                org.mockito.ArgumentMatchers.eq("person:operator"), any(AddFactCommand.class),
+                any(MemoryActor.class)))
+                .thenThrow(new MemoryValidationException(
+                        "an ACTIVE fact needs an ACTIVE parent; person:operator is RETIRED"));
+        when(commands.addFactByKey(org.mockito.ArgumentMatchers.eq("WORKFLOW"),
+                org.mockito.ArgumentMatchers.eq("workflow:homelab-uat"), any(AddFactCommand.class),
+                any(MemoryActor.class))).thenReturn(MemoryFact.builder().id(workflowFactId).build());
+
+        assertThat(adapter.promoteVerifiedLesson(lesson("Never deploy on a Friday")))
+                .contains(workflowFactId);
+
+        verify(commands).addFactByKey(org.mockito.ArgumentMatchers.eq("WORKFLOW"),
+                org.mockito.ArgumentMatchers.eq("workflow:homelab-uat"), any(AddFactCommand.class),
+                any(MemoryActor.class));
     }
 
     @Test

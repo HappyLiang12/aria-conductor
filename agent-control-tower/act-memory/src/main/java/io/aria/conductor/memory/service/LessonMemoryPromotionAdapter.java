@@ -51,32 +51,30 @@ public class LessonMemoryPromotionAdapter implements LessonMemoryPromotionPort {
         String factKey = "verified_lesson." + lesson.getId();
         String sourceRef = "decision-lesson:" + lesson.getId();
         MemoryActor actor = new MemoryActor(MemoryActorType.OPERATOR, "operator");
+        AddFactCommand command = new AddFactCommand(factKey, rule, "STRING", Sensitivity.INTERNAL, sourceRef);
 
-        MemoryFact operatorFact;
-        try {
-            operatorFact = commands.addFactByKey(OPERATOR_KIND, OPERATOR_KEY,
-                    command(factKey, rule, sourceRef), actor);
-        } catch (RuntimeException e) {
-            log.warn("verified lesson {} could not be promoted to memory: {}",
-                    lesson.getId(), e.getMessage());
-            return Optional.empty();
-        }
-
+        // The two writes are independent: a RETIRED/MERGED operator entity (live F2)
+        // must not prevent the workflow-domain fact, and vice versa.
+        Optional<UUID> operatorFact = write(OPERATOR_KIND, OPERATOR_KEY, command, actor, lesson.getId());
         String domain = domain(lesson);
-        if (domain != null) {
-            try {
-                commands.addFactByKey(WORKFLOW_KIND, "workflow:" + domain,
-                        command(factKey, rule, sourceRef), actor);
-            } catch (RuntimeException e) {
-                log.warn("verified lesson {} could not be recorded on workflow:{}: {}",
-                        lesson.getId(), domain, e.getMessage());
-            }
-        }
-        return Optional.of(operatorFact.getId());
+        Optional<UUID> workflowFact = domain == null
+                ? Optional.empty()
+                : write(WORKFLOW_KIND, "workflow:" + domain, command, actor, lesson.getId());
+        return workflowFact.or(() -> operatorFact);
     }
 
-    private static AddFactCommand command(String factKey, String rule, String sourceRef) {
-        return new AddFactCommand(factKey, rule, "STRING", Sensitivity.INTERNAL, sourceRef);
+    /** One operator write; a store refusal is logged and yields empty, never throws. */
+    private Optional<UUID> write(String kind, String key, AddFactCommand command,
+                                 MemoryActor actor, String lessonId) {
+        try {
+            MemoryFact fact = commands.addFactByKey(kind, key, command, actor);
+            return fact == null || fact.getId() == null
+                    ? Optional.empty() : Optional.of(fact.getId());
+        } catch (RuntimeException e) {
+            log.warn("verified lesson {} could not be recorded on {}:{}: {}",
+                    lessonId, kind, key, e.getMessage());
+            return Optional.empty();
+        }
     }
 
     private static String ruleSummary(DecisionLesson lesson) {

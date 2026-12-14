@@ -594,6 +594,50 @@ describe('ConfigureModal keyboard contract (Task 22)', () => {
     expect(opener).toHaveFocus();
     opener.remove();
   });
+
+  it('pulls focus into the dialog when opened while an outside button still holds it', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ConfigureModal />
+      </QueryClientProvider>,
+    );
+
+    // The mobile Sheet's Toggle Sidebar trigger keeps focus after the Sheet
+    // closes, alongside the Configure open event.
+    const outside = document.createElement('button');
+    outside.type = 'button';
+    outside.textContent = 'Toggle Sidebar';
+    document.body.appendChild(outside);
+    outside.focus();
+    expect(outside).toHaveFocus();
+
+    window.dispatchEvent(new Event('act:open-configure'));
+    const dialog = await screen.findByRole('dialog', { name: /configure/i });
+
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+        + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(
+      (el) => el.tabIndex >= 0
+        && !el.hasAttribute('hidden')
+        && !el.closest('[hidden], [inert], [aria-hidden="true"]'),
+    );
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    outside.remove();
+  });
 });
 
 // ---------------------------------------------------------------------------

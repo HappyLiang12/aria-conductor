@@ -76,7 +76,8 @@ class ToolPolicyRegistryTest {
                 .containsExactlyInAnyOrder("decide_approval", "retire_agent", "housekeeping_execute",
                         "create_llm_provider", "update_llm_provider", "delete_llm_provider",
                         "activate_llm_provider",
-                        "forget_fact", "decide_memory_proposal");
+                        "forget_fact", "decide_memory_proposal",
+                        "register_remote_mcp_server");
         assertThat(registry.policyOf("test_llm_provider")).isEqualTo(ToolPolicy.WORKER_READ);
     }
 

@@ -1,4 +1,4 @@
-import { Pencil, Play, Workflow } from 'lucide-react';
+import { Eye, Pencil, Play, Workflow } from 'lucide-react';
 import type {
   WorkflowCategory,
   WorkflowDefinition,
@@ -142,9 +142,9 @@ export function WorkflowDefinitionCatalog({
                     Edit YAML
                   </Button>
                 )}
-                {definition.status === 'ARCHIVED' && (
+                {(definition.status === 'ACTIVE' || definition.status === 'ARCHIVED') && (
                   <Button type="button" size="sm" variant="outline" onClick={() => onEdit(definition)}>
-                    <Pencil aria-hidden="true" />
+                    <Eye aria-hidden="true" />
                     Inspect YAML
                   </Button>
                 )}

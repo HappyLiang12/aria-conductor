@@ -15,6 +15,7 @@ import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalSource;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.DecisionLesson;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
@@ -23,6 +24,7 @@ import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowEvent;
 import io.aria.conductor.common.model.WorkflowNodeRun;
 import io.aria.conductor.common.model.WorkflowRun;
+import io.aria.conductor.common.repository.DecisionLessonRepository;
 import io.aria.conductor.common.repository.WorkflowArtifactRepository;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
 import io.aria.conductor.common.repository.WorkflowEventRepository;
@@ -119,6 +121,7 @@ public class WorkflowExecutionService {
     private final TemplateInterpolator interpolator;
     private final RouteEvaluator routeEvaluator;
     private final ObjectMapper mapper;
+    private final DecisionLessonRepository lessonRepository;
 
     public WorkflowExecutionService(WorkflowDefinitionRepository definitionRepository,
                                     WorkflowRunRepository runRepository,
@@ -135,7 +138,8 @@ public class WorkflowExecutionService {
                                     RunRepository agentRunRepository,
                                     TemplateInterpolator interpolator,
                                     RouteEvaluator routeEvaluator,
-                                    ObjectMapper mapper) {
+                                    ObjectMapper mapper,
+                                    DecisionLessonRepository lessonRepository) {
         this.definitionRepository = definitionRepository;
         this.runRepository = runRepository;
         this.nodeRunRepository = nodeRunRepository;
@@ -152,6 +156,7 @@ public class WorkflowExecutionService {
         this.interpolator = interpolator;
         this.routeEvaluator = routeEvaluator;
         this.mapper = mapper;
+        this.lessonRepository = lessonRepository;
     }
 
     // ------------------------------------------------------------------ public API
@@ -568,6 +573,10 @@ public class WorkflowExecutionService {
         String prompt = node.prompt() == null || node.prompt().isBlank()
                 ? "Execute workflow node " + node.id()
                 : interpolator.interpolate(node.prompt(), context);
+        String lessons = verifiedLessonsBlock(run.getDefinitionSlug());
+        if (!lessons.isEmpty()) {
+            prompt = prompt + lessons;
+        }
         RunResponse response = runService.createRun(CreateRunRequest.builder()
                 .agentId(agent.getId())
                 .promptSeed(prompt)
@@ -982,6 +991,37 @@ public class WorkflowExecutionService {
     }
 
     // ------------------------------------------------------------------ context
+
+    private static final int LESSON_PROMPT_LIMIT = 8;
+
+    /**
+     * The verified operator rules an AGENT node must obey: the definition's own
+     * domain first, then the cross-workflow {@code general} rules.
+     */
+    private String verifiedLessonsBlock(String definitionSlug) {
+        List<DecisionLesson> verified = new ArrayList<>();
+        if (definitionSlug != null && !definitionSlug.isBlank()) {
+            verified.addAll(lessonRepository.findByDomainAndStatusOrderByHitCountDesc(
+                    definitionSlug, DecisionLessonService.STATUS_VERIFIED));
+        }
+        verified.addAll(lessonRepository.findByDomainAndStatusOrderByHitCountDesc(
+                DecisionLessonService.DOMAIN_GENERAL, DecisionLessonService.STATUS_VERIFIED));
+        List<DecisionLesson> rules = verified.stream()
+                .filter(lesson -> lesson != null && lesson.getRuleSummary() != null
+                        && !lesson.getRuleSummary().isBlank())
+                .limit(LESSON_PROMPT_LIMIT)
+                .toList();
+        if (rules.isEmpty()) {
+            return "";
+        }
+        StringBuilder block = new StringBuilder("\n\n## Verified Operator Lessons\n");
+        for (DecisionLesson lesson : rules) {
+            block.append("- ").append(lesson.getRuleSummary().trim())
+                    .append(" (domain: ").append(lesson.getDomain())
+                    .append(", hits: ").append(lesson.getHitCount()).append(")\n");
+        }
+        return block.toString();
+    }
 
     private Map<String, Object> buildContext(WorkflowRun run) {
         Map<String, Object> context = new LinkedHashMap<>();

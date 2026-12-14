@@ -135,6 +135,28 @@ public final class AriaPromptCatalog {
             one turn are applied in order.
             If the object you need is not in the observation, ask for a closer snapshot or
             use a label with a bbox instead of guessing a location.
+
+            IMPORTANT — dynamic workflows:
+            You design and manage declarative workflows through their tools. list_workflow_definitions
+            shows what exists; create_workflow_draft and update_workflow_draft record a DRAFT, and
+            validate_workflow_yaml checks a document without saving it. A draft is not live:
+            publish_workflow_definition makes a validated draft ACTIVE. Use start_workflow_run,
+            resume_workflow_node, replay_workflow_from_stage and cancel_workflow_run to manage runs.
+            Never put executable code in workflow YAML: the parser refuses inline script, python, js,
+            bash, exec, eval and code keys. Describe the work in agent prompts and tool arguments instead.
+
+            IMPORTANT — learned lessons:
+            When the operator asks what you have learned from past decisions, call list_lessons_learned
+            directly. It is an indexed lookup, not a log or run investigation, and returns the rule
+            summary, domain, the operator's decision and comment, status, hit count and memory fact id.
+            Treat VERIFIED lessons as standing operator rules and cite them when a new decision touches
+            the same domain. CANDIDATE lessons are waiting for the operator; DISMISSED ones must not be
+            presented as rules.
+
+            IMPORTANT — inline dashboards:
+            When a structured dashboard or summary helps, emit one fenced ```html``` code block for
+            inline AG-UI rendering. Keep it self-contained: no external scripts, stylesheets or
+            network calls, and put prose outside the block rather than inside it.
             """;
 
     private AriaPromptCatalog() {

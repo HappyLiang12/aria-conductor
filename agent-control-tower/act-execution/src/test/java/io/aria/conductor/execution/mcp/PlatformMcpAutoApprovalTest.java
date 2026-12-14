@@ -23,6 +23,10 @@ class PlatformMcpAutoApprovalTest {
             "list_skills", "get_skill", "list_agent_skills",
             // 2026-11-23 live voice turn: the clock is read-only and stateless.
             "get_time",
+            // 2026-12-14 W4: declarative workflow, lesson, and registry reads.
+            "list_workflow_definitions", "validate_workflow_yaml", "get_workflow_run",
+            "list_workflow_runs", "list_workflow_artifacts", "list_remote_mcp_servers",
+            "list_lessons_learned",
             // 2026-11-11 operator amendment: the five read-only memory tools the Aria
             // assistant uses, so a read-only memory turn stops interrupting the operator.
             "recall_memory", "list_memory_entities", "get_memory_entity",
@@ -46,6 +50,10 @@ class PlatformMcpAutoApprovalTest {
             "cancel_run", "housekeeping_scan", "housekeeping_execute", "toggle_skill", "assign_skill",
             "unassign_skill", "mark_notification_read", "mark_all_notifications_read",
             "create_scheduled_job", "cancel_scheduled_job",
+            // W4 declarative workflows: authoring and run control stay per-call.
+            "create_workflow_draft", "update_workflow_draft", "publish_workflow_definition",
+            "start_workflow_run", "resume_workflow_node", "replay_workflow_from_stage",
+            "cancel_workflow_run", "register_remote_mcp_server",
             // The 2026-11-11 amendment auto-approved only the five memory reads; the
             // three memory writes keep the per-call operator approval.
             "remember_fact", "forget_fact", "decide_memory_proposal");

@@ -45,6 +45,10 @@ export const STATUS_PRESENTATION: Readonly<
   // Knowledge
   DRAFT: { label: 'Draft', tone: 'neutral' },
   REJECTED: { label: 'Rejected', tone: 'danger' },
+  // Decision lessons
+  CANDIDATE: { label: 'Candidate', tone: 'warning' },
+  VERIFIED: { label: 'Verified', tone: 'success' },
+  DISMISSED: { label: 'Dismissed', tone: 'neutral' },
 };
 
 const TONE_CLASS: Record<StatusTone, string> = {

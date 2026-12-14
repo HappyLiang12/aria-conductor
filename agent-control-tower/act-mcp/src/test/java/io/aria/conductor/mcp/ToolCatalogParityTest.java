@@ -143,6 +143,22 @@ class ToolCatalogParityTest {
         expected.put("get_time", ToolPolicy.WORKER_READ);
         // glasses AR render (2026-11-21): renders on the device, changes no platform state
         expected.put("ar_render", ToolPolicy.WORKER_READ);
+        // declarative workflows, remote MCP registry, learned lessons
+        expected.put("list_workflow_definitions", ToolPolicy.WORKER_READ);
+        expected.put("create_workflow_draft", ToolPolicy.WORKER_WRITE);
+        expected.put("update_workflow_draft", ToolPolicy.WORKER_WRITE);
+        expected.put("validate_workflow_yaml", ToolPolicy.WORKER_READ);
+        expected.put("get_workflow_run", ToolPolicy.WORKER_READ);
+        expected.put("list_workflow_runs", ToolPolicy.WORKER_READ);
+        expected.put("list_workflow_artifacts", ToolPolicy.WORKER_READ);
+        expected.put("publish_workflow_definition", ToolPolicy.WORKER_WRITE);
+        expected.put("start_workflow_run", ToolPolicy.WORKER_WRITE);
+        expected.put("resume_workflow_node", ToolPolicy.WORKER_WRITE);
+        expected.put("replay_workflow_from_stage", ToolPolicy.WORKER_WRITE);
+        expected.put("cancel_workflow_run", ToolPolicy.WORKER_WRITE);
+        expected.put("list_remote_mcp_servers", ToolPolicy.WORKER_READ);
+        expected.put("register_remote_mcp_server", ToolPolicy.OPERATOR_ONLY);
+        expected.put("list_lessons_learned", ToolPolicy.WORKER_READ);
         // the cores' own read-only web tools, listed explicitly for
         // auto-approval provenance by the 2026-10-04 operator decision (D5)
         expected.put("WebSearch", ToolPolicy.WORKER_READ);
@@ -224,11 +240,11 @@ class ToolCatalogParityTest {
      */
     @Test
     void theCatalogCoversTheMemorySurface() {
-        assertThat(catalog.tools()).hasSize(64);
-        assertThat(catalog.names()).hasSize(62);
+        assertThat(catalog.tools()).hasSize(79);
+        assertThat(catalog.names()).hasSize(77);
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
-                .hasSize(9);
+                .hasSize(10);
     }
 
     /**
@@ -257,8 +273,8 @@ class ToolCatalogParityTest {
                     .contains("ar_render (WORKER_READ)")
                     // R3: the ask tool is visible with its own class, not hidden as operator-only.
                     .contains("ask_knowledge (APPROVAL_REQUIRED)");
-            // 64 descriptors minus the 9 operator-only entries.
-            assertThat(section.content().lines()).hasSize(55);
+            // 79 descriptors minus the 10 operator-only entries.
+            assertThat(section.content().lines()).hasSize(69);
             assertThat(section.content().length()).isLessThan(3_000);
             assertThat(section.truncated()).isFalse();
         });
@@ -273,7 +289,7 @@ class ToolCatalogParityTest {
     void everyOperatorOnlyDescriptionStatesTheDestructivePolicy() {
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
-                .hasSize(9)
+                .hasSize(10)
                 .allSatisfy(tool -> assertThat(tool.description())
                         .as("description of '%s'", tool.name())
                         .contains("This is a destructive tool")

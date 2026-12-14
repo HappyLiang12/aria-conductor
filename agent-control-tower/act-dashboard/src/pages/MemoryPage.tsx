@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { GraduationCap } from 'lucide-react';
 import {
   createMemoryEntity,
   getMemoryEntity,
@@ -17,15 +18,19 @@ import {
   type MemoryProposalView,
   type MemorySensitivity,
 } from '../api/memory';
+import { dismissLesson, listLessons, verifyLesson } from '../api/lessons';
+import { queryKeys } from '../api/queryKeys';
 import { apiErrorMessage } from '../api/operatorSession';
 import { listAgents } from '../api/agents';
 import { presentError } from '../api/errorPresentation';
 import ErrorNotice from '../components/ErrorNotice';
 import { StateNotice } from '../components/StateNotice';
+import { StatusBadge } from '../components/StatusBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { CopyReferenceButton } from '../components/TechnicalReference';
 import { PageHeader } from '../components/layout/PageHeader';
 import { VaultHealthNotice } from '../components/VaultHealthNotice';
+import { EmptyState } from '../components/layout/EmptyState';
 import { SectionCard } from '../components/layout/SectionCard';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -66,6 +71,27 @@ const PROPOSAL_PAGES: Array<{ status: MemoryFactStatus; label: string }> = [
   { status: 'ACTIVE', label: 'Active' },
   { status: 'RETIRED', label: 'Retired' },
 ];
+
+/**
+ * Decision-lesson filters. The engine has three stored statuses (CANDIDATE,
+ * VERIFIED, DISMISSED); PROMOTED is the VERIFIED subset whose memoryFactId links
+ * it into governed memory, so that tab reads VERIFIED and narrows client-side.
+ */
+type LessonFilter = 'ALL' | 'CANDIDATE' | 'VERIFIED' | 'PROMOTED' | 'DISMISSED';
+
+const LESSON_PAGES: Array<{ value: LessonFilter; label: string; aria: string }> = [
+  { value: 'ALL', label: 'All', aria: 'All lessons' },
+  { value: 'CANDIDATE', label: 'Candidates', aria: 'Candidate lessons' },
+  { value: 'VERIFIED', label: 'Verified', aria: 'Verified lessons' },
+  { value: 'PROMOTED', label: 'Promoted', aria: 'Promoted lessons' },
+  { value: 'DISMISSED', label: 'Dismissed', aria: 'Dismissed lessons' },
+];
+
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return 'unknown';
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? iso : new Date(parsed).toLocaleString();
+}
 
 /**
  * The server's page cap for both reads on this page. Neither response carries a
@@ -300,6 +326,7 @@ export function MemoryPage() {
 
   const [entityStatus, setEntityStatus] = useState<MemoryEntityStatus>('ACTIVE');
   const [proposalStatus, setProposalStatus] = useState<MemoryFactStatus>('PENDING');
+  const [lessonFilter, setLessonFilter] = useState<LessonFilter>('ALL');
   // The selected id AND the review status it was opened with. Deriving the status
   // from the current tab's list meant a tab change dropped `status=PENDING`, the
   // detail re-read fail-closed and the open panel said "Failed to load this
@@ -328,6 +355,13 @@ export function MemoryPage() {
     queryFn: () => listMemoryProposals(proposalStatus),
   });
 
+  const lessonStatusParam =
+    lessonFilter === 'ALL' ? undefined : lessonFilter === 'PROMOTED' ? 'VERIFIED' : lessonFilter;
+  const lessonsQuery = useQuery({
+    queryKey: [...queryKeys.lessons, lessonFilter],
+    queryFn: () => listLessons(undefined, lessonStatusParam),
+  });
+
   // D4: the roster is the only source of agent names. A failed read leaves the
   // neutral fallback in place; it never prints the uuid as a substitute.
   const { data: agents } = useQuery({
@@ -348,6 +382,13 @@ export function MemoryPage() {
 
   const entities = useMemo(() => entitiesQuery.data ?? [], [entitiesQuery.data]);
   const proposals = useMemo(() => proposalsQuery.data ?? [], [proposalsQuery.data]);
+  // PROMOTED has no stored status: it is the VERIFIED lessons linked into memory.
+  const lessons = useMemo(() => {
+    const rows = lessonsQuery.data ?? [];
+    return lessonFilter === 'PROMOTED'
+      ? rows.filter((row) => row.memoryFactId !== null)
+      : rows;
+  }, [lessonsQuery.data, lessonFilter]);
 
   // A PENDING row is review material: it opens through the operator review read,
   // which asks for `status=PENDING` explicitly. An ACTIVE row keeps the
@@ -368,6 +409,17 @@ export function MemoryPage() {
   };
   const invalidateProposals = () => {
     queryClient.invalidateQueries({ queryKey: ['memory-proposals'] });
+  };
+  const invalidateLessons = () => {
+    queryClient.invalidateQueries({ queryKey: queryKeys.lessons });
+  };
+  // Verify promotes a rule into governed memory, so the memory reads are stale
+  // too; dismissal leaves memory untouched but both settle through one refresh.
+  const refreshAfterLessonDecision = () => {
+    invalidateLessons();
+    invalidateEntities();
+    invalidateProposals();
+    queryClient.invalidateQueries({ queryKey: ['memory-entity'] });
   };
 
   const createMut = useMutation({
@@ -424,6 +476,24 @@ export function MemoryPage() {
     onError: () => undefined,
   });
 
+  const verifyLessonMut = useMutation({
+    mutationFn: verifyLesson,
+    onSuccess: () => setToast('Lesson verified and promoted'),
+    onError: (err: unknown) => {
+      setToast(apiErrorMessage(err, 'Verify failed — nothing changed.'));
+    },
+    onSettled: refreshAfterLessonDecision,
+  });
+
+  const dismissLessonMut = useMutation({
+    mutationFn: dismissLesson,
+    onSuccess: () => setToast('Lesson dismissed'),
+    onError: (err: unknown) => {
+      setToast(apiErrorMessage(err, 'Dismiss failed — nothing changed.'));
+    },
+    onSettled: refreshAfterLessonDecision,
+  });
+
   // Escape closes the create dialog without submitting and without losing the
   // typed values; Cancel does the same. The kind input owns initial focus.
   const createDialog = useDialogContainment<HTMLInputElement>(showCreate, () => {
@@ -471,6 +541,7 @@ export function MemoryPage() {
               onClick={() => {
                 invalidateEntities();
                 invalidateProposals();
+                invalidateLessons();
               }}
             >
               ↻ Refresh
@@ -708,6 +779,119 @@ export function MemoryPage() {
                       </div>
                     ) : (
                       <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                    )}
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </SectionCard>
+
+      {/* ---------- Lessons Learned ---------- */}
+      {/* The compounding loop's operator surface: a decided gate becomes a
+          CANDIDATE rule; verifying it promotes the rule into governed memory. */}
+      <SectionCard
+        title="Lessons Learned"
+        count={lessonsQuery.error ? '/ unavailable' : lessons.length}
+        meta="Decided gates distilled into rules — verify one to promote it into memory"
+      >
+        <Tabs
+          value={lessonFilter}
+          onValueChange={(next) => setLessonFilter(String(next) as LessonFilter)}
+        >
+          <TabsList aria-label="Lesson status" className="mb-3">
+            {LESSON_PAGES.map((page) => (
+              <TabsTrigger
+                key={page.value}
+                value={page.value}
+                aria-label={page.aria}
+                className={TAB_CLASS}
+              >
+                {page.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          <TabsContent value={lessonFilter}>
+            {lessonsQuery.isLoading && (
+              <StateNotice kind="loading" title="Loading lessons…" />
+            )}
+            {lessonsQuery.error && (
+              <ErrorNotice
+                presented={presentError(lessonsQuery.error, 'Failed to load decision lessons.')}
+              />
+            )}
+            {!lessonsQuery.isLoading && !lessonsQuery.error && lessons.length === 0 && (
+              <EmptyState
+                icon={GraduationCap}
+                compact
+                title={
+                  lessonFilter === 'ALL'
+                    ? 'No decision lessons yet'
+                    : `No ${lessonFilter.toLowerCase()} lessons`
+                }
+                description="A decided workflow gate becomes a candidate lesson; verifying it promotes the rule into governed memory."
+              />
+            )}
+            <div className="grid gap-2">
+              {lessons.map((row) => (
+                <Card
+                  key={row.id}
+                  size="sm"
+                  className="p-3"
+                  data-testid="decision-lesson"
+                  data-lesson-status={row.status}
+                >
+                  <div className="flex min-h-11 flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline" className="font-mono">
+                          {row.domain}
+                        </Badge>
+                        <StatusBadge status={row.status} />
+                        <span className="text-xs text-muted-foreground">
+                          {row.hitCount} hit{row.hitCount === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      <div className="ttl text-sm leading-[22px] font-medium text-foreground">
+                        {row.ruleSummary}
+                      </div>
+                      <div className="desc text-xs leading-[18px] text-muted-foreground">
+                        Decision {row.userDecision}
+                        {row.userComment?.trim() ? ` · ${row.userComment.trim()}` : ''}
+                      </div>
+                      {row.status === 'VERIFIED' && row.memoryFactId && (
+                        <Badge variant="outline" className="font-mono">
+                          memory fact {row.memoryFactId}
+                        </Badge>
+                      )}
+                      <div className="text-[11px] text-muted-foreground">
+                        Created {formatTimestamp(row.createdAt)} · Updated{' '}
+                        {formatTimestamp(row.updatedAt)}
+                      </div>
+                    </div>
+                    {row.status === 'CANDIDATE' && (
+                      <div className="ask-actions flex gap-1.5">
+                        <Button
+                          size="sm"
+                          busy={
+                            verifyLessonMut.isPending && verifyLessonMut.variables === row.id
+                          }
+                          onClick={() => verifyLessonMut.mutate(row.id)}
+                        >
+                          Verify &amp; Promote
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          busy={
+                            dismissLessonMut.isPending && dismissLessonMut.variables === row.id
+                          }
+                          onClick={() => dismissLessonMut.mutate(row.id)}
+                        >
+                          Dismiss
+                        </Button>
+                      </div>
                     )}
                   </div>
                 </Card>

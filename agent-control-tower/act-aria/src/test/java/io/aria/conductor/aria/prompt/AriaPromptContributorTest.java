@@ -300,6 +300,32 @@ class AriaPromptContributorTest {
                 .isLessThan(flat.indexOf("IMPORTANT — propose only what the operator stated:"));
     }
 
+    @Test
+    void policyTeachesDynamicWorkflowAuthoringLessonsAndInlineDashboards() {
+        String content = contributor.contribute(requestFor(AriaConstants.ARIA_AGENT_ID)).get(0).content();
+        String flat = content.replaceAll("\\s+", " ");
+
+        assertThat(flat).contains("IMPORTANT — dynamic workflows:");
+        assertThat(flat).contains("list_workflow_definitions");
+        assertThat(flat).contains("create_workflow_draft");
+        assertThat(flat).contains("validate_workflow_yaml");
+        assertThat(flat).contains("publish_workflow_definition");
+        assertThat(flat).contains("start_workflow_run");
+        assertThat(flat).contains("A draft is not live");
+        assertThat(flat).contains("the parser refuses inline script");
+
+        assertThat(flat).contains("IMPORTANT — learned lessons:");
+        assertThat(flat).contains("call list_lessons_learned directly");
+        assertThat(flat).contains("indexed lookup, not a log or run investigation");
+        assertThat(flat).contains("Treat VERIFIED lessons as standing operator rules");
+        assertThat(flat).contains("DISMISSED ones must not be presented as rules");
+
+        assertThat(flat).contains("IMPORTANT — inline dashboards:");
+        assertThat(flat).contains("fenced ```html``` code block");
+        assertThat(flat).contains("inline AG-UI rendering");
+        assertThat(flat).contains("Keep it self-contained");
+    }
+
     private static ContextRequest requestFor(UUID agentId) {
         return new ContextRequest(UUID.randomUUID(), "conv-1", agentId, ContextAdapter.SYNC,
                 1, "list my agents", null, Sensitivity.INTERNAL, 24_000, null, "", List.of());

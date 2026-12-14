@@ -11,6 +11,7 @@ import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
+import io.aria.conductor.common.model.DecisionLesson;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
@@ -19,6 +20,7 @@ import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowEvent;
 import io.aria.conductor.common.model.WorkflowNodeRun;
 import io.aria.conductor.common.model.WorkflowRun;
+import io.aria.conductor.common.repository.DecisionLessonRepository;
 import io.aria.conductor.common.repository.WorkflowArtifactRepository;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
 import io.aria.conductor.common.repository.WorkflowEventRepository;
@@ -31,6 +33,7 @@ import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -60,6 +63,7 @@ class WorkflowExecutionServiceTest {
     private WorkflowArtifactRepository artifactRepository;
     private WorkflowEventRepository eventRepository;
     private ApprovalRepository approvalRepository;
+    private DecisionLessonRepository decisionLessonRepository;
     private ToolInvocationPort toolPort;
     private ArtifactService artifactService;
     private RunService runService;
@@ -86,6 +90,7 @@ class WorkflowExecutionServiceTest {
         artifactRepository = mock(WorkflowArtifactRepository.class);
         eventRepository = mock(WorkflowEventRepository.class);
         approvalRepository = mock(ApprovalRepository.class);
+        decisionLessonRepository = mock(DecisionLessonRepository.class);
         toolPort = mock(ToolInvocationPort.class);
         artifactService = mock(ArtifactService.class);
         runService = mock(RunService.class);
@@ -232,7 +237,7 @@ class WorkflowExecutionServiceTest {
                 new WorkflowDefinitionService(definitionRepository, new WorkflowYamlParser(), mapper),
                 toolPort, artifactService, new InlineWorkflowReportPort(), runService,
                 agentRepository, agentRunRepository, new TemplateInterpolator(mapper),
-                new RouteEvaluator(mapper), mapper);
+                new RouteEvaluator(mapper), mapper, decisionLessonRepository);
     }
 
     @Test
@@ -695,6 +700,47 @@ class WorkflowExecutionServiceTest {
                 .extracting(WorkflowNodeRun::getNodeId).contains("retry");
     }
 
+    @Test
+    void anAgentPromptCarriesVerifiedOperatorLessonsForItsDomainAndTheGeneralOnes() {
+        seedDefinition("def-lessons", "lessons-agent", """
+                slug: lessons-agent
+                name: Lessons Agent
+                category: CUSTOM
+                entry: task
+                inputs:
+                  - name: customer
+                    type: STRING
+                    required: true
+                nodes:
+                  - id: task
+                    kind: AGENT
+                    agent: worker
+                    prompt: "Handle {{inputs.customer}}"
+                    next: END
+                """);
+        when(decisionLessonRepository.findByDomainAndStatusOrderByHitCountDesc(
+                "lessons-agent", DecisionLessonService.STATUS_VERIFIED))
+                .thenReturn(List.of(lesson("Never deploy on Friday", "lessons-agent", 3)));
+        when(decisionLessonRepository.findByDomainAndStatusOrderByHitCountDesc(
+                DecisionLessonService.DOMAIN_GENERAL, DecisionLessonService.STATUS_VERIFIED))
+                .thenReturn(List.of(lesson("Ask before deleting", DecisionLessonService.DOMAIN_GENERAL, 1)));
+        UUID agentId = UUID.randomUUID();
+        when(agentRepository.findByName("worker")).thenReturn(Optional.of(Agent.builder()
+                .id(agentId).name("worker").healthStatus(HealthStatus.HEALTHY).build()));
+        when(runService.createRun(any())).thenReturn(RunResponse.builder()
+                .id(UUID.randomUUID()).agentId(agentId).status(RunStatus.PENDING).build());
+
+        service.startRun("def-lessons", Map.of("customer", "Ada"), "USER", "t");
+
+        ArgumentCaptor<CreateRunRequest> request = ArgumentCaptor.forClass(CreateRunRequest.class);
+        verify(runService).createRun(request.capture());
+        assertThat(request.getValue().getPromptSeed())
+                .contains("Handle Ada")
+                .contains("## Verified Operator Lessons")
+                .contains("Never deploy on Friday")
+                .contains("Ask before deleting");
+    }
+
     private WorkflowRun startVerdictRouteRun(String finalOutput) {
         seedDefinition("def-verdict", "verdict-route", """
                 slug: verdict-route
@@ -736,6 +782,17 @@ class WorkflowExecutionServiceTest {
         when(agentRunRepository.findById(agentRunId)).thenReturn(Optional.of(Run.builder()
                 .id(agentRunId).agentId(agentId).status(RunStatus.COMPLETED)
                 .inputTokens(1L).outputTokens(1L).totalTokensUsed(2L).build()));
+    }
+
+    private static DecisionLesson lesson(String rule, String domain, int hitCount) {
+        return DecisionLesson.builder()
+                .id(UUID.randomUUID().toString())
+                .domain(domain)
+                .userDecision("DENIED")
+                .ruleSummary(rule)
+                .status(DecisionLessonService.STATUS_VERIFIED)
+                .hitCount(hitCount)
+                .build();
     }
 
     @Test

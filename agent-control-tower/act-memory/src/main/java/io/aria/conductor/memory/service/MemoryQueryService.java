@@ -43,7 +43,7 @@ public class MemoryQueryService {
      * filter accepts any casing of one of these and refuses anything else.
      */
     static final Set<String> KNOWN_KINDS = Set.of(
-            "PERSON", "PROJECT", "REPO", "MACHINE", "AGENT", "TASK", "ORG");
+            "PERSON", "PROJECT", "REPO", "MACHINE", "AGENT", "TASK", "ORG", "WORKFLOW");
 
     private final MemoryEntityRepository entities;
     private final MemoryFactRepository facts;

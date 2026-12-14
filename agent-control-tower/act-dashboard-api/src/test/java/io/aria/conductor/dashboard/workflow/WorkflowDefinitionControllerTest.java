@@ -1,17 +1,27 @@
 package io.aria.conductor.dashboard.workflow;
 
+import io.aria.conductor.common.exception.GlobalExceptionHandler;
 import io.aria.conductor.common.model.WorkflowDefinition;
+import io.aria.conductor.execution.workflow.dsl.WorkflowParseException;
 import io.aria.conductor.execution.workflow.engine.WorkflowDefinitionService;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class WorkflowDefinitionControllerTest {
 
@@ -58,6 +68,30 @@ class WorkflowDefinitionControllerTest {
         assertThat(controller.archive("id-1").getBody()).isSameAs(definition);
         assertThat(controller.delete("id-1").getStatusCode().value()).isEqualTo(204);
         verify(service).deleteDraft("id-1");
+    }
+
+    /**
+     * UAT defect: invalid YAML (the parser's inline-code rejection) surfaced as a 500
+     * because the unscoped global advice caught it first. Exercises the real MVC
+     * resolver with BOTH advices registered, so the ordering is what is under test.
+     */
+    @Test
+    void invalidYamlOnCreateReturns400ThroughTheScopedAdvice() throws Exception {
+        when(service.createDraft(any(), any(), any(), any(), any(), any()))
+                .thenThrow(new WorkflowParseException(
+                        "inline code key 'script' is not allowed at $.nodes[0]"));
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new WorkflowDefinitionController(service))
+                .setControllerAdvice(new GlobalExceptionHandler(new MockEnvironment()),
+                        new WorkflowExceptionHandler())
+                .build();
+
+        mvc.perform(post("/api/v1/workflows/definitions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"slug\":\"bad\",\"name\":\"Bad\",\"category\":\"CUSTOM\","
+                                + "\"yaml\":\"slug: bad\\nscript: bad\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("INVALID_WORKFLOW"))
+                .andExpect(jsonPath("$.message", containsString("script")));
     }
 
     private static WorkflowDefinition definition(String id) {

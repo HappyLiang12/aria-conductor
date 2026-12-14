@@ -7,6 +7,8 @@ import io.aria.conductor.execution.mcp.registry.RemoteMcpNotFoundException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowParseException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
 import io.aria.conductor.execution.workflow.engine.WorkflowNotFoundException;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -16,7 +18,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** HTTP mapping for the workflow/artifact/registry surfaces. */
+/**
+ * HTTP mapping for the workflow/artifact/registry surfaces.
+ *
+ * <p>Ordered before the application-wide {@code GlobalExceptionHandler}: Spring's
+ * resolver returns the first matching advice, and that advice's
+ * {@code @ExceptionHandler(Exception.class)} catch-all would otherwise turn a
+ * {@link WorkflowParseException} (bad YAML) into a 500 before this scoped mapping is
+ * consulted.
+ */
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice(assignableTypes = {
         WorkflowDefinitionController.class,
         WorkflowRunController.class,
@@ -40,7 +51,9 @@ public class WorkflowExceptionHandler {
     @ExceptionHandler({WorkflowParseException.class, IllegalArgumentException.class,
             ArtifactAccessException.class})
     public ResponseEntity<Map<String, Object>> badRequest(RuntimeException exception) {
-        return body(HttpStatus.BAD_REQUEST, "BAD_REQUEST", exception.getMessage(), null);
+        String error = exception instanceof WorkflowParseException
+                ? "INVALID_WORKFLOW" : "BAD_REQUEST";
+        return body(HttpStatus.BAD_REQUEST, error, exception.getMessage(), null);
     }
 
     @ExceptionHandler({IllegalStateException.class, RemoteMcpException.class})

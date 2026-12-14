@@ -26,6 +26,38 @@ class DynamicWorkflowIntegrationTest extends BaseH2IntegrationTest {
     @Autowired
     TestRestTemplate restTemplate;
 
+    /**
+     * UAT regression: invalid YAML must be a 400 with the parser's reason, not the
+     * global advice's 500. This exercises the real application context, so the
+     * scoped workflow advice's ordering versus {@code GlobalExceptionHandler} is
+     * what the assertion depends on.
+     */
+    @Test
+    void invalidYamlIsRejectedWith400() {
+        ResponseEntity<Map> response = restTemplate.postForEntity(
+                "/api/v1/workflows/definitions",
+                Map.of("slug", "bad-" + UUID.randomUUID().toString().substring(0, 8),
+                        "name", "Bad",
+                        "category", "CUSTOM",
+                        "yaml", """
+                                slug: bad
+                                name: Bad
+                                category: CUSTOM
+                                entry: a
+                                nodes:
+                                  - id: a
+                                    kind: TOOL
+                                    tool: get_time
+                                    script: rm -rf /
+                                    next: END
+                                """),
+                Map.class);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(response.getBody()).containsEntry("error", "INVALID_WORKFLOW");
+        assertThat(String.valueOf(response.getBody().get("message"))).contains("script");
+    }
+
     @Test
     void toolGateReportRunsDecidesAndReplaysFromAStage() {
         String slug = "dynamic-e2e-" + UUID.randomUUID().toString().substring(0, 8);

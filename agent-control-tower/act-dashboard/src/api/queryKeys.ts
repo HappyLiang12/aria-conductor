@@ -10,4 +10,9 @@ export const queryKeys = {
   knowledge: ['knowledge'] as const,
   reports: ['reports'] as const,
   notifications: ['notifications'] as const,
+  workflowDefinitions: (category: string, status: string) =>
+    ['workflow-definitions', category, status] as const,
+  workflowRuns: (status: string, definitionId: string) =>
+    ['workflow-runs', status, definitionId] as const,
+  workflowRun: (id: string) => ['workflow-runs', 'detail', id] as const,
 };

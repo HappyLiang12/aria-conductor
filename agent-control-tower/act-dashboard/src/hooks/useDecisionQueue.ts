@@ -28,6 +28,14 @@ export interface DecisionRow {
   blocksRunSlot: boolean;
   /** Structured SELECT choices; native permission decision sets are excluded by the renderer. */
   optionsJson?: string | null;
+  /** Workflow gate artifact references (JSON array string) shown on the card. */
+  artifactIdsJson?: string | null;
+  /**
+   * Rendered markdown context a workflow decision gate attached to its ask
+   * (V90). Non-workflow asks leave it null; when present it is the card's real
+   * content, so the row derives its title from it instead of "Untitled decision".
+   */
+  contextMarkdown?: string | null;
 }
 
 const SUMMARY_MAX = 160;
@@ -165,6 +173,10 @@ export function useDecisionQueue(options: { locked: boolean }): {
         expiresAt: approval.expiresAt ?? null,
         blocksRunSlot: approval.source === 'CLARIFICATION',
         optionsJson: approval.optionsJson ?? null,
+        artifactIdsJson: approval.artifactIdsJson ?? null,
+        // Workflow gates carry the operator-facing context in `contextMarkdown`
+        // (or its legacy `contextMd` mirror); either is the card's real content.
+        contextMarkdown: approval.contextMarkdown ?? approval.contextMd ?? null,
       };
     })
     // Dangerous first, then pushes, then the rest; oldest first inside a tier so

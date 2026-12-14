@@ -65,8 +65,8 @@ export default function OverviewPage() {
   };
 
   const decideMutation = useMutation({
-    mutationFn: async ({ row, approved }: { row: DecisionRow; approved: boolean }) =>
-      approved ? approveApproval(row.approvalId) : rejectApproval(row.approvalId),
+    mutationFn: async ({ row, approved, note }: { row: DecisionRow; approved: boolean; note?: string }) =>
+      approved ? approveApproval(row.approvalId, note) : rejectApproval(row.approvalId, note),
   });
 
   const answerMutation = useMutation({
@@ -74,11 +74,11 @@ export default function OverviewPage() {
       answerAsk(row.approvalId, { answer, approved: true }),
   });
 
-  const runDecision = (row: DecisionRow, approved: boolean) => {
+  const runDecision = (row: DecisionRow, approved: boolean, note?: string) => {
     setDecisionError(null);
     markDecisionBusy(row.id, true);
     decideMutation.mutate(
-      { row, approved },
+      { row, approved, note },
       {
         onSuccess: invalidateDecision,
         onError: (error) => {

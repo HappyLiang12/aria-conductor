@@ -1,28 +1,346 @@
-import { Workflow } from 'lucide-react';
-import PageFrame from '../components/layout/PageFrame';
-import PageHeader from '../components/layout/PageHeader';
-import SectionCard from '../components/layout/SectionCard';
-import EmptyState from '../components/layout/EmptyState';
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, Workflow } from 'lucide-react';
+import {
+  archiveDefinition,
+  cancelRun,
+  createDefinition,
+  getDefinition,
+  getRunDetail,
+  listDefinitions,
+  listRuns,
+  publishDefinition,
+  replayFromStage,
+  resumeNode,
+  startRun,
+  updateDefinition,
+  validateYaml,
+} from '../api/dynamicWorkflows';
+import type {
+  WorkflowCategory,
+  WorkflowDefinition,
+  WorkflowDefinitionStatus,
+  WorkflowRunStatus,
+} from '../api/dynamicWorkflows';
+import { queryKeys } from '../api/queryKeys';
+import { queryPhase } from '../utils/queryState';
+import { PageFrame } from '../components/layout/PageFrame';
+import { PageHeader } from '../components/layout/PageHeader';
+import { SectionCard } from '../components/layout/SectionCard';
+import { EmptyState } from '../components/layout/EmptyState';
+import { Button } from '../components/ui/button';
+import { WorkflowDefinitionCatalog } from '../components/workflows/WorkflowDefinitionCatalog';
+import {
+  WorkflowDefinitionEditor,
+  type WorkflowDefinitionDraft,
+} from '../components/workflows/WorkflowDefinitionEditor';
+import { WorkflowRunList } from '../components/workflows/WorkflowRunList';
+import { WorkflowRunInspector } from '../components/workflows/WorkflowRunInspector';
+import { StartRunDialog } from '../components/workflows/StartRunDialog';
+
+function errorMessage(error: unknown): string | null {
+  if (!error) return null;
+  const candidate = error as {
+    response?: { data?: { message?: unknown; error?: unknown } };
+    message?: unknown;
+  };
+  const bodyMessage = candidate.response?.data?.message;
+  if (typeof bodyMessage === 'string' && bodyMessage.trim()) return bodyMessage;
+  const bodyError = candidate.response?.data?.error;
+  if (typeof bodyError === 'string' && bodyError.trim()) return bodyError;
+  if (typeof candidate.message === 'string' && candidate.message.trim()) return candidate.message;
+  return 'The request failed.';
+}
 
 /**
- * Post-Wave-1 landing surface. The legacy workflow-chain engine and its
- * `/api/v1/workflows*` endpoints were removed; this page intentionally makes
- * no API calls until the Dynamic Workflow Engine v2 ships.
+ * Dynamic Workflow Engine v2 surface: a filterable definition catalog with YAML
+ * authoring, a run launcher generated from the inputs schema, and an
+ * Argo/n8n-inspired run inspector (DAG or Kanban, node detail, recovery brief,
+ * audit timeline and artifact gallery).
  */
 export function WorkflowsPage() {
+  const queryClient = useQueryClient();
+  const [category, setCategory] = useState<WorkflowCategory | 'ALL'>('ALL');
+  const [definitionStatus, setDefinitionStatus] = useState<WorkflowDefinitionStatus | 'ALL'>('ALL');
+  const [runStatus, setRunStatus] = useState<WorkflowRunStatus | 'ALL'>('ALL');
+
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingDefinition, setEditingDefinition] = useState<WorkflowDefinition | null>(null);
+  const [runTarget, setRunTarget] = useState<WorkflowDefinition | null>(null);
+
+  const definitionsQuery = useQuery({
+    queryKey: queryKeys.workflowDefinitions(category, definitionStatus),
+    queryFn: () => listDefinitions(category, definitionStatus),
+  });
+
+  const runsQuery = useQuery({
+    queryKey: queryKeys.workflowRuns(runStatus, ''),
+    queryFn: () => listRuns(runStatus),
+    refetchInterval: 10000,
+  });
+
+  const detailQuery = useQuery({
+    queryKey: queryKeys.workflowRun(selectedRunId ?? 'none'),
+    queryFn: () => getRunDetail(selectedRunId as string),
+    enabled: selectedRunId !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.run.status;
+      return status === 'RUNNING' || status === 'WAITING_DECISION' ? 5000 : false;
+    },
+  });
+
+  const runDefinitionId = detailQuery.data?.run.definitionId;
+  const detailDefinitionQuery = useQuery({
+    queryKey: ['workflow-definitions', 'detail', runDefinitionId ?? 'none'],
+    queryFn: () => getDefinition(runDefinitionId as string),
+    enabled: Boolean(runDefinitionId),
+  });
+
+  const invalidateDefinitions = () =>
+    queryClient.invalidateQueries({ queryKey: ['workflow-definitions'] });
+  const invalidateRuns = () =>
+    queryClient.invalidateQueries({ queryKey: ['workflow-runs'] });
+
+  const saveMutation = useMutation({
+    mutationFn: async ({ draft, publish }: { draft: WorkflowDefinitionDraft; publish: boolean }) => {
+      let saved = editingDefinition
+        ? await updateDefinition(editingDefinition.id, {
+          name: draft.name,
+          description: draft.description,
+          category: draft.category,
+          yaml: draft.yaml,
+        })
+        : await createDefinition({
+          slug: draft.slug,
+          name: draft.name,
+          description: draft.description,
+          category: draft.category,
+          yaml: draft.yaml,
+          createdBy: 'USER',
+        });
+      if (publish) {
+        saved = await publishDefinition(saved.id);
+      }
+      return saved;
+    },
+    onSuccess: () => {
+      setEditorOpen(false);
+      setEditingDefinition(null);
+      invalidateDefinitions();
+    },
+  });
+
+  const archiveMutation = useMutation({
+    mutationFn: (id: string) => archiveDefinition(id),
+    onSuccess: () => {
+      setEditorOpen(false);
+      setEditingDefinition(null);
+      invalidateDefinitions();
+    },
+  });
+
+  const startMutation = useMutation({
+    mutationFn: ({ definition, inputs, title }: {
+      definition: WorkflowDefinition;
+      inputs: Record<string, unknown>;
+      title: string;
+    }) => startRun({
+      definitionId: definition.id,
+      inputs,
+      triggeredBy: 'USER',
+      title: title || undefined,
+    }),
+    onSuccess: (run) => {
+      setRunTarget(null);
+      setSelectedRunId(run.id);
+      setSelectedNodeId(null);
+      invalidateRuns();
+    },
+  });
+
+  const resumeMutation = useMutation({
+    mutationFn: ({ runId, nodeId }: { runId: string; nodeId: string }) => resumeNode(runId, nodeId),
+    onSuccess: () => {
+      invalidateRuns();
+      queryClient.invalidateQueries({ queryKey: queryKeys.workflowRun(selectedRunId ?? 'none') });
+    },
+  });
+
+  const replayMutation = useMutation({
+    mutationFn: ({ runId, nodeId, overrides }: {
+      runId: string;
+      nodeId: string;
+      overrides?: Record<string, unknown>;
+    }) => replayFromStage(runId, nodeId, overrides),
+    onSuccess: (fork) => {
+      setSelectedRunId(fork.id);
+      setSelectedNodeId(null);
+      invalidateRuns();
+    },
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: (runId: string) => cancelRun(runId),
+    onSuccess: () => {
+      invalidateRuns();
+      queryClient.invalidateQueries({ queryKey: queryKeys.workflowRun(selectedRunId ?? 'none') });
+    },
+  });
+
+  const openNewEditor = () => {
+    setEditingDefinition(null);
+    setEditorOpen(true);
+  };
+
+  const openEditor = (definition: WorkflowDefinition) => {
+    setEditingDefinition(definition);
+    setEditorOpen(true);
+  };
+
+  const inspectorDefinition = detailDefinitionQuery.data
+    ?? definitionsQuery.data?.find((definition) => definition.id === runDefinitionId)
+    ?? null;
+
+  const detail = detailQuery.data ?? null;
+  const actionError = errorMessage(resumeMutation.error)
+    ?? errorMessage(replayMutation.error)
+    ?? errorMessage(cancelMutation.error);
+
   return (
     <PageFrame>
       <PageHeader
         title="Workflows"
-        description="Multi-step orchestration across the crew."
+        description="Declarative, runnable workflows: author the YAML, launch a run, and recover it from a single page."
+        actions={(
+          <Button type="button" onClick={openNewEditor}>
+            <Plus aria-hidden="true" />
+            New workflow
+          </Button>
+        )}
       />
-      <SectionCard title="Dynamic Workflow Engine v2">
-        <EmptyState
-          icon={Workflow}
-          title="Dynamic Workflow Engine v2 is rolling out"
-          description="The legacy workflow chain engine has been retired. Dynamic workflows arrive in Waves 2 and 3. In the meantime, use Runs, the standalone Kanban board, and the Aria Assistant."
-        />
-      </SectionCard>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <SectionCard
+          title="Template catalog"
+          count={definitionsQuery.data?.length}
+          meta="Filter by category and lifecycle status"
+        >
+          <WorkflowDefinitionCatalog
+            definitions={definitionsQuery.data ?? []}
+            phase={queryPhase(definitionsQuery)}
+            category={category}
+            status={definitionStatus}
+            onCategoryChange={setCategory}
+            onStatusChange={setDefinitionStatus}
+            onRetry={() => void definitionsQuery.refetch()}
+            onNew={openNewEditor}
+            onEdit={openEditor}
+            onRun={setRunTarget}
+          />
+        </SectionCard>
+
+        <SectionCard
+          title="Runs"
+          count={runsQuery.data?.length}
+          meta="Newest first; select a run to inspect it"
+        >
+          <WorkflowRunList
+            runs={runsQuery.data ?? []}
+            phase={queryPhase(runsQuery)}
+            status={runStatus}
+            onStatusChange={setRunStatus}
+            selectedRunId={selectedRunId}
+            onSelect={(runId) => {
+              setSelectedRunId(runId);
+              setSelectedNodeId(null);
+            }}
+            onRetry={() => void runsQuery.refetch()}
+          />
+        </SectionCard>
+      </div>
+
+      <div className="mt-4">
+        <SectionCard title="Run inspector" meta="Recovery brief, DAG/Kanban, node detail, audit and artifacts">
+          {detail ? (
+            <WorkflowRunInspector
+              detail={detail}
+              definition={inspectorDefinition}
+              selectedNodeId={selectedNodeId}
+              onSelectNode={setSelectedNodeId}
+              onSelectRun={(runId) => {
+                setSelectedRunId(runId);
+                setSelectedNodeId(null);
+              }}
+              onResume={(nodeId) => {
+                if (selectedRunId) resumeMutation.mutate({ runId: selectedRunId, nodeId });
+              }}
+              onReplay={(nodeId, overrides) => {
+                if (selectedRunId) replayMutation.mutate({ runId: selectedRunId, nodeId, overrides });
+              }}
+              onCancel={() => {
+                if (selectedRunId) cancelMutation.mutate(selectedRunId);
+              }}
+              resumeBusy={resumeMutation.isPending}
+              replayBusy={replayMutation.isPending}
+              cancelBusy={cancelMutation.isPending}
+              actionError={actionError}
+            />
+          ) : detailQuery.isPending && selectedRunId ? (
+            <EmptyState icon={Workflow} title="Loading run…" compact />
+          ) : detailQuery.isError && selectedRunId ? (
+            <EmptyState
+              icon={Workflow}
+              title="Run unavailable"
+              description={errorMessage(detailQuery.error) ?? undefined}
+              action={(
+                <Button type="button" variant="outline" size="sm" onClick={() => void detailQuery.refetch()}>
+                  Retry
+                </Button>
+              )}
+            />
+          ) : (
+            <EmptyState
+              icon={Workflow}
+              title="Select a run"
+              description="Pick a run from the ledger to see its DAG, node attempts, audit trail and artifacts."
+              compact
+            />
+          )}
+        </SectionCard>
+      </div>
+
+      <WorkflowDefinitionEditor
+        open={editorOpen}
+        onOpenChange={(open) => {
+          setEditorOpen(open);
+          if (!open) setEditingDefinition(null);
+        }}
+        definition={editingDefinition}
+        busy={saveMutation.isPending || archiveMutation.isPending}
+        error={errorMessage(saveMutation.error) ?? errorMessage(archiveMutation.error)}
+        validate={validateYaml}
+        onSave={(draft) => saveMutation.mutate({ draft, publish: false })}
+        onPublish={(draft) => saveMutation.mutate({ draft, publish: true })}
+        onArchive={() => {
+          if (editingDefinition) archiveMutation.mutate(editingDefinition.id);
+        }}
+      />
+
+      <StartRunDialog
+        open={runTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRunTarget(null);
+        }}
+        definition={runTarget}
+        busy={startMutation.isPending}
+        error={errorMessage(startMutation.error)}
+        onStart={(inputs, title) => {
+          if (runTarget) startMutation.mutate({ definition: runTarget, inputs, title });
+        }}
+      />
     </PageFrame>
   );
 }

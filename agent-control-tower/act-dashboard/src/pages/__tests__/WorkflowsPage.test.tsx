@@ -1,38 +1,423 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
+import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WorkflowsPage } from '../WorkflowsPage';
+import type {
+  WorkflowDefinition,
+  WorkflowRun,
+  WorkflowRunDetail,
+} from '../../api/dynamicWorkflows';
+import { QUOTE_YAML } from '../../components/workflows/__tests__/fixtures';
 
-// Wave 1 removed the legacy workflow API. The placeholder must render from
-// local copy alone, so any network client call would be a regression.
-const { get, post } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
-vi.mock('../../api/client', () => ({
-  default: { get, post, delete: vi.fn(), put: vi.fn() },
+const api = vi.hoisted(() => ({
+  listDefinitions: vi.fn(),
+  getDefinition: vi.fn(),
+  createDefinition: vi.fn(),
+  updateDefinition: vi.fn(),
+  deleteDefinition: vi.fn(),
+  validateYaml: vi.fn(),
+  validateDefinition: vi.fn(),
+  publishDefinition: vi.fn(),
+  archiveDefinition: vi.fn(),
+  listRuns: vi.fn(),
+  startRun: vi.fn(),
+  getRunDetail: vi.fn(),
+  resumeNode: vi.fn(),
+  replayFromStage: vi.fn(),
+  cancelRun: vi.fn(),
 }));
 
+vi.mock('../../api/dynamicWorkflows', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../api/dynamicWorkflows')>();
+  return { ...actual, ...api };
+});
+
+const mockListDefinitions = api.listDefinitions as Mock;
+const mockGetDefinition = api.getDefinition as Mock;
+const mockCreateDefinition = api.createDefinition as Mock;
+const mockUpdateDefinition = api.updateDefinition as Mock;
+const mockValidateYaml = api.validateYaml as Mock;
+const mockPublishDefinition = api.publishDefinition as Mock;
+const mockListRuns = api.listRuns as Mock;
+const mockStartRun = api.startRun as Mock;
+const mockGetRunDetail = api.getRunDetail as Mock;
+const mockResumeNode = api.resumeNode as Mock;
+const mockReplayFromStage = api.replayFromStage as Mock;
+const mockCancelRun = api.cancelRun as Mock;
+
+const ACTIVE_DEF: WorkflowDefinition = {
+  id: 'def-active',
+  slug: 'quote-to-order',
+  version: 1,
+  status: 'ACTIVE',
+  name: 'Quote to Order',
+  description: 'PA quote workflow',
+  category: 'PA',
+  inputsSchemaJson: JSON.stringify([
+    {
+      name: 'customer',
+      type: 'STRING',
+      required: true,
+      default: null,
+      description: 'Customer name',
+      options: null,
+    },
+    {
+      name: 'priority',
+      type: 'ENUM',
+      required: false,
+      default: 'normal',
+      description: null,
+      options: ['normal', 'urgent'],
+    },
+  ]),
+  definitionYaml: QUOTE_YAML,
+  createdBy: 'USER',
+  createdAt: '2026-12-01T09:00:00Z',
+  updatedAt: '2026-12-01T09:00:00Z',
+};
+
+const DRAFT_DEF: WorkflowDefinition = {
+  ...ACTIVE_DEF,
+  id: 'def-draft',
+  slug: 'quote-to-order-next',
+  version: 2,
+  status: 'DRAFT',
+  name: 'Quote to Order v2',
+  definitionYaml: QUOTE_YAML,
+};
+
+const RUN: WorkflowRun = {
+  id: 'run-1',
+  definitionId: 'def-active',
+  definitionSlug: 'quote-to-order',
+  definitionVersion: 1,
+  title: 'Quote to Order run',
+  status: 'COMPLETED',
+  inputsJson: '{"customer":"Acme"}',
+  contextJson: null,
+  activeNodeIdsJson: null,
+  parentRunId: null,
+  resumedFromNodeId: null,
+  failureBriefJson: null,
+  triggeredBy: 'USER',
+  parentNodeRunId: null,
+  createdAt: '2026-12-01T10:00:00Z',
+  updatedAt: '2026-12-01T10:05:00Z',
+  completedAt: '2026-12-01T10:05:00Z',
+};
+
+const NODE_RUNS: WorkflowRunDetail['nodeRuns'] = [
+  {
+    id: 'nr-intake',
+    workflowRunId: 'run-1',
+    nodeId: 'intake',
+    kind: 'AGENT',
+    attempt: 1,
+    status: 'COMPLETED',
+    agentRunId: null,
+    approvalId: null,
+    inputsSnapshotJson: '{"customer":"Acme"}',
+    outputJson: '{"summary":"ok"}',
+    checkpointStateJson: null,
+    durationMs: 1200,
+    tokenUsageJson: null,
+    errorCode: null,
+    errorSummary: null,
+    startedAt: '2026-12-01T10:00:00Z',
+    completedAt: '2026-12-01T10:00:01Z',
+    createdAt: '2026-12-01T10:00:00Z',
+  },
+  {
+    id: 'nr-review',
+    workflowRunId: 'run-1',
+    nodeId: 'review',
+    kind: 'GATE',
+    attempt: 1,
+    status: 'FAILED',
+    agentRunId: null,
+    approvalId: null,
+    inputsSnapshotJson: '{"summary":"ok"}',
+    outputJson: null,
+    checkpointStateJson: null,
+    durationMs: 3400,
+    tokenUsageJson: null,
+    errorCode: 'ROUTE_EXHAUSTED',
+    errorSummary: 'All routes exhausted',
+    startedAt: '2026-12-01T10:00:02Z',
+    completedAt: '2026-12-01T10:00:05Z',
+    createdAt: '2026-12-01T10:00:02Z',
+  },
+];
+
+const ARTIFACT: WorkflowRunDetail['artifacts'][number] = {
+  id: 'art-1',
+  workflowRunId: 'run-1',
+  nodeRunId: 'nr-intake',
+  name: 'quote.html',
+  kind: 'HTML',
+  mimeType: 'text/html',
+  storageUri: 'inline://quote',
+  inlineContent: '<html><body>quote</body></html>',
+  sizeBytes: 128,
+  metadataJson: null,
+  createdAt: '2026-12-01T10:00:01Z',
+};
+
+function detailFor(run: WorkflowRun): WorkflowRunDetail {
+  return {
+    run,
+    nodeRuns: NODE_RUNS,
+    artifacts: [ARTIFACT],
+    events: [
+      {
+        id: 'evt-1',
+        workflowRunId: run.id,
+        nodeRunId: 'nr-intake',
+        eventType: 'NODE_COMPLETED',
+        actor: 'SYSTEM',
+        payloadJson: '{"nodeId":"intake"}',
+        createdAt: '2026-12-01T10:00:01Z',
+      },
+    ],
+    failureBrief: {},
+  };
+}
+
+const DETAIL = detailFor(RUN);
+const RUNNING_RUN: WorkflowRun = { ...RUN, status: 'RUNNING', completedAt: null };
+const RUNNING_DETAIL = detailFor(RUNNING_RUN);
+const FORK_RUN: WorkflowRun = {
+  ...RUN,
+  id: 'run-fork',
+  title: 'Quote to Order run (replay from review)',
+  status: 'RUNNING',
+  parentRunId: 'run-1',
+  resumedFromNodeId: 'review',
+  completedAt: null,
+};
+const FORK_DETAIL = detailFor(FORK_RUN);
+const PARENT_RUN: WorkflowRun = { ...RUN, id: 'run-0', title: 'Original run' };
+const PARENT_DETAIL = detailFor(PARENT_RUN);
+
+const FAILED_DETAIL: WorkflowRunDetail = {
+  ...DETAIL,
+  run: { ...RUN, status: 'FAILED', completedAt: '2026-12-01T10:05:00Z' },
+  failureBrief: {
+    failedNodeId: 'review',
+    errorCode: 'ROUTE_EXHAUSTED',
+    errorSummary: 'All routes exhausted',
+    suggestedActions: ['Fix the review gate and replay'],
+    lastArtifactIds: ['art-1'],
+  },
+};
+
 function renderPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   return render(
-    <MemoryRouter>
+    <QueryClientProvider client={queryClient}>
       <WorkflowsPage />
-    </MemoryRouter>,
+    </QueryClientProvider>,
   );
 }
 
-describe('WorkflowsPage placeholder', () => {
-  it('keeps the Workflows page title for navigation', () => {
-    renderPage();
-    expect(screen.getByRole('heading', { level: 1, name: 'Workflows' })).toBeInTheDocument();
+function runRow(runId: string) {
+  return screen.findByTestId(`workflow-run-row-${runId}`);
+}
+
+describe('WorkflowsPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
+    mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
+    mockListRuns.mockResolvedValue([RUN]);
+    mockGetRunDetail.mockImplementation(async (id: string) => {
+      if (id === 'run-fork') return FORK_DETAIL;
+      if (id === 'run-0') return PARENT_DETAIL;
+      if (id === 'run-running') return RUNNING_DETAIL;
+      return DETAIL;
+    });
+    mockValidateYaml.mockResolvedValue({ valid: true, errors: [] });
+    mockCreateDefinition.mockResolvedValue(DRAFT_DEF);
+    mockUpdateDefinition.mockResolvedValue(DRAFT_DEF);
+    mockPublishDefinition.mockResolvedValue({ ...DRAFT_DEF, status: 'ACTIVE' });
+    mockStartRun.mockResolvedValue({ ...RUN, status: 'RUNNING', completedAt: null });
+    mockResumeNode.mockResolvedValue({ ...RUN, status: 'RUNNING', completedAt: null });
+    mockReplayFromStage.mockResolvedValue(FORK_RUN);
+    mockCancelRun.mockResolvedValue({ ...RUN, status: 'CANCELLED' });
   });
 
-  it('explains that Dynamic Workflow Engine v2 arrives in Waves 2 and 3', () => {
+  it('renders the catalog with lifecycle badges and refetches with server-side filters', async () => {
     renderPage();
-    expect(screen.getByText('Dynamic Workflow Engine v2 is rolling out')).toBeInTheDocument();
-    expect(screen.getByText(/Waves 2 and 3/)).toBeInTheDocument();
+
+    expect(await screen.findByText('Quote to Order')).toBeInTheDocument();
+    expect(screen.getByText('Quote to Order v2')).toBeInTheDocument();
+    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(mockListDefinitions).toHaveBeenCalledWith('ALL', 'ALL');
+
+    await userEvent.selectOptions(screen.getByLabelText('Filter by category'), 'PA');
+    await userEvent.selectOptions(screen.getByLabelText('Filter by status'), 'DRAFT');
+
+    await waitFor(() => expect(mockListDefinitions).toHaveBeenCalledWith('PA', 'DRAFT'));
   });
 
-  it('makes no legacy workflow API calls', () => {
+  it('validates YAML and creates a draft revision', async () => {
+    mockValidateYaml
+      .mockResolvedValueOnce({ valid: false, errors: ['nodes[0].id is required'] })
+      .mockResolvedValueOnce({ valid: true, errors: [] });
     renderPage();
-    expect(get).not.toHaveBeenCalled();
-    expect(post).not.toHaveBeenCalled();
+    await screen.findByText('Quote to Order');
+
+    await userEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+
+    await userEvent.type(within(dialog).getByLabelText('Slug'), 'my-flow');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'My Flow');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Validate YAML' }));
+    expect(await within(dialog).findByText('1 validation error')).toBeInTheDocument();
+    expect(within(dialog).getByText('nodes[0].id is required')).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Validate YAML' }));
+    expect(await within(dialog).findByTestId('yaml-validation-valid')).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create draft' }));
+    await waitFor(() => expect(mockCreateDefinition).toHaveBeenCalledTimes(1));
+    expect(mockCreateDefinition).toHaveBeenCalledWith(expect.objectContaining({
+      slug: 'my-flow',
+      name: 'My Flow',
+      category: 'CUSTOM',
+      createdBy: 'USER',
+    }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New workflow' })).not.toBeInTheDocument());
+  });
+
+  it('generates the run form from the inputs schema and selects the started run', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run Quote to Order' });
+
+    const start = within(dialog).getByRole('button', { name: 'Start run' });
+    expect(start).toBeDisabled();
+    expect(within(dialog).getByText('Required: customer')).toBeInTheDocument();
+
+    await userEvent.type(within(dialog).getByLabelText('customer *'), 'Acme');
+    await userEvent.selectOptions(within(dialog).getByLabelText('priority'), 'urgent');
+    await userEvent.click(start);
+
+    await waitFor(() => expect(mockStartRun).toHaveBeenCalledWith({
+      definitionId: 'def-active',
+      inputs: { customer: 'Acme', priority: 'urgent' },
+      triggeredBy: 'USER',
+      title: undefined,
+    }));
+
+    const inspector = await screen.findByTestId('workflow-run-inspector');
+    expect(within(inspector).getByText('Quote to Order run')).toBeInTheDocument();
+    expect(within(inspector).getByText('quote-to-order@1')).toBeInTheDocument();
+    expect(mockGetRunDetail).toHaveBeenCalledWith('run-1');
+  });
+
+  it('toggles DAG and Kanban and inspects the selected node', async () => {
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    await screen.findByTestId('workflow-dag');
+    expect(await screen.findByTestId('dag-node-intake')).toHaveAttribute('data-status', 'COMPLETED');
+    expect(screen.getByTestId('dag-node-review')).toHaveAttribute('data-status', 'FAILED');
+
+    await userEvent.click(screen.getByTestId('dag-node-intake'));
+    expect(await screen.findByTestId('node-inputs')).toHaveTextContent('"customer": "Acme"');
+    expect(screen.getByTestId('node-output')).toHaveTextContent('"summary": "ok"');
+    // The same artifact appears in the node inspector and the run gallery.
+    expect(screen.getAllByTestId('artifact-preview-art-1').length).toBeGreaterThan(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dynamic Kanban' }));
+    expect(screen.queryByTestId('workflow-dag')).not.toBeInTheDocument();
+    expect(screen.getByTestId('kanban-column-FAILED')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId('kanban-node-review'));
+    expect(await screen.findByTestId('node-error')).toHaveTextContent('All routes exhausted');
+  });
+
+  it('replays from the selected stage with JSON overrides and selects the fork', async () => {
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+    await userEvent.click(await screen.findByTestId('dag-node-review'));
+
+    const overrides = await screen.findByLabelText(/Optional JSON input overrides/);
+    fireEvent.change(overrides, { target: { value: '{"customer":"Globex"}' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Replay / fork from stage' }));
+
+    await waitFor(() => expect(mockReplayFromStage).toHaveBeenCalledWith(
+      'run-1',
+      'review',
+      { customer: 'Globex' },
+    ));
+
+    const inspector = await screen.findByTestId('workflow-run-inspector');
+    expect(await within(inspector).findByText('Quote to Order run (replay from review)'))
+      .toBeInTheDocument();
+    expect(screen.getByTestId('run-lineage')).toHaveTextContent('Forked from run-1');
+
+    await userEvent.click(screen.getByTestId('run-lineage'));
+    expect(await within(inspector).findByText('Quote to Order run')).toBeInTheDocument();
+  });
+
+  it('rejects invalid JSON overrides without forking', async () => {
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+    await userEvent.click(await screen.findByTestId('dag-node-review'));
+
+    const overrides = await screen.findByLabelText(/Optional JSON input overrides/);
+    await userEvent.type(overrides, 'not json');
+    await userEvent.click(screen.getByRole('button', { name: 'Replay / fork from stage' }));
+
+    expect(await screen.findByText('Input overrides are not valid JSON.')).toBeInTheDocument();
+    expect(mockReplayFromStage).not.toHaveBeenCalled();
+  });
+
+  it('renders the one-page recovery brief and resumes the failed node', async () => {
+    mockGetRunDetail.mockResolvedValue(FAILED_DETAIL);
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    const brief = await screen.findByTestId('recovery-brief');
+    expect(within(brief).getByText('ROUTE_EXHAUSTED')).toBeInTheDocument();
+    expect(within(brief).getByText('All routes exhausted')).toBeInTheDocument();
+    expect(within(brief).getByText('Fix the review gate and replay')).toBeInTheDocument();
+    expect(within(brief).getByTestId('artifact-preview-art-1')).toBeInTheDocument();
+
+    await userEvent.click(within(brief).getByRole('button', { name: 'Resume failed node' }));
+    expect(mockResumeNode).toHaveBeenCalledWith('run-1', 'review');
+  });
+
+  it('cancels a running run from the inspector header', async () => {
+    mockGetRunDetail.mockResolvedValue(RUNNING_DETAIL);
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }));
+    expect(mockCancelRun).toHaveBeenCalledWith('run-1');
+  });
+
+  it('follows the lineage link to the parent run', async () => {
+    mockGetRunDetail.mockImplementation(async (id: string) => {
+      if (id === 'run-0') return PARENT_DETAIL;
+      return detailFor({ ...RUN, parentRunId: 'run-0' });
+    });
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    await userEvent.click(await screen.findByTestId('run-lineage'));
+    const inspector = screen.getByTestId('workflow-run-inspector');
+    expect(await within(inspector).findByText('Original run')).toBeInTheDocument();
+    expect(mockGetRunDetail).toHaveBeenCalledWith('run-0');
   });
 });

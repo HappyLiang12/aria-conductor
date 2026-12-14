@@ -1,9 +1,10 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen,
   Brain,
   CalendarClock,
+  ChevronDown,
   ClipboardList,
   Gauge,
   Layers,
@@ -26,37 +27,36 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 
+/**
+ * "Outside simple, inside powerful": the five destinations an operator opens
+ * every day stay flat and always visible; the deeper control surfaces fold into
+ * one collapsible group so the rail reads as a short, calm list. The flat order
+ * is also what `MobileNav` consumes, so it keeps exactly one `.rail-btn` per
+ * destination.
+ */
 export const NAV_GROUPS = [
   {
-    label: 'Operate',
+    label: 'Primary',
+    collapsible: false,
     items: [
       { path: '/', view: 'overview', label: 'Overview', icon: Gauge },
-      { path: '/runs', view: 'runs', label: 'Runs', icon: Layers },
-      { path: '/ops', view: 'ops', label: 'Ops', icon: Shield },
-      { path: '/crew', view: 'crew', label: 'Crew', icon: Users },
+      { path: '/aria', view: 'aria', label: 'Aria Assistant', icon: Sparkles },
+      { path: '/workflows', view: 'workflows', label: 'Workflows', icon: Workflow },
+      { path: '/reports', view: 'reports', label: 'Reports', icon: ClipboardList },
+      { path: '/scheduled-jobs', view: 'jobs', label: 'Jobs', icon: CalendarClock },
     ],
   },
   {
-    label: 'Build',
+    label: 'Control Tower',
+    collapsible: true,
     items: [
-      { path: '/workflows', view: 'workflows', label: 'Workflows', icon: Workflow },
+      { path: '/crew', view: 'crew', label: 'Crew', icon: Users },
       { path: '/knowledge', view: 'knowledge', label: 'Knowledge', icon: BookOpen },
       { path: '/memory', view: 'memory', label: 'Memory', icon: Brain },
-      { path: '/reports', view: 'reports', label: 'Reports', icon: ClipboardList },
-    ],
-  },
-  {
-    label: 'Chat',
-    items: [
-      { path: '/aria', view: 'aria', label: 'Aria Assistant', icon: Sparkles },
-      { path: '/chat', view: 'chat', label: 'Run chats', icon: MessageSquare },
-    ],
-  },
-  {
-    label: 'System',
-    items: [
+      { path: '/runs', view: 'runs', label: 'Runs', icon: Layers },
+      { path: '/ops', view: 'ops', label: 'Ops', icon: Shield },
       { path: '/providers', view: 'providers', label: 'Providers', icon: Plug },
-      { path: '/scheduled-jobs', view: 'jobs', label: 'Jobs', icon: CalendarClock },
+      { path: '/chat', view: 'chat', label: 'Run chats', icon: MessageSquare },
     ],
   },
 ];
@@ -97,6 +97,10 @@ export function AppSidebar() {
   const { pathname } = useLocation();
   const active = (path: string) => (path === '/' ? pathname === '/' : pathname.startsWith(path));
   const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  // Expanded by default so direct route destinations stay one click away (and
+  // the E2E selectors reach them without opening a group first); the toggle is
+  // still an explicit, persisted-in-session collapse for a calmer rail.
+  const [controlTowerOpen, setControlTowerOpen] = useState(true);
   const pendingConfigureRef = useRef(false);
 
   // Below md the sidebar is a modal Sheet. While it is mounted, Base UI marks
@@ -128,41 +132,68 @@ export function AppSidebar() {
       onOpenChangeComplete={handleOpenChangeComplete}
     >
       <SidebarContent>
-        {NAV_GROUPS.map((group) => (
-          <SidebarGroup key={group.label}>
-            <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
-            <SidebarMenu>
-              {group.items.map(({ path, view, label, icon: Icon }) => (
-                <SidebarMenuItem key={path}>
-                  <SidebarMenuButton
-                    isActive={active(path)}
-                    render={
-                      <Link
-                        to={path}
-                        data-view={view}
-                        aria-current={active(path) ? 'page' : undefined}
-                        className={`${RAIL_LINK}${active(path) ? ` ${RAIL_ACTIVE}` : ''}`}
-                      />
-                    }
-                  >
-                    <Icon aria-hidden="true" strokeWidth={1.75} />
-                    <span>{label}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroup>
-        ))}
-        <SidebarGroup>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton className={RAIL_LINK} onClick={openConfigure} aria-label="Open configuration">
-                <Plug aria-hidden="true" />
-                <span>Configure</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-        </SidebarGroup>
+        {NAV_GROUPS.map((group) => {
+          const collapsible = group.collapsible === true;
+          const expanded = !collapsible || controlTowerOpen;
+          const listId = collapsible ? 'control-tower-nav' : undefined;
+          return (
+            <SidebarGroup key={group.label}>
+              {collapsible ? (
+                <SidebarGroupLabel
+                  render={
+                    <button
+                      type="button"
+                      aria-expanded={controlTowerOpen}
+                      aria-controls="control-tower-nav"
+                      onClick={() => setControlTowerOpen((value) => !value)}
+                      className="w-full justify-between gap-2 hover:bg-accent hover:text-accent-foreground focus-visible:ring-2"
+                    />
+                  }
+                >
+                  <span>{group.label}</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`size-4 transition-transform ${controlTowerOpen ? '' : '-rotate-90'}`}
+                  />
+                </SidebarGroupLabel>
+              ) : (
+                <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+              )}
+              {expanded && (
+                <SidebarMenu id={listId}>
+                  {group.items.map(({ path, view, label, icon: Icon }) => (
+                    <SidebarMenuItem key={path}>
+                      <SidebarMenuButton
+                        isActive={active(path)}
+                        render={
+                          <Link
+                            to={path}
+                            data-view={view}
+                            aria-current={active(path) ? 'page' : undefined}
+                            className={`${RAIL_LINK}${active(path) ? ` ${RAIL_ACTIVE}` : ''}`}
+                          />
+                        }
+                      >
+                        <Icon aria-hidden="true" strokeWidth={1.75} />
+                        <span>{label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  ))}
+                  {/* Configure is an action inside the Control Tower group, not a
+                      destination, so it stays a button and keeps the e2e hook. */}
+                  {collapsible && (
+                    <SidebarMenuItem>
+                      <SidebarMenuButton className={RAIL_LINK} onClick={openConfigure} aria-label="Open configuration">
+                        <Plug aria-hidden="true" />
+                        <span>Configure</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  )}
+                </SidebarMenu>
+              )}
+            </SidebarGroup>
+          );
+        })}
       </SidebarContent>
       <SidebarRail />
     </Sidebar>

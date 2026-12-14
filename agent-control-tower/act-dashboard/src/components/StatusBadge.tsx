@@ -29,10 +29,15 @@ export const STATUS_PRESENTATION: Readonly<
   EXECUTING: { label: 'Executing', tone: 'info' },
   PAUSED: { label: 'Paused', tone: 'warning' },
   WAITING_INPUT: { label: 'Waiting for input', tone: 'warning' },
+  WAITING_DECISION: { label: 'Waiting for decision', tone: 'warning' },
   COMPLETED: { label: 'Completed', tone: 'success' },
   FAILED: { label: 'Failed', tone: 'danger' },
   CANCELLED: { label: 'Cancelled', tone: 'neutral' },
   ABORTED: { label: 'Aborted', tone: 'danger' },
+  SKIPPED: { label: 'Skipped', tone: 'neutral' },
+  // Workflow definition lifecycle
+  ACTIVE: { label: 'Active', tone: 'success' },
+  ARCHIVED: { label: 'Archived', tone: 'neutral' },
   // Approval
   APPROVED: { label: 'Approved', tone: 'success' },
   DENIED: { label: 'Denied', tone: 'danger' },

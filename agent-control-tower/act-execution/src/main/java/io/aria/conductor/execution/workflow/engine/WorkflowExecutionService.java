@@ -53,9 +53,12 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -77,6 +80,7 @@ public class WorkflowExecutionService {
     public static final String RUN_FAILED = "FAILED";
     public static final String RUN_CANCELLED = "CANCELLED";
 
+    public static final String NODE_PENDING = "PENDING";
     public static final String NODE_RUNNING = "RUNNING";
     public static final String NODE_WAITING_DECISION = "WAITING_DECISION";
     public static final String NODE_COMPLETED = "COMPLETED";
@@ -94,6 +98,10 @@ public class WorkflowExecutionService {
     private static final String ACTOR_SUBWORKFLOW = "SUBWORKFLOW";
 
     private static final String END = WorkflowValidator.END;
+    private static final Pattern FENCED_JSON = Pattern.compile("(?is)```json\\s*(.*?)```");
+    private static final Pattern VERDICT_LABEL = Pattern.compile(
+            "(?i)\\bverdict\\b\\s*\\*{0,2}\\s*[:=]\\s*\\*{0,2}\\s*(PASS|FAIL)\\b");
+    private static final Pattern VERDICT_TOKEN = Pattern.compile("\\b(PASS|FAIL)\\b");
 
     private final WorkflowDefinitionRepository definitionRepository;
     private final WorkflowRunRepository runRepository;
@@ -352,11 +360,14 @@ public class WorkflowExecutionService {
         }
         for (WorkflowNodeRun nodeRun : nodeRunRepository
                 .findByWorkflowRunIdOrderByCreatedAtAsc(runId)) {
-            if (NODE_RUNNING.equals(nodeRun.getStatus())
+            if (NODE_PENDING.equals(nodeRun.getStatus())
+                    || NODE_RUNNING.equals(nodeRun.getStatus())
                     || NODE_WAITING_DECISION.equals(nodeRun.getStatus())) {
                 if (nodeRun.getApprovalId() != null) {
                     expireApproval(nodeRun.getApprovalId(), "Workflow run cancelled");
                 }
+                cancelChildAgentRun(run, nodeRun);
+                cancelChildSubworkflow(run, nodeRun);
                 nodeRun.setStatus(NODE_CANCELLED);
                 nodeRun.setCompletedAt(Instant.now());
                 nodeRunRepository.save(nodeRun);
@@ -1039,14 +1050,103 @@ public class WorkflowExecutionService {
         return parsed;
     }
 
-    private JsonNode parseAgentOutput(String finalOutput) {
-        JsonNode parsed = tryParse(finalOutput);
-        if (parsed != null && parsed.isObject()) {
-            return parsed;
+    private void cancelChildAgentRun(WorkflowRun run, WorkflowNodeRun nodeRun) {
+        String agentRunId = nodeRun.getAgentRunId();
+        if (agentRunId == null || agentRunId.isBlank()) {
+            return;
         }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("agentRunId", agentRunId);
+        payload.put("nodeId", nodeRun.getNodeId());
+        try {
+            runService.cancelRun(UUID.fromString(agentRunId));
+            payload.put("status", "CANCELLED");
+        } catch (RuntimeException e) {
+            log.debug("child agent run {} could not be cancelled from workflow cancel: {}",
+                    agentRunId, e.getMessage());
+            payload.put("status", "SKIPPED");
+            payload.put("reason", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+        }
+        appendEvent(run.getId(), nodeRun.getId(), "CHILD_RUN_CANCELLED", ACTOR_OPERATOR, payload);
+    }
+
+    private void cancelChildSubworkflow(WorkflowRun run, WorkflowNodeRun nodeRun) {
+        if (!"SUBWORKFLOW".equals(nodeRun.getKind())) {
+            return;
+        }
+        Object childRunId = readMap(nodeRun.getCheckpointStateJson()).get("childRunId");
+        if (childRunId == null || String.valueOf(childRunId).isBlank()) {
+            return;
+        }
+        String childId = String.valueOf(childRunId);
+        WorkflowRun child = runRepository.findById(childId).orElse(null);
+        if (child == null || RUN_COMPLETED.equals(child.getStatus())
+                || RUN_FAILED.equals(child.getStatus()) || RUN_CANCELLED.equals(child.getStatus())) {
+            return;
+        }
+        try {
+            cancelRun(childId);
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("childRunId", childId);
+            payload.put("nodeId", nodeRun.getNodeId());
+            payload.put("status", "CANCELLED");
+            appendEvent(run.getId(), nodeRun.getId(), "CHILD_RUN_CANCELLED", ACTOR_OPERATOR, payload);
+        } catch (RuntimeException e) {
+            log.debug("child subworkflow run {} could not be cancelled from workflow cancel: {}",
+                    childId, e.getMessage());
+        }
+    }
+
+    private JsonNode parseAgentOutput(String finalOutput) {
         ObjectNode wrapper = mapper.createObjectNode();
         wrapper.put("text", finalOutput == null ? "" : finalOutput);
+        if (finalOutput == null || finalOutput.isBlank()) {
+            return wrapper;
+        }
+        JsonNode parsed = tryParse(finalOutput);
+        if (parsed != null && parsed.isObject()) {
+            mergeObject(wrapper, parsed);
+        } else {
+            JsonNode fenced = parseFencedJson(finalOutput);
+            if (fenced != null) {
+                mergeObject(wrapper, fenced);
+            }
+        }
+        if (!wrapper.hasNonNull("verdict") || wrapper.path("verdict").asText().isBlank()) {
+            String verdict = extractVerdict(finalOutput);
+            if (verdict != null) {
+                wrapper.put("verdict", verdict);
+                wrapper.put("feedback", finalOutput);
+            }
+        }
         return wrapper;
+    }
+
+    private void mergeObject(ObjectNode target, JsonNode source) {
+        source.fields().forEachRemaining(entry -> target.set(entry.getKey(), entry.getValue()));
+    }
+
+    private JsonNode parseFencedJson(String text) {
+        Matcher matcher = FENCED_JSON.matcher(text);
+        while (matcher.find()) {
+            JsonNode parsed = tryParse(matcher.group(1).trim());
+            if (parsed != null && parsed.isObject()) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    private static String extractVerdict(String text) {
+        Matcher labeled = VERDICT_LABEL.matcher(text);
+        if (labeled.find()) {
+            return labeled.group(1).toUpperCase(Locale.ROOT);
+        }
+        Matcher standalone = VERDICT_TOKEN.matcher(text);
+        if (standalone.find()) {
+            return standalone.group(1);
+        }
+        return null;
     }
 
     private String tokenUsage(UUID agentRunId) {

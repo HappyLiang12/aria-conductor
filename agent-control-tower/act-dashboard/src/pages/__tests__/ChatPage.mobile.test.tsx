@@ -33,11 +33,6 @@ vi.mock('../../components/Layout', () => ({
 }));
 // The run context widgets are covered elsewhere; the stand-in exposes the run
 // the page selected so this suite can prove that context survives a pane change.
-vi.mock('../../components/WorkflowStepper', () => ({
-  default: ({ runId }: { runId: string }) => (
-    <div data-testid="stepper-context">{runId}</div>
-  ),
-}));
 vi.mock('../../components/DelegationTree', () => ({
   default: ({ runId }: { runId: string }) => (
     <div data-testid="tree-context">{runId}</div>
@@ -276,12 +271,10 @@ describe('ChatPage run conversations (Task 9)', () => {
     renderChat();
 
     await user.click(await screen.findByTestId('thread-2222bbbb-0000'));
-    expect(screen.getByTestId('stepper-context')).toHaveTextContent('2222bbbb-0000');
     expect(screen.getByTestId('tree-context')).toHaveTextContent('2222bbbb-0000');
     expect(screen.getByTestId('review-context')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /back to conversations/i }));
-    expect(screen.getByTestId('stepper-context')).toHaveTextContent('2222bbbb-0000');
     expect(screen.getByTestId('tree-context')).toHaveTextContent('2222bbbb-0000');
     expect(screen.getByTestId('review-context')).toBeInTheDocument();
   });

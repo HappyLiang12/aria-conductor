@@ -138,23 +138,6 @@ class EntityLifecycleCallbackTest {
         assertThat(def.getUpdatedAt()).isNotNull();
     }
 
-    // ---- WorkflowChain ----
-    @Test
-    void workflowChain_onCreate_appliesDefaults() {
-        WorkflowChain chain = new WorkflowChain();
-        chain.onCreate();
-        assertThat(chain.getId()).isNotNull();
-        assertThat(chain.getCreatedAt()).isNotNull();
-        assertThat(chain.getStatus()).isEqualTo(WorkflowChain.Status.PENDING);
-    }
-
-    @Test
-    void workflowChain_onUpdate_setsUpdatedAt() {
-        WorkflowChain chain = new WorkflowChain();
-        chain.onUpdate();
-        assertThat(chain.getUpdatedAt()).isNotNull();
-    }
-
     // ---- PromptCall ----
     @Test
     void promptCall_onCreate_setsCreatedAtWhenNull() {

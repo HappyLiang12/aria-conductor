@@ -81,15 +81,6 @@ export async function updateKnowledgeContent(
   return data;
 }
 
-/** Instantiate an APPROVED workflow template with parameters. */
-export async function instantiateWorkflowTemplate(
-  id: string,
-  parameters: Record<string, string>,
-): Promise<any> {
-  const { data } = await client.post(`/api/v1/knowledge/${id}/instantiate-workflow`, { parameters });
-  return data;
-}
-
 /** Approve a PENDING knowledge item (shortcut for review with APPROVED decision). */
 export async function approveKnowledge(id: string): Promise<KnowledgeItem> {
   return reviewKnowledge(id, { decision: 'APPROVED' });

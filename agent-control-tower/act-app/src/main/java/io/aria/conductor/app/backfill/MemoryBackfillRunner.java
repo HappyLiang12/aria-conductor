@@ -1,15 +1,11 @@
 package io.aria.conductor.app.backfill;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.SystemConfigRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.KnowledgeItem;
 import io.aria.conductor.common.model.Sensitivity;
 import io.aria.conductor.common.model.SystemConfig;
-import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.knowledge.repository.KnowledgeItemRepository;
 import io.aria.conductor.memory.model.EntityStatus;
 import io.aria.conductor.memory.model.MemoryEntity;
@@ -37,7 +33,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -46,9 +41,7 @@ import java.util.stream.Collectors;
  * owns, and never derives a fact or a relation from free text.
  * <p>
  * It creates one ACTIVE {@code AGENT} entity per non-retired agent (canonical key
- * {@code agent:<uuid>}) and one ACTIVE {@code REPO} entity per distinct repository URL
- * observed in {@code workflow_chains.template_params} or {@code workflow_chains.steps_json}
- * (canonical key = normalized URL). Existing ACTIVE entities receive a PROPOSED knowledge
+ * {@code agent:<uuid>}). Existing ACTIVE entities receive a PROPOSED knowledge
  * link only when a knowledge item's name is exactly the entity's display name. Nothing is
  * promoted: an operator decides links later.
  * <p>
@@ -67,18 +60,8 @@ public class MemoryBackfillRunner implements ApplicationRunner {
     static final String COMPLETION_KEY = "memory.backfill.completed";
 
     static final String KIND_AGENT = "AGENT";
-    static final String KIND_REPO = "REPO";
-
-    /** Repository identity observed on a workflow chain, in template params and step JSON. */
-    private static final Set<String> REPO_PARAM_KEYS = Set.of("repoUrl", "issueRepo");
-
-    /** {@code memory_entities.canonical_key}/{@code display_name} are VARCHAR(255). */
-    static final int MAX_CANONICAL_KEY_LENGTH = 255;
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final AgentRepository agents;
-    private final WorkflowChainRepository chains;
     private final KnowledgeItemRepository knowledge;
     private final MemoryEntityRepository entities;
     private final MemoryKnowledgeLinkRepository links;
@@ -93,14 +76,12 @@ public class MemoryBackfillRunner implements ApplicationRunner {
     private volatile boolean completed;
 
     public MemoryBackfillRunner(AgentRepository agents,
-                                WorkflowChainRepository chains,
                                 KnowledgeItemRepository knowledge,
                                 MemoryEntityRepository entities,
                                 MemoryKnowledgeLinkRepository links,
                                 SystemConfigRepository systemConfig,
                                 @Value("${aria.memory.backfill.enabled:true}") boolean enabled) {
         this.agents = agents;
-        this.chains = chains;
         this.knowledge = knowledge;
         this.entities = entities;
         this.links = links;
@@ -172,23 +153,7 @@ public class MemoryBackfillRunner implements ApplicationRunner {
             agentsCreated++;
         }
 
-        Set<String> repoKeys = new TreeSet<>();
-        for (WorkflowChain chain : chains.findAll()) {
-            collectRepoKeys(chain.getTemplateParams(), repoKeys);
-            collectRepoKeys(chain.getStepsJson(), repoKeys);
-        }
         int reposCreated = 0;
-        for (String repoKey : repoKeys) {
-            if (!existingKeys.add(new EntityKey(KIND_REPO, repoKey))) {
-                continue;
-            }
-            MemoryEntity entity = newEntity(KIND_REPO, repoKey, repoKey, now);
-            if (!saveWinningTheRace(entity)) {
-                continue;
-            }
-            linkTargets.put(entity.getId(), entity);
-            reposCreated++;
-        }
 
         int linksProposed = proposeKnowledgeLinks(linkTargets, now);
 
@@ -292,73 +257,6 @@ public class MemoryBackfillRunner implements ApplicationRunner {
     private boolean completionRecorded() {
         Optional<SystemConfig> completion = systemConfig.findByConfigKey(COMPLETION_KEY);
         return completion.isPresent();
-    }
-
-    private static void collectRepoKeys(String json, Set<String> out) {
-        if (json == null || json.isBlank()) {
-            return;
-        }
-        JsonNode root;
-        try {
-            root = MAPPER.readTree(json);
-        } catch (Exception e) {
-            // A chain may hold truncated or hand-edited JSON; skipping it is safer than
-            // guessing a repository identity from a fragment.
-            return;
-        }
-        collectRepoKeys(root, out);
-    }
-
-    private static void collectRepoKeys(JsonNode node, Set<String> out) {
-        if (node == null) {
-            return;
-        }
-        if (node.isObject()) {
-            node.fields().forEachRemaining(field -> {
-                if (REPO_PARAM_KEYS.contains(field.getKey())) {
-                    addNormalizedRepoKey(field.getValue(), out);
-                }
-                collectRepoKeys(field.getValue(), out);
-            });
-        } else if (node.isArray()) {
-            node.forEach(child -> collectRepoKeys(child, out));
-        }
-    }
-
-    private static void addNormalizedRepoKey(JsonNode value, Set<String> out) {
-        if (value == null || !value.isTextual()) {
-            return;
-        }
-        String normalized = normalizeRepoKey(value.asText());
-        if (normalized != null) {
-            out.add(normalized);
-        }
-    }
-
-    /**
-     * Deterministic identity of a repository URL: trimmed, without trailing slashes, and
-     * bounded to what {@code canonical_key}/{@code display_name} can hold. A longer key is
-     * skipped rather than truncated (a truncated URL is a different repository) -- and skipped
-     * rather than written, because a value-too-long error would fail every boot.
-     */
-    static String normalizeRepoKey(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String normalized = raw.trim();
-        while (normalized.endsWith("/")) {
-            normalized = normalized.substring(0, normalized.length() - 1);
-        }
-        if (normalized.isEmpty()) {
-            return null;
-        }
-        if (normalized.length() > MAX_CANONICAL_KEY_LENGTH) {
-            // The URL can carry credentials in its user-info part, so only the length is logged.
-            log.warn("Skipping a repository key of {} characters; canonical_key holds at most {}",
-                    normalized.length(), MAX_CANONICAL_KEY_LENGTH);
-            return null;
-        }
-        return normalized;
     }
 
     private record EntityKey(String kind, String canonicalKey) {

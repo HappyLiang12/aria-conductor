@@ -2,7 +2,6 @@ import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listRuns, getRunTrajectory, injectRunMessage } from '../api/runs';
 import { listAgents } from '../api/agents';
-import WorkflowStepper from '../components/WorkflowStepper';
 import DelegationTree from '../components/DelegationTree';
 import ReviewQueue from '../components/ReviewQueue';
 import { useWebSocketContext } from '../components/Layout';
@@ -438,7 +437,6 @@ export default function ChatPage() {
 
             {activeRun && (
               <div className="chat-run-context min-w-0 border-b border-border px-3 py-2">
-                <WorkflowStepper runId={activeRun.id} />
                 <DelegationTree runId={activeRun.id} agentName={activeAgent?.name} />
                 <div className="chat-inline-approvals mt-1.5">
                   <ReviewQueue runId={activeRun.id} />

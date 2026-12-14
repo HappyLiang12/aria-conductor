@@ -2,8 +2,6 @@ package io.aria.conductor.execution.engine;
 
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalSource;
@@ -49,8 +47,6 @@ class OrphanedRunRecoveryTest {
     @Mock private PermissionCoordinator permissionCoordinator;
     @Mock private SessionTrajectoryRepository trajectoryRepository;
     @Mock private ApplicationEventPublisher eventPublisher;
-    @Mock private WorkflowService workflowService;
-    @Mock private WorkflowChainRepository workflowChainRepository;
     @Mock private WorkspaceManager workspaceManager;
     @Mock private ApprovalRepository approvalRepository;
 
@@ -60,11 +56,10 @@ class OrphanedRunRecoveryTest {
     void setUp() {
         engine = new AgentLoopEngine(
                 runRepository, agentRepository, sessionStateManager, approvalGate,
-                permissionCoordinator, trajectoryRepository, eventPublisher, workflowService,
-                workflowChainRepository,
+                permissionCoordinator, trajectoryRepository, eventPublisher,
                 null /* ContextAssembler */, null /* ConversationHistoryLoader */,
                 null /* ContextManifestService */, null /* ContextProperties */, workspaceManager,
-                approvalRepository, null /* coreExecutionServiceProvider */, null /* DoDService */,
+                approvalRepository, null /* coreExecutionServiceProvider */,
                 null /* coreRunLauncherProvider */, null /* admission */,
                 null /* KanbanRepository */, null /* RunInputCoordinator */,
                 new RunStreamRegistry());

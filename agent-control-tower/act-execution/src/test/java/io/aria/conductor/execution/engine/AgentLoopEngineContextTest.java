@@ -2,8 +2,6 @@ package io.aria.conductor.execution.engine;
 
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.context.ContextAdapter;
 import io.aria.conductor.common.context.ContextMessage;
 import io.aria.conductor.common.context.ContextRequest;
@@ -80,8 +78,6 @@ class AgentLoopEngineContextTest {
     @Mock PermissionCoordinator permissionCoordinator;
     @Mock SessionTrajectoryRepository trajectoryRepository;
     @Mock ApplicationEventPublisher eventPublisher;
-    @Mock WorkflowService workflowService;
-    @Mock WorkflowChainRepository workflowChainRepository;
     @Mock WorkspaceManager workspaceManager;
     @Mock ApprovalRepository approvalRepository;
     @Mock(name = "coreExecutionServiceProvider")
@@ -332,10 +328,9 @@ class AgentLoopEngineContextTest {
     private AgentLoopEngine engine(ContextAssembler assembler, ConversationHistoryLoader loader,
                                    ContextManifestService manifests) {
         return new AgentLoopEngine(runRepository, agentRepository, sessionStateManager, approvalGate,
-                permissionCoordinator, trajectoryRepository, eventPublisher, workflowService,
-                workflowChainRepository, assembler, loader, manifests, new ContextProperties(),
+                permissionCoordinator, trajectoryRepository, eventPublisher, assembler, loader, manifests, new ContextProperties(),
                 workspaceManager, approvalRepository, coreExecutionServiceProvider,
-                null /* DoDService */, coreRunLauncherProvider, unlimitedAdmission(),
+                coreRunLauncherProvider, unlimitedAdmission(),
                 null /* KanbanRepository */, inputCoordinator, new RunStreamRegistry());
     }
 

@@ -1,36 +1,34 @@
 # act-execution shard fragment 4 of 4 - a surefire includes file (one FQCN per line).
-# cost=15.08s  classes=31
+# cost=14.79s  classes=29
 # measured at 6370549 on Happy-Mac (MacBook Pro 14, Apple M5 Pro) (Apple M5 Pro 6P+12E (18 logical), 64GB unified)
 # by mvn clean test -Dspring.profiles.active=h2 (one process, idle box); regenerate with `node scripts/lane-plan.mjs gen`.
 
-io.aria.conductor.execution.adk.opencode.OpenCodeHttpClientTest
+io.aria.conductor.execution.adk.opencode.OpenCodePropertiesBindingTest
+io.aria.conductor.execution.approval.ApprovalExpiryCheckerSddTest
+io.aria.conductor.execution.approval.ApprovalExpiryCheckerTest
 io.aria.conductor.execution.approval.PermissionCoordinatorTest
-io.aria.conductor.execution.approval.WriteGrantServiceTest
-io.aria.conductor.execution.context.ContextBudgetTest
-io.aria.conductor.execution.context.ContextManifestRepositorySliceTest
+io.aria.conductor.execution.approval.RunEndPermissionSettlerTest
+io.aria.conductor.execution.context.ContextAssemblerTest
+io.aria.conductor.execution.context.ContextManifestServiceTest
 io.aria.conductor.execution.context.ProviderCeilingResolverTest
-io.aria.conductor.execution.controller.ApprovalControllerTest
-io.aria.conductor.execution.controller.RunToolCallControllerWebTest
-io.aria.conductor.execution.dod.DoDServiceSddTest
-io.aria.conductor.execution.engine.AgentLoopEngineAdmissionTest
-io.aria.conductor.execution.engine.ZombieRunReaperTest
+io.aria.conductor.execution.controller.ToolPackControllerTest
+io.aria.conductor.execution.housekeeping.HousekeepingControllerTest
 io.aria.conductor.execution.housekeeping.HousekeepingServiceExecuteTest
-io.aria.conductor.execution.kanban.DeferredRunStopPendingStopSliceTest
-io.aria.conductor.execution.kanban.KanbanListenerTransactionTest
+io.aria.conductor.execution.housekeeping.HousekeepingServiceTest
 io.aria.conductor.execution.kanban.KanbanServiceAskCountTest
-io.aria.conductor.execution.kanban.KanbanTransitionServiceSweepTest
-io.aria.conductor.execution.listener.RunKanbanAutoCreatorTest
-io.aria.conductor.execution.listener.WorkflowAutoCaptureListenerTest
+io.aria.conductor.execution.kanban.KanbanTransitionTableTest
 io.aria.conductor.execution.llm.LlmClientRetryDecoratorTest
-io.aria.conductor.execution.repository.ApprovalAskRepositoryTest
+io.aria.conductor.execution.mcp.RunMcpWiringTest
 io.aria.conductor.execution.repository.ApprovalDecisionRepositoryTest
+io.aria.conductor.execution.repository.ApprovalStatusCountRepositoryTest
+io.aria.conductor.execution.runtime.AgentExecutionPolicyTest
+io.aria.conductor.execution.runtime.CoordinatedRunRuntimeControlTest
 io.aria.conductor.execution.runtime.CoreConfigurationServiceTest
-io.aria.conductor.execution.runtime.CoreExecutionServiceTelemetryInjectionTest
-io.aria.conductor.execution.runtime.CoreLaunchEnvironmentTest
-io.aria.conductor.execution.runtime.CoreRuntimeConfigurationTest
-io.aria.conductor.execution.runtime.RunFinalizerTest
-io.aria.conductor.execution.runtime.WorkflowScratchBindingTest
+io.aria.conductor.execution.runtime.LaunchProfileTest
+io.aria.conductor.execution.runtime.RunAdmissionBootstrapTest
+io.aria.conductor.execution.runtime.WorkspacePathsConfiguredRootTest
 io.aria.conductor.execution.runtime.host.HostLaunchSecretFileTest
 io.aria.conductor.execution.runtime.host.OwnedProcessControllerTest
 io.aria.conductor.execution.runtime.host.RunCoreLogTest
-io.aria.conductor.execution.security.CredentialRedactorTest
+io.aria.conductor.execution.runtime.sandbox.LaunchObservationTest
+io.aria.conductor.execution.telemetry.CoreEventTelemetrySliceTest

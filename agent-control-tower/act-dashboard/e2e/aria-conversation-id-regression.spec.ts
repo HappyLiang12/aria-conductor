@@ -30,7 +30,7 @@ import { BACKEND, uniqueName } from './fixtures';
 // reproducible from this file while the mode was set. The cases are
 // independent (each drives its own unique conversation id), so they report
 // their own outcomes; the same construct was removed from the permissions
-// spec in round 1 and from sdd-workflow.spec.ts in round 2.
+// spec in round 1.
 test.describe.configure({ timeout: 300_000 });
 
 // Unique per-run conversation ids (via the shared uniqueName helper: prefix +

@@ -55,11 +55,10 @@ public class McpProperties {
     private List<String> autoApproveReadTools = new ArrayList<>(List.of(
             "list_agents", "get_agent", "list_approvals", "list_notifications",
             "get_unread_notification_count", "list_scheduled_jobs", "get_latest_conversation",
-            "get_conversation_timeline", "get_dashboard_summary", "get_dod_status",
+            "get_conversation_timeline", "get_dashboard_summary",
             "list_kanban_items", "list_knowledge", "query_knowledge", "list_llm_providers",
             "get_llm_provider", "list_reports", "list_runs", "list_running_runs", "get_run",
-            "list_skills", "get_skill", "list_agent_skills", "list_workflow_templates",
-            "get_workflow",
+            "list_skills", "get_skill", "list_agent_skills",
             // 2026-11-23 live voice turn: the clock is read-only and stateless.
             "get_time",
             "recall_memory", "list_memory_entities", "get_memory_entity",

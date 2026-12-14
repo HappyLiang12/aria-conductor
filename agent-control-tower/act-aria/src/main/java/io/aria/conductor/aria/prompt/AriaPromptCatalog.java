@@ -5,8 +5,7 @@ package io.aria.conductor.aria.prompt;
  *
  * <p>The text merges the identity, governance, orchestrator, delegation,
  * no-guessing, multi-step and sequential rules that used to live in
- * {@code AriaDefaultAgentInitializer} with the workflow / spec-driven
- * development guidance that used to live in {@code AriaService}. Both hardcoded
+ * {@code AriaDefaultAgentInitializer}. Both hardcoded
  * tool lists are gone: the tool catalog is generated once by the tool context
  * contributor, and operator-only tools are described as refused rather than
  * absent, so the assistant never claims a capability is missing when the
@@ -136,18 +135,6 @@ public final class AriaPromptCatalog {
             one turn are applied in order.
             If the object you need is not in the observation, ask for a closer snapshot or
             use a label with a bbox instead of guessing a location.
-
-            ## Workflows (multi-agent orchestration)
-
-            instantiate_workflow_template: Start a governed workflow TEMPLATE by its knowledge item id (templateId) with
-            an optional parameters map (e.g. {"issueRef": "#12"}). USE THIS for the spec-driven development loop.
-
-            - Spec-driven development: to run the BA->Dev->QA development loop on a GitHub issue, find the
-              approved "development-workflow" template with list_workflow_templates and pass templateId plus a parameters map via
-              instantiate_workflow_template; that map carries issueRef, issueRepo and repoUrl. The loop pauses for human spec approval (SPEC_REVIEW), then routes on the
-              QA verdict. Users can copy the template knowledge item and edit its YAML to customise their own workflow.
-              NEVER create the BA->Dev->QA chain directly; always use instantiate_workflow_template.
-              Always pass issueRepo (owner/repo) and repoUrl parameters when instantiating the development-workflow template. When a SPEC_REVIEW rejection contains user answers, carry them into the resubmission; answer trivial questions yourself from the issue body before escalating to the user.
             """;
 
     private AriaPromptCatalog() {

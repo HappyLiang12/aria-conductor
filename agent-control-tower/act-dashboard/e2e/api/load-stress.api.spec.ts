@@ -54,7 +54,7 @@ async function poolSnapshot(request: any): Promise<Record<string, number>> {
 
 test.describe('Load & stability (LLM-free)', () => {
   test('A. read burst: 100 concurrent reads stay 2xx', async ({ request }) => {
-    const paths = ['/knowledge', '/workflows', '/skills', '/agents'];
+    const paths = ['/knowledge', '/runs', '/skills', '/agents'];
     const N = 100;
     const results: TimedResult[] = await runBounded(
       Array.from({ length: N }, (_, i) => paths[i % paths.length]),
@@ -89,7 +89,7 @@ test.describe('Load & stability (LLM-free)', () => {
             });
           }
           if (kind === 2) return timedApiCall(request, 'GET', '/knowledge');
-          return timedApiCall(request, 'GET', '/workflows');
+          return timedApiCall(request, 'GET', '/runs');
         },
       );
       all.push(...batch);

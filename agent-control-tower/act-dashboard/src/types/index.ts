@@ -8,8 +8,6 @@ export type ContentKind = 'MARKDOWN' | 'HTML';
 export type KnowledgeType = 'SKILL' | 'SCRIPT' | 'PROMPT' | 'TOOL' | 'TEMPLATE' | 'GUIDELINE' | 'WORKFLOW' | 'SPEC';
 export type KnowledgeStatus = 'DRAFT' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'RETIRED';
 export type ToolCallStatus = 'PENDING' | 'EXECUTING' | 'COMPLETED' | 'FAILED' | 'DENIED';
-export type WorkflowStatus = 'PENDING' | 'RUNNING' | 'WAITING_APPROVAL' | 'COMPLETED' | 'FAILED' | 'CANCELLED';
-export type WorkflowStepStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED' | 'SKIPPED';
 
 // === Execution core / mode (agent-core agent execution, Tasks 3 + 15) ===
 /**
@@ -307,30 +305,6 @@ export interface CreateKnowledgeRequest {
 export interface KnowledgeReviewRequest {
   decision: 'APPROVED' | 'REJECTED';
   reason?: string;
-}
-
-// === Workflows ===
-export interface WorkflowStepInfo {
-  index: number;
-  agentId: string;
-  promptTemplate: string;
-  status: WorkflowStepStatus;
-  runId: string | null;
-  outputPreview: string | null;
-}
-
-export interface WorkflowChain {
-  id: string;
-  name: string;
-  status: WorkflowStatus;
-  currentStepIndex: number;
-  totalSteps: number;
-  steps: WorkflowStepInfo[];
-  createdAt: string;
-  completedAt: string | null;
-  isTemplate?: boolean;
-  knowledgeItemId?: string | null;
-  description?: string | null;
 }
 
 // === Kanban ===

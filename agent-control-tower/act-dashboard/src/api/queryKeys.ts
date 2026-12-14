@@ -9,6 +9,5 @@ export const queryKeys = {
   agents: ['agents'] as const,
   knowledge: ['knowledge'] as const,
   reports: ['reports'] as const,
-  workflows: ['workflows'] as const,
   notifications: ['notifications'] as const,
 };

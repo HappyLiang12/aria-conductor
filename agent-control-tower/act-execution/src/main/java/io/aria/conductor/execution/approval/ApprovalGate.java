@@ -188,9 +188,9 @@ public class ApprovalGate {
     /**
      * Cancel all pending approvals for a given run.
      *
-     * <p>Only TOOL_CALL approvals are cancelled: SPEC_REVIEW approvals are created after
-     * the BA run has already completed (by {@code SpecReviewCoordinator}) and their
-     * lifecycle is governed by the spec-approval flow, not the originating run.
+     * <p>Only TOOL_CALL approvals are cancelled: a historic SPEC_REVIEW approval was created
+     * after its BA run had already completed and its lifecycle belongs to that removed
+     * spec-approval flow, not the originating run.
      *
      * <p>R20.5: ACP permission asks are likewise left alone — their lifecycle belongs to
      * {@code AcpPermissionCoordinator.cancelPendingForRun}. CLARIFICATION asks are left

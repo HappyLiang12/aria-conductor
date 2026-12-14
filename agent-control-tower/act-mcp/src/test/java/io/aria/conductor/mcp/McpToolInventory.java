@@ -14,8 +14,6 @@ import java.util.Set;
 final class McpToolInventory {
 
     static final Set<String> EXPECTED_TOOL_NAMES = Set.copyOf(List.of(
-            // workflows
-            "list_workflow_templates", "instantiate_workflow_template", "get_workflow",
             // knowledge
             "list_knowledge", "store_knowledge", "query_knowledge", "ask_knowledge",
             "review_knowledge", "retire_knowledge",
@@ -33,8 +31,6 @@ final class McpToolInventory {
             "create_kanban_item", "list_kanban_items", "update_kanban_item", "transition_kanban_item",
             // dashboard
             "get_dashboard_summary",
-            // definition of done
-            "init_dod", "submit_dod_review", "get_dod_status",
             // reports
             "generate_report", "list_reports", "amend_report",
             // housekeeping / ops

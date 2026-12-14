@@ -36,14 +36,6 @@ public final class TestDataBuilder {
         return new PromptCallBuilder();
     }
 
-    public static WorkflowChainBuilder aWorkflowChain() {
-        return new WorkflowChainBuilder();
-    }
-
-    public static WorkflowStepBuilder aWorkflowStep() {
-        return new WorkflowStepBuilder();
-    }
-
     public static ToolPackBuilder aToolPack() {
         return new ToolPackBuilder();
     }
@@ -302,87 +294,6 @@ public final class TestDataBuilder {
                     .outcome(outcome)
                     .toolsUsed(toolsUsed)
                     .createdAt(createdAt)
-                    .build();
-        }
-    }
-
-    // ---------------------------------------------------------------------
-    // WorkflowChain
-    // ---------------------------------------------------------------------
-    public static final class WorkflowChainBuilder {
-        private UUID id = UUID.randomUUID();
-        private String name = "test-workflow-" + shortId();
-        private WorkflowChain.Status status = WorkflowChain.Status.PENDING;
-        private int currentStepIndex = 0;
-        private String stepsJson = "[]";
-        private Instant createdAt = Instant.now();
-        private Instant updatedAt;
-        private Instant completedAt;
-        private boolean isTemplate = false;
-        private String templateParams;
-        private UUID sourceKnowledgeItemId;
-        private UUID knowledgeItemId;
-        private String description = "Test workflow fixture";
-
-        public WorkflowChainBuilder withId(UUID id) { this.id = id; return this; }
-        public WorkflowChainBuilder withName(String name) { this.name = name; return this; }
-        public WorkflowChainBuilder withStatus(WorkflowChain.Status status) { this.status = status; return this; }
-        public WorkflowChainBuilder withCurrentStepIndex(int currentStepIndex) { this.currentStepIndex = currentStepIndex; return this; }
-        public WorkflowChainBuilder withStepsJson(String stepsJson) { this.stepsJson = stepsJson; return this; }
-        public WorkflowChainBuilder withCreatedAt(Instant createdAt) { this.createdAt = createdAt; return this; }
-        public WorkflowChainBuilder withUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; return this; }
-        public WorkflowChainBuilder withCompletedAt(Instant completedAt) { this.completedAt = completedAt; return this; }
-        public WorkflowChainBuilder asTemplate(boolean isTemplate) { this.isTemplate = isTemplate; return this; }
-        public WorkflowChainBuilder withTemplateParams(String templateParams) { this.templateParams = templateParams; return this; }
-        public WorkflowChainBuilder withSourceKnowledgeItemId(UUID sourceKnowledgeItemId) { this.sourceKnowledgeItemId = sourceKnowledgeItemId; return this; }
-        public WorkflowChainBuilder withKnowledgeItemId(UUID knowledgeItemId) { this.knowledgeItemId = knowledgeItemId; return this; }
-        public WorkflowChainBuilder withDescription(String description) { this.description = description; return this; }
-
-        public WorkflowChain build() {
-            return WorkflowChain.builder()
-                    .id(id)
-                    .name(name)
-                    .status(status)
-                    .currentStepIndex(currentStepIndex)
-                    .stepsJson(stepsJson)
-                    .createdAt(createdAt)
-                    .updatedAt(updatedAt)
-                    .completedAt(completedAt)
-                    .isTemplate(isTemplate)
-                    .templateParams(templateParams)
-                    .sourceKnowledgeItemId(sourceKnowledgeItemId)
-                    .knowledgeItemId(knowledgeItemId)
-                    .description(description)
-                    .build();
-        }
-    }
-
-    // ---------------------------------------------------------------------
-    // WorkflowStep
-    // ---------------------------------------------------------------------
-    public static final class WorkflowStepBuilder {
-        private UUID agentId = UUID.randomUUID();
-        private String promptTemplate = "Do the task: {previousOutput}";
-        private int maxIterations = 3;
-        private UUID runId;
-        private WorkflowStep.Status status = WorkflowStep.Status.PENDING;
-        private String output;
-
-        public WorkflowStepBuilder withAgentId(UUID agentId) { this.agentId = agentId; return this; }
-        public WorkflowStepBuilder withPromptTemplate(String promptTemplate) { this.promptTemplate = promptTemplate; return this; }
-        public WorkflowStepBuilder withMaxIterations(int maxIterations) { this.maxIterations = maxIterations; return this; }
-        public WorkflowStepBuilder withRunId(UUID runId) { this.runId = runId; return this; }
-        public WorkflowStepBuilder withStatus(WorkflowStep.Status status) { this.status = status; return this; }
-        public WorkflowStepBuilder withOutput(String output) { this.output = output; return this; }
-
-        public WorkflowStep build() {
-            return WorkflowStep.builder()
-                    .agentId(agentId)
-                    .promptTemplate(promptTemplate)
-                    .maxIterations(maxIterations)
-                    .runId(runId)
-                    .status(status)
-                    .output(output)
                     .build();
         }
     }

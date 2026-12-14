@@ -30,8 +30,7 @@ import java.util.UUID;
  * setup step that calls it. Nothing calls it at startup.
  *
  * <p>The built-in identities are the ones the V42 seed used, so a deployment
- * that cleared those rows is restored to the same ids, names and roles the
- * development-workflow template resolves by role.
+ * that cleared those rows is restored to the same ids, names and roles.
  */
 @Slf4j
 @Service

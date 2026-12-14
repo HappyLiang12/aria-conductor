@@ -2,7 +2,6 @@ package io.aria.conductor.app.backfill;
 
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.SystemConfigRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
@@ -11,7 +10,6 @@ import io.aria.conductor.common.model.KnowledgeStatus;
 import io.aria.conductor.common.model.KnowledgeType;
 import io.aria.conductor.common.model.Sensitivity;
 import io.aria.conductor.common.model.SystemConfig;
-import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.knowledge.repository.KnowledgeItemRepository;
 import io.aria.conductor.memory.model.EntityStatus;
 import io.aria.conductor.memory.model.MemoryEntity;
@@ -30,7 +28,6 @@ import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 
-import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import org.slf4j.LoggerFactory;
@@ -50,8 +47,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * The one-time memory backfill must be deterministic, idempotent, and conservative:
- * it derives entities only from rows that already exist (agents and repository URLs),
- * never guesses a fact or a relation, and proposes a knowledge link only on an exact
+ * it derives entities only from rows that already exist (non-retired agents), never
+ * guesses a fact or a relation, and proposes a knowledge link only on an exact
  * display-name match.
  */
 @ExtendWith(MockitoExtension.class)
@@ -59,9 +56,6 @@ class MemoryBackfillRunnerTest {
 
     @Mock
     private AgentRepository agents;
-
-    @Mock
-    private WorkflowChainRepository chains;
 
     @Mock
     private KnowledgeItemRepository knowledge;
@@ -79,7 +73,7 @@ class MemoryBackfillRunnerTest {
 
     @BeforeEach
     void setUp() {
-        runner = new MemoryBackfillRunner(agents, chains, knowledge, entities, links, systemConfig, true);
+        runner = new MemoryBackfillRunner(agents, knowledge, entities, links, systemConfig, true);
     }
 
     @Test
@@ -110,47 +104,6 @@ class MemoryBackfillRunnerTest {
     }
 
     @Test
-    void createsOneRepoEntityPerDistinctNormalizedUrlAcrossBothColumns() {
-        when(chains.findAll()).thenReturn(List.of(
-                chain("{\"repoUrl\":\"https://github.com/x/y\"}", null),
-                chain("{\"issueRepo\":\"https://github.com/x/y/\"}", null),
-                chain(null, "[{\"kind\":\"DEV\",\"repoUrl\":\"https://github.com/x/z\"}]"),
-                chain("{\"issueRepo\":\"acme/widgets\"}", null)));
-
-        BackfillReport report = runner.run();
-
-        assertThat(report.reposCreated()).isEqualTo(3);
-        List<MemoryEntity> saved = savedEntities();
-        assertThat(saved).extracting(MemoryEntity::getCanonicalKey)
-                .containsExactlyInAnyOrder(
-                        "https://github.com/x/y",
-                        "https://github.com/x/z",
-                        "acme/widgets");
-        assertThat(saved).extracting(MemoryEntity::getDisplayName)
-                .containsExactlyInAnyOrder(
-                        "https://github.com/x/y",
-                        "https://github.com/x/z",
-                        "acme/widgets");
-        assertThat(saved).allSatisfy(entity -> {
-            assertThat(entity.getKind()).isEqualTo("REPO");
-            assertThat(entity.getStatus()).isEqualTo(EntityStatus.ACTIVE);
-        });
-    }
-
-    @Test
-    void createsNoRepoEntityWhenNoUrlIsPresent() {
-        when(chains.findAll()).thenReturn(List.of(
-                chain("{}", "[]"),
-                chain(null, "not-json"),
-                chain(null, null)));
-
-        BackfillReport report = runner.run();
-
-        assertThat(report.reposCreated()).isZero();
-        verify(entities, never()).save(any());
-    }
-
-    @Test
     void linksKnowledgeOnlyOnAnExactDisplayNameMatch() {
         MemoryEntity operator = existingEntity("PERSON", "operator", "Operator");
         when(entities.findAll()).thenReturn(List.of(operator));
@@ -173,17 +126,16 @@ class MemoryBackfillRunnerTest {
     @Test
     void theSecondRunChangesNothing() {
         when(agents.findAll()).thenReturn(List.of(agent("A", null), agent("B", null)));
-        when(chains.findAll()).thenReturn(List.of(chain("{\"repoUrl\":\"https://github.com/x/y\"}", null)));
 
         BackfillReport first = runner.run();
         BackfillReport second = runner.run();
 
         assertThat(first.agentsCreated()).isEqualTo(2);
-        assertThat(first.reposCreated()).isEqualTo(1);
+        assertThat(first.reposCreated()).isZero();
         assertThat(second.agentsCreated()).isZero();
         assertThat(second.reposCreated()).isZero();
         assertThat(second.linksProposed()).isZero();
-        verify(entities, times(3)).save(any());
+        verify(entities, times(2)).save(any());
         verify(systemConfig, times(1)).save(any());
     }
 
@@ -197,11 +149,10 @@ class MemoryBackfillRunnerTest {
                 .thenReturn(Optional.of(completion));
 
         BackfillReport report = new MemoryBackfillRunner(
-                agents, chains, knowledge, entities, links, systemConfig, true).run();
+                agents, knowledge, entities, links, systemConfig, true).run();
 
         assertThat(report).isEqualTo(BackfillReport.noop());
         verify(agents, never()).findAll();
-        verify(chains, never()).findAll();
         verify(entities, never()).save(any());
         verify(systemConfig, never()).save(any());
     }
@@ -211,10 +162,8 @@ class MemoryBackfillRunnerTest {
         Agent alpha = agent("Alpha", null);
         Agent beta = agent("Beta", null);
         when(agents.findAll()).thenReturn(List.of(alpha, beta));
-        when(chains.findAll()).thenReturn(List.of(chain("{\"repoUrl\":\"https://github.com/x/y\"}", null)));
         MemoryEntity existingAgent = existingEntity("AGENT", "agent:" + alpha.getId(), "Alpha");
-        MemoryEntity existingRepo = existingEntity("REPO", "https://github.com/x/y", "https://github.com/x/y");
-        when(entities.findAll()).thenReturn(List.of(existingAgent, existingRepo));
+        when(entities.findAll()).thenReturn(List.of(existingAgent));
         KnowledgeItem alphaKnowledge = knowledge("Alpha");
         when(knowledge.findAll()).thenReturn(List.of(alphaKnowledge));
         UUID alreadyLinkedId = UUID.randomUUID();
@@ -227,7 +176,7 @@ class MemoryBackfillRunnerTest {
                 .build()));
 
         BackfillReport report = new MemoryBackfillRunner(
-                agents, chains, knowledge, entities, links, systemConfig, true).run();
+                agents, knowledge, entities, links, systemConfig, true).run();
 
         assertThat(report.agentsCreated()).as("only the agent missing from the previous pass").isEqualTo(1);
         assertThat(report.reposCreated()).isZero();
@@ -240,12 +189,12 @@ class MemoryBackfillRunnerTest {
 
     @Test
     void aDisabledRunnerWritesNothing() {
-        runner = new MemoryBackfillRunner(agents, chains, knowledge, entities, links, systemConfig, false);
+        runner = new MemoryBackfillRunner(agents, knowledge, entities, links, systemConfig, false);
 
         BackfillReport report = runner.run();
 
         assertThat(report).isEqualTo(BackfillReport.noop());
-        verifyNoInteractions(agents, chains, knowledge, entities, links, systemConfig);
+        verifyNoInteractions(agents, knowledge, entities, links, systemConfig);
     }
 
     @Test
@@ -290,32 +239,6 @@ class MemoryBackfillRunnerTest {
 
         assertThat(report.linksProposed()).isZero();
         verify(systemConfig, times(1)).save(any());
-    }
-
-    @Test
-    void keepsARepositoryKeyAtTheColumnLimitAndSkipsALongerOne() {
-        String prefix = "https://github.com/acme/";
-        String atLimit = prefix + "a".repeat(255 - prefix.length());
-        String overLimit = prefix + "b".repeat(256 - prefix.length());
-        assertThat(atLimit).hasSize(255);
-        assertThat(overLimit).hasSize(256);
-        when(chains.findAll()).thenReturn(List.of(
-                chain("{\"repoUrl\":\"" + atLimit + "\"}", null),
-                chain("{\"issueRepo\":\"" + overLimit + "\"}", null)));
-
-        try (LogCapture logs = captureLog()) {
-            BackfillReport report = runner.run();
-
-            assertThat(report.reposCreated())
-                    .as("canonical_key and display_name are VARCHAR(255), so only the shorter key fits")
-                    .isEqualTo(1);
-            List<MemoryEntity> saved = savedEntities();
-            assertThat(saved).extracting(MemoryEntity::getCanonicalKey).containsExactly(atLimit);
-            assertThat(saved).extracting(MemoryEntity::getDisplayName).containsExactly(atLimit);
-            assertThat(logs.events()).as("the skipped key is reported, so the data loss is visible")
-                    .anyMatch(event -> event.getLevel() == Level.WARN
-                            && event.getFormattedMessage().contains("Skipping a repository key"));
-        }
     }
 
     @Test
@@ -379,18 +302,6 @@ class MemoryBackfillRunnerTest {
                 .pickupEnabled(Boolean.TRUE)
                 .createdAt(Instant.now())
                 .retiredAt(retiredAt)
-                .build();
-    }
-
-    private static WorkflowChain chain(String templateParams, String stepsJson) {
-        return WorkflowChain.builder()
-                .id(UUID.randomUUID())
-                .name("chain")
-                .status(WorkflowChain.Status.PENDING)
-                .currentStepIndex(0)
-                .templateParams(templateParams)
-                .stepsJson(stepsJson)
-                .createdAt(Instant.now())
                 .build();
     }
 

@@ -13,6 +13,10 @@ import type { TextMessagePartProps } from "@assistant-ui/react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
+import {
+  SandboxedHtmlCard,
+  preprocessAriaMarkdown,
+} from "@/components/assistant-ui/elements/sandboxed-html-card";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { cn } from "@/lib/utils";
 
@@ -54,16 +58,37 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       ...memoizeMarkdownComponents(stableComponents),
     };
   }, [stableComponents]);
+  // An `html` fence is an inline AG-UI surface, not source to escape. A caller's
+  // language overrides still win over this default.
+  const languageComponents = useMemo(
+    () => ({ ...DEFAULT_COMPONENTS_BY_LANGUAGE, ...(stableComponentsByLanguage ?? {}) }),
+    [stableComponentsByLanguage],
+  );
 
   return (
     <MarkdownTextPrimitive
       remarkPlugins={[remarkGfm]}
       className="aui-md"
       components={markdownComponents}
-      componentsByLanguage={stableComponentsByLanguage}
+      componentsByLanguage={languageComponents}
+      preprocess={preprocessAriaMarkdown}
       defer
     />
   );
+};
+
+const EmptyCodeHeader = () => null;
+
+const HTML_PREVIEW_COMPONENTS = {
+  SyntaxHighlighter: SandboxedHtmlCard,
+  CodeHeader: EmptyCodeHeader,
+};
+
+// The fence language is used verbatim (the upstream parser does not lowercase
+// it), so both the conventional and the capitalised spellings map to the card.
+const DEFAULT_COMPONENTS_BY_LANGUAGE = {
+  html: HTML_PREVIEW_COMPONENTS,
+  HTML: HTML_PREVIEW_COMPONENTS,
 };
 
 export const MarkdownText = memo(MarkdownTextImpl);

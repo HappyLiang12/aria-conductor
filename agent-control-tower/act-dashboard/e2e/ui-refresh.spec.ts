@@ -181,7 +181,10 @@ test.describe('UI refresh acceptance', () => {
   test('sidebar groups and theme toggle work', async ({ page }) => {
     await page.goto('/');
 
-    for (const group of ['Operate', 'Build', 'Chat', 'System']) {
+    // W3-B "outside simple, inside powerful": five daily destinations stay flat;
+    // the deeper control surfaces live in one collapsible group that is expanded
+    // by default, so direct route clicks still reach every `.rail-btn`.
+    for (const group of ['Primary', 'Control Tower']) {
       await expect(page.getByText(group, { exact: true }).first()).toBeVisible();
     }
     await expect(page.getByRole('link', { name: 'Runs', exact: true })).toBeVisible();

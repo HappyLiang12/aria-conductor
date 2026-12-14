@@ -24,6 +24,20 @@ vi.mock('../../api/systemConfig', () => ({
   updateConfig: vi.fn(),
   resetConfig: vi.fn(),
 }));
+vi.mock('../../api/mcpServers', () => ({
+  listMcpServers: vi.fn(),
+  createMcpServer: vi.fn(),
+  deleteMcpServer: vi.fn(),
+  healthCheckMcpServer: vi.fn(),
+}));
+
+import {
+  listMcpServers,
+  createMcpServer,
+  deleteMcpServer,
+  healthCheckMcpServer,
+  type RemoteMcpServer,
+} from '../../api/mcpServers';
 
 const mockedAgents = vi.mocked(listAgents);
 const mockedApply = vi.mocked(applyFleetRuntime);
@@ -604,5 +618,92 @@ describe('ConfigureModal token shell (Wave 2 D5)', () => {
     // category badge itself so this cannot race under a loaded test run.
     expect(await within(dialog).findByText('Web')).toHaveAttribute('data-slot', 'badge');
     expect(dialog.querySelector('[data-slot="badge"]')).not.toBeNull();
+  });
+});
+
+// W3-B: the remote MCP registry gets its own Configure tab: list, one-click
+// health check with discovered tools, add, and delete with confirmation.
+describe('ConfigureModal MCP Servers tab (W3-B)', () => {
+  const mockedList = vi.mocked(listMcpServers);
+  const mockedCreate = vi.mocked(createMcpServer);
+  const mockedDelete = vi.mocked(deleteMcpServer);
+  const mockedHealth = vi.mocked(healthCheckMcpServer);
+
+  const server: RemoteMcpServer = {
+    id: 'srv-1',
+    name: 'github',
+    endpointUrl: 'https://mcp.github.example/mcp',
+    transport: 'STREAMABLE_HTTP',
+    authHeaderName: 'Authorization',
+    authSecretEncrypted: '***',
+    enabled: true,
+    healthStatus: 'UNKNOWN',
+    discoveredToolsJson: null,
+    lastCheckedAt: null,
+    createdAt: '2026-12-01T00:00:00Z',
+    updatedAt: '2026-12-01T00:00:00Z',
+  };
+
+  beforeEach(() => {
+    mockedAgents.mockResolvedValue([]);
+    mockedSkills.mockResolvedValue([]);
+    mockedList.mockResolvedValue([server]);
+    mockedCreate.mockResolvedValue({ ...server, id: 'srv-2', name: 'linear' });
+    mockedDelete.mockResolvedValue(undefined);
+  });
+
+  it('lists registered servers with transport and health status', async () => {
+    await renderTab('mcp');
+
+    expect(await screen.findByText('github')).toBeInTheDocument();
+    const row = screen.getByTestId('mcp-server-srv-1');
+    expect(within(row).getByText('Streamable HTTP')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-health-srv-1')).toHaveTextContent('Unchecked');
+    expect(screen.getByText('https://mcp.github.example/mcp')).toBeInTheDocument();
+  });
+
+  it('health-checks in one click and lists the discovered tools', async () => {
+    const user = userEvent.setup();
+    mockedHealth.mockResolvedValue({
+      healthy: true,
+      error: null,
+      tools: [{ name: 'search_code', description: null, inputSchema: {} }],
+    });
+    await renderTab('mcp');
+    await screen.findByText('github');
+
+    await user.click(screen.getByRole('button', { name: /health check github/i }));
+
+    expect(mockedHealth).toHaveBeenCalledWith('srv-1');
+    expect(await screen.findByText('search_code')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-health-srv-1')).toHaveTextContent('Healthy');
+  });
+
+  it('adds a server from the form', async () => {
+    const user = userEvent.setup();
+    await renderTab('mcp');
+    await screen.findByText('github');
+
+    await user.type(screen.getByLabelText('Name'), 'linear');
+    await user.type(screen.getByLabelText('Endpoint URL'), 'https://mcp.linear.app/mcp');
+    await user.click(screen.getByRole('button', { name: 'Add server' }));
+
+    // TanStack passes mutation context as a second argument; assert the command.
+    expect(mockedCreate.mock.calls[0][0]).toEqual({
+      name: 'linear',
+      endpointUrl: 'https://mcp.linear.app/mcp',
+      transport: 'STREAMABLE_HTTP',
+    });
+  });
+
+  it('deletes a server after confirmation', async () => {
+    const user = userEvent.setup();
+    await renderTab('mcp');
+    await screen.findByText('github');
+
+    await user.click(screen.getByRole('button', { name: /delete github/i }));
+    await user.click(screen.getByRole('button', { name: /^Confirm$/ }));
+
+    expect(mockedDelete).toHaveBeenCalledWith('srv-1');
   });
 });

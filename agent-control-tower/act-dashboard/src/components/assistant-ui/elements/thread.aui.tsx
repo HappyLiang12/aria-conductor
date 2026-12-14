@@ -602,8 +602,20 @@ const AssistantMessage: FC = () => {
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
       data-role="assistant"
-      className="fade-in slide-in-from-bottom-1 animate-in relative -mb-8 pb-8 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
+      className="fade-in slide-in-from-bottom-1 animate-in relative -mb-8 me-auto w-full pb-8 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
     >
+      <div
+        data-slot="aui_assistant-message-label"
+        className="mb-1 flex items-center gap-1.5 px-2 text-xs leading-[18px] text-muted-foreground"
+      >
+        <span
+          aria-hidden="true"
+          className="flex size-5 items-center justify-center rounded-full bg-primary text-[11px] font-semibold text-primary-foreground"
+        >
+          A
+        </span>
+        <span>Aria</span>
+      </div>
       <div
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-[22px] wrap-break-word"
@@ -766,8 +778,20 @@ const UserMessage: FC = () => {
     >
       <UserMessageAttachments />
 
-      <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
-        <div className="aui-user-message-content peer bg-muted text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
+      <div className="aui-user-message-content-wrapper relative col-start-2 ml-auto min-w-0 max-w-[80%]">
+        <div
+          data-slot="aui_user-message-label"
+          className="mb-1 flex items-center justify-end gap-1.5 text-xs leading-[18px] text-muted-foreground"
+        >
+          <span>You</span>
+          <span
+            aria-hidden="true"
+            className="flex size-5 items-center justify-center rounded-full bg-muted text-[11px] font-semibold text-foreground ring-1 ring-border"
+          >
+            Y
+          </span>
+        </div>
+        <div className="aui-user-message-content peer rounded-(--composer-radius) border border-border bg-muted px-4 py-2 text-foreground wrap-break-word empty:hidden">
           <MessagePrimitive.Parts
             components={{ File: UserFilePart, Image: UserImagePart }}
           />

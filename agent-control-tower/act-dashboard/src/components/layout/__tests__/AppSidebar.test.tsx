@@ -126,3 +126,44 @@ describe('AppSidebar', () => {
     expect(overview.tagName).toBe('A');
   });
 });
+
+// W3-B: "outside simple, inside powerful". The five daily destinations stay
+// flat; the deeper control surfaces fold into one collapsible group that is
+// expanded by default (so direct route clicks and the e2e selectors still reach
+// every `.rail-btn` without a toggle) but can be collapsed with an accessible
+// button.
+describe('AppSidebar Control Tower grouping (W3-B)', () => {
+  const PRIMARY = ['overview', 'aria', 'workflows', 'reports', 'jobs'];
+  const CONTROL = ['crew', 'knowledge', 'memory', 'runs', 'ops', 'providers', 'chat'];
+
+  it('keeps the primary group flat and the control group expanded by default', () => {
+    renderSidebar('/');
+    for (const view of [...PRIMARY, ...CONTROL]) {
+      expect(document.querySelector(`.rail-btn[data-view="${view}"]`)).not.toBeNull();
+    }
+    expect(screen.getByRole('button', { name: /control tower/i })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('collapses and re-expands the Control Tower group from an accessible toggle', async () => {
+    const user = userEvent.setup();
+    renderSidebar('/runs');
+    const toggle = screen.getByRole('button', { name: /control tower/i });
+    // The active destination lives inside the control group.
+    expect(screen.getByRole('link', { name: /^runs$/i })).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    for (const view of CONTROL) {
+      expect(document.querySelector(`.rail-btn[data-view="${view}"]`)).toBeNull();
+    }
+    // Primary destinations stay; the control group (Configure included) folds.
+    for (const view of PRIMARY) {
+      expect(document.querySelector(`.rail-btn[data-view="${view}"]`)).not.toBeNull();
+    }
+    expect(screen.queryByRole('button', { name: 'Open configuration' })).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('link', { name: /^runs$/i })).toBeInTheDocument();
+  });
+});

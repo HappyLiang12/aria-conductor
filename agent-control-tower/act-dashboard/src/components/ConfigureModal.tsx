@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
@@ -10,12 +10,22 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { listSkills } from '../api/skills';
 import { applyFleetRuntime, listAgents } from '../api/agents';
 import { listAdkProviders } from '../api/adk';
+import {
+  createMcpServer,
+  deleteMcpServer,
+  healthCheckMcpServer,
+  listMcpServers,
+  type RemoteMcpHealthCheckResult,
+  type RemoteMcpServer,
+  type RemoteMcpTransport,
+} from '../api/mcpServers';
 import { presentError } from '../api/errorPresentation';
 import { ErrorNotice } from './ErrorNotice';
 import { composeRuntimes } from '../utils/runtimeComposition';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Field } from './ui/field';
+import { Input } from './ui/input';
 import { Select } from './ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import type { ExecutionMode } from '../types';
@@ -182,6 +192,9 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
             <TabsTrigger value="runtime" className={CONFIGURE_TAB_CLASS}>
               Runtime
             </TabsTrigger>
+            <TabsTrigger value="mcp" className={CONFIGURE_TAB_CLASS}>
+              MCP Servers
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent
@@ -222,6 +235,12 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
               <GitCredentialCard />
             </div>
           </TabsContent>
+          <TabsContent
+            value="mcp"
+            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
+          >
+            <McpServersPane />
+          </TabsContent>
         </Tabs>
 
         <footer
@@ -235,6 +254,8 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
               ? 'Configure model providers for platform LLM calls, and the one-time Qoder runtime credential'
               : activeTab === 'runtime'
               ? 'One runtime for the whole fleet - applying updates every agent'
+              : activeTab === 'mcp'
+              ? 'Register remote MCP servers - tools are discovered on health check'
               : 'Runtime settings stored in the database — changes take effect immediately'}
           </div>
           <div className="actions flex gap-2">
@@ -519,3 +540,282 @@ function RuntimePane({ open }: { open: boolean }) {
   );
 }
 
+
+const MCP_TRANSPORT_LABELS: Record<RemoteMcpTransport, string> = {
+  STREAMABLE_HTTP: 'Streamable HTTP',
+  SSE: 'SSE',
+};
+
+function mcpHealthBadge(health: RemoteMcpServer['healthStatus']) {
+  if (health === 'UP') return { label: 'Healthy', variant: 'secondary' as const };
+  if (health === 'DOWN') return { label: 'Down', variant: 'destructive' as const };
+  return { label: 'Unchecked', variant: 'outline' as const };
+}
+
+/** The cached `tools/list` names behind a registry row, or [] when unreadable. */
+function discoveredToolNames(json: string | null): string[] {
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((tool) => (typeof tool === 'string' ? tool : (tool as { name?: unknown })?.name))
+      .filter((name): name is string => typeof name === 'string' && name.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Remote MCP registry (W2): the servers the agent can route `<server>.<tool>`
+ * calls to. A health check is the one click that proves reachability and
+ * refreshes the discovered tool list; add and delete keep the registry itself
+ * editable without leaving Configure.
+ */
+function McpServersPane() {
+  const queryClient = useQueryClient();
+  const serversQuery = useQuery({ queryKey: ['mcp-servers'], queryFn: listMcpServers });
+  const servers = serversQuery.data ?? [];
+
+  const [name, setName] = useState('');
+  const [endpointUrl, setEndpointUrl] = useState('');
+  const [transport, setTransport] = useState<RemoteMcpTransport>('STREAMABLE_HTTP');
+  const [authHeaderName, setAuthHeaderName] = useState('');
+  const [authSecret, setAuthSecret] = useState('');
+  const [error, setError] = useState<unknown | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<RemoteMcpServer | null>(null);
+  const [checkingId, setCheckingId] = useState<string | null>(null);
+  const [checkResults, setCheckResults] = useState<Record<string, RemoteMcpHealthCheckResult>>({});
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ['mcp-servers'] });
+
+  const create = useMutation({
+    mutationFn: createMcpServer,
+    onSuccess: () => {
+      setName('');
+      setEndpointUrl('');
+      setAuthHeaderName('');
+      setAuthSecret('');
+      setTransport('STREAMABLE_HTTP');
+      setError(null);
+      void invalidate();
+    },
+    onError: (err: unknown) => setError(err),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteMcpServer(id),
+    onSuccess: () => void invalidate(),
+    onError: (err: unknown) => setError(err),
+    onSettled: () => setPendingDelete(null),
+  });
+
+  const canSubmit = name.trim().length > 0 && endpointUrl.trim().length > 0 && !create.isPending;
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit) return;
+    setError(null);
+    create.mutate({
+      name: name.trim(),
+      endpointUrl: endpointUrl.trim(),
+      transport,
+      ...(authHeaderName.trim() ? { authHeaderName: authHeaderName.trim() } : {}),
+      ...(authSecret.trim() ? { authSecret: authSecret.trim() } : {}),
+    });
+  };
+
+  const runHealthCheck = async (server: RemoteMcpServer) => {
+    setError(null);
+    setCheckingId(server.id);
+    try {
+      const result = await healthCheckMcpServer(server.id);
+      setCheckResults((previous) => ({ ...previous, [server.id]: result }));
+      await invalidate();
+    } catch (err) {
+      setError(err);
+    } finally {
+      setCheckingId(null);
+    }
+  };
+
+  return (
+    <div className="m-0 flex flex-col gap-4 p-0">
+      <p className="m-0 text-xs leading-[18px] text-muted-foreground">
+        Remote MCP servers reachable over Streamable HTTP or SSE. A health check proves
+        reachability and refreshes the discovered tool list.
+      </p>
+
+      {serversQuery.isError && (
+        <ErrorNotice presented={presentError(serversQuery.error, 'The MCP registry could not be read.')} />
+      )}
+      {error != null && (
+        <ErrorNotice presented={presentError(error, 'The MCP server action failed.')} />
+      )}
+
+      <ul className="m-0 flex list-none flex-col gap-2 p-0" data-testid="mcp-server-list">
+        {servers.length === 0 && !serversQuery.isLoading && (
+          <li className="text-xs leading-[18px] text-muted-foreground">
+            No remote MCP servers registered.
+          </li>
+        )}
+        {servers.map((server) => {
+          const result = checkResults[server.id];
+          // A fresh check is the most current health fact; the stored status is
+          // the fallback until one runs.
+          const health = result
+            ? result.healthy
+              ? { label: 'Healthy', variant: 'secondary' as const }
+              : { label: 'Down', variant: 'destructive' as const }
+            : mcpHealthBadge(server.healthStatus);
+          const tools = result
+            ? result.tools.map((tool) => tool.name)
+            : discoveredToolNames(server.discoveredToolsJson);
+          return (
+            <li
+              key={server.id}
+              className="rounded-md border border-border bg-card p-3"
+              data-testid={`mcp-server-${server.id}`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-card-foreground">
+                  {server.name}
+                </span>
+                <Badge variant="outline">{MCP_TRANSPORT_LABELS[server.transport] ?? server.transport}</Badge>
+                <Badge variant={health.variant} data-testid={`mcp-health-${server.id}`}>
+                  {health.label}
+                </Badge>
+              </div>
+              <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={server.endpointUrl}>
+                {server.endpointUrl}
+              </div>
+              {server.authHeaderName && (
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  Auth header: <span className="font-mono">{server.authHeaderName}</span>
+                </div>
+              )}
+              {tools.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1" data-testid={`mcp-tools-${server.id}`}>
+                  {tools.map((tool) => (
+                    <Badge key={tool} variant="ghost" className="font-mono">
+                      {tool}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+              {result && !result.healthy && result.error && (
+                <div className="mt-1 text-xs text-destructive" role="alert">
+                  {result.error}
+                </div>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  busy={checkingId === server.id}
+                  aria-label={`Health check ${server.name}`}
+                  onClick={() => { void runHealthCheck(server); }}
+                >
+                  Health check
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  aria-label={`Delete ${server.name}`}
+                  onClick={() => setPendingDelete(server)}
+                >
+                  Delete
+                </Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+
+      <form
+        className="flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
+        aria-label="Add MCP server"
+        onSubmit={submit}
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field id="mcp-name" label="Name">
+            {(control) => (
+              <Input
+                {...control}
+                value={name}
+                placeholder="github"
+                onChange={(event) => setName(event.target.value)}
+              />
+            )}
+          </Field>
+          <Field id="mcp-transport" label="Transport">
+            {(control) => (
+              <Select
+                {...control}
+                value={transport}
+                onChange={(event) => setTransport(event.target.value as RemoteMcpTransport)}
+              >
+                <option value="STREAMABLE_HTTP">Streamable HTTP</option>
+                <option value="SSE">SSE</option>
+              </Select>
+            )}
+          </Field>
+          <div className="sm:col-span-2">
+            <Field id="mcp-endpoint" label="Endpoint URL">
+              {(control) => (
+                <Input
+                  {...control}
+                  value={endpointUrl}
+                  placeholder="https://mcp.example.com/mcp"
+                  onChange={(event) => setEndpointUrl(event.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          <Field id="mcp-auth-header" label="Auth header (optional)">
+            {(control) => (
+              <Input
+                {...control}
+                value={authHeaderName}
+                placeholder="Authorization"
+                onChange={(event) => setAuthHeaderName(event.target.value)}
+              />
+            )}
+          </Field>
+          <Field id="mcp-auth-secret" label="Auth secret (optional)">
+            {(control) => (
+              <Input
+                {...control}
+                type="password"
+                value={authSecret}
+                placeholder="Bearer …"
+                autoComplete="off"
+                onChange={(event) => setAuthSecret(event.target.value)}
+              />
+            )}
+          </Field>
+        </div>
+        <Button type="submit" size="sm" className="self-start" busy={create.isPending} disabled={!canSubmit}>
+          Add server
+        </Button>
+      </form>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        danger
+        title="Delete MCP server"
+        message={
+          pendingDelete
+            ? `Remove ${pendingDelete.name} from the registry? Agents will no longer route calls to it.`
+            : ''
+        }
+        onConfirm={() => {
+          if (pendingDelete) remove.mutate(pendingDelete.id);
+        }}
+        onCancel={() => setPendingDelete(null)}
+      />
+    </div>
+  );
+}

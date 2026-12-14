@@ -233,4 +233,27 @@ describe('useDecisionQueue', () => {
     expect(result.current.rows.find((r) => r.id === 'a-clar')?.blocksRunSlot).toBe(true);
     expect(result.current.rows.find((r) => r.id === 'a-perm')?.blocksRunSlot).toBe(false);
   });
+
+  // W3-B: a workflow gate has no Kanban card, so its own context markdown and
+  // artifacts must ride on the row for the card to title and render it.
+  it('carries a workflow gate context markdown and artifacts into the row', async () => {
+    vi.mocked(getSummary).mockResolvedValue(summary({ pendingDecisions: 1 }) as never);
+    vi.mocked(listApprovals).mockResolvedValue([
+      approval({
+        toolName: 'workflow:sales-brief:review-gate',
+        content: '# Sales brief\n\nApprove it.',
+        contextMarkdown: '# Sales brief\n\nApprove it.',
+        artifactIdsJson: '["art-1"]',
+      }),
+    ] as never);
+    vi.mocked(listKanbanItems).mockResolvedValue([] as never);
+
+    const { result } = renderHook(() => useDecisionQueue({ locked: false }), { wrapper });
+    await waitFor(() => expect(result.current.phase).toBe('success'));
+    expect(result.current.rows[0]).toMatchObject({
+      taskId: null,
+      contextMarkdown: '# Sales brief\n\nApprove it.',
+      artifactIdsJson: '["art-1"]',
+    });
+  });
 });

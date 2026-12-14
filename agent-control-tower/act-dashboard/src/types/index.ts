@@ -150,6 +150,13 @@ export interface Approval {
   contextMd?: string | null;
   optionsJson?: string | null;
   answer?: string | null;
+  /**
+   * V90 workflow decision-gate payload: a JSON array of workflow artifact ids
+   * the gate surfaced, plus the rendered markdown context for the card.
+   * Absent on every non-workflow ask and on responses from an older backend.
+   */
+  artifactIdsJson?: string | null;
+  contextMarkdown?: string | null;
 }
 
 export interface WorkspaceDiff {

@@ -1,8 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DecisionQueue } from '../DecisionQueue';
 import type { DecisionRow } from '../../hooks/useDecisionQueue';
+
+const artifactsApi = vi.hoisted(() => ({
+  getArtifact: vi.fn(),
+  artifactContentUrl: (id: string) => `/api/v1/artifacts/${id}/content`,
+}));
+
+vi.mock('../../api/artifacts', () => artifactsApi);
 
 const row: DecisionRow = {
   id: 'ap-1',
@@ -299,5 +306,127 @@ describe('DecisionQueue structured SELECT options', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /submit choice/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Recommended')).not.toBeInTheDocument();
+  });
+});
+
+describe('DecisionQueue workflow artifacts', () => {
+  beforeEach(() => {
+    artifactsApi.getArtifact.mockReset();
+  });
+
+  it('loads and previews gate artifacts on demand, only once expanded', async () => {
+    artifactsApi.getArtifact.mockResolvedValue({
+      id: 'art-1',
+      workflowRunId: 'run-1',
+      nodeRunId: 'nr-1',
+      name: 'quote.html',
+      kind: 'HTML',
+      mimeType: 'text/html',
+      storageUri: 'inline://quote',
+      inlineContent: '<html><body>quote</body></html>',
+      sizeBytes: 128,
+      metadataJson: null,
+      createdAt: '2026-12-01T10:00:00Z',
+    });
+    renderQueue({
+      rows: [{ ...row, artifactIdsJson: JSON.stringify(['art-1']) }],
+      count: 1,
+    });
+
+    const toggle = screen.getByRole('button', { name: 'Show 1 artifact' });
+    expect(artifactsApi.getArtifact).not.toHaveBeenCalled();
+
+    await userEvent.click(toggle);
+    expect(await screen.findByTestId('artifact-preview-art-1')).toBeInTheDocument();
+    expect(artifactsApi.getArtifact).toHaveBeenCalledWith('art-1');
+    expect(screen.getByRole('button', { name: 'Hide artifacts' })).toBeInTheDocument();
+  });
+
+  it('ignores a malformed artifact payload', () => {
+    renderQueue({ rows: [{ ...row, artifactIdsJson: 'not-json' }], count: 1 });
+    expect(screen.queryByTestId('decision-artifacts')).not.toBeInTheDocument();
+    expect(artifactsApi.getArtifact).not.toHaveBeenCalled();
+  });
+});
+
+// W3-B: W2 UAT QA reported workflow gate cards titled "Untitled decision" with
+// "Task details unavailable — decide here." A gate is a self-contained ask: it
+// carries its own context markdown, artifacts and approve/reject options, so the
+// card derives a real title and drops the card-less fallback entirely.
+describe('DecisionQueue workflow gates (W3-B)', () => {
+  const gate = (over: Partial<DecisionRow> = {}): DecisionRow => ({
+    ...row,
+    id: 'gate-1',
+    approvalId: 'gate-1',
+    taskId: null,
+    state: 'UNKNOWN',
+    source: 'LEGACY_GATE',
+    toolName: 'workflow:sales-brief:review-gate',
+    title: 'Untitled decision',
+    reason: 'Sales brief approve the generated brief before it ships',
+    contextMarkdown: '# Sales brief\n\nApprove the generated brief before it ships.',
+    ...over,
+  });
+
+  it('derives its title from the gate context instead of "Untitled decision"', () => {
+    renderQueue({ rows: [gate()], count: 1 });
+
+    expect(screen.getAllByText('Sales brief').length).toBeGreaterThan(0);
+    // The title is the card heading, not the markdown body's own heading.
+    expect(screen.getByTestId('decision-row-gate-1').querySelector('strong')).toHaveTextContent('Sales brief');
+    expect(screen.queryByText('Untitled decision')).not.toBeInTheDocument();
+    // The card-less fallback is a legacy-ask warning, not a gate fact.
+    expect(screen.queryByText(/task details unavailable/i)).not.toBeInTheDocument();
+  });
+
+  it('renders the gate context markdown in the card body', () => {
+    renderQueue({ rows: [gate()], count: 1 });
+
+    const context = screen.getByTestId('decision-context-gate-1');
+    expect(context).toHaveTextContent('Sales brief');
+    expect(context).toHaveTextContent('Approve the generated brief before it ships.');
+    expect(context.querySelector('.spec-review-markdown')).not.toBeNull();
+  });
+
+  it('falls back to the formatted workflow gate name when the context has no heading', () => {
+    renderQueue({
+      rows: [gate({ contextMarkdown: null, reason: 'Approve workflow node review-gate' })],
+      count: 1,
+    });
+
+    expect(screen.getByText('Workflow gate: Sales brief · Review gate')).toBeInTheDocument();
+    expect(screen.queryByText('Untitled decision')).not.toBeInTheDocument();
+  });
+
+  it('recognises a gate by its workflow tool name even source stays LEGACY_GATE', () => {
+    renderQueue({
+      rows: [gate({ contextMarkdown: null, reason: 'Sign off the workflow output' })],
+      count: 1,
+    });
+
+    expect(screen.queryByText(/task details unavailable/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
+  });
+
+  it('sends an optional operator note with Approve and Deny', async () => {
+    const onDecide = vi.fn();
+    renderQueue({ rows: [gate()], count: 1, onDecide });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Add a note' }));
+    await userEvent.type(screen.getByLabelText('Note (optional)'), 'Looks good, ship it');
+    await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    expect(onDecide).toHaveBeenCalledWith(gate(), true, 'Looks good, ship it');
+    expect(onDecide).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the two-argument decide contract when no note is left', async () => {
+    const onDecide = vi.fn();
+    const plain = gate({ id: 'gate-2', approvalId: 'gate-2', contextMarkdown: null });
+    renderQueue({ rows: [plain], count: 1, onDecide });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+
+    expect(onDecide).toHaveBeenCalledWith(plain, false);
   });
 });

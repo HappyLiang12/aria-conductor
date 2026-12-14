@@ -34,7 +34,7 @@ public final class MemoryEntityKind {
      * uppercase name; callers may send any casing of one of these.
      */
     public static final Set<String> KNOWN_KINDS = Set.of(
-            "PERSON", "PROJECT", "REPO", "MACHINE", "AGENT", "TASK", "ORG");
+            "PERSON", "PROJECT", "REPO", "MACHINE", "AGENT", "TASK", "ORG", "WORKFLOW");
 
     private MemoryEntityKind() {
     }

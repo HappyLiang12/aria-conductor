@@ -123,7 +123,13 @@ export function WorkflowDefinitionEditor({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
         <DialogHeader>
-          <DialogTitle>{definition ? `Edit ${definition.slug}` : 'New workflow'}</DialogTitle>
+          <DialogTitle>
+            {definition
+              ? definition.status === 'DRAFT'
+                ? `Edit ${definition.slug}`
+                : `Inspect ${definition.slug}`
+              : 'New workflow'}
+          </DialogTitle>
           <DialogDescription>
             {definition
               ? `Revision ${definition.slug}@${definition.version} — ${definition.status.toLowerCase()}.`

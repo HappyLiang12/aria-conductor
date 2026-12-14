@@ -39,6 +39,7 @@ const mockCreateDefinition = api.createDefinition as Mock;
 const mockUpdateDefinition = api.updateDefinition as Mock;
 const mockValidateYaml = api.validateYaml as Mock;
 const mockPublishDefinition = api.publishDefinition as Mock;
+const mockArchiveDefinition = api.archiveDefinition as Mock;
 const mockListRuns = api.listRuns as Mock;
 const mockStartRun = api.startRun as Mock;
 const mockGetRunDetail = api.getRunDetail as Mock;
@@ -244,6 +245,7 @@ describe('WorkflowsPage', () => {
     mockCreateDefinition.mockResolvedValue(DRAFT_DEF);
     mockUpdateDefinition.mockResolvedValue(DRAFT_DEF);
     mockPublishDefinition.mockResolvedValue({ ...DRAFT_DEF, status: 'ACTIVE' });
+    mockArchiveDefinition.mockResolvedValue({ ...ACTIVE_DEF, status: 'ARCHIVED' });
     mockStartRun.mockResolvedValue({ ...RUN, status: 'RUNNING', completedAt: null });
     mockResumeNode.mockResolvedValue({ ...RUN, status: 'RUNNING', completedAt: null });
     mockReplayFromStage.mockResolvedValue(FORK_RUN);
@@ -265,8 +267,31 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockListDefinitions).toHaveBeenCalledWith('PA', 'DRAFT'));
   });
 
-  it('validates YAML and creates a draft revision', async () => {
-    mockValidateYaml
+  // W3 QA finding #1: an ACTIVE definition could be run but never inspected or
+  // archived from the UI. Inspect YAML opens the read-only editor, which carries
+  // the Archive action.
+  it('inspects an ACTIVE definition read-only and archives it from the editor', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Inspect YAML' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Inspect quote-to-order' });
+
+    const yaml = within(dialog).getByLabelText('Definition YAML');
+    expect(yaml).toBeDisabled();
+    expect(yaml).toHaveValue(QUOTE_YAML);
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+
+    await waitFor(() => expect(mockArchiveDefinition).toHaveBeenCalledWith('def-active'));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'Inspect quote-to-order' }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+
+  it('validates YAML and creates a draft revision', async () => {    mockValidateYaml
       .mockResolvedValueOnce({ valid: false, errors: ['nodes[0].id is required'] })
       .mockResolvedValueOnce({ valid: true, errors: [] });
     renderPage();

@@ -3,6 +3,7 @@ package io.aria.conductor.mcp.catalog;
 import io.aria.conductor.common.tool.ToolCatalogProvider;
 import io.aria.conductor.common.tool.ToolDescriptor;
 import io.aria.conductor.common.tool.ToolPolicy;
+import io.aria.conductor.mcp.tools.DynamicWorkflowTools;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -232,6 +233,24 @@ public class ToolCatalog implements ToolCatalogProvider {
             read("get_time",
                     "Return the current date and time. `now` is the local wall-clock time to speak (ISO-8601 with offset), `zone` its zone id, `utc` the same instant. Read-only and stateless; always answer time questions from `now`, never guess.",
                     true),
+            // declarative workflows: authoring, run management, and learned lessons
+            read("list_workflow_definitions", DynamicWorkflowTools.DESC_LIST_WORKFLOW_DEFINITIONS, true),
+            write("create_workflow_draft", DynamicWorkflowTools.DESC_CREATE_WORKFLOW_DRAFT),
+            write("update_workflow_draft", DynamicWorkflowTools.DESC_UPDATE_WORKFLOW_DRAFT),
+            read("validate_workflow_yaml", DynamicWorkflowTools.DESC_VALIDATE_WORKFLOW_YAML, true),
+            read("get_workflow_run", DynamicWorkflowTools.DESC_GET_WORKFLOW_RUN, true),
+            read("list_workflow_runs", DynamicWorkflowTools.DESC_LIST_WORKFLOW_RUNS, true),
+            read("list_workflow_artifacts", DynamicWorkflowTools.DESC_LIST_WORKFLOW_ARTIFACTS, true),
+            write("publish_workflow_definition", DynamicWorkflowTools.DESC_PUBLISH_WORKFLOW_DEFINITION),
+            write("start_workflow_run", DynamicWorkflowTools.DESC_START_WORKFLOW_RUN),
+            write("resume_workflow_node", DynamicWorkflowTools.DESC_RESUME_WORKFLOW_NODE),
+            write("replay_workflow_from_stage", DynamicWorkflowTools.DESC_REPLAY_WORKFLOW_FROM_STAGE),
+            write("cancel_workflow_run", DynamicWorkflowTools.DESC_CANCEL_WORKFLOW_RUN),
+            // remote MCP registry
+            read("list_remote_mcp_servers", DynamicWorkflowTools.DESC_LIST_REMOTE_MCP_SERVERS, true),
+            operatorOnly("register_remote_mcp_server", DynamicWorkflowTools.DESC_REGISTER_REMOTE_MCP_SERVER),
+            // decision lessons learned from operator decisions
+            read("list_lessons_learned", DynamicWorkflowTools.DESC_LIST_LESSONS_LEARNED, true),
             // the cores' own read-only web tools (2026-10-04 operator decision, D5)
             read("WebSearch",
                     "Search the web. Core-native read-only tool, listed for auto-approval provenance.",

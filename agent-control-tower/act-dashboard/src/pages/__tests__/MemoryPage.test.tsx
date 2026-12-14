@@ -10,6 +10,7 @@ import type {
   MemoryFactView,
   MemoryProposalView,
 } from '../../api/memory';
+import type { DecisionLesson } from '../../api/lessons';
 
 // The real api/memory module runs; only the transport is mocked, so the tests
 // assert the exact wire path and body the MemoryController serves.
@@ -102,6 +103,7 @@ function detail(over: Partial<MemoryEntityDetail> = {}): MemoryEntityDetail {
 function routeGets(options: {
   entities?: (status: string | undefined) => unknown;
   proposals?: (status: string | undefined) => unknown;
+  lessons?: (status: string | undefined) => unknown;
   detail?: unknown;
   agents?: unknown;
   vault?: unknown;
@@ -109,6 +111,9 @@ function routeGets(options: {
   get.mockImplementation((url: string, config?: { params?: Record<string, string> }) => {
     if (url === '/api/v1/agents') {
       return ok(options.agents ?? []);
+    }
+    if (url === '/api/v1/lessons') {
+      return ok(options.lessons ? options.lessons(config?.params?.status) : []);
     }
     if (url === '/api/v1/memory/vault-status') {
       if (options.vault instanceof Error) return Promise.reject(options.vault);
@@ -245,7 +250,7 @@ describe('MemoryPage — entity list', () => {
 
   it('renders a non-authority failure as the backend message', async () => {
     get.mockImplementation((url: string) =>
-      url === '/api/v1/memory/proposals'
+      url === '/api/v1/memory/proposals' || url === '/api/v1/lessons'
         ? ok([])
         : Promise.reject({
             response: { status: 500, data: { message: 'memory store unavailable' } },
@@ -1010,5 +1015,150 @@ describe('MemoryPage vault health (M2)', () => {
       /vault health unavailable/i,
     );
     expect(screen.queryByText(/vault available/i)).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// W4-B: decision lessons (the compounding loop's operator-facing surface).
+// `DecisionLessonController` serves `/api/v1/lessons`; a CANDIDATE lesson is
+// verified (promoted into governed memory) or dismissed, and both mutations
+// must refresh lessons AND the memory reads they can change.
+// ---------------------------------------------------------------------------
+function lesson(over: Partial<DecisionLesson> = {}): DecisionLesson {
+  return {
+    id: 'l1',
+    decisionId: 'd1',
+    workflowRunId: 'run-1',
+    domain: 'quote-to-order',
+    userDecision: 'APPROVE',
+    userComment: 'Require a PO number on every quote',
+    ruleSummary: 'Require a PO number before quoting',
+    evidenceJson: null,
+    status: 'CANDIDATE',
+    hitCount: 2,
+    memoryFactId: null,
+    knowledgeItemId: null,
+    createdAt: '2026-12-10T10:00:00Z',
+    updatedAt: '2026-12-10T11:00:00Z',
+    ...over,
+  };
+}
+
+describe('MemoryPage — Lessons Learned', () => {
+  it('lists lessons with domain, rule, decision, comment, hit count and timestamps', async () => {
+    routeGets({ lessons: () => [lesson()] });
+    ui();
+
+    expect(
+      await screen.findByText('Require a PO number before quoting'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('quote-to-order')).toBeInTheDocument();
+    expect(screen.getByText(/APPROVE/)).toBeInTheDocument();
+    expect(screen.getByText(/Require a PO number on every quote/)).toBeInTheDocument();
+    expect(screen.getByText(/2 hits/i)).toBeInTheDocument();
+    expect(screen.getByText('Candidate')).toBeInTheDocument();
+    expect(screen.getByText(/Created/)).toBeInTheDocument();
+    expect(screen.getByText(/Updated/)).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('/api/v1/lessons', { params: {} });
+  });
+
+  it('filters by status through the server and narrows Promoted to memory-linked lessons', async () => {
+    routeGets({
+      lessons: (status) =>
+        status === 'VERIFIED'
+          ? [
+              lesson({
+                id: 'l1',
+                status: 'VERIFIED',
+                ruleSummary: 'Promoted rule',
+                memoryFactId: 'fact-1234',
+              }),
+              lesson({ id: 'l2', status: 'VERIFIED', ruleSummary: 'Unlinked rule' }),
+            ]
+          : [],
+    });
+    ui();
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Verified lessons' }));
+    expect(await screen.findByText('Unlinked rule')).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('/api/v1/lessons', { params: { status: 'VERIFIED' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Promoted lessons' }));
+    expect(await screen.findByText('Promoted rule')).toBeInTheDocument();
+    expect(screen.queryByText('Unlinked rule')).not.toBeInTheDocument();
+    // The promoted row links into governed memory by its fact id.
+    expect(screen.getByText(/fact-1234/)).toBeInTheDocument();
+  });
+
+  it('verifies a candidate lesson and refreshes lessons and memory on settle', async () => {
+    // The server promotes on verify; the page learns the new status only through
+    // the invalidation refetch, so the stub flips once the mutation lands.
+    let promoted = false;
+    routeGets({
+      lessons: () => [
+        promoted
+          ? lesson({ status: 'VERIFIED', memoryFactId: 'fact-9' })
+          : lesson(),
+      ],
+    });
+    post.mockImplementation(() => {
+      promoted = true;
+      return Promise.resolve({
+        data: lesson({ status: 'VERIFIED', memoryFactId: 'fact-9' }),
+      } as never);
+    });
+    ui();
+
+    await screen.findByText('Require a PO number before quoting');
+    const lessonReads = get.mock.calls.filter(([url]) => url === '/api/v1/lessons').length;
+    const entityReads = get.mock.calls.filter(
+      ([url]) => url === '/api/v1/memory/entities',
+    ).length;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Verify & Promote' }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/v1/lessons/l1/verify'),
+    );
+    expect(await screen.findByText(/lesson verified/i)).toBeInTheDocument();
+
+    // The refetched row is the promoted lesson: it links its memory fact and
+    // the candidate-only controls are gone.
+    await waitFor(() => expect(screen.getByText(/fact-9/)).toBeInTheDocument());
+    const card = screen.getByTestId('decision-lesson');
+    expect(within(card).getByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify & Promote' })).not.toBeInTheDocument();
+    expect(get.mock.calls.filter(([url]) => url === '/api/v1/lessons').length)
+      .toBeGreaterThan(lessonReads);
+    expect(get.mock.calls.filter(([url]) => url === '/api/v1/memory/entities').length)
+      .toBeGreaterThan(entityReads);
+  });
+
+  it('dismisses a candidate lesson', async () => {
+    routeGets({ lessons: () => [lesson()] });
+    post.mockResolvedValue({ data: lesson({ status: 'DISMISSED' }) } as never);
+    ui();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith('/api/v1/lessons/l1/dismiss'),
+    );
+    expect(await screen.findByText(/lesson dismissed/i)).toBeInTheDocument();
+  });
+
+  it('shows settled lessons as their own state, with no decision controls', async () => {
+    routeGets({
+      lessons: () => [lesson({ status: 'VERIFIED', memoryFactId: 'fact-1' })],
+    });
+    ui();
+
+    expect(
+      await screen.findByText('Require a PO number before quoting'),
+    ).toBeInTheDocument();
+    const card = screen.getByTestId('decision-lesson');
+    expect(within(card).getByText('Verified')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify & Promote' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
   });
 });

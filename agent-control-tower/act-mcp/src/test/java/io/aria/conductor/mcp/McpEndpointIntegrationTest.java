@@ -51,6 +51,10 @@ class McpEndpointIntegrationTest {
     @MockitoBean io.aria.conductor.execution.context.ContextManifestRepository contextManifestRepository;
     @MockitoBean io.aria.conductor.memory.repository.MemoryFactRepository memoryFactRepository;
     @MockitoBean io.aria.conductor.memory.repository.MemoryAssertionRepository memoryAssertionRepository;
+    @MockitoBean io.aria.conductor.execution.workflow.engine.WorkflowDefinitionService workflowDefinitionService;
+    @MockitoBean io.aria.conductor.execution.workflow.engine.WorkflowExecutionService workflowExecutionService;
+    @MockitoBean io.aria.conductor.execution.workflow.engine.DecisionLessonService decisionLessonService;
+    @MockitoBean io.aria.conductor.execution.mcp.registry.RemoteMcpServerService remoteMcpServerService;
 
     @Test
     void handshake_listsCuratedTools() {

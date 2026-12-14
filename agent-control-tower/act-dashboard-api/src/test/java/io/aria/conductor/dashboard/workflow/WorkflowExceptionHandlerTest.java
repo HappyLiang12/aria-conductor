@@ -8,6 +8,9 @@ import io.aria.conductor.execution.workflow.dsl.WorkflowParseException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
 import io.aria.conductor.execution.workflow.engine.WorkflowNotFoundException;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.core.annotation.Order;
 
 import java.util.List;
 
@@ -31,8 +34,9 @@ class WorkflowExceptionHandlerTest {
         assertThat(invalid.getBody()).containsEntry("error", "INVALID_WORKFLOW");
         assertThat(invalid.getBody().get("details")).isEqualTo(List.of("bad node"));
 
-        assertThat(handler.badRequest(new WorkflowParseException("bad yaml"))
-                .getStatusCode().value()).isEqualTo(400);
+        var parseFailure = handler.badRequest(new WorkflowParseException("bad yaml"));
+        assertThat(parseFailure.getStatusCode().value()).isEqualTo(400);
+        assertThat(parseFailure.getBody()).containsEntry("error", "INVALID_WORKFLOW");
         assertThat(handler.badRequest(new IllegalArgumentException("nope"))
                 .getStatusCode().value()).isEqualTo(400);
         assertThat(handler.badRequest(new ArtifactAccessException("escape"))
@@ -42,5 +46,19 @@ class WorkflowExceptionHandlerTest {
                 .getStatusCode().value()).isEqualTo(409);
         assertThat(handler.conflict(new RemoteMcpException("down"))
                 .getStatusCode().value()).isEqualTo(409);
+    }
+
+    /**
+     * The defect this guards: {@code GlobalExceptionHandler} has an unscoped
+     * {@code @ExceptionHandler(Exception.class)} → 500 and Spring returns the first
+     * matching advice. The workflow advice must be ordered ahead of it.
+     */
+    @Test
+    void isOrderedBeforeTheGlobalCatchAllAdvice() {
+        Order order = AnnotatedElementUtils.findMergedAnnotation(
+                WorkflowExceptionHandler.class, Order.class);
+
+        assertThat(order).isNotNull();
+        assertThat(order.value()).isEqualTo(Ordered.HIGHEST_PRECEDENCE);
     }
 }

@@ -573,6 +573,36 @@ class WorkflowExecutionServiceTest {
     }
 
     @Test
+    void cancelRunCancelsTheActiveChildAgentRunAndLogsTheEvent() {
+        seedDefinition("def-cancel-agent", "cancel-agent", """
+                slug: cancel-agent
+                name: Cancel Agent
+                category: CUSTOM
+                entry: task
+                nodes:
+                  - id: task
+                    kind: AGENT
+                    agent: worker
+                    next: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+
+        WorkflowRun run = service.startRun("def-cancel-agent", Map.of(), "USER", "t");
+        WorkflowNodeRun task = service.nodeRuns(run.getId()).get(0);
+        assertThat(task.getAgentRunId()).isEqualTo(agentRunId.toString());
+
+        WorkflowRun cancelled = service.cancelRun(run.getId());
+
+        verify(runService).cancelRun(agentRunId);
+        assertThat(cancelled.getStatus()).isEqualTo(WorkflowExecutionService.RUN_CANCELLED);
+        assertThat(service.nodeRuns(run.getId()).get(0).getStatus())
+                .isEqualTo(WorkflowExecutionService.NODE_CANCELLED);
+        assertThat(eventTypes(run.getId())).contains("CHILD_RUN_CANCELLED", "WORKFLOW_CANCELLED");
+    }
+
+    @Test
     void agentNodeDispatchesThenCompletesOnTheRunCompletedEvent() {
         seedDefinition("def-agent", "agent", """
                 slug: agent
@@ -617,6 +647,95 @@ class WorkflowExecutionServiceTest {
         assertThat(completed.getOutputJson()).contains("\"summary\":\"done\"");
         assertThat(completed.getTokenUsageJson()).contains("\"inputTokens\":11");
         assertThat(eventTypes(run.getId())).contains("AGENT_DISPATCHED", "WORKFLOW_COMPLETED");
+    }
+
+    @Test
+    void agentVerdictRoutesFromPlainJsonOutput() {
+        WorkflowRun run = startVerdictRouteRun(
+                "{\"verdict\":\"FAIL\",\"feedback\":\"tests failed\"}");
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        WorkflowNodeRun task = service.nodeRuns(run.getId()).get(0);
+        assertThat(task.getOutputJson()).contains("\"verdict\":\"FAIL\"")
+                .contains("\"feedback\":\"tests failed\"");
+        assertThat(service.nodeRuns(run.getId()))
+                .extracting(WorkflowNodeRun::getNodeId).contains("retry");
+    }
+
+    @Test
+    void agentVerdictRoutesFromFencedJsonBlock() {
+        WorkflowRun run = startVerdictRouteRun("""
+                Analysis complete.
+                ```json
+                {"verdict": "FAIL", "feedback": "fenced failure"}
+                ```
+                """);
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        WorkflowNodeRun task = service.nodeRuns(run.getId()).get(0);
+        assertThat(task.getOutputJson()).contains("\"verdict\":\"FAIL\"")
+                .contains("\"feedback\":\"fenced failure\"");
+        assertThat(service.nodeRuns(run.getId()))
+                .extracting(WorkflowNodeRun::getNodeId).contains("retry");
+    }
+
+    @Test
+    void agentVerdictRoutesFromVerdictLabelProse() {
+        WorkflowRun run = startVerdictRouteRun(
+                "Reviewed the patch.\nVerdict: FAIL\nThe tests are broken.");
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        WorkflowNodeRun task = service.nodeRuns(run.getId()).get(0);
+        assertThat(task.getOutputJson()).contains("\"verdict\":\"FAIL\"")
+                .contains("\"feedback\":\"Reviewed the patch.");
+        assertThat(service.nodeRuns(run.getId()))
+                .extracting(WorkflowNodeRun::getNodeId).contains("retry");
+    }
+
+    private WorkflowRun startVerdictRouteRun(String finalOutput) {
+        seedDefinition("def-verdict", "verdict-route", """
+                slug: verdict-route
+                name: Verdict Route
+                category: CUSTOM
+                entry: task
+                nodes:
+                  - id: task
+                    kind: AGENT
+                    agent: worker
+                    routes:
+                      - when: output.verdict == 'FAIL'
+                        goto: retry
+                        max_attempts: 1
+                    next: END
+                  - id: retry
+                    kind: TOOL
+                    tool: get_time
+                    next: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+        when(toolPort.invokeTool(eq("get_time"), any())).thenReturn("{\"ok\":true}");
+
+        WorkflowRun run = service.startRun("def-verdict", Map.of(), "USER", "t");
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_RUNNING);
+
+        service.onRunCompleted(new RunCompletedEvent(this, agentRunId, agentId,
+                RunStatus.COMPLETED, finalOutput));
+        return run;
+    }
+
+    private void stubWorkerAgent(UUID agentId, UUID agentRunId) {
+        when(agentRepository.findByName("worker")).thenReturn(Optional.of(Agent.builder()
+                .id(agentId).name("worker").healthStatus(HealthStatus.HEALTHY).build()));
+        when(runService.createRun(any())).thenReturn(RunResponse.builder()
+                .id(agentRunId).agentId(agentId).status(RunStatus.PENDING).build());
+        when(agentRunRepository.findById(agentRunId)).thenReturn(Optional.of(Run.builder()
+                .id(agentRunId).agentId(agentId).status(RunStatus.COMPLETED)
+                .inputTokens(1L).outputTokens(1L).totalTokensUsed(2L).build()));
     }
 
     @Test

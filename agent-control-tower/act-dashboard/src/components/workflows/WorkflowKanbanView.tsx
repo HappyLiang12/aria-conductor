@@ -70,8 +70,8 @@ export function WorkflowKanbanView({
   }
 
   return (
-    <div className="overflow-x-auto" data-testid="workflow-kanban">
-      <div className="flex min-w-max gap-3">
+    <div className="max-w-full min-w-0" data-testid="workflow-kanban">
+      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {COLUMNS.map((column) => {
           const nodes = grouped.get(column.status) ?? [];
           return (
@@ -80,7 +80,7 @@ export function WorkflowKanbanView({
               aria-label={`${column.label} nodes`}
               data-testid={`kanban-column-${column.status}`}
               className={cn(
-                'flex w-56 shrink-0 flex-col gap-2 rounded-lg border border-t-4 border-border bg-muted/10 p-2',
+                'flex min-w-0 flex-col gap-2 rounded-lg border border-t-4 border-border bg-muted/10 p-2',
                 column.accent,
               )}
             >

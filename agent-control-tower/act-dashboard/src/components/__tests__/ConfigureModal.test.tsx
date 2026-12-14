@@ -544,6 +544,33 @@ describe('ConfigureModal keyboard contract (Task 22)', () => {
     expect(await screen.findByRole('heading', { name: 'Model providers', level: 2 })).toBeVisible();
   });
 
+  it('traps Tab and Shift+Tab within the dialog', async () => {
+    await renderTab('skills');
+
+    const dialog = screen.getByRole('dialog', { name: /configure/i });
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+        + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(
+      (el) => el.tabIndex >= 0
+        && !el.hasAttribute('hidden')
+        && !el.closest('[hidden], [inert], [aria-hidden="true"]'),
+    );
+    expect(focusables.length).toBeGreaterThan(1);
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+
+    last.focus();
+    expect(last).toHaveFocus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+    expect(last).toHaveFocus();
+  });
+
   it('moves focus into the dialog on open and returns it to the opener on close', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

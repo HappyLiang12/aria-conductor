@@ -59,6 +59,12 @@ export function MobileNav() {
     };
   }, [isMobile]);
 
+  useEffect(() => {
+    if (!isMobile) return;
+    const activeEl = navRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    activeEl?.scrollIntoView?.({ behavior: 'auto', inline: 'center', block: 'nearest' });
+  }, [pathname, isMobile]);
+
   if (!isMobile) return null;
 
   const active = (path: string) => (path === '/' ? pathname === '/' : pathname.startsWith(path));

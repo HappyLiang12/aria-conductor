@@ -98,6 +98,32 @@ describe('WorkflowKanbanView', () => {
     expect(onSelectNode).toHaveBeenCalledWith('review');
   });
 
+  it('lays the five columns out in a responsive grid with no fixed-width overflow', () => {
+    render(<WorkflowKanbanView definitionYaml={QUOTE_YAML} nodeRuns={[]} onSelectNode={vi.fn()} />);
+
+    const kanban = screen.getByTestId('workflow-kanban');
+    expect(kanban).toHaveClass('max-w-full', 'min-w-0');
+    expect(kanban).not.toHaveClass('overflow-x-auto');
+
+    const grid = kanban.firstElementChild;
+    expect(grid).toHaveClass(
+      'grid',
+      'min-w-0',
+      'grid-cols-1',
+      'sm:grid-cols-2',
+      'lg:grid-cols-3',
+      'xl:grid-cols-5',
+      'gap-3',
+    );
+    expect(grid).not.toHaveClass('flex', 'min-w-max');
+
+    for (const status of ['PENDING', 'RUNNING', 'WAITING_DECISION', 'COMPLETED', 'FAILED']) {
+      const column = screen.getByTestId(`kanban-column-${status}`);
+      expect(column).toHaveClass('min-w-0');
+      expect(column).not.toHaveClass('w-56', 'shrink-0');
+    }
+  });
+
   it('shows an empty state with no nodes at all', () => {
     render(<WorkflowKanbanView definitionYaml={null} nodeRuns={[]} onSelectNode={vi.fn()} />);
     expect(screen.getByTestId('kanban-empty')).toBeInTheDocument();

@@ -184,7 +184,7 @@ test.describe('UI refresh acceptance', () => {
     for (const group of ['Operate', 'Build', 'Chat', 'System']) {
       await expect(page.getByText(group, { exact: true }).first()).toBeVisible();
     }
-    await expect(page.getByRole('link', { name: 'Runs' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Runs', exact: true })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
 
     await page.getByRole('button', { name: 'Toggle theme' }).click();

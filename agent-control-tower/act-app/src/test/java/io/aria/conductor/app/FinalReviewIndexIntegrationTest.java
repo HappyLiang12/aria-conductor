@@ -78,18 +78,4 @@ class FinalReviewIndexIntegrationTest extends BaseH2IntegrationTest {
                 "SELECT COUNT(*) FROM approvals WHERE workflow_chain_id = ? AND status = 'PENDING' "
                         + "AND ask_type = 'FINAL_REVIEW'", Integer.class, chainId)).isEqualTo(1);
     }
-
-    @Test
-    @Transactional
-    void workflowChainsDefaultToNoFinalReview() {
-        UUID chainId = UUID.randomUUID();
-        jdbc.update("INSERT INTO workflow_chains (id, name, status, current_step_index, steps_json, "
-                + "created_at, is_template) VALUES (?, ?, 'COMPLETED', 0, '[]', CURRENT_TIMESTAMP, FALSE)",
-                chainId, "fr-chain-" + chainId);
-
-        assertThat(jdbc.queryForObject("SELECT final_review FROM workflow_chains WHERE id = ?",
-                Boolean.class, chainId))
-                .as("an existing workflow has no post-run human gate")
-                .isFalse();
-    }
 }

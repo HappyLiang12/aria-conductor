@@ -247,8 +247,8 @@ jobs:
           echo "Testing /api/v1/dashboard/summary..."
           curl -sf http://localhost:8080/api/v1/dashboard/summary
           echo ""
-          echo "Testing /api/v1/workflows..."
-          curl -sf http://localhost:8080/api/v1/workflows
+          echo "Testing /api/v1/runs..."
+          curl -sf http://localhost:8080/api/v1/runs
           echo ""
           echo "Testing /api/v1/knowledge?type=WORKFLOW..."
           curl -sf "http://localhost:8080/api/v1/knowledge?type=WORKFLOW"

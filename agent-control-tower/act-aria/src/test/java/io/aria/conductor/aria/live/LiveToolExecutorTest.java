@@ -4,12 +4,10 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.agent.dto.AgentResponse;
 import io.aria.conductor.agent.dto.RunResponse;
-import io.aria.conductor.agent.dto.WorkflowResponse;
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.agent.service.AgentService;
 import io.aria.conductor.agent.service.RunService;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.Approval;
@@ -18,8 +16,6 @@ import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
-import io.aria.conductor.common.model.WorkflowChain;
-import io.aria.conductor.common.model.WorkflowStep;
 import io.aria.conductor.dashboard.dto.DashboardSummary;
 import io.aria.conductor.execution.approval.ApprovalQueryService;
 import io.aria.conductor.execution.controller.ApprovalController;
@@ -71,8 +67,6 @@ class LiveToolExecutorTest {
     @Mock
     private AgentService agentService;
     @Mock
-    private WorkflowService workflowService;
-    @Mock
     private RunRepository runRepository;
     @Mock
     private AgentRepository agentRepository;
@@ -87,7 +81,7 @@ class LiveToolExecutorTest {
 
     @BeforeEach
     void setUp() {
-        executor = new LiveToolExecutor(runService, approvalQueryService, agentService, workflowService,
+        executor = new LiveToolExecutor(runService, approvalQueryService, agentService,
                 runRepository, agentRepository, approvalRepository, skillRepository, writes,
                 Clock.fixed(NOW, ZoneId.of("Asia/Hong_Kong")));
     }
@@ -96,7 +90,7 @@ class LiveToolExecutorTest {
     void theFixedSetIsTheSevenReadsAndTheTwoGatedWrites() {
         assertThat(LiveToolExecutor.TOOL_NAMES).containsExactlyInAnyOrder(
                 "get_time", "get_run", "get_latest_conversation", "list_approvals",
-                "list_agents", "get_dashboard_summary", "get_workflow",
+                "list_agents", "get_dashboard_summary",
                 "list_skills", "list_runs", "get_agent",
                 "start_agent_run", "run_skill");
     }
@@ -130,7 +124,7 @@ class LiveToolExecutorTest {
         assertThat(((LiveToolExecutor.ToolOutcome.Failure) outcome).message())
                 .contains("run_agent")
                 .containsIgnoringCase("unknown");
-        verifyNoInteractions(runService, approvalQueryService, agentService, workflowService,
+        verifyNoInteractions(runService, approvalQueryService, agentService,
                 runRepository, agentRepository, approvalRepository);
     }
 
@@ -340,40 +334,6 @@ class LiveToolExecutorTest {
         assertThat(value.path("totalTokensBurned").asLong()).isEqualTo(9_000L);
         assertThat(value.path("runsWithoutUsage").asLong()).isEqualTo(4L);
         assertThat(value.path("activeAgents").asLong()).isEqualTo(3L);
-    }
-
-    @Test
-    void getWorkflowProjectsTheChainAndBoundsItsSteps() throws Exception {
-        UUID chainId = UUID.randomUUID();
-        List<WorkflowResponse.StepInfo> steps = new ArrayList<>();
-        for (int i = 0; i < 12; i++) {
-            steps.add(WorkflowResponse.StepInfo.builder()
-                    .index(i)
-                    .agentId(UUID.randomUUID())
-                    .promptTemplate("template")
-                    .status(WorkflowStep.Status.COMPLETED)
-                    .runId(UUID.randomUUID())
-                    .outputPreview("x".repeat(2_000))
-                    .build());
-        }
-        when(workflowService.getWorkflow(chainId)).thenReturn(WorkflowResponse.builder()
-                .id(chainId)
-                .name("chain")
-                .status(WorkflowChain.Status.RUNNING)
-                .currentStepIndex(2)
-                .totalSteps(12)
-                .steps(steps)
-                .build());
-
-        String raw = ((LiveToolExecutor.ToolOutcome.Value) executor.execute("get_workflow",
-                json.readTree("{\"id\":\"" + chainId + "\"}"))).json();
-        JsonNode value = json.readTree(raw);
-
-        assertThat(value.path("id").asText()).isEqualTo(chainId.toString());
-        assertThat(value.path("status").asText()).isEqualTo("RUNNING");
-        assertThat(value.path("totalSteps").asInt()).isEqualTo(12);
-        assertThat(value.path("steps").size()).isEqualTo(LiveToolExecutor.MAX_STEPS);
-        assertThat(raw.length()).isLessThanOrEqualTo(LiveToolExecutor.MAX_OUTPUT_CHARS);
     }
 
     @Test

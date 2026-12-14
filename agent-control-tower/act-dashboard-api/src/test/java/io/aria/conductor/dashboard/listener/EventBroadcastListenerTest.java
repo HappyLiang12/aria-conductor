@@ -20,7 +20,6 @@ import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.event.RunProgressEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
-import io.aria.conductor.common.event.WorkflowAdvancedEvent;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalMode;
@@ -29,7 +28,6 @@ import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.RiskTier;
 import io.aria.conductor.common.model.RunProgressEventEntity;
 import io.aria.conductor.common.model.RunStatus;
-import io.aria.conductor.common.model.WorkflowChain;
 import io.aria.conductor.common.repository.RunProgressEventRepository;
 import io.aria.conductor.dashboard.dto.WsBroadcastEvent;
 import io.aria.conductor.execution.approval.RunApprovalModeReader;
@@ -629,31 +627,6 @@ class EventBroadcastListenerTest {
         WsBroadcastEvent event = captureBroadcast();
         assertThat(event.type()).isEqualTo("kanban.assigning");
         assertThat(event.data()).containsEntry("itemId", "k-1");
-    }
-
-    @Test
-    void onWorkflowAdvanced_includesNextStepWhenNonNegative() {
-        UUID id = UUID.randomUUID();
-        listener.onWorkflowAdvanced(new WorkflowAdvancedEvent(this, id, "Pipeline", 1, 2,
-                WorkflowChain.Status.RUNNING));
-
-        WsBroadcastEvent event = captureBroadcast();
-        assertThat(event.type()).isEqualTo("workflow.advanced");
-        assertThat(event.data()).containsEntry("workflowId", id.toString())
-                .containsEntry("workflowName", "Pipeline")
-                .containsEntry("completedStep", 1)
-                .containsEntry("chainStatus", "RUNNING")
-                .containsEntry("nextStep", 2);
-    }
-
-    @Test
-    void onWorkflowAdvanced_omitsNextStepWhenNegative() {
-        listener.onWorkflowAdvanced(new WorkflowAdvancedEvent(this, UUID.randomUUID(), "Pipeline", 3, -1,
-                WorkflowChain.Status.COMPLETED));
-
-        WsBroadcastEvent event = captureBroadcast();
-        assertThat(event.data()).doesNotContainKey("nextStep");
-        assertThat(event.data()).containsEntry("chainStatus", "COMPLETED");
     }
 
     @Test

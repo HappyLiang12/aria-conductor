@@ -8,12 +8,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import io.aria.conductor.agent.dto.AgentResponse;
 import io.aria.conductor.agent.dto.RunResponse;
-import io.aria.conductor.agent.dto.WorkflowResponse;
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.agent.service.AgentService;
 import io.aria.conductor.agent.service.RunService;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.Agent;
@@ -80,7 +78,7 @@ public class LiveToolExecutor {
     /** The fixed, reviewed set the bridge may declare (spec X7/X15). */
     public static final Set<String> TOOL_NAMES = Set.of(
             "get_time", "get_run", "get_latest_conversation", "list_approvals",
-            "list_agents", "get_dashboard_summary", "get_workflow",
+            "list_agents", "get_dashboard_summary",
             "list_skills", "list_runs", "get_agent",
             "start_agent_run", "run_skill");
 
@@ -137,7 +135,6 @@ public class LiveToolExecutor {
     private final RunService runService;
     private final ApprovalQueryService approvalQueryService;
     private final AgentService agentService;
-    private final WorkflowService workflowService;
     private final RunRepository runRepository;
     private final AgentRepository agentRepository;
     private final ApprovalRepository approvalRepository;
@@ -150,13 +147,12 @@ public class LiveToolExecutor {
     public LiveToolExecutor(RunService runService,
                             ApprovalQueryService approvalQueryService,
                             AgentService agentService,
-                            WorkflowService workflowService,
                             RunRepository runRepository,
                             AgentRepository agentRepository,
                             ApprovalRepository approvalRepository,
                             SkillDefinitionRepository skillRepository,
                             LiveWriteService writes) {
-        this(runService, approvalQueryService, agentService, workflowService,
+        this(runService, approvalQueryService, agentService,
                 runRepository, agentRepository, approvalRepository, skillRepository, writes,
                 Clock.systemDefaultZone());
     }
@@ -164,7 +160,6 @@ public class LiveToolExecutor {
     LiveToolExecutor(RunService runService,
                      ApprovalQueryService approvalQueryService,
                      AgentService agentService,
-                     WorkflowService workflowService,
                      RunRepository runRepository,
                      AgentRepository agentRepository,
                      ApprovalRepository approvalRepository,
@@ -174,7 +169,6 @@ public class LiveToolExecutor {
         this.runService = runService;
         this.approvalQueryService = approvalQueryService;
         this.agentService = agentService;
-        this.workflowService = workflowService;
         this.runRepository = runRepository;
         this.agentRepository = agentRepository;
         this.approvalRepository = approvalRepository;
@@ -204,7 +198,6 @@ public class LiveToolExecutor {
                 case "list_approvals" -> value(approvalsView(approvalStatus(args)));
                 case "list_agents" -> value(agentsView());
                 case "get_dashboard_summary" -> value(dashboardView());
-                case "get_workflow" -> value(workflowView(requireUuid(args, "id", "chainId")));
                 case "list_skills" -> value(skillsView(skillStage(args), optionalBoolean(args, "enabled")));
                 case "list_runs" -> value(runsView(optionalUuid(args, "agentId"), optionalRunStatus(args)));
                 case "get_agent" -> value(agentView(requireUuid(args, "id", "agentId")));
@@ -591,29 +584,6 @@ public class LiveToolExecutor {
                 runningRuns, pendingDecisions, pendingReviews, runRepository.sumReportedUsage(),
                 runRepository.countWithoutReportedUsage(),
                 runRepository.countWithoutReportedUsageSince(startOfToday));
-    }
-
-    private Map<String, Object> workflowView(UUID chainId) {
-        WorkflowResponse chain = workflowService.getWorkflow(chainId);
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("id", chain.getId());
-        view.put("name", chain.getName());
-        view.put("status", chain.getStatus());
-        view.put("currentStepIndex", chain.getCurrentStepIndex());
-        view.put("totalSteps", chain.getTotalSteps());
-        List<WorkflowResponse.StepInfo> steps = chain.getSteps() == null ? List.of() : chain.getSteps();
-        List<Map<String, Object>> stepViews = new ArrayList<>();
-        for (WorkflowResponse.StepInfo step : steps.subList(0, Math.min(steps.size(), MAX_STEPS))) {
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("index", step.getIndex());
-            entry.put("agentId", step.getAgentId());
-            entry.put("status", step.getStatus());
-            entry.put("runId", step.getRunId());
-            entry.put("outputPreview", preview(step.getOutputPreview(), STEP_PREVIEW_CHARS));
-            stepViews.add(entry);
-        }
-        view.put("steps", stepViews);
-        return view;
     }
 
     /**

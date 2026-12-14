@@ -2,8 +2,6 @@ package io.aria.conductor.execution.engine;
 
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentSession;
@@ -82,8 +80,6 @@ class AgentLoopEngineAdmissionTest {
     @Mock PermissionCoordinator permissionCoordinator;
     @Mock SessionTrajectoryRepository trajectoryRepository;
     @Mock ApplicationEventPublisher eventPublisher;
-    @Mock WorkflowService workflowService;
-    @Mock WorkflowChainRepository workflowChainRepository;
     @Mock ProviderCeilingResolver ceilings;
     @Mock ContextManifestService manifestService;
     @Mock WorkspaceManager workspaceManager;
@@ -159,13 +155,12 @@ class AgentLoopEngineAdmissionTest {
 
         engine = new AgentLoopEngine(
                 runRepository, agentRepository, sessionStateManager, approvalGate,
-                permissionCoordinator, trajectoryRepository, eventPublisher, workflowService,
-                workflowChainRepository,
+                permissionCoordinator, trajectoryRepository, eventPublisher,
                 new ContextAssembler(List.of(new AgentPolicyContextContributor(agentRepository)),
                         ceilings, new ContextProperties()),
                 new ConversationHistoryLoader(runRepository, trajectoryRepository),
                 manifestService, new ContextProperties(), workspaceManager,
-                approvalRepository, coreExecutionServiceProvider, null /* DoDService */,
+                approvalRepository, coreExecutionServiceProvider,
                 coreRunLauncherProvider, recordingQueue, null /* KanbanRepository */,
                 inputCoordinator, new RunStreamRegistry());
         lenient().when(ceilings.ceilingFor(null)).thenReturn(Sensitivity.INTERNAL);
@@ -483,13 +478,12 @@ class AgentLoopEngineAdmissionTest {
     private AgentLoopEngine engineWith(RunAdmissionQueue queue, ApplicationEventPublisher publisher) {
         return new AgentLoopEngine(
                 runRepository, agentRepository, sessionStateManager, approvalGate,
-                permissionCoordinator, trajectoryRepository, publisher, workflowService,
-                workflowChainRepository,
+                permissionCoordinator, trajectoryRepository, publisher,
                 new ContextAssembler(List.of(new AgentPolicyContextContributor(agentRepository)),
                         ceilings, new ContextProperties()),
                 new ConversationHistoryLoader(runRepository, trajectoryRepository),
                 manifestService, new ContextProperties(), workspaceManager,
-                approvalRepository, coreExecutionServiceProvider, null /* DoDService */,
+                approvalRepository, coreExecutionServiceProvider,
                 coreRunLauncherProvider, queue, null /* KanbanRepository */,
                 inputCoordinator, new RunStreamRegistry());
     }

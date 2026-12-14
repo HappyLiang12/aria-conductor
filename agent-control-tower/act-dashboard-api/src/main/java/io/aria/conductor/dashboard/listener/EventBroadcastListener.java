@@ -20,7 +20,6 @@ import io.aria.conductor.common.event.RunProgressEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
 import io.aria.conductor.common.event.AuditLogEvent;
-import io.aria.conductor.common.event.WorkflowAdvancedEvent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.RunProgressEventEntity;
 import io.aria.conductor.common.repository.RunProgressEventRepository;
@@ -331,19 +330,6 @@ public class EventBroadcastListener {
         broadcast("kanban.assigning", Map.of(
                 "itemId", event.getItemId()
         ));
-    }
-
-    @EventListener
-    public void onWorkflowAdvanced(WorkflowAdvancedEvent event) {
-        Map<String, Object> data = new HashMap<>();
-        data.put("workflowId", event.getWorkflowId().toString());
-        data.put("workflowName", event.getWorkflowName());
-        data.put("completedStep", event.getCompletedStep());
-        data.put("chainStatus", event.getChainStatus().name());
-        if (event.getNextStep() >= 0) {
-            data.put("nextStep", event.getNextStep());
-        }
-        broadcast("workflow.advanced", data);
     }
 
     private void broadcast(String type, Map<String, Object> data) {

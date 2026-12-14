@@ -67,10 +67,6 @@ class ToolCatalogParityTest {
     @Test
     void theFullNameToPolicyMapIsPinned() {
         Map<String, ToolPolicy> expected = new LinkedHashMap<>();
-        // workflows
-        expected.put("list_workflow_templates", ToolPolicy.WORKER_READ);
-        expected.put("instantiate_workflow_template", ToolPolicy.WORKER_WRITE);
-        expected.put("get_workflow", ToolPolicy.WORKER_READ);
         // knowledge
         expected.put("list_knowledge", ToolPolicy.WORKER_READ);
         expected.put("store_knowledge", ToolPolicy.WORKER_WRITE);
@@ -111,10 +107,6 @@ class ToolCatalogParityTest {
         expected.put("transition_kanban_item", ToolPolicy.WORKER_WRITE);
         // dashboard
         expected.put("get_dashboard_summary", ToolPolicy.WORKER_READ);
-        // definition of done
-        expected.put("init_dod", ToolPolicy.WORKER_WRITE);
-        expected.put("submit_dod_review", ToolPolicy.WORKER_WRITE);
-        expected.put("get_dod_status", ToolPolicy.WORKER_READ);
         // reports
         expected.put("generate_report", ToolPolicy.WORKER_WRITE);
         expected.put("list_reports", ToolPolicy.WORKER_READ);
@@ -225,15 +217,15 @@ class ToolCatalogParityTest {
     }
 
     /**
-     * The memory surface is eight tools on top of the 59-descriptor catalog, plus the
+     * The memory surface is eight tools on top of the remaining catalog, plus the
      * glasses {@code ar_render}, the live turn's {@code get_time} and R3's
-     * {@code ask_knowledge}: 68 registered names, 70 descriptors including the two
+     * {@code ask_knowledge}: 62 registered names, 64 descriptors including the two
      * core-native web tools.
      */
     @Test
     void theCatalogCoversTheMemorySurface() {
-        assertThat(catalog.tools()).hasSize(70);
-        assertThat(catalog.names()).hasSize(68);
+        assertThat(catalog.tools()).hasSize(64);
+        assertThat(catalog.names()).hasSize(62);
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
                 .hasSize(9);
@@ -265,8 +257,8 @@ class ToolCatalogParityTest {
                     .contains("ar_render (WORKER_READ)")
                     // R3: the ask tool is visible with its own class, not hidden as operator-only.
                     .contains("ask_knowledge (APPROVAL_REQUIRED)");
-            // 70 descriptors minus the 9 operator-only entries.
-            assertThat(section.content().lines()).hasSize(61);
+            // 64 descriptors minus the 9 operator-only entries.
+            assertThat(section.content().lines()).hasSize(55);
             assertThat(section.content().length()).isLessThan(3_000);
             assertThat(section.truncated()).isFalse();
         });

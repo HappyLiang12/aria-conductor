@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MigrationIntegrationTest extends BaseH2IntegrationTest {
 
     private static final List<String> KEY_TABLES = List.of(
-            "agents", "runs", "approvals", "knowledge_items", "workflow_chains", "tool_definitions",
+            "agents", "runs", "approvals", "knowledge_items", "kanban_items", "tool_definitions",
             "core_credentials", "acp_permission_request");
 
     @Autowired
@@ -130,6 +130,30 @@ class MigrationIntegrationTest extends BaseH2IntegrationTest {
                 + "OR config_key LIKE 'circuit.breaker.%' OR config_key LIKE 'adk.%'")).isZero();
         assertThat(count("SELECT COUNT(*) FROM system_config WHERE config_key = 'v69.survivor.config'"))
                 .as("unrelated configuration must be preserved").isEqualTo(1);
+    }
+
+    /**
+     * V89 drops the legacy SDD workflow/DoD storage and the seeded development-workflow
+     * template. Standalone kanban and the remaining knowledge rows must survive, so the
+     * drop is asserted alongside the tables that are still there.
+     */
+    @Test
+    void v89_dropsLegacyWorkflowAndDodStorage_andKeepsKanbanAndKnowledge() {
+        for (String table : List.of("workflow_chains", "dod_records", "dod_stage_reviews", "evidence_items")) {
+            Integer tables = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE UPPER(TABLE_NAME) = ?",
+                    Integer.class, table.toUpperCase());
+            assertThat(tables).as("table %s must be dropped by V89", table).isZero();
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM knowledge_items "
+                        + "WHERE id = CAST('d0000001-0000-0000-0000-000000000001' AS UUID)",
+                Integer.class))
+                .as("the legacy development-workflow template seed must be gone")
+                .isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM kanban_items", Integer.class))
+                .as("standalone kanban storage must survive")
+                .isNotNull();
     }
 
     private UUID insertAsk(UUID runId, String askType, String source) {

@@ -24,8 +24,6 @@ class McpEndpointIntegrationTest {
     @LocalServerPort
     int port;
 
-    @MockitoBean io.aria.conductor.knowledge.service.WorkflowTemplateService workflowTemplateService;
-    @MockitoBean io.aria.conductor.agent.service.WorkflowService workflowService;
     @MockitoBean io.aria.conductor.execution.mcp.McpProperties mcpProperties;
     @MockitoBean io.aria.conductor.knowledge.service.KnowledgeService knowledgeService;
     @MockitoBean io.aria.conductor.execution.approval.ApprovalQueryService approvalQueryService;
@@ -41,7 +39,6 @@ class McpEndpointIntegrationTest {
     @MockitoBean io.aria.conductor.execution.repository.SessionTrajectoryRepository sessionTrajectoryRepository;
     @MockitoBean io.aria.conductor.execution.kanban.KanbanService kanbanService;
     @MockitoBean io.aria.conductor.execution.kanban.KanbanTransitionService kanbanTransitionService;
-    @MockitoBean io.aria.conductor.execution.dod.DoDService dodService;
     @MockitoBean io.aria.conductor.execution.housekeeping.HousekeepingService housekeepingService;
     @MockitoBean io.aria.conductor.dashboard.report.ReportService reportService;
     @MockitoBean io.aria.conductor.knowledge.selfimprove.SkillDefinitionRepository skillDefinitionRepository;

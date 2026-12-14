@@ -20,7 +20,7 @@ describe('eventLabel', () => {
     expect(eventLabel('thinking')).toBe('Thinking');
   });
 
-  it('maps kanban, knowledge, report and workflow event types', () => {
+  it('maps kanban, knowledge and report event types', () => {
     expect(eventLabel('kanban.created')).toBe('Kanban Item Created');
     expect(eventLabel('kanban.transitioned')).toBe('Kanban Item Transitioned');
     expect(eventLabel('knowledge.submitted')).toBe('Knowledge Submitted');
@@ -28,9 +28,6 @@ describe('eventLabel', () => {
     expect(eventLabel('knowledge.retired')).toBe('Knowledge Retired');
     expect(eventLabel('report.generated')).toBe('Report Generated');
     expect(eventLabel('report.amended')).toBe('Report Amended');
-    expect(eventLabel('workflow.started')).toBe('Workflow Started');
-    expect(eventLabel('workflow.completed')).toBe('Workflow Completed');
-    expect(eventLabel('workflow.advanced')).toBe('Workflow Advanced');
   });
 
   it('falls back to the raw type for unknown events', () => {

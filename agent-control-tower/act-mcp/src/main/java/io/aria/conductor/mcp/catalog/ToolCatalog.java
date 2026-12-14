@@ -49,15 +49,6 @@ public class ToolCatalog implements ToolCatalogProvider {
                     + "on that run.";
 
     private static final List<ToolDescriptor> TOOLS = List.of(
-            // workflows
-            read("list_workflow_templates",
-                    "List APPROVED workflow templates. Returns templates plus totalApproved. Optional intent keywords filter by a literal substring of name or description; an empty templates list with a positive totalApproved means no match, so retry with a blank intent before concluding none exist.",
-                    true),
-            write("instantiate_workflow_template",
-                    "Instantiate an APPROVED workflow template into a runnable chain. Returns the chain JSON including id. Use list_workflow_templates first to obtain templateId."),
-            read("get_workflow",
-                    "Get a workflow chain by id: status (PENDING/RUNNING/WAITING_APPROVAL/COMPLETED/FAILED/CANCELLED), steps with runIds and output previews.",
-                    true),
             // knowledge
             read("list_knowledge",
                     "List knowledge items. Optional type (SKILL/SCRIPT/PROMPT/TOOL/TEMPLATE/GUIDELINE/WORKFLOW/SPEC) and status (DRAFT/PENDING/APPROVED/REJECTED/RETIRED).",
@@ -157,14 +148,6 @@ public class ToolCatalog implements ToolCatalogProvider {
             // dashboard
             read("get_dashboard_summary",
                     "Get the dashboard summary: active (healthy + degraded) agents, the healthy/degraded split, running runs, the one pending-decisions count (all open human decisions), the legacy post-run review count, and recorded tokens. Same shape and definitions as GET /api/v1/dashboard/summary.",
-                    true),
-            // definition of done
-            write("init_dod",
-                    "Initialize the Definition-of-Done stage gate for a task (idempotent — returns the existing record when one exists). Optional taskType is recorded for reporting."),
-            write("submit_dod_review",
-                    "Submit a Definition-of-Done stage review for the task's current stage. passed=true advances the stage; passed=false on a required stage (dev/qa) blocks advancement and on an optional stage skips it."),
-            read("get_dod_status",
-                    "Get the Definition-of-Done status for a task: current stage, overall status, per-stage roll-up (PENDING/PASSED/FAILED/SKIPPED) and evidence count.",
                     true),
             // reports
             write("generate_report",

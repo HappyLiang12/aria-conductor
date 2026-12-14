@@ -19,16 +19,11 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * T43 Item 2 (Major): the Aria policy told the model to "always use {@code instantiate_template}"
- * and "NEVER use {@code create_workflow}". Neither name is on the surface Aria calls: the only
- * registered workflow-instantiation tool is {@code instantiate_workflow_template}
- * ({@code WorkflowTools.java:42}), and {@code create_workflow} lives only in the TypeScript MCP
- * package, which a run is not wired to ({@code RunMcpWiring} wires the backend endpoint).
- *
- * <p>The pins in {@code AriaPromptContributorTest} were moved to the real name, but a content pin
- * can only hold the sentence it was written against. This test holds the <em>rule</em>: every
- * snake_case token the policy names must be a registered tool name, so the next drift fails here
- * instead of degrading a live turn into an unknown-tool call. It lives in act-mcp because only this
+ * The Aria policy names platform tools in prose (for example {@code recall_memory},
+ * {@code remember_fact} and {@code query_knowledge}). A content pin can only hold the
+ * sentence it was written against; this test holds the <em>rule</em>: every snake_case
+ * token the policy names must be a registered tool name, so drift fails here instead of
+ * degrading a live turn into an unknown-tool call. It lives in act-mcp because only this
  * module sees both the prompt (act-aria) and the catalog.
  */
 class AriaPromptToolNamesTest {
@@ -46,9 +41,9 @@ class AriaPromptToolNamesTest {
         Set<String> mentioned = toolShapedTokens(policyContent());
 
         assertThat(mentioned)
-                .as("the extractor must find the workflow tool the policy instructs Aria to use")
+                .as("the extractor must find the memory tool the policy instructs Aria to use")
                 .isNotEmpty()
-                .contains("instantiate_workflow_template", "list_workflow_templates");
+                .contains("recall_memory", "remember_fact", "query_knowledge");
         assertThat(unregistered(mentioned))
                 .as("the policy names a tool that is not on the platform MCP surface")
                 .isEmpty();
@@ -61,10 +56,10 @@ class AriaPromptToolNamesTest {
      */
     @Test
     void theCheckRejectsAMisspelledToolNameAndAcceptsARealOneBesideIt() {
-        Set<String> mentioned = toolShapedTokens("use instantiate_templete first, then list_agents");
+        Set<String> mentioned = toolShapedTokens("use recall_memorey first, then list_agents");
 
-        assertThat(mentioned).containsExactlyInAnyOrder("instantiate_templete", "list_agents");
-        assertThat(unregistered(mentioned)).containsExactly("instantiate_templete");
+        assertThat(mentioned).containsExactlyInAnyOrder("recall_memorey", "list_agents");
+        assertThat(unregistered(mentioned)).containsExactly("recall_memorey");
     }
 
     private Set<String> toolShapedTokens(String text) {

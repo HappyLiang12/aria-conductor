@@ -82,10 +82,6 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
     /** HITL ask surface: asks linked to a kanban card. */
     List<Approval> findByKanbanItemId(String kanbanItemId);
 
-    /** The open (PENDING) human decision, if any: at most one per chain. */
-    Optional<Approval> findByWorkflowChainIdAndStatusAndAskType(
-            UUID workflowChainId, ApprovalStatus status, Approval.AskType askType);
-
     /**
      * The run's open human decisions, oldest first. A run has at most one
      * (single decision model): ask creation goes through
@@ -99,42 +95,6 @@ public interface ApprovalRepository extends JpaRepository<Approval, UUID> {
            "and a.askType <> io.aria.conductor.common.model.Approval.AskType.REVIEW_REQUEST " +
            "order by a.requestedAt, a.id")
     List<Approval> findOpenDecisionsForRun(@Param("runId") UUID runId);
-
-    /**
-     * The one-final-review-per-chain write (single decision model). Insert-if-absent
-     * in a single statement: a duplicate publish, a retried completion event or a
-     * concurrent publisher inserts no second row and reads 0. The V85 partial
-     * unique index is the database-level backstop for an interleaving this
-     * statement still loses.
-     *
-     * <p>Callers must be @Transactional; the statement bypasses the persistence
-     * context (nothing is loaded or flushed).
-     *
-     * <p>The same run guard is part of this statement: a completed run that still
-     * owns an open decision (a question, another review) does not also get a
-     * final review, so no run ever holds two PENDING decisions.
-     *
-     * @return 1 when the decision was opened, 0 when the chain already had one
-     */
-    @Modifying
-    @Query(value = "insert into approvals (id, run_id, status, reason, requested_at, approval_type, ask_type, "
-            + "source, content, context_md, workflow_chain_id) "
-            + "select :id, :runId, 'PENDING', :reason, :now, 'TOOL_CALL', 'FINAL_REVIEW', 'LEGACY_GATE', "
-            + ":content, :contextMd, :chainId "
-            + "where not exists (select 1 from approvals a where a.workflow_chain_id = :chainId "
-            + "and a.status = 'PENDING' and a.ask_type = 'FINAL_REVIEW') "
-            // At most one open decision per run: the completed run's own open
-            // decision (a question, or another review) wins over a second one.
-            + "and not exists (select 1 from approvals b where b.run_id = :runId "
-            + "and b.status = 'PENDING' and b.ask_type <> 'REVIEW_REQUEST')",
-            nativeQuery = true)
-    int insertFinalReviewIfAbsent(@Param("id") UUID id,
-                                  @Param("runId") UUID runId,
-                                  @Param("chainId") UUID chainId,
-                                  @Param("content") String content,
-                                  @Param("contextMd") String contextMd,
-                                  @Param("reason") String reason,
-                                  @Param("now") Instant now);
 
     List<Approval> findByStatusAndKanbanItemId(ApprovalStatus status, String kanbanItemId);
 

@@ -199,9 +199,7 @@ class CoreE2ePackagingIntegrationTest {
                     "harness/io/aria/conductor/test/TestDataBuilder$SystemConfigBuilder.class",
                     "harness/io/aria/conductor/test/TestDataBuilder$ToolCallBuilder.class",
                     "harness/io/aria/conductor/test/TestDataBuilder$ToolDefinitionBuilder.class",
-                    "harness/io/aria/conductor/test/TestDataBuilder$ToolPackBuilder.class",
-                    "harness/io/aria/conductor/test/TestDataBuilder$WorkflowChainBuilder.class",
-                    "harness/io/aria/conductor/test/TestDataBuilder$WorkflowStepBuilder.class");
+                    "harness/io/aria/conductor/test/TestDataBuilder$ToolPackBuilder.class");
 
             // lib/: the runtime dependency jars (module jars and production third-party jars).
             assertThat(files).contains(

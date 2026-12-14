@@ -36,7 +36,6 @@ import {
  *  - ops-approval-surface.spec.ts (approving from an operator surface)
  *  - api/approval-denial.api.spec.ts (denial reason persists, no denied effect)
  *  - api/git-pack-gate.api.spec.ts (block-then-resume)
- *  - the permission half of api/mcp-sdd-workflow.api.spec.ts
  *
  * Reach path (LLM-free, CI-safe): pin a task-capable opencode agent on a kanban
  * card, dispatch it, and the deterministic peer scenario raises the native

@@ -1,11 +1,7 @@
 package io.aria.conductor.execution.engine;
 
-import io.aria.conductor.agent.dto.CreateWorkflowRequest;
-import io.aria.conductor.agent.dto.WorkflowResponse;
 import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
-import io.aria.conductor.agent.repository.WorkflowChainRepository;
-import io.aria.conductor.agent.service.WorkflowService;
 import io.aria.conductor.common.event.ApprovalRequestedEvent;
 import io.aria.conductor.common.event.RunCompletedEvent;
 import io.aria.conductor.common.event.RunInputReceivedEvent;
@@ -38,7 +34,6 @@ import io.aria.conductor.execution.runtime.RunTerminatedDuringLaunchException;
 import io.aria.conductor.execution.runtime.UsageSnapshot;
 import io.aria.conductor.execution.approval.ApprovalGate;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
-import io.aria.conductor.execution.dod.DoDService;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanRepository;
 import io.aria.conductor.execution.runtime.RunInputCoordinator;
@@ -55,7 +50,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
-import org.yaml.snakeyaml.Yaml;
 
 import org.springframework.lang.Nullable;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -85,8 +79,6 @@ public class AgentLoopEngine {
     private final PermissionCoordinator permissionCoordinator;
     private final SessionTrajectoryRepository trajectoryRepository;
     private final ApplicationEventPublisher eventPublisher;
-    private final WorkflowService workflowService;
-    private final WorkflowChainRepository workflowChainRepository;
     /**
      * The one prompt pipeline (spec §8.2/§8.5): the engine assembles the
      * envelope, loads bounded history and records the manifest; it no longer
@@ -111,7 +103,6 @@ public class AgentLoopEngine {
      * in the queue (card in TODO) until a slot frees.
      */
     private final RunAdmissionQueue admission;
-    private final DoDService dodService;
     /**
      * Card lookup for the clarification ask's kanban link (Plan B task 6): the
      * card whose {@code linkedRunId} points at the parked run carries the ask.
@@ -140,8 +131,6 @@ public class AgentLoopEngine {
                            PermissionCoordinator permissionCoordinator,
                            SessionTrajectoryRepository trajectoryRepository,
                            ApplicationEventPublisher eventPublisher,
-                           WorkflowService workflowService,
-                           WorkflowChainRepository workflowChainRepository,
                            ContextAssembler contextAssembler,
                            ConversationHistoryLoader historyLoader,
                            ContextManifestService manifestService,
@@ -149,7 +138,6 @@ public class AgentLoopEngine {
                            WorkspaceManager workspaceManager,
                            ApprovalRepository approvalRepository,
                            ObjectProvider<CoreExecutionService> coreExecutionServiceProvider,
-                           DoDService dodService,
                            ObjectProvider<CoreRunLauncher> coreRunLauncherProvider,
                            RunAdmissionQueue admission,
                            KanbanRepository kanbanRepository,
@@ -162,8 +150,6 @@ public class AgentLoopEngine {
         this.permissionCoordinator = permissionCoordinator;
         this.trajectoryRepository = trajectoryRepository;
         this.eventPublisher = eventPublisher;
-        this.workflowService = workflowService;
-        this.workflowChainRepository = workflowChainRepository;
         this.contextAssembler = contextAssembler;
         this.historyLoader = historyLoader;
         this.manifestService = manifestService;
@@ -173,7 +159,6 @@ public class AgentLoopEngine {
         this.coreExecutionServiceProvider = coreExecutionServiceProvider;
         this.coreRunLauncherProvider = coreRunLauncherProvider;
         this.admission = admission;
-        this.dodService = dodService;
         this.kanbanRepository = kanbanRepository;
         this.inputCoordinator = inputCoordinator;
         this.streamRegistry = streamRegistry;
@@ -842,195 +827,6 @@ public class AgentLoopEngine {
             log.warn("Failed to record the termination intent for cancelled run {}: {}",
                     event.getRunId(), e.getMessage(), e);
         }
-    }
-
-    /**
-     * Execute a workflow directly from a YAML template, bypassing Aria LLM orchestration.
-     * Each step creates a Run that executes sequentially on a virtual thread.
-     * <p>
-     * The YAML is parsed into {@link WorkflowStep}s, parameters are substituted,
-     * and the result is delegated to {@link WorkflowService#createAndStart} which
-     * handles chain persistence, first-step start, and subsequent step advancement
-     * via WorkflowAutoChainer.
-     *
-     * @param yamlContent the YAML workflow template content
-     * @param parameters  optional parameter map for {@code {key}} substitution in prompt templates
-     * @return the created {@link WorkflowChain} entity
-     */
-    public WorkflowChain executeWorkflowFromYaml(String yamlContent, Map<String, String> parameters) {
-        log.info("Executing workflow from YAML template, content length={}", yamlContent.length());
-
-        // Parse YAML to steps
-        List<WorkflowStep> steps = parseYamlToSteps(yamlContent);
-        if (steps.isEmpty()) {
-            throw new IllegalArgumentException("YAML template contains no steps");
-        }
-
-        // Substitute parameters in each step's promptTemplate
-        if (parameters != null) {
-            for (WorkflowStep step : steps) {
-                String prompt = step.getPromptTemplate();
-                if (prompt != null) {
-                    for (Map.Entry<String, String> entry : parameters.entrySet()) {
-                        if ("{previousOutput}".equals("{" + entry.getKey() + "}")) continue;
-                        prompt = prompt.replace("{" + entry.getKey() + "}",
-                                entry.getValue() != null ? entry.getValue() : "");
-                    }
-                    step.setPromptTemplate(prompt);
-                }
-            }
-        }
-
-        // Build CreateWorkflowRequest
-        List<CreateWorkflowRequest.StepDef> stepDefs = steps.stream()
-                .map(s -> CreateWorkflowRequest.StepDef.builder()
-                        .agentId(s.getAgentId())
-                        .promptTemplate(s.getPromptTemplate())
-                        .maxIterations(s.getMaxIterations())
-                        .kind(s.getKind() != null ? s.getKind() : WorkflowStep.StepKind.GENERIC)
-                        .build())
-                .toList();
-
-        CreateWorkflowRequest request = CreateWorkflowRequest.builder()
-                .name("yaml-workflow-" + Instant.now().toEpochMilli())
-                // Opt-in chain sign-off: a root-level `final_review: true` opts the
-                // chain into exactly one FINAL_REVIEW decision at completion; absent
-                // or false leaves the default chain with no post-run human gate.
-                .finalReview(parseYamlFinalReview(yamlContent))
-                .steps(stepDefs)
-                .build();
-
-        // Delegate to WorkflowService which handles chain creation + first step start.
-        // WorkflowAutoChainer will advance subsequent steps when runs complete.
-        WorkflowResponse response = workflowService.createAndStart(request);
-
-        // SDD wiring for YAML-defined BA/DEV/QA chains (mirrors instantiateTemplate):
-        // custom DoD stages. Per-run kanban items are created exclusively by
-        // RunKanbanAutoCreator — no chain-level kanban item here.
-        boolean isSdd = steps.stream().anyMatch(s ->
-                s.getKind() == WorkflowStep.StepKind.BA
-                || s.getKind() == WorkflowStep.StepKind.DEV
-                || s.getKind() == WorkflowStep.StepKind.QA);
-        if (isSdd) {
-            dodService.init(response.getId().toString(), "SDD", List.of("dev", "qa"));
-        }
-
-        // Load and return the full chain entity
-        return workflowChainRepository.findById(response.getId())
-                .orElseThrow(() -> new ResourceNotFoundException("WorkflowChain", response.getId()));
-    }
-
-    /**
-     * Parse a YAML template string into a list of {@link WorkflowStep}s.
-     * Uses SnakeYAML directly to avoid a circular dependency on act-knowledge.
-     */
-    @SuppressWarnings("unchecked")
-    private List<WorkflowStep> parseYamlToSteps(String yamlContent) {
-        if (yamlContent == null || yamlContent.isBlank()) return Collections.emptyList();
-
-        Yaml yaml = new Yaml();
-        Map<String, Object> doc = yaml.load(yamlContent);
-        if (doc == null) return Collections.emptyList();
-
-        List<Map<String, Object>> rawSteps = (List<Map<String, Object>>) doc.get("steps");
-        if (rawSteps == null || rawSteps.isEmpty()) return Collections.emptyList();
-
-        List<WorkflowStep> result = new ArrayList<>();
-        for (Map<String, Object> raw : rawSteps) {
-            WorkflowStep step = new WorkflowStep();
-
-            // Resolve agent ID
-            Object agentIdVal = raw.get("agent_id");
-            if (agentIdVal != null && !agentIdVal.toString().isBlank()) {
-                try {
-                    step.setAgentId(UUID.fromString(agentIdVal.toString()));
-                } catch (IllegalArgumentException e) {
-                    log.warn("Invalid agent_id '{}', will attempt role resolution", agentIdVal);
-                    UUID resolved = resolveAgentIdByRole(raw.get("agent_role") != null ? raw.get("agent_role").toString() : null);
-                    step.setAgentId(resolved);
-                }
-            } else {
-                // Fall back to role-based resolution
-                String role = raw.get("agent_role") != null ? raw.get("agent_role").toString() : null;
-                step.setAgentId(resolveAgentIdByRole(role));
-            }
-
-            if (step.getAgentId() == null) {
-                String role = raw.get("agent_role") != null ? raw.get("agent_role").toString() : "unknown";
-                throw new IllegalArgumentException(
-                    "Cannot resolve agent for YAML step: role='" + role + "'. " +
-                    "Provide a valid agent_id or agent_role that matches an existing agent.");
-            }
-
-            Object promptVal = raw.get("prompt_template");
-            step.setPromptTemplate(promptVal != null ? promptVal.toString() : "");
-
-            Object maxIter = raw.get("max_iterations");
-            if (maxIter instanceof Number) {
-                step.setMaxIterations(((Number) maxIter).intValue());
-            } else {
-                step.setMaxIterations(3);
-            }
-
-            // SDD step kind (case-normalised; unknown/missing -> GENERIC).
-            Object kindVal = raw.get("kind");
-            step.setKind(parseStepKind(kindVal != null ? kindVal.toString() : null));
-
-            step.setStatus(WorkflowStep.Status.PENDING);
-            result.add(step);
-        }
-        return result;
-    }
-
-    /** Parse a step kind with case normalisation; null/unknown -> GENERIC. */
-    /**
-     * Read the root-level {@code final_review} flag of a YAML workflow template.
-     * Only an explicit boolean true opts in; a missing key, a blank template or an
-     * unparseable document leaves the chain on the default (no post-run gate).
-     */
-    static boolean parseYamlFinalReview(String yamlContent) {
-        if (yamlContent == null || yamlContent.isBlank()) {
-            return false;
-        }
-        try {
-            Object doc = new Yaml().load(yamlContent);
-            if (!(doc instanceof Map<?, ?> map)) {
-                return false;
-            }
-            Object flag = map.get("final_review");
-            return Boolean.TRUE.equals(flag) || "true".equalsIgnoreCase(String.valueOf(flag).trim());
-        } catch (RuntimeException e) {
-            log.warn("Could not read final_review from the YAML workflow: {}", e.getMessage());
-            return false;
-        }
-    }
-
-    /** Parse a step kind with case normalisation; null/unknown -> GENERIC. */
-    private static WorkflowStep.StepKind parseStepKind(String raw) {
-        if (raw == null || raw.isBlank()) return WorkflowStep.StepKind.GENERIC;
-        try {
-            return WorkflowStep.StepKind.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
-        } catch (IllegalArgumentException e) {
-            log.warn("Unknown workflow step kind '{}', defaulting to GENERIC", raw);
-            return WorkflowStep.StepKind.GENERIC;
-        }
-    }
-
-    /**
-     * Resolve an agent ID from a role string.
-     */
-    private UUID resolveAgentIdByRole(String role) {
-        if (role == null || role.isBlank()) {
-            log.warn("No agent_role provided, cannot resolve agent ID");
-            return null;
-        }
-        return agentRepository.findByRole(role).stream()
-                .findFirst()
-                .map(Agent::getId)
-                .orElseGet(() -> {
-                    log.warn("No agent found for role '{}'", role);
-                    return null;
-                });
     }
 
     // ---- Run dispatch ----

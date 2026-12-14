@@ -157,27 +157,6 @@ export async function expandTestStaleAgents(page: Page): Promise<Locator> {
   return rail;
 }
 
-export interface SeedWorkflowOpts {
-  name?: string;
-  steps?: Array<{ agentId: string; promptTemplate: string; maxIterations?: number }>;
-}
-
-/** POST /workflows — creates a chain and starts executing it immediately. */
-export async function seedWorkflow(
-  request: APIRequestContext,
-  agentId: string,
-  opts: SeedWorkflowOpts = {},
-) {
-  const { status, data } = await apiCall(request, 'POST', '/workflows', {
-    name: opts.name ?? uniqueName('e2e-wf'),
-    steps: opts.steps ?? [{ agentId, promptTemplate: 'Say hello briefly', maxIterations: 1 }],
-  });
-  if (status !== 201 && status !== 200) {
-    throw new Error(`seedWorkflow failed: HTTP ${status} ${JSON.stringify(data)}`);
-  }
-  return data;
-}
-
 export interface SeedKnowledgeOpts {
   name?: string;
   type?: 'SKILL' | 'SCRIPT' | 'PROMPT' | 'TOOL' | 'TEMPLATE' | 'GUIDELINE' | 'WORKFLOW';
@@ -690,38 +669,6 @@ export function toggleSkill(request: APIRequestContext, id: string) {
 /** POST /agents/{id}/skills — assign an existing skill to an agent. */
 export function assignSkill(request: APIRequestContext, agentId: string, skillId: string) {
   return apiCall(request, 'POST', `/agents/${agentId}/skills`, { skillId });
-}
-
-/** POST /workflows/{id}/cancel. */
-export function cancelWorkflow(request: APIRequestContext, id: string) {
-  return apiCall(request, 'POST', `/workflows/${id}/cancel`);
-}
-
-/** POST /workflows/{id}/retry — retry a failed step by index. */
-export function retryWorkflow(request: APIRequestContext, id: string, stepIndex: number) {
-  return apiCall(request, 'POST', `/workflows/${id}/retry`, { stepIndex });
-}
-
-/** DELETE /workflows/{id}. */
-export function deleteWorkflow(request: APIRequestContext, id: string) {
-  return apiCall(request, 'DELETE', `/workflows/${id}`);
-}
-
-/** POST /workflows/merge — concatenate >=2 source chains into a new one. */
-export function mergeWorkflows(request: APIRequestContext, sourceIds: string[], name: string) {
-  return apiCall(request, 'POST', '/workflows/merge', { sourceIds, name });
-}
-
-/** POST /workflows/execute-yaml — run a workflow straight from YAML. */
-export function executeYamlWorkflow(
-  request: APIRequestContext,
-  yamlContent: string,
-  parameters?: Record<string, string>,
-) {
-  return apiCall(request, 'POST', '/workflows/execute-yaml', {
-    yamlContent,
-    ...(parameters ? { parameters } : {}),
-  });
 }
 
 /**

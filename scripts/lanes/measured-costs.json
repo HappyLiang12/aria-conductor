@@ -56,15 +56,14 @@
    }
   },
   "act-agent": {
-   "classes": 20,
-   "tests": 283,
+   "classes": 12,
+   "tests": 221,
    "skipped": 0,
-   "classSumSec": 6.143,
+   "classSumSec": 5.214,
    "byClass": {
     "io.aria.conductor.agent.controller.RunControllerTest": 0.259,
     "io.aria.conductor.agent.controller.RunProgressControllerTest": 0.022,
     "io.aria.conductor.agent.controller.SystemConfigControllerTest": 0.101,
-    "io.aria.conductor.agent.controller.WorkflowControllerTest": 0.675,
     "io.aria.conductor.agent.eligibility.AgentPickupEligibilityTest": 0.005,
     "io.aria.conductor.agent.listener.AuditEventListenerTest": 0.29,
     "io.aria.conductor.agent.repository.BoundedRunHistoryQueryTest": 3.781,
@@ -73,20 +72,12 @@
     "io.aria.conductor.agent.service.LlmProviderServiceTest": 0.165,
     "io.aria.conductor.agent.service.RunCancellationWriterTest": 0.004,
     "io.aria.conductor.agent.service.RunServiceTest": 0.197,
-    "io.aria.conductor.agent.service.SystemConfigServiceTest": 0.046,
-    "io.aria.conductor.agent.service.WorkflowServiceChainMembershipTest": 0.011,
-    "io.aria.conductor.agent.service.WorkflowServiceExistingTest": 0.019,
-    "io.aria.conductor.agent.service.WorkflowServiceLifecycleTest": 0.091,
-    "io.aria.conductor.agent.service.WorkflowServiceSddGuardTest": 0.078,
-    "io.aria.conductor.agent.service.WorkflowServiceSddTest": 0.036,
-    "io.aria.conductor.agent.service.WorkflowServiceTest": 0.003,
-    "io.aria.conductor.agent.service.WorkflowServiceWorkspaceRootTest": 0.016
+    "io.aria.conductor.agent.service.SystemConfigServiceTest": 0.046
    },
    "testsByClass": {
     "io.aria.conductor.agent.controller.RunControllerTest": 19,
     "io.aria.conductor.agent.controller.RunProgressControllerTest": 3,
     "io.aria.conductor.agent.controller.SystemConfigControllerTest": 13,
-    "io.aria.conductor.agent.controller.WorkflowControllerTest": 13,
     "io.aria.conductor.agent.eligibility.AgentPickupEligibilityTest": 8,
     "io.aria.conductor.agent.listener.AuditEventListenerTest": 9,
     "io.aria.conductor.agent.repository.BoundedRunHistoryQueryTest": 2,
@@ -95,21 +86,14 @@
     "io.aria.conductor.agent.service.LlmProviderServiceTest": 23,
     "io.aria.conductor.agent.service.RunCancellationWriterTest": 4,
     "io.aria.conductor.agent.service.RunServiceTest": 86,
-    "io.aria.conductor.agent.service.SystemConfigServiceTest": 21,
-    "io.aria.conductor.agent.service.WorkflowServiceChainMembershipTest": 5,
-    "io.aria.conductor.agent.service.WorkflowServiceExistingTest": 7,
-    "io.aria.conductor.agent.service.WorkflowServiceLifecycleTest": 16,
-    "io.aria.conductor.agent.service.WorkflowServiceSddGuardTest": 3,
-    "io.aria.conductor.agent.service.WorkflowServiceSddTest": 13,
-    "io.aria.conductor.agent.service.WorkflowServiceTest": 1,
-    "io.aria.conductor.agent.service.WorkflowServiceWorkspaceRootTest": 4
+    "io.aria.conductor.agent.service.SystemConfigServiceTest": 21
    }
   },
   "act-execution": {
-   "classes": 132,
-   "tests": 1362,
+   "classes": 120,
+   "tests": 1245,
    "skipped": 11,
-   "classSumSec": 66.936,
+   "classSumSec": 65.766,
    "byClass": {
     "io.aria.conductor.execution.adk.opencode.OpenCodeHttpClientTest": 0.096,
     "io.aria.conductor.execution.adk.opencode.OpenCodePropertiesBindingTest": 0.003,
@@ -133,14 +117,11 @@
     "io.aria.conductor.execution.controller.RunToolCallControllerTest": 0.04,
     "io.aria.conductor.execution.controller.RunToolCallControllerWebTest": 0.066,
     "io.aria.conductor.execution.controller.ToolPackControllerTest": 0.149,
-    "io.aria.conductor.execution.controller.WorkflowYamlControllerTest": 0.035,
     "io.aria.conductor.execution.controller.WorkspaceDiffControllerTest": 0.282,
     "io.aria.conductor.execution.credential.CoreCredentialServiceTest": 0.052,
     "io.aria.conductor.execution.credential.PackCredentialCipherPropertyTest": 0.288,
     "io.aria.conductor.execution.credential.PackCredentialCipherTest": 0.506,
     "io.aria.conductor.execution.credential.PackCredentialServiceTest": 0.086,
-    "io.aria.conductor.execution.dod.DoDServiceSddTest": 0.132,
-    "io.aria.conductor.execution.dod.DoDServiceTest": 0.004,
     "io.aria.conductor.execution.engine.AgentLoopEngineAdmissionTest": 0.383,
     "io.aria.conductor.execution.engine.AgentLoopEngineContextTest": 1.044,
     "io.aria.conductor.execution.engine.AgentLoopEngineCoreDispatchTest": 0.673,
@@ -177,16 +158,8 @@
     "io.aria.conductor.execution.kanban.KanbanTransitionServiceSweepTest": 0.001,
     "io.aria.conductor.execution.kanban.KanbanTransitionServiceTest": 0.051,
     "io.aria.conductor.execution.kanban.KanbanTransitionTableTest": 0.004,
-    "io.aria.conductor.execution.listener.GitTreeDiffSupplierTest": 0.672,
-    "io.aria.conductor.execution.listener.ReportStepTreeGuardTest": 0.008,
     "io.aria.conductor.execution.listener.RunExecutionListenerTest": 0.055,
     "io.aria.conductor.execution.listener.RunKanbanAutoCreatorTest": 0.049,
-    "io.aria.conductor.execution.listener.WorkflowAutoCaptureListenerTest": 0.031,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerQaTreeGuardTest": 0.092,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerQaVerdictGateTest": 0.026,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerSddTest": 0.036,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerTest": 0.009,
-    "io.aria.conductor.execution.listener.WorkflowCompletionCardListenerTest": 0.123,
     "io.aria.conductor.execution.llm.DefaultLlmClientWireMockTest": 0.096,
     "io.aria.conductor.execution.llm.LlmClientRetryDecoratorTest": 0.835,
     "io.aria.conductor.execution.llm.LlmErrorClassifierTest": 0.002,
@@ -217,7 +190,6 @@
     "io.aria.conductor.execution.runtime.RunWorkspaceServiceTest": 3.478,
     "io.aria.conductor.execution.runtime.RuntimeLedgerTypesTest": 0.001,
     "io.aria.conductor.execution.runtime.TaskDeadlinePropertiesTest": 0.002,
-    "io.aria.conductor.execution.runtime.WorkflowScratchBindingTest": 0.002,
     "io.aria.conductor.execution.runtime.WorkspacePathsConfiguredRootTest": 0.001,
     "io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapterTest": 1.078,
     "io.aria.conductor.execution.runtime.core.OpenCodeCoreSessionTest": 10.11,
@@ -267,14 +239,11 @@
     "io.aria.conductor.execution.controller.RunToolCallControllerTest": 10,
     "io.aria.conductor.execution.controller.RunToolCallControllerWebTest": 8,
     "io.aria.conductor.execution.controller.ToolPackControllerTest": 14,
-    "io.aria.conductor.execution.controller.WorkflowYamlControllerTest": 7,
     "io.aria.conductor.execution.controller.WorkspaceDiffControllerTest": 4,
     "io.aria.conductor.execution.credential.CoreCredentialServiceTest": 6,
     "io.aria.conductor.execution.credential.PackCredentialCipherPropertyTest": 5,
     "io.aria.conductor.execution.credential.PackCredentialCipherTest": 9,
     "io.aria.conductor.execution.credential.PackCredentialServiceTest": 7,
-    "io.aria.conductor.execution.dod.DoDServiceSddTest": 5,
-    "io.aria.conductor.execution.dod.DoDServiceTest": 13,
     "io.aria.conductor.execution.engine.AgentLoopEngineAdmissionTest": 3,
     "io.aria.conductor.execution.engine.AgentLoopEngineContextTest": 8,
     "io.aria.conductor.execution.engine.AgentLoopEngineCoreDispatchTest": 6,
@@ -311,16 +280,8 @@
     "io.aria.conductor.execution.kanban.KanbanTransitionServiceSweepTest": 2,
     "io.aria.conductor.execution.kanban.KanbanTransitionServiceTest": 44,
     "io.aria.conductor.execution.kanban.KanbanTransitionTableTest": 19,
-    "io.aria.conductor.execution.listener.GitTreeDiffSupplierTest": 9,
-    "io.aria.conductor.execution.listener.ReportStepTreeGuardTest": 9,
     "io.aria.conductor.execution.listener.RunExecutionListenerTest": 3,
     "io.aria.conductor.execution.listener.RunKanbanAutoCreatorTest": 19,
-    "io.aria.conductor.execution.listener.WorkflowAutoCaptureListenerTest": 6,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerQaTreeGuardTest": 7,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerQaVerdictGateTest": 14,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerSddTest": 20,
-    "io.aria.conductor.execution.listener.WorkflowAutoChainerTest": 9,
-    "io.aria.conductor.execution.listener.WorkflowCompletionCardListenerTest": 14,
     "io.aria.conductor.execution.llm.DefaultLlmClientWireMockTest": 6,
     "io.aria.conductor.execution.llm.LlmClientRetryDecoratorTest": 5,
     "io.aria.conductor.execution.llm.LlmErrorClassifierTest": 13,
@@ -351,7 +312,6 @@
     "io.aria.conductor.execution.runtime.RunWorkspaceServiceTest": 43,
     "io.aria.conductor.execution.runtime.RuntimeLedgerTypesTest": 8,
     "io.aria.conductor.execution.runtime.TaskDeadlinePropertiesTest": 3,
-    "io.aria.conductor.execution.runtime.WorkflowScratchBindingTest": 4,
     "io.aria.conductor.execution.runtime.WorkspacePathsConfiguredRootTest": 5,
     "io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapterTest": 13,
     "io.aria.conductor.execution.runtime.core.OpenCodeCoreSessionTest": 13,
@@ -380,26 +340,21 @@
    }
   },
   "act-knowledge": {
-   "classes": 26,
-   "tests": 269,
+   "classes": 19,
+   "tests": 194,
    "skipped": 0,
-   "classSumSec": 9.314,
+   "classSumSec": 8.576,
    "byClass": {
-    "io.aria.conductor.knowledge.adapter.KnowledgeCaptureAdapterTest": 0.125,
     "io.aria.conductor.knowledge.context.KnowledgeContextContributorTest": 0.162,
     "io.aria.conductor.knowledge.controller.KnowledgeControllerTest": 0.417,
     "io.aria.conductor.knowledge.controller.PromptCallControllerTest": 0.305,
-    "io.aria.conductor.knowledge.controller.SddWorkflowControllerTest": 0.041,
     "io.aria.conductor.knowledge.controller.SkillControllerTest": 0.14,
-    "io.aria.conductor.knowledge.converter.WorkflowTemplateConverterKindTest": 0.169,
-    "io.aria.conductor.knowledge.converter.WorkflowTemplateConverterTest": 0.024,
     "io.aria.conductor.knowledge.git.FilesystemMirrorTest": 1.405,
     "io.aria.conductor.knowledge.git.KnowledgeSubmissionSagaTest": 0.147,
     "io.aria.conductor.knowledge.git.LocalGitClientTest": 0.089,
     "io.aria.conductor.knowledge.repository.SkillDefinitionRepositoryToggleTest": 4.289,
     "io.aria.conductor.knowledge.scheduler.ReviewDeadlineCheckerTest": 0.007,
     "io.aria.conductor.knowledge.scheduler.ReviewSLAEnforcerTest": 0.009,
-    "io.aria.conductor.knowledge.sdd.SpecReviewCoordinatorTest": 0.253,
     "io.aria.conductor.knowledge.selfimprove.PromotionEvaluatorTest": 0.115,
     "io.aria.conductor.knowledge.selfimprove.SandboxExecutorTest": 1.161,
     "io.aria.conductor.knowledge.selfimprove.SimilarityEngineTest": 0.015,
@@ -408,26 +363,19 @@
     "io.aria.conductor.knowledge.service.KnowledgeServiceSectionsTest": 0.009,
     "io.aria.conductor.knowledge.service.KnowledgeServiceTest": 0.015,
     "io.aria.conductor.knowledge.service.SelfImprovementServiceTest": 0.138,
-    "io.aria.conductor.knowledge.service.SkillContextProviderImplTest": 0.048,
-    "io.aria.conductor.knowledge.service.WorkflowTemplateServiceSddTest": 0.098,
-    "io.aria.conductor.knowledge.service.WorkflowTemplateServiceTest": 0.028
+    "io.aria.conductor.knowledge.service.SkillContextProviderImplTest": 0.048
    },
    "testsByClass": {
-    "io.aria.conductor.knowledge.adapter.KnowledgeCaptureAdapterTest": 7,
     "io.aria.conductor.knowledge.context.KnowledgeContextContributorTest": 3,
     "io.aria.conductor.knowledge.controller.KnowledgeControllerTest": 41,
     "io.aria.conductor.knowledge.controller.PromptCallControllerTest": 6,
-    "io.aria.conductor.knowledge.controller.SddWorkflowControllerTest": 1,
     "io.aria.conductor.knowledge.controller.SkillControllerTest": 14,
-    "io.aria.conductor.knowledge.converter.WorkflowTemplateConverterKindTest": 7,
-    "io.aria.conductor.knowledge.converter.WorkflowTemplateConverterTest": 14,
     "io.aria.conductor.knowledge.git.FilesystemMirrorTest": 8,
     "io.aria.conductor.knowledge.git.KnowledgeSubmissionSagaTest": 11,
     "io.aria.conductor.knowledge.git.LocalGitClientTest": 13,
     "io.aria.conductor.knowledge.repository.SkillDefinitionRepositoryToggleTest": 6,
     "io.aria.conductor.knowledge.scheduler.ReviewDeadlineCheckerTest": 3,
     "io.aria.conductor.knowledge.scheduler.ReviewSLAEnforcerTest": 10,
-    "io.aria.conductor.knowledge.sdd.SpecReviewCoordinatorTest": 25,
     "io.aria.conductor.knowledge.selfimprove.PromotionEvaluatorTest": 12,
     "io.aria.conductor.knowledge.selfimprove.SandboxExecutorTest": 5,
     "io.aria.conductor.knowledge.selfimprove.SimilarityEngineTest": 8,
@@ -436,9 +384,7 @@
     "io.aria.conductor.knowledge.service.KnowledgeServiceSectionsTest": 5,
     "io.aria.conductor.knowledge.service.KnowledgeServiceTest": 6,
     "io.aria.conductor.knowledge.service.SelfImprovementServiceTest": 20,
-    "io.aria.conductor.knowledge.service.SkillContextProviderImplTest": 3,
-    "io.aria.conductor.knowledge.service.WorkflowTemplateServiceSddTest": 5,
-    "io.aria.conductor.knowledge.service.WorkflowTemplateServiceTest": 16
+    "io.aria.conductor.knowledge.service.SkillContextProviderImplTest": 3
    }
   },
   "act-memory": {
@@ -478,10 +424,10 @@
    }
   },
   "act-dashboard-api": {
-   "classes": 17,
-   "tests": 153,
+   "classes": 16,
+   "tests": 148,
    "skipped": 0,
-   "classSumSec": 4.059,
+   "classSumSec": 3.932,
    "byClass": {
     "io.aria.conductor.dashboard.config.CorrelationIdFilterMdcTest": 0.002,
     "io.aria.conductor.dashboard.config.CorrelationIdFilterTest": 0.02,
@@ -489,7 +435,6 @@
     "io.aria.conductor.dashboard.config.WebSocketConfigTest": 0.062,
     "io.aria.conductor.dashboard.controller.DashboardControllerTest": 0.191,
     "io.aria.conductor.dashboard.listener.EventBroadcastListenerTest": 1.099,
-    "io.aria.conductor.dashboard.listener.QaReportCaptureListenerTest": 0.127,
     "io.aria.conductor.dashboard.listener.RunProgressRetentionTaskTest": 0.002,
     "io.aria.conductor.dashboard.memory.MemoryControllerTest": 1.734,
     "io.aria.conductor.dashboard.memory.MemoryLifecycleServiceTest": 0.06,
@@ -508,7 +453,6 @@
     "io.aria.conductor.dashboard.config.WebSocketConfigTest": 2,
     "io.aria.conductor.dashboard.controller.DashboardControllerTest": 7,
     "io.aria.conductor.dashboard.listener.EventBroadcastListenerTest": 37,
-    "io.aria.conductor.dashboard.listener.QaReportCaptureListenerTest": 5,
     "io.aria.conductor.dashboard.listener.RunProgressRetentionTaskTest": 1,
     "io.aria.conductor.dashboard.memory.MemoryControllerTest": 23,
     "io.aria.conductor.dashboard.memory.MemoryLifecycleServiceTest": 9,
@@ -572,10 +516,10 @@
    }
   },
   "act-mcp": {
-   "classes": 18,
-   "tests": 202,
+   "classes": 16,
+   "tests": 190,
    "skipped": 0,
-   "classSumSec": 1.802,
+   "classSumSec": 1.698,
    "byClass": {
     "io.aria.conductor.mcp.ToolCatalogParityTest": 0.016,
     "io.aria.conductor.mcp.ToolPolicyRegistryTest": 0.005,
@@ -583,7 +527,6 @@
     "io.aria.conductor.mcp.tools.ApprovalToolsTest": 0.079,
     "io.aria.conductor.mcp.tools.AriaToolsTest": 0.097,
     "io.aria.conductor.mcp.tools.DashboardToolsTest": 0.108,
-    "io.aria.conductor.mcp.tools.DoDToolsTest": 0.028,
     "io.aria.conductor.mcp.tools.KanbanToolsTest": 0.052,
     "io.aria.conductor.mcp.tools.KnowledgeToolsTest": 0.06,
     "io.aria.conductor.mcp.tools.MemoryToolsTest": 0.201,
@@ -593,8 +536,7 @@
     "io.aria.conductor.mcp.tools.RunToolsTest": 0.633,
     "io.aria.conductor.mcp.tools.SkillToolsTest": 0.042,
     "io.aria.conductor.mcp.tools.ToolAuditAspectTest": 0.233,
-    "io.aria.conductor.mcp.tools.ToolResponsesTest": 0.004,
-    "io.aria.conductor.mcp.tools.WorkflowToolsTest": 0.076
+    "io.aria.conductor.mcp.tools.ToolResponsesTest": 0.004
    },
    "testsByClass": {
     "io.aria.conductor.mcp.ToolCatalogParityTest": 10,
@@ -603,7 +545,6 @@
     "io.aria.conductor.mcp.tools.ApprovalToolsTest": 8,
     "io.aria.conductor.mcp.tools.AriaToolsTest": 19,
     "io.aria.conductor.mcp.tools.DashboardToolsTest": 2,
-    "io.aria.conductor.mcp.tools.DoDToolsTest": 7,
     "io.aria.conductor.mcp.tools.KanbanToolsTest": 16,
     "io.aria.conductor.mcp.tools.KnowledgeToolsTest": 15,
     "io.aria.conductor.mcp.tools.MemoryToolsTest": 25,
@@ -613,15 +554,14 @@
     "io.aria.conductor.mcp.tools.RunToolsTest": 23,
     "io.aria.conductor.mcp.tools.SkillToolsTest": 13,
     "io.aria.conductor.mcp.tools.ToolAuditAspectTest": 7,
-    "io.aria.conductor.mcp.tools.ToolResponsesTest": 5,
-    "io.aria.conductor.mcp.tools.WorkflowToolsTest": 5
+    "io.aria.conductor.mcp.tools.ToolResponsesTest": 5
    }
   },
   "act-app": {
-   "classes": 22,
-   "tests": 84,
+   "classes": 20,
+   "tests": 82,
    "skipped": 0,
-   "classSumSec": 24.077,
+   "classSumSec": 22.78,
    "byClass": {
     "io.aria.conductor.app.H2ProfileConfigurationTest": 0.014,
     "io.aria.conductor.app.KanbanBulkApproveSweepSliceTest": 0.455,
@@ -642,9 +582,7 @@
     "io.aria.conductor.app.e2e.CoreE2eEndpointReadinessTest": 1.214,
     "io.aria.conductor.app.e2e.CoreE2eProcessBackendTest": 3.127,
     "io.aria.conductor.app.e2e.CoreE2eQoderAdapterTest": 0.009,
-    "io.aria.conductor.app.e2e.DeterministicLlmClientTest": 0.004,
-    "io.aria.conductor.app.sdd.SchemaConsistencySmokeTest": 0.021,
-    "io.aria.conductor.app.sdd.SddGoldenChainRegressionTest": 1.276
+    "io.aria.conductor.app.e2e.DeterministicLlmClientTest": 0.004
    },
    "testsByClass": {
     "io.aria.conductor.app.H2ProfileConfigurationTest": 1,
@@ -666,9 +604,7 @@
     "io.aria.conductor.app.e2e.CoreE2eEndpointReadinessTest": 5,
     "io.aria.conductor.app.e2e.CoreE2eProcessBackendTest": 2,
     "io.aria.conductor.app.e2e.CoreE2eQoderAdapterTest": 6,
-    "io.aria.conductor.app.e2e.DeterministicLlmClientTest": 2,
-    "io.aria.conductor.app.sdd.SchemaConsistencySmokeTest": 1,
-    "io.aria.conductor.app.sdd.SddGoldenChainRegressionTest": 1
+    "io.aria.conductor.app.e2e.DeterministicLlmClientTest": 2
    }
   }
  }

@@ -76,11 +76,11 @@ class AgentLoopEngineWaitingInputTest {
                 // clarification ask opens through the one-open-decision-per-run slot.
                 new ApprovalGate(approvalRepository, null /* ToolCallRepository */, eventPublisher),
                 null /* PermissionCoordinator */, trajectoryRepository,
-                eventPublisher, null /* WorkflowService */, null /* WorkflowChainRepository */,
+                eventPublisher,
                 null /* ContextAssembler */, null /* ConversationHistoryLoader */,
                 null /* ContextManifestService */, null /* ContextProperties */,
                 null /* WorkspaceManager */, approvalRepository,
-                null /* coreExecutionServiceProvider */, null /* DoDService */,
+                null /* coreExecutionServiceProvider */,
                 null /* coreRunLauncherProvider */, null /* RunAdmissionQueue */,
                 kanbanRepository, inputCoordinator, new RunStreamRegistry());
         stubStatusWrites();

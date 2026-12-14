@@ -23,11 +23,11 @@ class AriaPromptContributorTest {
     private final AriaPromptContributor contributor = new AriaPromptContributor();
 
     @Test
-    void ariaPolicyContainsWorkflowRulesButNoHardcodedToolCatalog() {
+    void ariaPolicyCarriesRulesButNoHardcodedToolCatalog() {
         ContextSection section = contributor.contribute(requestFor(AriaConstants.ARIA_AGENT_ID)).get(0);
 
         assertThat(section.id()).isEqualTo("policy.aria");
-        assertThat(section.content()).contains("instantiate_workflow_template");
+        assertThat(section.content()).contains("recall_memory");
         assertThat(section.content()).doesNotContain("list_agents:");
         assertThat(section.content()).doesNotContain("decide_approval");
         assertThat(section.content()).doesNotContain("## Available Tools");
@@ -47,17 +47,6 @@ class AriaPromptContributorTest {
         assertThat(contributor.required()).isTrue();
         assertThat(contributor.appliesTo(request)).isTrue();
         assertThat(contributor.appliesTo(requestFor(UUID.randomUUID()))).isFalse();
-    }
-
-    @Test
-    void preservesTheSddInstantiationGuidanceWordForWord() {
-        String content = contributor.contribute(requestFor(AriaConstants.ARIA_AGENT_ID)).get(0).content();
-
-        assertThat(content).contains("Start a governed workflow TEMPLATE by its knowledge item id (templateId)");
-        assertThat(content).contains("USE THIS for the spec-driven development loop.");
-        assertThat(content).contains("NEVER create the BA->Dev->QA chain directly; always use instantiate_workflow_template.");
-        assertThat(content).contains("Always pass issueRepo (owner/repo) and repoUrl parameters");
-        assertThat(content).contains("answer trivial questions yourself from the issue body before escalating to the user.");
     }
 
     @Test
@@ -185,7 +174,7 @@ class AriaPromptContributorTest {
         assertThat(flat.indexOf("IMPORTANT — proposal status is only as fresh as your last read:"))
                 .as("the freshness rule is part of the memory guidance, not stranded after it")
                 .isGreaterThan(flat.indexOf("IMPORTANT — memory:"))
-                .isLessThan(flat.indexOf("## Workflows"));
+                .isLessThan(flat.indexOf("IMPORTANT — glasses and AR:"));
     }
 
     /**
@@ -234,9 +223,9 @@ class AriaPromptContributorTest {
                 + "the dashboard KPI does, and never print the numeral 0 for it.");
         assertThat(flat).contains("A measured zero and an unreported state must not share a spelling.");
         assertThat(flat.indexOf("IMPORTANT — unreported usage:"))
-                .as("the usage rule belongs to the rules block, not after the workflow guidance")
+                .as("the usage rule belongs to the rules block")
                 .isGreaterThan(flat.indexOf("## Rules"))
-                .isLessThan(flat.indexOf("## Workflows"));
+                .isLessThan(flat.indexOf("IMPORTANT — operator-only tools:"));
     }
 
     /**

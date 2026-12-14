@@ -15,7 +15,6 @@ export function keysForAmbientEvent(type: string): readonly (readonly unknown[])
   if (type.startsWith('kanban.')) return [queryKeys.kanban, queryKeys.summary];
   if (type.startsWith('knowledge.')) return [queryKeys.knowledge];
   if (type.startsWith('report.')) return [queryKeys.reports];
-  if (type === 'workflow.advanced') return [queryKeys.workflows];
   if (type === 'agent.created') return [queryKeys.agents];
   return [];
 }

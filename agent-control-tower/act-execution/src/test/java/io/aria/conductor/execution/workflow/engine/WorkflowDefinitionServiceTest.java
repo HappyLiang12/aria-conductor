@@ -1,0 +1,192 @@
+package io.aria.conductor.execution.workflow.engine;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aria.conductor.common.model.WorkflowDefinition;
+import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
+import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
+import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class WorkflowDefinitionServiceTest {
+
+    private WorkflowDefinitionRepository repository;
+    private WorkflowDefinitionService service;
+    private final Map<String, WorkflowDefinition> stored = new LinkedHashMap<>();
+
+    @BeforeEach
+    void setUp() {
+        repository = mock(WorkflowDefinitionRepository.class);
+        when(repository.save(any())).thenAnswer(invocation -> {
+            WorkflowDefinition definition = invocation.getArgument(0);
+            if (definition.getId() == null) {
+                definition.setId(UUID.randomUUID().toString());
+            }
+            stored.put(definition.getId(), definition);
+            return definition;
+        });
+        when(repository.findById(anyString())).thenAnswer(invocation ->
+                Optional.ofNullable(stored.get(invocation.getArgument(0))));
+        when(repository.findBySlugOrderByVersionDesc(anyString())).thenAnswer(invocation ->
+                stored.values().stream()
+                        .filter(definition -> definition.getSlug().equals(invocation.getArgument(0)))
+                        .sorted((a, b) -> Integer.compare(b.getVersion(), a.getVersion()))
+                        .toList());
+        when(repository.findFirstBySlugAndStatusOrderByVersionDesc(anyString(), any()))
+                .thenAnswer(invocation -> stored.values().stream()
+                        .filter(definition -> definition.getSlug().equals(invocation.getArgument(0)))
+                        .filter(definition -> definition.getStatus() == invocation.getArgument(1))
+                        .max((a, b) -> Integer.compare(a.getVersion(), b.getVersion())));
+        when(repository.findAllByOrderByUpdatedAtDesc()).thenAnswer(invocation ->
+                List.copyOf(stored.values()));
+        when(repository.findByStatusOrderByUpdatedAtDesc(any())).thenAnswer(invocation ->
+                stored.values().stream()
+                        .filter(definition -> definition.getStatus() == invocation.getArgument(0))
+                        .toList());
+        when(repository.findByCategoryOrderByUpdatedAtDesc(any())).thenAnswer(invocation ->
+                stored.values().stream()
+                        .filter(definition -> definition.getCategory() == invocation.getArgument(0))
+                        .toList());
+        when(repository.findByCategoryAndStatusOrderByUpdatedAtDesc(any(), any()))
+                .thenAnswer(invocation -> stored.values().stream()
+                        .filter(definition -> definition.getCategory() == invocation.getArgument(0))
+                        .filter(definition -> definition.getStatus() == invocation.getArgument(1))
+                        .toList());
+        org.mockito.Mockito.doAnswer(invocation -> {
+            WorkflowDefinition definition = invocation.getArgument(0);
+            stored.remove(definition.getId());
+            return null;
+        }).when(repository).delete(any());
+        service = new WorkflowDefinitionService(repository, new WorkflowYamlParser(),
+                new ObjectMapper());
+    }
+
+    @Test
+    void createDraftAutoIncrementsTheVersionAndCapturesTheInputSchema() {
+        WorkflowDefinition first = service.createDraft("quote", "Quote", "desc",
+                WorkflowDefinition.Category.PA, yaml("quote"), WorkflowDefinition.CreatedBy.ARIA);
+        WorkflowDefinition second = service.createDraft("quote", "Quote v2", "desc",
+                WorkflowDefinition.Category.PA, yaml("quote"), null);
+
+        assertThat(first.getVersion()).isEqualTo(1);
+        assertThat(first.getStatus()).isEqualTo(WorkflowDefinition.Status.DRAFT);
+        assertThat(first.getCreatedBy()).isEqualTo(WorkflowDefinition.CreatedBy.ARIA);
+        assertThat(first.getInputsSchemaJson()).contains("customer");
+        assertThat(second.getVersion()).isEqualTo(2);
+        assertThat(second.getCreatedBy()).isEqualTo(WorkflowDefinition.CreatedBy.USER);
+    }
+
+    @Test
+    void updateDraftOnlyAppliesWhileDraft() {
+        WorkflowDefinition draft = service.createDraft("quote", "Quote", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("quote"), null);
+        WorkflowDefinition updated = service.updateDraft(draft.getId(), "Renamed", "new desc",
+                WorkflowDefinition.Category.DEV, yaml("renamed"));
+        assertThat(updated.getName()).isEqualTo("Renamed");
+        assertThat(updated.getCategory()).isEqualTo(WorkflowDefinition.Category.DEV);
+
+        WorkflowDefinition published = service.publish(draft.getId());
+        assertThatThrownBy(() -> service.updateDraft(published.getId(), "Nope", null, null, null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("only DRAFT");
+    }
+
+    @Test
+    void publishRejectsInvalidYamlAndArchivesThePreviousActiveRevision() {
+        WorkflowDefinition v1 = service.createDraft("quote", "Quote", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("quote"), null);
+        service.publish(v1.getId());
+        WorkflowDefinition v2 = service.createDraft("quote", "Quote", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("quote"), null);
+        service.publish(v2.getId());
+
+        assertThat(v1.getStatus()).isEqualTo(WorkflowDefinition.Status.ARCHIVED);
+        assertThat(v2.getStatus()).isEqualTo(WorkflowDefinition.Status.ACTIVE);
+
+        WorkflowDefinition broken = service.createDraft("broken", "Broken", null,
+                WorkflowDefinition.Category.CUSTOM, "slug: broken\nname: Broken\ncategory: CUSTOM\n"
+                        + "entry: a\nnodes:\n  - id: a\n    kind: AGENT\n    agent: worker\n"
+                        + "    next: nowhere\n", null);
+        assertThatThrownBy(() -> service.publish(broken.getId()))
+                .isInstanceOf(WorkflowValidationException.class);
+        assertThat(broken.getStatus()).isEqualTo(WorkflowDefinition.Status.DRAFT);
+    }
+
+    @Test
+    void validateYamlReportsAllStructuralErrors() {
+        var result = service.validateYaml("""
+                slug: x
+                name: X
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    next: missing
+                """);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).anyMatch(error -> error.contains("missing"));
+    }
+
+    @Test
+    void archiveAndDeleteDraft() {
+        WorkflowDefinition definition = service.createDraft("tmp", "Tmp", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("tmp"), null);
+        assertThat(service.archive(definition.getId()).getStatus())
+                .isEqualTo(WorkflowDefinition.Status.ARCHIVED);
+        assertThatThrownBy(() -> service.deleteDraft(definition.getId()))
+                .isInstanceOf(IllegalStateException.class);
+
+        WorkflowDefinition draft = service.createDraft("tmp2", "Tmp2", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("tmp2"), null);
+        service.deleteDraft(draft.getId());
+        assertThat(stored).doesNotContainKey(draft.getId());
+    }
+
+    @Test
+    void listAllFiltersByCategoryAndStatus() {
+        WorkflowDefinition pa = service.createDraft("pa", "PA", null,
+                WorkflowDefinition.Category.PA, yaml("pa"), null);
+        service.createDraft("dev", "Dev", null,
+                WorkflowDefinition.Category.DEV, yaml("dev"), null);
+        service.publish(pa.getId());
+
+        assertThat(service.listAll("PA", "ACTIVE")).hasSize(1);
+        assertThat(service.listAll(null, null)).hasSize(2);
+        assertThatThrownBy(() -> service.listAll("NOPE", null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static String yaml(String slug) {
+        return """
+                slug: %s
+                name: Workflow
+                category: CUSTOM
+                entry: a
+                inputs:
+                  - name: customer
+                    type: STRING
+                    required: true
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    next: END
+                """.formatted(slug);
+    }
+}

@@ -1,0 +1,105 @@
+package io.aria.conductor.dashboard.workflow;
+
+import io.aria.conductor.common.model.WorkflowArtifact;
+import io.aria.conductor.common.repository.WorkflowArtifactRepository;
+import io.aria.conductor.execution.artifact.ArtifactContent;
+import io.aria.conductor.execution.artifact.ArtifactKind;
+import io.aria.conductor.execution.artifact.ArtifactNotFoundException;
+import io.aria.conductor.execution.artifact.ArtifactService;
+import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ArtifactControllerTest {
+
+    private final ArtifactService service = mock(ArtifactService.class);
+    private final WorkflowArtifactRepository repository = mock(WorkflowArtifactRepository.class);
+    private final ArtifactController controller = new ArtifactController(service, repository);
+
+    @Test
+    void registersInlineLinkAndFileArtifacts() {
+        WorkflowArtifact inline = artifact("a-1");
+        WorkflowArtifact link = artifact("a-2");
+        WorkflowArtifact file = artifact("a-3");
+        when(service.registerInline(eq("run"), eq("node"), eq("r.html"), eq(ArtifactKind.HTML),
+                eq("text/html"), eq("<h1>x</h1>"), any())).thenReturn(inline);
+        when(service.registerLink(eq("run"), eq("node"), eq("link"), eq("https://x"),
+                eq("text/plain"), any())).thenReturn(link);
+        when(service.registerFile(eq("run"), eq("node"), eq("f.bin"), eq(ArtifactKind.FILE),
+                eq("application/octet-stream"), any(byte[].class), any())).thenReturn(file);
+
+        assertThat(controller.register(new ArtifactController.RegisterArtifactRequest(
+                "run", "node", "r.html", "HTML", "text/html", "<h1>x</h1>", null, null, null))
+                .getBody()).isSameAs(inline);
+        assertThat(controller.register(new ArtifactController.RegisterArtifactRequest(
+                "run", "node", "link", null, "text/plain", null, null, "https://x", null))
+                .getBody()).isSameAs(link);
+        assertThat(controller.register(new ArtifactController.RegisterArtifactRequest(
+                "run", "node", "f.bin", "FILE", "application/octet-stream", null,
+                "AAEC", null, null)).getBody()).isSameAs(file);
+    }
+
+    @Test
+    void rejectsInvalidRegistrationInput() {
+        assertThatThrownBy(() -> controller.register(new ArtifactController.RegisterArtifactRequest(
+                "run", "node", null, "TEXT", null, "x", null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> controller.register(new ArtifactController.RegisterArtifactRequest(
+                "run", "node", "n", "NOPE", null, "x", null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("kind");
+    }
+
+    @Test
+    void getReturnsArtifactOrThrowsNotFound() {
+        WorkflowArtifact artifact = artifact("a-1");
+        when(repository.findById("a-1")).thenReturn(Optional.of(artifact));
+        assertThat(controller.get("a-1").getBody()).isSameAs(artifact);
+
+        when(repository.findById("missing")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> controller.get("missing"))
+                .isInstanceOf(ArtifactNotFoundException.class);
+    }
+
+    @Test
+    void contentReturnsFullPartialAndUnsatisfiableResponses() {
+        byte[] fullBody = "hello".getBytes();
+        when(service.loadContentRange("a-1", null))
+                .thenReturn(new ArtifactContent(200, fullBody, "text/plain", 5L, null, "bytes"));
+        var full = controller.content("a-1", null);
+        assertThat(full.getStatusCode().value()).isEqualTo(200);
+        assertThat(full.getBody()).isEqualTo(fullBody);
+        assertThat(full.getHeaders().getFirst("Accept-Ranges")).isEqualTo("bytes");
+        assertThat(full.getHeaders().getFirst("Content-Length")).isEqualTo("5");
+
+        byte[] slice = "ell".getBytes();
+        when(service.loadContentRange("a-1", "bytes=1-3"))
+                .thenReturn(new ArtifactContent(206, slice, "text/plain", 5L,
+                        "bytes 1-3/5", "bytes"));
+        var partial = controller.content("a-1", "bytes=1-3");
+        assertThat(partial.getStatusCode().value()).isEqualTo(206);
+        assertThat(partial.getHeaders().getFirst("Content-Range")).isEqualTo("bytes 1-3/5");
+
+        when(service.loadContentRange("a-1", "bytes=9-10"))
+                .thenReturn(new ArtifactContent(416, new byte[0], "application/octet-stream",
+                        5L, "bytes */5", "bytes"));
+        var unsatisfiable = controller.content("a-1", "bytes=9-10");
+        assertThat(unsatisfiable.getStatusCode().value()).isEqualTo(416);
+        assertThat(unsatisfiable.getHeaders().getFirst("Content-Range")).isEqualTo("bytes */5");
+    }
+
+    private static WorkflowArtifact artifact(String id) {
+        return WorkflowArtifact.builder()
+                .id(id).workflowRunId("run").nodeRunId("node").name("n")
+                .kind("HTML").mimeType("text/html").storageUri("inline:" + id)
+                .inlineContent("<h1>x</h1>").build();
+    }
+}

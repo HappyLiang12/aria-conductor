@@ -113,6 +113,7 @@ public class ApprovalQueryService {
                 a.getKanbanItemId(),
                 a.getAskType() != null ? a.getAskType().name() : null,
                 a.getSource() == null ? null : a.getSource().name(),
-                a.getContextMd(), a.getOptionsJson(), a.getAnswer(), toolPolicy);
+                a.getContextMd(), a.getOptionsJson(), a.getAnswer(), toolPolicy,
+                a.getArtifactIdsJson(), a.getContextMarkdown());
     }
 }

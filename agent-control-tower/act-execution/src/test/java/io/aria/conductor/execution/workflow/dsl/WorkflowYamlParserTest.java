@@ -1,0 +1,169 @@
+package io.aria.conductor.execution.workflow.dsl;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class WorkflowYamlParserTest {
+
+    private final WorkflowYamlParser parser = new WorkflowYamlParser();
+
+    @Test
+    void parsesAFullDeclarativeWorkflow() {
+        WorkflowSpec spec = parser.parse(YamlFixtures.fullWorkflow());
+
+        assertThat(spec.slug()).isEqualTo("quote-to-order");
+        assertThat(spec.name()).isEqualTo("Quote to Order");
+        assertThat(spec.category()).isEqualTo(WorkflowCategory.PA);
+        assertThat(spec.version()).isEqualTo(1);
+        assertThat(spec.entry()).isEqualTo("intake");
+        assertThat(spec.inputs()).hasSize(2);
+        assertThat(spec.inputs().get(1).name()).isEqualTo("priority");
+        assertThat(spec.inputs().get(1).defaultValue()).isEqualTo("normal");
+        assertThat(spec.inputs().get(1).options()).containsExactly("normal", "urgent");
+
+        assertThat(spec.nodes()).hasSize(8);
+        NodeSpec review = node(spec, "review");
+        assertThat(review.kind()).isEqualTo(NodeKind.GATE);
+        assertThat(review.gate().mode()).isEqualTo(GateMode.SELECT_OPTION);
+        assertThat(review.gate().options()).containsExactly("approve", "revise");
+        RouteSpec revise = review.routes().get(1);
+        assertThat(revise.when()).isEqualTo("decision == \"revise\"");
+        assertThat(revise.gotoTarget()).isEqualTo("draft-quote");
+        assertThat(revise.maxAttempts()).isEqualTo(3);
+        assertThat(revise.onExhausted()).isEqualTo("END");
+
+        NodeSpec notify = node(spec, "notify");
+        assertThat(notify.kind()).isEqualTo(NodeKind.PARALLEL);
+        assertThat(notify.parallel().branches()).hasSize(2);
+        assertThat(notify.parallel().branches().get(1).nodes()).containsExactly("sync-crm");
+    }
+
+    @Test
+    void parsesCamelCaseAliasesForBoundedRoutes() {
+        WorkflowSpec spec = parser.parse(YamlFixtures.cycleWithCamelCaseAliases());
+
+        RouteSpec route = node(spec, "review").routes().get(0);
+        assertThat(route.maxAttempts()).isEqualTo(2);
+        assertThat(route.onExhausted()).isEqualTo("END");
+    }
+
+    @Test
+    void rejectsUnknownTopLevelField() {
+        assertThatThrownBy(() -> parser.parse(YamlFixtures.fullWorkflow() + "retry_policy: aggressive\n"))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("retry_policy");
+    }
+
+    @Test
+    void rejectsUnknownNodeField() {
+        String yaml = """
+                slug: strict
+                name: Strict
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    shell_command: rm -rf /
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("shell_command");
+    }
+
+    @Test
+    void rejectsInlineScriptKeysAnywhereInTheDocument() {
+        for (String forbidden : List.of("script", "python", "js", "bash", "exec", "eval", "code")) {
+            String yaml = """
+                    slug: unsafe
+                    name: Unsafe
+                    category: CUSTOM
+                    entry: a
+                    nodes:
+                      - id: a
+                        kind: AGENT
+                        agent: worker
+                        %s: print('nope')
+                    """.formatted(forbidden);
+
+            assertThatThrownBy(() -> parser.parse(yaml))
+                    .as("inline key %s must be rejected", forbidden)
+                    .isInstanceOf(WorkflowParseException.class)
+                    .hasMessageContaining(forbidden)
+                    .hasMessageContaining("not allowed");
+        }
+    }
+
+    @Test
+    void rejectsAnUnknownNodeKind() {
+        String yaml = """
+                slug: kinds
+                name: Kinds
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: SHELL
+                """;
+
+        assertThatThrownBy(() -> parser.parse(yaml))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("invalid workflow YAML");
+    }
+
+    @Test
+    void rejectsEmptyAndMalformedYaml() {
+        assertThatThrownBy(() -> parser.parse(""))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("empty");
+        assertThatThrownBy(() -> parser.parse("nodes: [unterminated"))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("invalid workflow YAML");
+    }
+
+    @Test
+    void parseAndValidateSurfacesValidatorErrors() {
+        String yaml = """
+                slug: dangling
+                name: Dangling
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    next: nowhere
+                """;
+
+        assertThatThrownBy(() -> parser.parseAndValidate(yaml))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("nowhere");
+    }
+
+    @Test
+    void parseDoesNotApplyValidation() {
+        String yaml = """
+                slug: dangling
+                name: Dangling
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    next: nowhere
+                """;
+
+        assertThat(parser.parse(yaml).nodes()).hasSize(1);
+    }
+
+    private static NodeSpec node(WorkflowSpec spec, String id) {
+        return spec.nodes().stream().filter(n -> n.id().equals(id)).findFirst().orElseThrow();
+    }
+}

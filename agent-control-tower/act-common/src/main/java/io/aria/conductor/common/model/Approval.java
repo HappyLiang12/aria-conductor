@@ -82,6 +82,14 @@ public class Approval {
     @Column(name = "answer", columnDefinition = "TEXT")
     private String answer;
 
+    /** JSON array of workflow artifact ids surfaced on the decision card (V90). */
+    @Column(name = "artifact_ids_json", columnDefinition = "TEXT")
+    private String artifactIdsJson;
+
+    /** Rendered markdown context shown to the operator on the decision card (V90). */
+    @Column(name = "context_markdown", columnDefinition = "TEXT")
+    private String contextMarkdown;
+
     @Column(name = "knowledge_item_id", columnDefinition = "UUID")
     private UUID knowledgeItemId;
 

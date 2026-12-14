@@ -156,6 +156,51 @@ class MigrationIntegrationTest extends BaseH2IntegrationTest {
                 .isNotNull();
     }
 
+    /**
+     * V90 adds the dynamic workflow engine storage: seven tables plus the approval
+     * payload columns the decision gate reads back. The unique (slug, version) key and
+     * the run -> definition foreign key are part of the contract, not just the tables.
+     */
+    @Test
+    void v90_dynamicWorkflowEngine_createsSevenTables_andApprovalPayloadColumns() {
+        for (String table : List.of("workflow_definitions", "workflow_runs", "workflow_node_runs",
+                "workflow_artifacts", "workflow_events", "decision_lessons", "remote_mcp_servers")) {
+            Integer count = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Integer.class);
+            assertThat(count).as("table %s must exist and be queryable", table).isNotNull();
+        }
+        for (String column : List.of("ARTIFACT_IDS_JSON", "CONTEXT_MARKDOWN")) {
+            Integer count = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
+                            + "WHERE UPPER(TABLE_NAME) = 'APPROVALS' AND UPPER(COLUMN_NAME) = ?",
+                    Integer.class, column);
+            assertThat(count).as("approvals.%s must be added by V90", column).isEqualTo(1);
+        }
+
+        String definitionId = UUID.randomUUID().toString();
+        jdbcTemplate.update("INSERT INTO workflow_definitions (id, slug, version, status, name, category, "
+                        + "definition_yaml, created_by, created_at, updated_at) "
+                        + "VALUES (?, ?, 1, 'DRAFT', 'Probe', 'CUSTOM', 'slug: probe', 'USER', "
+                        + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                definitionId, "probe-" + definitionId);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbcTemplate.update(
+                        "INSERT INTO workflow_definitions (id, slug, version, status, name, category, "
+                                + "definition_yaml, created_by, created_at, updated_at) "
+                                + "VALUES (?, ?, 1, 'DRAFT', 'Duplicate', 'CUSTOM', 'slug: probe', 'USER', "
+                                + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                        UUID.randomUUID().toString(), "probe-" + definitionId))
+                .as("(slug, version) must be unique")
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbcTemplate.update(
+                        "INSERT INTO workflow_runs (id, definition_id, definition_slug, definition_version, "
+                                + "title, status, triggered_by, created_at, updated_at) "
+                                + "VALUES (?, ?, 'probe', 1, 'Orphan', 'PENDING', 'USER', "
+                                + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                        UUID.randomUUID().toString(), UUID.randomUUID().toString()))
+                .as("workflow_runs.definition_id must reference workflow_definitions")
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+    }
+
     private UUID insertAsk(UUID runId, String askType, String source) {
         UUID id = UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO approvals (id, run_id, status, requested_at, "

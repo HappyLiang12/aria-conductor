@@ -1,5 +1,5 @@
 # act-execution shard fragment 1 of 4 - a surefire includes file (one FQCN per line).
-# cost=14.79s  classes=52
+# cost=14.79s  classes=62
 # measured at 6370549 on Happy-Mac (MacBook Pro 14, Apple M5 Pro) (Apple M5 Pro 6P+12E (18 logical), 64GB unified)
 # by mvn clean test -Dspring.profiles.active=h2 (one process, idle box); regenerate with `node scripts/lane-plan.mjs gen`.
 
@@ -11,6 +11,7 @@ io.aria.conductor.execution.approval.PermissionCoordinatorHostApprovalModeTest
 io.aria.conductor.execution.approval.RunApprovalAutoDeciderSettleTransactionTest
 io.aria.conductor.execution.approval.RunApprovalAutoDeciderTest
 io.aria.conductor.execution.approval.WriteGrantServiceTest
+io.aria.conductor.execution.artifact.ArtifactServiceTest
 io.aria.conductor.execution.context.ContextManifestRepositorySliceTest
 io.aria.conductor.execution.controller.AdkProviderControllerTest
 io.aria.conductor.execution.controller.WorkspaceDiffControllerTest
@@ -39,6 +40,9 @@ io.aria.conductor.execution.listener.RunKanbanAutoCreatorTest
 io.aria.conductor.execution.llm.DefaultLlmClientWireMockTest
 io.aria.conductor.execution.llm.LlmErrorClassifierTest
 io.aria.conductor.execution.mcp.McpPropertiesTest
+io.aria.conductor.execution.mcp.registry.RemoteMcpClientTest
+io.aria.conductor.execution.mcp.registry.RemoteMcpServerServiceTest
+io.aria.conductor.execution.mcp.registry.RemoteMcpToolGatewayTest
 io.aria.conductor.execution.repository.ApprovalAskRepositoryTest
 io.aria.conductor.execution.runtime.ClarificationQuestionsTest
 io.aria.conductor.execution.runtime.CoreLaunchEnvironmentTest
@@ -55,3 +59,9 @@ io.aria.conductor.execution.runtime.host.HostAuthenticationFailureTextTest
 io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackendTest
 io.aria.conductor.execution.runtime.sandbox.SandboxLaunchFaultTest
 io.aria.conductor.execution.security.CredentialRedactorTest
+io.aria.conductor.execution.workflow.dsl.WorkflowValidatorTest
+io.aria.conductor.execution.workflow.dsl.WorkflowYamlParserTest
+io.aria.conductor.execution.workflow.engine.RouteEvaluatorTest
+io.aria.conductor.execution.workflow.engine.TemplateInterpolatorTest
+io.aria.conductor.execution.workflow.engine.WorkflowDefinitionServiceTest
+io.aria.conductor.execution.workflow.engine.WorkflowExecutionServiceTest

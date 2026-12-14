@@ -54,6 +54,11 @@
             <groupId>org.yaml</groupId>
             <artifactId>snakeyaml</artifactId>
         </dependency>
+        <!-- Jackson YAML binding for the declarative workflow DSL (version from the Boot BOM) -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <artifactId>jackson-dataformat-yaml</artifactId>
+        </dependency>
         <dependency>
             <groupId>io.aria.conductor</groupId>
             <artifactId>act-test-support</artifactId>

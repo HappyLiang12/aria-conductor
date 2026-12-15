@@ -208,10 +208,9 @@ class AgentLoopEngineCoreDispatchTest {
     /** The production launcher over the production catalog, with the coordinator/bindings doubles. */
     private CoreRunLauncher coreRunLauncher() {
         Map<String, Set<ExecutionMode>> modes = new LinkedHashMap<>();
-        modes.put("opencode", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
-        modes.put("qoder", EnumSet.of(ExecutionMode.HOST));
+        modes.put("orca", EnumSet.allOf(ExecutionMode.class));
         DefaultAgentExecutionPolicy policy = new DefaultAgentExecutionPolicy(new CoreCatalog(modes));
-        CoreAdapters adapters = new CoreAdapters(List.of(adapter("opencode"), adapter("qoder")));
+        CoreAdapters adapters = new CoreAdapters(List.of(adapter("orca")));
         return new CoreRunLauncher(policy, adapters, coordinator, bindings, taskDeadlineProperties,
                 java.time.Clock.systemUTC());
     }
@@ -270,7 +269,7 @@ class AgentLoopEngineCoreDispatchTest {
         // A production core with a structurally invalid workspace selection: the run is
         // owned by the core path, so it must fail with the admission refusal instead of
         // executing through any other path.
-        agent.setAdkProvider("opencode");
+        agent.setAdkProvider("orca");
         agent.setExecutionMode(ExecutionMode.SANDBOX);
         agent.setWorkspaceMode(WorkspaceMode.DIRECT);
         agent.setWorkspacePath(null);
@@ -307,7 +306,7 @@ class AgentLoopEngineCoreDispatchTest {
         // A cancel landing after admission writes CANCELLED while the runtime is not
         // registered yet (owns() == false). The dispatch must not overwrite it, and
         // no core may be launched for the cancelled run.
-        agent.setAdkProvider("opencode");
+        agent.setAdkProvider("orca");
         when(runRepository.findStateById(runId)).thenReturn(Optional.of(view(RunStatus.CANCELLED)));
 
         engine().startRun(runId);
@@ -322,7 +321,7 @@ class AgentLoopEngineCoreDispatchTest {
     void cancelDuringProvisioning_preventsTheCoreLaunch() {
         // PENDING at dispatch time, CANCELLED by the time the launch gate re-reads:
         // the second committed-status check must stop the launch.
-        agent.setAdkProvider("opencode");
+        agent.setAdkProvider("orca");
         when(runRepository.findStateById(runId)).thenReturn(
                 Optional.of(view(RunStatus.PENDING)),
                 Optional.of(view(RunStatus.CANCELLED)));
@@ -358,7 +357,7 @@ class AgentLoopEngineCoreDispatchTest {
      */
     @Test
     void priorTurnsReachTheCoreTaskAsHistory_withoutBecomingThisRunsRows() {
-        agent.setAdkProvider("opencode");
+        agent.setAdkProvider("orca");
         when(coordinator.execute(any(), any(), any()))
                 .thenReturn(new CoreResult("session-1", "the answer", null, false));
 
@@ -399,7 +398,7 @@ class AgentLoopEngineCoreDispatchTest {
      */
     @Test
     void aFinalizedQuestionTurnMarkedAlreadyAccountedIsRecordedExactlyOnce() {
-        agent.setAdkProvider("opencode");
+        agent.setAdkProvider("orca");
         String questionTurn = "Partial progress\n[NEED-INPUT] Which database?";
         AgentLoopEngine engine = engine();
         when(coordinator.execute(any(), any(), any())).thenAnswer(inv -> {

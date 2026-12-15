@@ -3,7 +3,7 @@ package io.aria.conductor.execution.mcp;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.execution.runtime.ExecutionSpec;
 import io.aria.conductor.execution.runtime.PreparedEnvironment;
-import io.aria.conductor.execution.runtime.sandbox.SandboxBind;
+import io.aria.conductor.common.runtime.ExecutionMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -59,7 +59,7 @@ public class RunMcpWiring {
             return Optional.empty();
         }
         String host;
-        if (SandboxBind.isSandboxProxy(environment)) {
+        if (environment.mode() == ExecutionMode.SANDBOX) {
             host = mcp.getSandboxHostAddress();
             if (host == null || host.isBlank()) {
                 log.warn("Run {} is a sandbox placement but aria.mcp.sandbox-host-address is blank: the sandbox"
@@ -68,7 +68,7 @@ public class RunMcpWiring {
                 return Optional.empty();
             }
         } else {
-            host = SandboxBind.loopbackHost();
+            host = "127.0.0.1";
         }
         String url = "http://" + host + ":" + mcp.getPort() + "/mcp";
         return Optional.of(new Endpoint(url, spec.runId()));

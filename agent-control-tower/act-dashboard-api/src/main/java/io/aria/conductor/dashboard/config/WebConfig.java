@@ -1,24 +1,32 @@
 package io.aria.conductor.dashboard.config;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+
+import java.util.Arrays;
 
 @Configuration("dashboardWebConfig")
 public class WebConfig implements WebMvcConfigurer {
 
     private static final String CORRELATION_ID_HEADER = "X-Correlation-ID";
 
+    private final String[] allowedOriginPatterns;
+
+    public WebConfig(@Value("${aria.cors.allowed-origin-patterns:http://localhost:*,http://127.0.0.1:*,https://*.ts.net,http://*.ts.net}") String allowedOriginPatterns) {
+        this.allowedOriginPatterns = Arrays.stream(allowedOriginPatterns.split(","))
+                .map(String::trim)
+                .filter(pattern -> !pattern.isEmpty())
+                .toArray(String[]::new);
+    }
+
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        // C1: use origin patterns so any localhost dev port (5173, 5174, 5199, ...) is allowed,
-        // matching act-common's WebConfig. The previous fixed allowedOrigins list blocked write
-        // operations (POST/PUT/DELETE) whenever the frontend ran on a non-standard port.
-        // Both loopback spellings are listed: a browser may open the dashboard as 127.0.0.1,
-        // and the numeric form is the same local operator — refusing it made every write fail
-        // with 403 "Invalid CORS request" while reads still worked.
+        // Configurable origin patterns: loopback for local dev and *.ts.net for the
+        // Tailscale MagicDNS host the UAT dashboard is opened from.
         registry.addMapping("/**")
-                .allowedOriginPatterns("http://localhost:*", "http://127.0.0.1:*")
+                .allowedOriginPatterns(allowedOriginPatterns)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
                 .allowedHeaders("*")
                 .exposedHeaders(CORRELATION_ID_HEADER)

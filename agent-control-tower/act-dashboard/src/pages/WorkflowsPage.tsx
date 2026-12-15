@@ -222,7 +222,7 @@ export function WorkflowsPage() {
         )}
       />
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <SectionCard
           title="Template catalog"
           count={definitionsQuery.data?.length}
@@ -262,7 +262,7 @@ export function WorkflowsPage() {
         </SectionCard>
       </div>
 
-      <div className="mt-4">
+      <div className="mt-4 min-w-0">
         <SectionCard title="Run inspector" meta="Recovery brief, DAG/Kanban, node detail, audit and artifacts">
           {detail ? (
             <WorkflowRunInspector

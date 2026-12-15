@@ -89,10 +89,11 @@ const EMPTY_FORM: AddAgentForm = {
 const EXECUTION_MODE_LABELS: Record<ExecutionMode, string> = {
   SANDBOX: 'Sandbox',
   HOST: 'Host',
+  REMOTE: 'Remote',
 };
 
-/** The execution contract's documented pair; a core's declared list wins over it. */
-const DOCUMENTED_EXECUTION_MODES: ExecutionMode[] = ['SANDBOX', 'HOST'];
+/** The execution contract's documented modes; a core's declared list wins over it. */
+const DOCUMENTED_EXECUTION_MODES: ExecutionMode[] = ['SANDBOX', 'HOST', 'REMOTE'];
 
 /**
  * Explicit execution-mode selector. The trigger displays exactly the current

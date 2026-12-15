@@ -11,15 +11,14 @@ export type ToolCallStatus = 'PENDING' | 'EXECUTING' | 'COMPLETED' | 'FAILED' | 
 
 // === Execution core / mode (agent-core agent execution, Tasks 3 + 15) ===
 /**
- * The governed agent cores. `adkProvider` keeps its field name and becomes the
- * core identifier; `langchain` is a removed core and is deliberately NOT part
- * of this union — a stored value outside it renders as an explicit unsupported
- * state and is never silently remapped to a supported core.
+ * The single governed agent core (Aria 3.0 Orca). `adkProvider` keeps its
+ * field name and becomes the core identifier; legacy stored values are
+ * normalized to `orca` by the backend and by the read-side helpers.
  */
-export type AgentCore = 'qoder' | 'opencode';
+export type AgentCore = 'orca';
 
-/** Where a run executes: on the backend machine (`HOST`) or in a run-owned sandbox. */
-export type ExecutionMode = 'HOST' | 'SANDBOX';
+/** Where a run executes: `HOST`, a run-owned `SANDBOX`, or the Orca `REMOTE` runtime. */
+export type ExecutionMode = 'HOST' | 'SANDBOX' | 'REMOTE';
 
 /** How a Host run obtains its working directory (worktree default, Direct explicit). */
 export type WorkspaceMode = 'WORKTREE' | 'DIRECT';

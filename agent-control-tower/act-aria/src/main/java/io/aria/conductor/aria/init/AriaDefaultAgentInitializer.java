@@ -21,7 +21,7 @@ import java.util.Map;
  *
  * <p>Task 18 cutover: the Aria row is created through
  * {@link LegacySetupService#initializeMissingAria(String)} -- create-only, on the
- * supported {@code opencode} core in {@code SANDBOX} mode -- and is never
+ * supported {@code orca} core in {@code SANDBOX} mode -- and is never
  * re-pointed, edited or pre-warmed. The legacy-provider repointing block and the
  * permanent ADK pre-warm (with its DEGRADED reconciler) are gone with the
  * LangChain runtime: the run cutover executes Aria through the run coordinator,
@@ -73,7 +73,7 @@ public class AriaDefaultAgentInitializer implements ApplicationRunner {
             // 1. Ensure the Aria agent exists. The managed write (name/role/provider/config)
             //    is CREATE-only: an existing record is left untouched so operator edits —
             //    notably taskApprovalRequired in config — survive restarts. The row is
-            //    created by LegacySetupService (create-only), on opencode + SANDBOX.
+            //    created by LegacySetupService (create-only), on orca + SANDBOX.
             aria = legacySetupService.initializeMissingAria(buildAriaConfig());
             if (aria != null) {
                 log.info("Aria agent ready (id={}); existing rows are left untouched",
@@ -101,7 +101,7 @@ public class AriaDefaultAgentInitializer implements ApplicationRunner {
                     log.info("Auto-created and ACTIVATED {} LLM provider from environment (LLM_API_KEY set).", name);
                 } else {
                     // Escalated from INFO (degraded-silent finding #8): with no env key AND no
-                    // DB provider, the opencode config write falls back to hardcoded deepseek
+                    // DB provider, the core config write falls back to hardcoded deepseek
                     // defaults — a fresh install would silently target a provider the operator
                     // never configured (wrong model/keys at first run).
                     log.warn("LLM provider not configured — falling back to deepseek defaults; set LLM_API_KEY or create a provider "

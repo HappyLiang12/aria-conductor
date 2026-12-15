@@ -202,7 +202,7 @@ class AgentServiceTest {
             return agent;
         });
         when(executionPolicy.normalize(any())).thenReturn(new AgentExecutionSettings(
-                "qoder", ExecutionMode.HOST, WorkspaceMode.WORKTREE, "C:/repo", "main"));
+                "orca", ExecutionMode.HOST, WorkspaceMode.WORKTREE, "C:/repo", "main"));
 
         AgentResponse response = service.createAgent(CreateAgentRequest.builder()
                 .name("worker").agentType(AgentType.ADK).adkProvider("qoder")
@@ -212,7 +212,7 @@ class AgentServiceTest {
         ArgumentCaptor<AgentExecutionSettings> settings =
                 ArgumentCaptor.forClass(AgentExecutionSettings.class);
         verify(executionPolicy).normalize(settings.capture());
-        assertThat(settings.getValue().coreId()).isEqualTo("qoder");
+        assertThat(settings.getValue().coreId()).isEqualTo("orca");
         assertThat(settings.getValue().executionMode()).isEqualTo(ExecutionMode.HOST);
         assertThat(settings.getValue().workspaceMode()).isEqualTo(WorkspaceMode.WORKTREE);
         assertThat(settings.getValue().workspacePath()).isEqualTo("C:/repo");
@@ -220,12 +220,12 @@ class AgentServiceTest {
         // persisted exactly as supplied (validation adds a refusal, never a rewrite)
         ArgumentCaptor<Agent> saved = ArgumentCaptor.forClass(Agent.class);
         verify(agentRepository).save(saved.capture());
-        assertThat(saved.getValue().getAdkProvider()).isEqualTo("qoder");
+        assertThat(saved.getValue().getAdkProvider()).isEqualTo("orca");
         assertThat(saved.getValue().getExecutionMode()).isEqualTo(ExecutionMode.HOST);
         assertThat(saved.getValue().getWorkspaceMode()).isEqualTo(WorkspaceMode.WORKTREE);
         assertThat(saved.getValue().getWorkspacePath()).isEqualTo("C:/repo");
         assertThat(saved.getValue().getWorkspaceBaseRef()).isEqualTo("main");
-        assertThat(response.getAdkProvider()).isEqualTo("qoder");
+        assertThat(response.getAdkProvider()).isEqualTo("orca");
     }
 
     @Test
@@ -325,7 +325,7 @@ class AgentServiceTest {
 
         AgentResponse response = service.createAgent(aCreateRequest("opencode", ExecutionMode.SANDBOX));
 
-        assertThat(response.getAdkProvider()).isEqualTo("opencode");
+        assertThat(response.getAdkProvider()).isEqualTo("orca");
         assertThat(response.getExecutionMode()).isEqualTo(ExecutionMode.SANDBOX);
     }
 
@@ -337,7 +337,7 @@ class AgentServiceTest {
 
         AgentResponse response = service.createAgent(aCreateRequest("qoder", ExecutionMode.HOST));
 
-        assertThat(response.getAdkProvider()).isEqualTo("qoder");
+        assertThat(response.getAdkProvider()).isEqualTo("orca");
     }
 
     @Test
@@ -353,7 +353,7 @@ class AgentServiceTest {
 
         AgentResponse response = service.createAgent(aCreateRequest("qoder", ExecutionMode.HOST));
 
-        assertThat(response.getAdkProvider()).isEqualTo("qoder");
+        assertThat(response.getAdkProvider()).isEqualTo("orca");
         assertThat(response.getExecutionMode()).isEqualTo(ExecutionMode.HOST);
     }
 
@@ -371,7 +371,7 @@ class AgentServiceTest {
         AgentResponse response = service.createAgent(CreateAgentRequest.builder()
                 .name("second-default").agentType(AgentType.ADK).build());
 
-        assertThat(response.getAdkProvider()).isEqualTo("opencode");
+        assertThat(response.getAdkProvider()).isEqualTo("orca");
     }
 
     @Test

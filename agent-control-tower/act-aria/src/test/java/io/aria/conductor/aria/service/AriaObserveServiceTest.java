@@ -37,7 +37,7 @@ class AriaObserveServiceTest {
     @Test
     void theRunCarriesTheSeedAndTheImageAsAnAttachment() {
         when(agentRepository.findById(AriaConstants.ARIA_AGENT_ID))
-                .thenReturn(Optional.of(agent("opencode")));
+                .thenReturn(Optional.of(agent("orca")));
         when(runRepository.findLatestConversationIds(eq(AriaConstants.ARIA_AGENT_ID), any(Pageable.class)))
                 .thenReturn(List.of());
         when(runRepository.save(any(Run.class))).thenAnswer(invocation -> {
@@ -73,7 +73,7 @@ class AriaObserveServiceTest {
     @Test
     void anOmittedConversationReusesTheLatestOne() {
         when(agentRepository.findById(AriaConstants.ARIA_AGENT_ID))
-                .thenReturn(Optional.of(agent("opencode")));
+                .thenReturn(Optional.of(agent("orca")));
         // The query orders by createdAt DESC and reads one row, so the newest id comes first.
         when(runRepository.findLatestConversationIds(eq(AriaConstants.ARIA_AGENT_ID), any(Pageable.class)))
                 .thenReturn(List.of("newest"));
@@ -103,9 +103,9 @@ class AriaObserveServiceTest {
     }
 
     @Test
-    void aNonOpencodeCoreIsRefusedBeforeAnyRunIsCreated() {
+    void aNonOrcaCoreIsRefusedBeforeAnyRunIsCreated() {
         when(agentRepository.findById(AriaConstants.ARIA_AGENT_ID))
-                .thenReturn(Optional.of(agent("qoder")));
+                .thenReturn(Optional.of(agent("langchain")));
 
         Optional<AriaObservationValidator.Rejection> rejection =
                 service.preflight(AriaObservationValidatorTest.request(

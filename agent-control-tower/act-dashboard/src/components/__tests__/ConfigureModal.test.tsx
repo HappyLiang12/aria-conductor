@@ -106,7 +106,7 @@ describe('ConfigureModal runtime tab', () => {
     // findBy: the fleet read starts when the modal opens (T54 F2 — never from a
     // cache taken before), so the banner arrives asynchronously.
     expect(
-      await screen.findByText(/Mixed runtime - opencode\/SANDBOX x1 - qoder\/HOST x2/),
+      await screen.findByText(/Mixed runtime - orca\/HOST x2 - orca\/SANDBOX x1/),
     ).toBeTruthy();
 
     await userEvent.selectOptions(screen.getByLabelText('Core'), 'qoder');
@@ -115,7 +115,7 @@ describe('ConfigureModal runtime tab', () => {
     // The confirm dialog names the target and the current composition.
     expect(screen.getByText(/Every agent will run/i)).toBeTruthy();
     expect(
-      screen.getByText((content) => /opencode\/SANDBOX x1, qoder\/HOST x2/.test(content)),
+      screen.getByText((content) => /orca\/HOST x2, orca\/SANDBOX x1/.test(content)),
     ).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /^Confirm$/ }));
 
@@ -131,7 +131,7 @@ describe('ConfigureModal runtime tab', () => {
 
     // findBy: the agents query resolves asynchronously (slower under coverage).
     expect(
-      await screen.findByText(/Fleet runtime: qoder\/HOST - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/HOST - 2 agents \(uniform\)/),
     ).toBeTruthy();
   });
 
@@ -374,7 +374,7 @@ describe('ConfigureModal fleet banner truthfulness (T54 F2)', () => {
     mockedAgents.mockResolvedValueOnce(fleet('qoder', 'HOST'));
     await renderOpenedModal();
     expect(
-      await screen.findByText(/Fleet runtime: qoder\/HOST - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/HOST - 2 agents \(uniform\)/),
     ).toBeTruthy();
 
     // Another seat (or the API) converged the fleet after that read.
@@ -383,9 +383,9 @@ describe('ConfigureModal fleet banner truthfulness (T54 F2)', () => {
 
     window.dispatchEvent(new Event('act:open-configure'));
     expect(
-      await screen.findByText(/Fleet runtime: opencode\/SANDBOX - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/SANDBOX - 2 agents \(uniform\)/),
     ).toBeTruthy();
-    expect(screen.queryByText(/Fleet runtime: qoder\/HOST/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fleet runtime: orca\/HOST/)).not.toBeInTheDocument();
   });
 
   // Positive control for the test above: a fleet that really does store the
@@ -399,7 +399,7 @@ describe('ConfigureModal fleet banner truthfulness (T54 F2)', () => {
     await renderOpenedModal();
 
     expect(
-      await screen.findByText(/Fleet runtime: opencode\/SANDBOX - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/SANDBOX - 2 agents \(uniform\)/),
     ).toBeTruthy();
   });
 
@@ -444,7 +444,7 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
     mockedAgents.mockResolvedValueOnce(fleet('qoder', 'HOST'));
     await renderOpenedModal();
     expect(
-      await screen.findByText(/Fleet runtime: qoder\/HOST - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/HOST - 2 agents \(uniform\)/),
     ).toBeInTheDocument();
 
     // The fleet changed under us and the fresh read rejects. The query still
@@ -456,11 +456,11 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
     const banner = await screen.findByText(/could not be re-read/i);
     // The cached value is still available, but only as the last known one.
     expect(banner).toHaveTextContent(/last known/i);
-    expect(banner).toHaveTextContent(/qoder\/HOST x2/);
+    expect(banner).toHaveTextContent(/orca\/HOST x2/);
     expect(banner).toHaveTextContent(/not claim it is current|may be out of date/i);
     // The uniform claim (the green banner's wording) is gone.
     expect(
-      screen.queryByText(/Fleet runtime: qoder\/HOST - 2 agents \(uniform\)/),
+      screen.queryByText(/Fleet runtime: orca\/HOST - 2 agents \(uniform\)/),
     ).not.toBeInTheDocument();
 
     // The confirmation can never quote the cached read as the current fleet.
@@ -469,7 +469,7 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
     const confirmation = screen.getByRole('dialog', { name: /apply runtime/i });
     expect(confirmation.textContent).toMatch(/could not be re-read/i);
     expect(confirmation.textContent).toMatch(/last known/i);
-    expect(confirmation.textContent).not.toMatch(/Current composition: qoder\/HOST x2/);
+    expect(confirmation.textContent).not.toMatch(/Current composition: orca\/HOST x2/);
     expect(mockedApply).not.toHaveBeenCalled();
   });
 
@@ -490,21 +490,21 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
   it('still states the composition when the re-read succeeds', async () => {
     mockedAgents.mockResolvedValueOnce(fleet('qoder', 'HOST'));
     await renderOpenedModal();
-    await screen.findByText(/Fleet runtime: qoder\/HOST - 2 agents \(uniform\)/);
+    await screen.findByText(/Fleet runtime: orca\/HOST - 2 agents \(uniform\)/);
 
     mockedAgents.mockResolvedValue(fleet('opencode', 'SANDBOX'));
     fireEvent.click(screen.getByRole('button', { name: /^Done$/ }));
     window.dispatchEvent(new Event('act:open-configure'));
 
     expect(
-      await screen.findByText(/Fleet runtime: opencode\/SANDBOX - 2 agents \(uniform\)/),
+      await screen.findByText(/Fleet runtime: orca\/SANDBOX - 2 agents \(uniform\)/),
     ).toBeInTheDocument();
     expect(screen.queryByText(/could not be re-read/i)).not.toBeInTheDocument();
 
     await choosePair();
     await userEvent.click(screen.getByRole('button', { name: /Apply to all agents/i }));
     const confirmation = screen.getByRole('dialog', { name: /apply runtime/i });
-    expect(confirmation.textContent).toMatch(/Current composition: opencode\/SANDBOX x2/);
+    expect(confirmation.textContent).toMatch(/Current composition: orca\/SANDBOX x2/);
   });
 });
 

@@ -84,7 +84,7 @@ describe('ExecutiveSummary runtime card', () => {
     mockedRuns.mockResolvedValue([] as never);
     renderSummary();
 
-    expect(await screen.findByText('qoder/HOST')).toBeTruthy();
+    expect(await screen.findByText('orca/HOST')).toBeTruthy();
     expect(screen.getByText('2 agents')).toBeTruthy();
   });
 
@@ -97,7 +97,7 @@ describe('ExecutiveSummary runtime card', () => {
     renderSummary();
 
     expect(await screen.findByText('Mixed')).toBeTruthy();
-    expect(screen.getByText(/opencode\/SANDBOX x1, qoder\/HOST x1/)).toBeTruthy();
+    expect(screen.getByText(/orca\/HOST x1, orca\/SANDBOX x1/)).toBeTruthy();
   });
 
   it('counts non-terminal runs frozen on a runtime their agent moved off as draining', async () => {
@@ -112,7 +112,7 @@ describe('ExecutiveSummary runtime card', () => {
     ]);
     renderSummary();
 
-    expect(await screen.findByText('qoder/HOST')).toBeTruthy();
+    expect(await screen.findByText('orca/HOST')).toBeTruthy();
     expect(
       screen.getByText((content) => /1 agent/.test(content) && /1 draining/.test(content)),
     ).toBeTruthy();
@@ -174,7 +174,7 @@ describe('ExecutiveSummary honest states', () => {
         <ExecutiveSummary />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('qoder/HOST')).toBeTruthy();
+    expect(await screen.findByText('orca/HOST')).toBeTruthy();
 
     mockedAgents.mockRejectedValue(new Error('agents down'));
     mockedRuns.mockRejectedValue(new Error('runs down'));
@@ -184,7 +184,7 @@ describe('ExecutiveSummary honest states', () => {
     });
 
     // Values stay (last known) and say so instead of passing for fresh data.
-    expect(screen.getByText('qoder/HOST')).toBeInTheDocument();
+    expect(screen.getByText('orca/HOST')).toBeInTheDocument();
     await waitFor(() =>
       expect(screen.getAllByText(/Last known data; refresh failed/).length).toBeGreaterThanOrEqual(2),
     );

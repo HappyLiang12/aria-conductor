@@ -45,8 +45,8 @@ class AgentTemplateServiceTest {
                     assertThat(t.getAgentType()).isEqualTo(AgentType.ADK);
                     assertThat(t.getProvider()).isEqualTo("alibaba");
                     // Task 18 cutover: the removed langchain provider is never a template
-                    // default; the templates seed the supported opencode core.
-                    assertThat(t.getAdkProvider()).isEqualTo("opencode");
+                    // default; the templates seed the supported orca core.
+                    assertThat(t.getAdkProvider()).isEqualTo("orca");
                     assertThat(t.getLabel()).isNotBlank();
                     assertThat(t.getDescription()).isNotBlank();
                 });

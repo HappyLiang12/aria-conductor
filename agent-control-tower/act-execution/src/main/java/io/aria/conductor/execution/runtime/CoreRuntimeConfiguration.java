@@ -3,18 +3,13 @@ package io.aria.conductor.execution.runtime;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
 import io.aria.conductor.common.runtime.AgentExecutionPolicy;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.execution.adk.opencode.OpenCodeProperties;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import io.aria.conductor.execution.approval.PermissionReplySink;
 import io.aria.conductor.execution.credential.CoreCredentialService;
-import io.aria.conductor.execution.mcp.RunMcpWiring;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.RunWorkspaceLeaseRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
-import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
-import io.aria.conductor.execution.runtime.core.QoderCoreAdapter;
-import io.aria.conductor.execution.runtime.host.HostExecutionBackend;
-import io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackend;
+import io.aria.conductor.execution.runtime.core.OrcaCoreAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -30,27 +25,16 @@ import java.time.Clock;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
 /**
- * Production wiring of the run-owned core runtime (Task 18 cutover): the core
- * catalog and admission policy, the two execution backends, the run coordinator
- * and its {@link RuntimeActivity} view, the core adapters and the launcher the
- * agent loop uses to place a run on its frozen core.
- *
- * <p>The supported production cores are exactly {@code qoder} and
- * {@code opencode} -- the registered adapters, in that order (opencode is the
- * documented default core). {@code qoder} is admitted in {@code HOST} mode
- * only; only {@code opencode} has a sandbox image. There is no LangChain
- * runtime, no Python process and no fallback: an unknown core is refused by
- * admission, {@link CoreAdapters} and the coordinator alike.
- *
- * <p>The coordinator is the production {@link RuntimeActivity}: its
- * {@code writersStopped}/{@code activeRuns} answers come from the in-process
- * runtime registry that observed a verified stop, and preview-first retirement
- * therefore fails closed for any run this process still owns.
+ * Production wiring of the run-owned core runtime (Aria 3.0 Orca single-core).
+ * The only supported production core is {@code orca}, admitted for
+ * {@code HOST}, {@code SANDBOX} and {@code REMOTE} placements. The legacy
+ * OpenCode/Qoder adapters and OpenSandbox/Host backends are removed; the
+ * placeholder Orca adapter reports the core healthy and fails cleanly with
+ * {@code ORCA_RUNTIME_PENDING_W2} until wave 2 wires {@code orcad}.
  */
 @Configuration(proxyBeanMethods = false)
 public class CoreRuntimeConfiguration {
@@ -60,11 +44,7 @@ public class CoreRuntimeConfiguration {
     @Bean
     public CoreCatalog coreCatalog() {
         Map<String, Set<ExecutionMode>> modes = new LinkedHashMap<>();
-        // qoder is HOST-only: its sandbox image and bridge are not part of this
-        // delivery, so admission refuses a qoder/SANDBOX placement instead of
-        // inventing one.
-        modes.put("qoder", EnumSet.of(ExecutionMode.HOST));
-        modes.put("opencode", EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
+        modes.put(OrcaCoreAdapter.CORE_ID, EnumSet.allOf(ExecutionMode.class));
         return new CoreCatalog(modes);
     }
 
@@ -144,28 +124,11 @@ public class CoreRuntimeConfiguration {
     }
 
     @Bean
-    public ExecutionBackend hostExecutionBackend() {
-        return HostExecutionBackend.forCurrentPlatform();
-    }
-
-    /**
-     * The Sandbox placement backend backed by the pinned OpenSandbox SDK. The
-     * per-core image/port map is operator configuration; a core without an entry
-     * is refused at preparation instead of being placed with an invented image.
-     */
-    @Bean
-    public SandboxExecutionBackend sandboxExecutionBackend(OpenCodeProperties openCodeProperties) {
-        SandboxExecutionBackend.SandboxImages images = coreId -> switch (coreId) {
-            case "opencode" -> new SandboxExecutionBackend.SandboxProfile(
-                    openCodeProperties.getImage(), openCodeProperties.getPort());
-            default -> null;
-        };
-        return SandboxExecutionBackend.usingOpenSandbox(openCodeProperties.getSandboxServerUrl(),
-                openCodeProperties.getSandboxApiKey(), openCodeProperties.getSandboxUploadWindowMs(), images);
-    }
-
-    @Bean
-    public ExecutionBackendRegistry executionBackendRegistry(List<ExecutionBackend> backends) {
+    public ExecutionBackendRegistry executionBackendRegistry() {
+        List<ExecutionBackend> backends = List.of(
+                new OrcaExecutionBackend(ExecutionMode.HOST),
+                new OrcaExecutionBackend(ExecutionMode.SANDBOX),
+                new OrcaExecutionBackend(ExecutionMode.REMOTE));
         return new ExecutionBackendRegistry(backends);
     }
 
@@ -178,17 +141,6 @@ public class CoreRuntimeConfiguration {
      * (including {@code ObjectProvider#getIfAvailable()} at run time, once both
      * singletons exist) deterministically returns the coordinator instead of
      * raising {@code NoUniqueBeanDefinitionException}.
-     *
-     * <p>The run store's committed status is wired as the coordinator's
-     * {@link RunStatusReader}: an in-flight launch re-reads it before opening its
-     * core session and before prompting, so a cancel that was recorded while the
-     * run was still unregistered stops the core the launch started instead of
-     * leaving it running behind a CANCELLED row (#111 fix round 2).
-     *
-     * <p>The run store's atomic cancellation writer is wired alongside it: a cancel
-     * that landed before the core handle existed was refused at request time but is
-     * settled CANCELLED by the in-flight launch once its abort verifies (F26), so
-     * the run no longer stays RUNNING until the operator cancels a second time.
      */
     @Bean
     @Primary
@@ -243,114 +195,8 @@ public class CoreRuntimeConfiguration {
     }
 
     @Bean
-    public OpenCodeCoreAdapter openCodeCoreAdapter(RunMcpWiring runMcp, OpenCodeProperties openCodeProperties,
-            LlmProviderRepository llmProviders, HostFileAccessProperties hostFiles,
-            @Value("${aria.cores.opencode.executable:opencode}") String executable,
-            @Value("${aria.cores.opencode.version:1.14.31}") String version,
-            @Value("${aria.cores.opencode.model:gpt-4o}") String model) {
-        return new OpenCodeCoreAdapter(new OpenCodeCoreAdapter.OpenCodeProfile(executable, List.of(),
-                openCodeModelProviderEnvironment(openCodeProperties.getSandboxEnv()), version, model),
-                runMcp, () -> openCodeModelProvider(llmProviders), hostFiles);
-    }
-
-    /**
-     * The model-provider environment of every opencode launch: the existing
-     * {@code opencode.sandbox-env} resolution (never duplicated), which carries
-     * the provider credential the governed configuration references as
-     * {@code {env:LLM_API_KEY}}. Blank values are dropped, so an unset key is
-     * absent from the launch environment instead of present and empty.
-     *
-     * <p>An operator key that names a variable the launcher owns is refused here,
-     * where the map is merged, with an actionable error naming it -- a silent
-     * override of the run-owned {@code HOME}/TMP/XDG roots or of
-     * {@code ARIA_MCP_TOKEN} is either evidence loss or a credential-smuggling
-     * vector ({@link CoreConfigurationService#requireNoLauncherOwnedVariables}).
-     */
-    static Map<String, String> openCodeModelProviderEnvironment(Map<String, String> sandboxEnv) {
-        CoreConfigurationService.requireNoLauncherOwnedVariables(sandboxEnv,
-                "opencode.sandbox-env");
-        Map<String, String> environment = new LinkedHashMap<>();
-        sandboxEnv.forEach((name, value) -> {
-            if (value != null && !value.isBlank()) {
-                environment.put(name, value);
-            }
-        });
-        return Map.copyOf(environment);
-    }
-
-    /**
-     * The model provider of a governed opencode launch: the active operator
-     * provider (the same source the legacy provider's config generator reads), or
-     * the documented deepseek fallback when none is active. Resolved per launch,
-     * so activating a provider takes effect on the next run. A row that leaves a
-     * member blank falls back for that member only.
-     */
-    static OpenCodeCoreAdapter.ModelProvider openCodeModelProvider(LlmProviderRepository llmProviders) {
-        OpenCodeCoreAdapter.ModelProvider fallback = OpenCodeCoreAdapter.ModelProvider.deepseekFallback();
-        return llmProviders.findByActiveTrue()
-                .map(provider -> new OpenCodeCoreAdapter.ModelProvider(
-                        orFallback(providerId(provider.getName()), fallback.providerId()),
-                        orFallback(provider.getDefaultModel(), fallback.model()),
-                        orFallback(provider.getBaseUrl(), fallback.baseUrl()),
-                        provider.getApiKey()))
-                .orElse(fallback);
-    }
-
-    /** The document key of a provider name: the legacy generator's sanitization, kept identical. */
-    private static String providerId(String name) {
-        if (name == null || name.isBlank()) {
-            return "";
-        }
-        String id = name.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9-]", "-").replaceAll("^-+|-+$", "");
-        return id.matches("[a-z0-9][a-z0-9-]*") ? id : "";
-    }
-
-    private static String orFallback(String value, String fallback) {
-        return value == null || value.isBlank() ? fallback : value;
-    }
-
-    /**
-     * The Qoder core adapter. The reviewed model pin is operator configuration
-     * ({@code aria.cores.qoder.model}, default {@code efficient} -- the model the
-     * Qoder acceptance pins; a paid model must be a deliberate operator choice,
-     * never a shipped default). The bridge entry and the CLI executable are
-     * resolved to absolute existing paths at launch by the adapter (a bare CLI name
-     * is resolved on PATH and, when that misses, in the released CLI's versioned
-     * install directory), because the committed bridge refuses anything else before
-     * it binds its endpoint.
-     *
-     * <p>{@code aria.cores.toolchain-path} (comma-separated directories) is appended
-     * to the host PATH the core's shell resolves tools through (F10/F13): the run
-     * launcher clears the process environment, so a tool that is only on the
-     * operator's ambient PATH (e.g. the GitHub CLI or a non-standard JDK/Maven) is
-     * absent in the core without this value.
-     *
-     * <p>The git credential the launch injects is resolved per launch from the
-     * git-pack credential source (F14), so a credential stored at runtime is what
-     * the next run's core receives; an ambient value is never forwarded.
-     */
-    @Bean
-    public QoderCoreAdapter qoderCoreAdapter(RunMcpWiring runMcp,
-            @Value("${aria.cores.qoder.node-executable:node}") String nodeExecutable,
-            @Value("${aria.cores.qoder.bridge-entry:packages/qoder-acp-bridge/dist/main.js}") String bridgeEntry,
-            @Value("${aria.cores.qoder.executable:qoder}") String coreExecutable,
-            @Value("${aria.cores.toolchain-path:}") String toolchainPath,
-            io.aria.conductor.execution.git.GitTokenSource gitTokenSource,
-            // The recorded ACP invocation of the real CLI (Task 1's probe): the
-            // pinned qodercli speaks the newline-delimited JSON-RPC protocol on
-            // stdio only in this mode, so a launch without it never answers
-            // `initialize` and the bridge exits before binding its endpoint.
-            @Value("${aria.cores.qoder.cli-arguments:--acp}") String cliArguments,
-            @Value("${aria.cores.qoder.version:1.1.61}") String version,
-            @Value("${aria.cores.qoder.model:efficient}") String model) {
-        List<String> coreArguments = java.util.Arrays.stream(cliArguments.split(","))
-                .map(String::trim)
-                .filter(argument -> !argument.isBlank())
-                .toList();
-        return new QoderCoreAdapter(new QoderCoreAdapter.QoderProfile(nodeExecutable, bridgeEntry,
-                coreExecutable, coreArguments, Map.of(), Map.of(), version, model), runMcp,
-                CoreLaunchEnvironment.forCurrentProcess(
-                        CoreLaunchEnvironment.parseDirectories(toolchainPath), gitTokenSource));
+    public OrcaCoreAdapter orcaCoreAdapter() {
+        return new OrcaCoreAdapter();
     }
 
     @Bean
@@ -359,7 +205,7 @@ public class CoreRuntimeConfiguration {
             TaskDeadlineProperties deadlines) {
         CoreRunLauncher launcher = new CoreRunLauncher(policy, adapters, coreExecutionService,
                 bindings, deadlines, Clock.systemUTC());
-        log.info("Core run cutover wired: cores={} (no LangChain runtime)", adapters.coreIds());
+        log.info("Core run cutover wired: cores={} (Orca single-core)", adapters.coreIds());
         return launcher;
     }
 }

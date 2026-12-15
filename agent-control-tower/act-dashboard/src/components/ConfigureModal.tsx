@@ -390,11 +390,12 @@ const SKILL_TD_CLASS = 'px-3 py-2.5 text-xs leading-[18px] text-foreground';
 export default ConfigureModal;
 
 /** The documented placement pair; a core's declared list wins over it. */
-const RUNTIME_DOCUMENTED_MODES: ExecutionMode[] = ['SANDBOX', 'HOST'];
+const RUNTIME_DOCUMENTED_MODES: ExecutionMode[] = ['SANDBOX', 'HOST', 'REMOTE'];
 
 const RUNTIME_MODE_LABELS: Record<ExecutionMode, string> = {
   SANDBOX: 'Sandbox',
   HOST: 'Host',
+  REMOTE: 'Remote',
 };
 
 /**

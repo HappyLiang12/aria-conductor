@@ -60,8 +60,7 @@ const CATEGORY_LABEL: Record<Exclude<IssueCategory, 'other'>, string> = {
 
 /** The provider a signature names, for "OpenCode API unreachable". */
 function providerOf(signature: string): string | null {
-  if (signature.includes('opencode')) return 'OpenCode';
-  if (signature.includes('qoder')) return 'Qoder';
+  if (signature.includes('opencode') || signature.includes('qoder') || signature.includes('orca')) return 'Orca';
   return null;
 }
 

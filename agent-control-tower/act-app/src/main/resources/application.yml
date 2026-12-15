@@ -19,6 +19,10 @@ spring:
 
 server:
   port: 8080
+  # Trust X-Forwarded-* headers from the reverse proxy (e.g. nginx on the UAT
+  # host) so scheme/host-based checks and CORS origin matching see the public
+  # HTTPS Tailscale origin instead of the internal HTTP hop.
+  forward-headers-strategy: framework
 
 management:
   endpoints:
@@ -39,25 +43,14 @@ tools:
   file:
     workspace-dir: ${TOOLS_FILE_WORKSPACE_DIR:./data/workspaces}
 
-opencode:
-  sandbox-server-url: http://127.0.0.1:8090
-  sandbox-api-key: ${OPENSANDBOX_API_KEY:}
-  # Total window (ms) one run-owned workspace upload may spend absorbing transient
-  # execd connectivity failures (Windows/WSL published-port relay warm-up observed
-  # to exceed the former ~18s budget). The run still fails loudly after the window.
-  sandbox-upload-window-ms: ${OPENCODE_SANDBOX_UPLOAD_WINDOW_MS:90000}
-  image: aria-conductor/opencode-sandbox:1.1
-  port: 4096
-  # Default repo URL for SDD templates that declare {repoUrl} but the caller omits it (R8-F1).
-  repo-url: ${SDD_REPO_URL:}
-  # Env vars injected into every agent sandbox (e.g. LLM model credentials for opencode)
-  sandbox-env:
-    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:}
-    LLM_API_KEY: ${LLM_API_KEY:${DEEPSEEK_API_KEY:}}
-    GH_TOKEN: ${GITHUB_TOKEN:${GH_TOKEN:}}
 
-# Backend-embedded MCP endpoint (spec: docs/superpowers/specs/2026-09-05-mcp-into-opencode-design.md)
+# Backend-embedded MCP endpoint
 aria:
+  # Browser origins admitted by Spring MVC CORS (comma-separated patterns).
+  # Loopback covers local dev; *.ts.net covers the Tailscale MagicDNS host
+  # (HTTP and HTTPS) the UAT dashboard is opened from.
+  cors:
+    allowed-origin-patterns: "${ARIA_CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:*,http://127.0.0.1:*,https://*.ts.net,http://*.ts.net}"
   # Mode-neutral run deadline of a coordinated execution attempt
   # (TaskDeadlineProperties). New runs freeze the operator value at admission;
   # the operator value lives in System Config (aria.tasks.deadline-minutes,
@@ -194,12 +187,6 @@ aria:
         rate-limit-per-minute: ${ARIA_KNOWLEDGE_WEKNORA_ASK_RATE_LIMIT_PER_MINUTE:6}
         approval-required: ${ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_REQUIRED:true}
         approval-timeout-seconds: ${ARIA_KNOWLEDGE_WEKNORA_ASK_APPROVAL_TIMEOUT_SECONDS:300}
-  # Per-core launch configuration. The Qoder bridge refuses a `--cli` that is not
-  # an absolute existing executable and must be told files that exist, so a
-  # configured value is resolved at launch and an unresolvable one refuses the
-  # run loudly by key name. The opencode keys (`aria.cores.opencode.executable`,
-  # `aria.cores.opencode.model`, `aria.cores.opencode.version`) keep their Java
-  # defaults.
   cores:
     # Extra tool directories appended to the host PATH a HOST core's shell resolves
     # tools through (comma-separated; either the native `C:\...` or the MSYS
@@ -208,18 +195,6 @@ aria:
     # JDK/Maven, jq) is absent in the core without this value. The host PATH itself
     # is always passed through; this list is for what is not on it.
     toolchain-path: ${ARIA_CORES_TOOLCHAIN_PATH:}
-    qoder:
-      # Reviewed model pin of a qoder run. `efficient` is the operator-set default
-      # (the pinned model of the Qoder acceptance); a paid model must be set here
-      # explicitly by the operator.
-      model: ${ARIA_CORES_QODER_MODEL:efficient}
-      # Absolute path of the pinned Qoder CLI. A bare name is resolved against PATH
-      # at launch; the CLI of this machine is
-      # C:\Users\User\.qoder\bin\qodercli\qodercli.exe.
-      executable: ${ARIA_CORES_QODER_EXECUTABLE:qoder}
-      # Absolute path of the built committed bridge entry
-      # (packages/qoder-acp-bridge/dist/main.js; run `pnpm build` there).
-      bridge-entry: ${ARIA_CORES_QODER_BRIDGE_ENTRY:packages/qoder-acp-bridge/dist/main.js}
   # Run-owned roots. The start scripts export absolute values derived from the
   # repository root, so a run's worktree, generated configuration and retained
   # results never depend on the backend process working directory; a relative

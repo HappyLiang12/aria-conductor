@@ -72,7 +72,7 @@ class ExecutionSettingsTest {
     @Test
     void declaredModesAndWorkspaceKindsAreExactlyTheLedgerValues() {
         assertThat(ExecutionMode.values())
-                .containsExactly(ExecutionMode.HOST, ExecutionMode.SANDBOX);
+                .containsExactly(ExecutionMode.HOST, ExecutionMode.SANDBOX, ExecutionMode.REMOTE);
         assertThat(WorkspaceMode.values())
                 .containsExactly(WorkspaceMode.WORKTREE, WorkspaceMode.DIRECT);
         assertThat(WorkspaceKind.values())

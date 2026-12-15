@@ -59,7 +59,7 @@ public class AgentTools implements McpTool {
     }
 
     @Tool(name = "create_agent",
-            description = "Create an agent on a governed core (qoder or opencode; opencode by default).")
+            description = "Create an agent on the governed Orca core (orca by default).")
     public String createAgent(
             @ToolParam(description = "Agent name") String name,
             @ToolParam(description = "Agent role, e.g. orchestrator, worker, developer", required = false) String role,
@@ -67,7 +67,7 @@ public class AgentTools implements McpTool {
             @ToolParam(description = "Agent description", required = false) String description,
             @ToolParam(description = "LLM model id", required = false) String model,
             @ToolParam(description = "LLM provider name", required = false) String provider,
-            @ToolParam(description = "Agent core name: qoder or opencode", required = false) String adkProvider,
+            @ToolParam(description = "Agent core name: orca", required = false) String adkProvider,
             @ToolParam(description = "Extra agent config", required = false) Map<String, Object> config) {
         try {
             AgentType type = agentType == null || agentType.isBlank()
@@ -100,7 +100,7 @@ public class AgentTools implements McpTool {
             @ToolParam(description = "New role", required = false) String role,
             @ToolParam(description = "New LLM model id", required = false) String model,
             @ToolParam(description = "New LLM provider name", required = false) String provider,
-            @ToolParam(description = "New ADK provider name", required = false) String adkProvider,
+            @ToolParam(description = "New agent core name (orca)", required = false) String adkProvider,
             @ToolParam(description = "Replacement agent config", required = false) Map<String, Object> config) {
         try {
             UpdateAgentRequest request = UpdateAgentRequest.builder()

@@ -3,7 +3,7 @@ import { listKanbanItems } from '../api/kanban';
 import { listRuns } from '../api/runs';
 import { listKnowledge } from '../api/knowledge';
 import { listAgents } from '../api/agents';
-import { composeRuntimes, effectiveRuntimeOf } from '../utils/runtimeComposition';
+import { canonicalCoreId, composeRuntimes, effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
 import { StatTile } from './layout/StatTile';
 import { SectionCard } from './layout/SectionCard';
@@ -77,7 +77,7 @@ export default function ExecutiveSummary() {
       // runtime — a run frozen on a removed agent is not "draining", it has
       // nothing to migrate to; counting it would flag forever.
       runtimeByAgentId.has(r.agentId) &&
-      runtimeByAgentId.get(r.agentId) !== `${r.coreId}/${r.executionMode}`,
+      runtimeByAgentId.get(r.agentId) !== `${canonicalCoreId(r.coreId)}/${r.executionMode}`,
   ).length;
   const runtimeUniform = composition.length <= 1;
   const runtimeLabel =

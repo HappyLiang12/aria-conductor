@@ -22,7 +22,6 @@ import io.aria.conductor.execution.llm.LlmMessage;
 import io.aria.conductor.execution.llm.LlmToolCall;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
-import io.aria.conductor.execution.runtime.host.RunCoreLog;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import io.aria.conductor.execution.telemetry.RunTelemetryService;
 import org.junit.jupiter.api.BeforeEach;
@@ -702,8 +701,7 @@ class CoreExecutionServiceTest {
 
         assertThatThrownBy(() -> service.execute(spec(), adapter, task()))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Run " + RUN + " failed: the bridge event stream failed"
-                        + " (core log: " + RunCoreLog.pathIn(Path.of("C:/runtime/runs/" + RUN), RUN) + ")");
+                .hasMessage("Run " + RUN + " failed: the bridge event stream failed");
 
         assertThat(recordedSteps).containsExactly("acquire", "prepare", "launch-profile", "launch",
                 "open-session", "prompt", "stop-writers", "capture", "destroy", "release");
@@ -1992,9 +1990,12 @@ class CoreExecutionServiceTest {
 
     @Test
     void answeringAfterTheAgentCoreChangedMigratesTheRunToTheNewCore() throws Exception {
-        // The agent's CURRENT config is opencode/HOST while the run was frozen for
-        // qoder/HOST: the operator moved the fleet while this run waited for input.
-        when(agents.findById(AGENT)).thenReturn(Optional.of(agentWithCurrentRuntime("opencode", ExecutionMode.HOST)));
+        // The agent's CURRENT config moved to orca/SANDBOX while the run was frozen for
+        // qoder/HOST (legacy qoder normalizes to the single Orca core): the operator
+        // changed the placement while this run waited for input.
+        RecordingBackend sandboxTwin = new RecordingBackend();
+        sandboxTwin.declaredMode = ExecutionMode.SANDBOX;
+        when(agents.findById(AGENT)).thenReturn(Optional.of(agentWithCurrentRuntime("orca", ExecutionMode.SANDBOX)));
         when(trajectories.findByRunIdOrderByTurnNumberAsc(RUN)).thenReturn(List.of(
                 SessionTrajectory.builder().runId(RUN).turnNumber(1).role("user")
                         .content("please do the work").build(),
@@ -2006,7 +2007,16 @@ class CoreExecutionServiceTest {
         TaskDeadlineProperties turnDeadlines = new TaskDeadlineProperties();
         turnDeadlines.setDeadlineMinutes(60);
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler(CLOCK);
-        service = migrationAwareService(scheduler, turnDeadlines);
+        CoreAdapter orcaAdapter = new RecordingAdapter() {
+            @Override
+            public String coreId() {
+                return "orca";
+            }
+        };
+        service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend, sandboxTwin)), workspaces,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
+                CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, turnDeadlines,
+                agents, trajectories, new CoreAdapters(List.of(adapter, orcaAdapter)));
         session.scriptedResults = new ArrayDeque<>(List.of(
                 new CoreResult("session-1", "Working\n[NEED-INPUT] Which database?", usage(), false),
                 new CoreResult("session-1", "All done on the new core", usage(), false)));
@@ -2026,7 +2036,8 @@ class CoreExecutionServiceTest {
                 "stop-writers", "capture", "destroy", "release",
                 "acquire", "prepare", "launch-profile", "launch", "open-session", "prompt",
                 "stop-writers", "capture", "destroy", "release");
-        assertThat(backend.launchCalls).isEqualTo(2);
+        assertThat(backend.launchCalls).isEqualTo(1);
+        assertThat(sandboxTwin.launchCalls).isEqualTo(1);
         // The re-seed task carries the trajectory history and the answer as the user
         // prompt -- NOT the bare-answer task of the same-core path.
         assertThat(session.secondPrompt.userPrompt()).isEqualTo("postgres");
@@ -2040,8 +2051,8 @@ class CoreExecutionServiceTest {
         assertThat(result.turnAlreadyAccounted()).isFalse();
         // A superseding binding is recorded: the new core, its credential reference,
         // the agent's current configuration revision and a fresh frozen deadline.
-        assertThat(binding.getCoreId()).isEqualTo("opencode");
-        assertThat(binding.getExecutionMode()).isEqualTo(ExecutionMode.HOST);
+        assertThat(binding.getCoreId()).isEqualTo("orca");
+        assertThat(binding.getExecutionMode()).isEqualTo(ExecutionMode.SANDBOX);
         assertThat(binding.getCredentialRef()).isNull();
         assertThat(binding.getConfigurationRevision())
                 .isEqualTo(AGENT + "@" + Instant.parse("2026-10-11T09:00:00Z"));
@@ -2079,10 +2090,16 @@ class CoreExecutionServiceTest {
         TaskDeadlineProperties turnDeadlines = new TaskDeadlineProperties();
         turnDeadlines.setDeadlineMinutes(60);
         ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler(CLOCK);
+        CoreAdapter orcaAdapter = new RecordingAdapter() {
+            @Override
+            public String coreId() {
+                return "orca";
+            }
+        };
         service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend, sandboxTwin)), workspaces,
                 new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, turnDeadlines,
-                agents, trajectories, new CoreAdapters(List.of(adapter)));
+                agents, trajectories, new CoreAdapters(List.of(adapter, orcaAdapter)));
         session.scriptedResults = new ArrayDeque<>(List.of(
                 new CoreResult("session-1", "Working\n[NEED-INPUT] q1?", usage(), false),
                 new CoreResult("session-1", "Still stuck\n[NEED-INPUT] q2?", usage(), false),
@@ -2109,8 +2126,8 @@ class CoreExecutionServiceTest {
                 "launch", "open-session", "prompt",
                 "stop-writers", "capture", "destroy", "release",
                 "launch", "open-session", "prompt");
-        // The binding ends on the restored qoder/HOST selection.
-        assertThat(binding.getCoreId()).isEqualTo("qoder");
+        // The binding ends on the restored Orca/HOST selection.
+        assertThat(binding.getCoreId()).isEqualTo("orca");
         assertThat(binding.getExecutionMode()).isEqualTo(ExecutionMode.HOST);
         // The third prompt is the re-seeded task: the answer as user prompt over
         // the durable trajectory history -- not the bare-answer task.

@@ -49,8 +49,8 @@ llm:
     max-tokens: 4096
 
 adk:
-  # Supported production cores are exactly qoder and opencode (no fallback).
-  default-provider: ${ADK_DEFAULT_PROVIDER:opencode}
+  # Single supported production core (Orca, no fallback).
+  default-provider: ${ADK_DEFAULT_PROVIDER:orca}
 
 aria:
   mcp:

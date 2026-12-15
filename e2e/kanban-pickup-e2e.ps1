@@ -58,7 +58,7 @@ param(
     [string]$ApiUrl = "http://localhost:8080",
     # An existing agent must take the card - this script never creates an agent.
     # The default pins the seeded SDD BA agent, a worker with no explicit
-    # adkProvider, so the run goes through the default (opencode) provider and
+    # adkProvider, so the run goes through the default (orca) provider and
     # really uses the sandbox. Pass '' to let the backend's picker choose.
     [string]$AgentTemplateId = "SDD BA Agent",
     # How long scenario 1 waits for the run to reach a terminal state.
@@ -304,7 +304,7 @@ AssertTrue ($run2.status -in @('PAUSED', 'CANCELLED')) `
 $parkedStatus = $run2.status
 
 # Pausing writes the run row; a provider call already in flight can still drive
-# the run on to a terminal state afterwards (the opencode task-execution path is
+# the run on to a terminal state afterwards (the orca task-execution path is
 # a single blocking call, so there is no iteration boundary at which the pause is
 # noticed). Watch the run settle and report what it actually settled to.
 $settleDeadline = (Get-Date).AddSeconds($SettleSeconds)

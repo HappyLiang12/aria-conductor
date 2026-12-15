@@ -856,37 +856,36 @@ public class WorkflowExecutionService {
         int nextAttempt;
         if (attempts.containsKey(target)) {
             Integer maxAttempts = choice.maxAttempts();
-            if (!choice.fromRoute() || maxAttempts == null) {
-                failRun(run, null, node.id(), "ROUTE_UNBOUNDED",
-                        "node '" + node.id() + "' routes back to already visited node '"
-                                + target + "' without max_attempts",
-                        List.of("Declare max_attempts on the back-edge",
-                                "Add an on_exhausted escalation node"));
-                return;
-            }
-            String edgeKey = node.id() + "->" + target;
-            int traversals = Integer.parseInt(String.valueOf(edges.getOrDefault(edgeKey, 0)));
-            if (traversals >= maxAttempts) {
-                String exhausted = choice.onExhausted();
-                if (exhausted == null || exhausted.isBlank()) {
-                    RouteExhaustedException exception =
-                            new RouteExhaustedException(node.id(), target, maxAttempts);
-                    failRun(run, null, node.id(), "ROUTE_EXHAUSTED", exception.getMessage(), List.of(
-                            "Raise max_attempts on the route out of '" + node.id() + "'",
-                            "Add an on_exhausted escalation node",
-                            "Inspect the failing node's output and route conditions"));
-                    return;
-                }
-                if (END.equals(exhausted)) {
-                    completeRun(run);
-                    return;
-                }
-                target = exhausted;
-                nextAttempt = attempts.containsKey(target)
-                        ? Integer.parseInt(String.valueOf(attempts.get(target))) + 1 : 1;
-            } else {
-                edges.put(edgeKey, traversals + 1);
+            if (maxAttempts == null) {
+                // Every cycle carries at least one max_attempts edge (WorkflowValidator);
+                // re-entering through an unbounded forward edge stays finite while that
+                // bounded edge has budget left.
                 nextAttempt = Integer.parseInt(String.valueOf(attempts.get(target))) + 1;
+            } else {
+                String edgeKey = node.id() + "->" + target;
+                int traversals = Integer.parseInt(String.valueOf(edges.getOrDefault(edgeKey, 0)));
+                if (traversals >= maxAttempts) {
+                    String exhausted = choice.onExhausted();
+                    if (exhausted == null || exhausted.isBlank()) {
+                        RouteExhaustedException exception =
+                                new RouteExhaustedException(node.id(), target, maxAttempts);
+                        failRun(run, null, node.id(), "ROUTE_EXHAUSTED", exception.getMessage(), List.of(
+                                "Raise max_attempts on the route out of '" + node.id() + "'",
+                                "Add an on_exhausted escalation node",
+                                "Inspect the failing node's output and route conditions"));
+                        return;
+                    }
+                    if (END.equals(exhausted)) {
+                        completeRun(run);
+                        return;
+                    }
+                    target = exhausted;
+                    nextAttempt = attempts.containsKey(target)
+                            ? Integer.parseInt(String.valueOf(attempts.get(target))) + 1 : 1;
+                } else {
+                    edges.put(edgeKey, traversals + 1);
+                    nextAttempt = Integer.parseInt(String.valueOf(attempts.get(target))) + 1;
+                }
             }
         } else {
             nextAttempt = 1;

@@ -3,6 +3,7 @@ package io.aria.conductor.execution.runtime.core;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
+import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.model.LlmProviderType;
 import io.aria.conductor.common.model.ToolCall;
@@ -179,6 +180,44 @@ class OrcaCoreAdapterTest {
     }
 
     @Test
+    void ariaAgentUsesThePersistentFolderWhileOtherAgentsUseEphemeralRunWorkspaces() {
+        UUID ariaRun = UUID.randomUUID();
+        UUID workerRun = UUID.randomUUID();
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + ariaRun + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + ariaRun)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + ariaRun + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"aria\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + workerRun)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + workerRun + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"worker\"}")));
+
+        CoreSession aria = adapter.open(handle(ariaRun),
+                spec(ariaRun, AriaConstants.ARIA_AGENT_ID), new SecretBundle(null, Map.of()));
+        CoreResult ariaResult = aria.prompt(new CoreTask("", List.of(), "hello"),
+                event -> { }, Instant.now().plusSeconds(30)).toCompletableFuture().join();
+        CoreSession worker = adapter.open(handle(workerRun),
+                spec(workerRun, UUID.randomUUID()), new SecretBundle(null, Map.of()));
+        CoreResult workerResult = worker.prompt(new CoreTask("", List.of(), "hello"),
+                event -> { }, Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        assertThat(ariaResult.finalOutput()).isEqualTo("aria");
+        assertThat(workerResult.finalOutput()).isEqualTo("worker");
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.runId", equalTo(ariaRun.toString())))
+                        .withRequestBody(matchingJsonPath("$.persistentFolder",
+                                equalTo(OrcaCoreAdapter.ARIA_PERSISTENT_FOLDER))));
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.runId", equalTo(workerRun.toString())))
+                        .withRequestBody(notMatching("(?s).*\"persistentFolder\".*")));
+    }
+
+    @Test
     void failedRuntimeSessionSurfacesTheRuntimeErrorMessage() {
         UUID runId = UUID.randomUUID();
         stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
@@ -203,7 +242,12 @@ class OrcaCoreAdapterTest {
     }
 
     private static io.aria.conductor.execution.runtime.ExecutionSpec spec(UUID runId) {
-        return new io.aria.conductor.execution.runtime.ExecutionSpec(runId, UUID.randomUUID(), "orca",
+        return spec(runId, UUID.randomUUID());
+    }
+
+    private static io.aria.conductor.execution.runtime.ExecutionSpec spec(UUID runId,
+            UUID agentId) {
+        return new io.aria.conductor.execution.runtime.ExecutionSpec(runId, agentId, "orca",
                 ExecutionMode.HOST, null, null, null, Instant.now().plusSeconds(3600));
     }
 }

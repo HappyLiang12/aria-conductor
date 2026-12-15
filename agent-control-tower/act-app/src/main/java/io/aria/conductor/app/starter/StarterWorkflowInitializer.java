@@ -65,13 +65,13 @@ public class StarterWorkflowInitializer {
                                     goto: END
                             """),
             new Starter("sdd-homelab-uat", "SDD Homelab UAT",
-                    "Develop in the sandbox, deploy to homelab UAT, let QA verify (retrying development "
-                            + "up to three times), escalate to the operator when QA keeps failing, "
-                            + "and merge only through the operator gate.",
+                    "Clone the repository, implement the task on a feature branch, open a Draft PR, "
+                            + "let QA verify (retrying development up to twice), report, and hold "
+                            + "merge/escalation gates in the Decision Queue.",
                     WorkflowDefinition.Category.DEV, """
                             slug: sdd-homelab-uat
                             name: SDD Homelab UAT
-                            description: Sandbox development, UAT deploy, QA verification, merge gate.
+                            description: Draft PR delivery from the sandbox, QA verification, report, merge and escalation gates.
                             category: DEV
                             entry: sandbox_dev
                             inputs:
@@ -88,27 +88,41 @@ public class StarterWorkflowInitializer {
                                 required: false
                                 default: "main"
                                 description: "Base branch to work from"
+                              - name: uat_url
+                                type: STRING
+                                required: false
+                                default: "http://aria-frontend:3000"
+                                description: "Frontend URL used for UI screenshots and verification"
                             nodes:
                               - id: sandbox_dev
                                 kind: AGENT
                                 title: Develop in the sandbox
                                 agent: dev
-                                prompt: "Implement the requested change in the sandbox: {{inputs.task}} (repository: {{inputs.repo_url}}, base branch: {{inputs.branch}}). Address any QA feedback from the previous attempt: {{nodes.qa_verify.output.feedback}}"
-                                next: deploy_uat
-                              - id: deploy_uat
-                                kind: TOOL
-                                title: Verify UAT fleet readiness
-                                tool: list_agents
-                                next: qa_verify
+                                prompt: |
+                                  Work on repository {{inputs.repo_url}} (base branch {{inputs.branch}}).
+                                  1. Clone {{inputs.repo_url}} (base branch {{inputs.branch}}) and create a new feature branch for this task.
+                                  2. Implement the requested change: {{inputs.task}}. When UI screenshots are needed, use the preinstalled Playwright Chromium in this runtime against {{inputs.uat_url}}; do NOT reinstall Playwright.
+                                  3. Commit the change, push using the injected GH_TOKEN/GITHUB_TOKEN environment variable, and open a Draft PR with: gh pr create --draft --base {{inputs.branch}}.
+                                  4. Upload updated screenshots and evidence files through the MCP tool upload_workflow_artifact using workflowRunId={{run.id}} and nodeRunId={{nodeRun.id}}.
+                                  5. Address any QA feedback from the previous attempt: {{nodes.qa_verify.output.feedback}}
+                                  6. Return strict JSON only: {"status":"READY"|"BLOCKED","branch":"...","prUrl":"...","commitSha":"...","summary":"...","blocker":"..."}. Set "status":"BLOCKED" (with blocker details) when clone, push, PR creation, or required environment setup fails.
+                                routes:
+                                  - when: output.status == 'BLOCKED'
+                                    goto: escalate_gate
+                                  - when: true
+                                    goto: qa_verify
                               - id: qa_verify
                                 kind: AGENT
-                                title: Verify on UAT
+                                title: Verify the Draft PR
                                 agent: qa
-                                prompt: 'Verify {{inputs.task}} from {{inputs.repo_url}} on the UAT fleet. Return JSON {"verdict": "PASS" | "FAIL", "feedback": "..."}.'
+                                prompt: |
+                                  Independently verify the Draft PR {{nodes.sandbox_dev.output.prUrl}} on branch {{nodes.sandbox_dev.output.branch}} on GitHub.
+                                  Use gh pr view and gh pr diff to inspect the actual changes and confirm the requested task is genuinely delivered: {{inputs.task}}.
+                                  Return strict JSON only: {"verdict":"PASS"|"FAIL","feedback":"..."}.
                                 routes:
-                                  - when: output.verdict == 'FAIL'
+                                  - when: output.verdict != 'PASS'
                                     goto: sandbox_dev
-                                    max_attempts: 3
+                                    max_attempts: 2
                                     on_exhausted: escalate_gate
                                   - when: true
                                     goto: qa_report
@@ -116,12 +130,20 @@ public class StarterWorkflowInitializer {
                                 kind: REPORT
                                 title: QA summary
                                 report: sdd-qa-summary
-                                prompt: "<h1>SDD QA summary</h1><p><strong>Task:</strong> {{inputs.task}}</p><p><strong>Development output:</strong> {{nodes.sandbox_dev.output.text}}</p><p><strong>QA verdict:</strong> {{nodes.qa_verify.output.verdict}}</p><p><strong>QA feedback:</strong> {{nodes.qa_verify.output.feedback}}</p>"
+                                prompt: |
+                                  <h1>SDD QA summary</h1>
+                                  <p><strong>Task:</strong> {{inputs.task}}</p>
+                                  <p><strong>Draft PR:</strong> {{nodes.sandbox_dev.output.prUrl}}</p>
+                                  <p><strong>Branch:</strong> {{nodes.sandbox_dev.output.branch}}</p>
+                                  <p><strong>Commit:</strong> {{nodes.sandbox_dev.output.commitSha}}</p>
+                                  <p><strong>DEV summary:</strong> {{nodes.sandbox_dev.output.summary}}</p>
+                                  <p><strong>QA verdict:</strong> {{nodes.qa_verify.output.verdict}}</p>
+                                  <p><strong>QA feedback:</strong> {{nodes.qa_verify.output.feedback}}</p>
                                 next: merge_gate
                               - id: merge_gate
                                 kind: GATE
                                 title: Merge gate
-                                prompt: "Review the change for {{inputs.task}}. QA feedback: {{nodes.qa_verify.output.feedback}}. QA report summary: {{nodes.qa_report.output.name}} (artifact {{nodes.qa_report.output.artifactId}}). Approve the merge or reject the change."
+                                prompt: "Review the Draft PR {{nodes.sandbox_dev.output.prUrl}} for {{inputs.task}}. QA report: {{nodes.qa_report.output.name}} (artifact {{nodes.qa_report.output.artifactId}}). Uploaded screenshot artifacts are available in the Decision Queue. Approve to accept the change or reject it."
                                 gate:
                                   mode: APPROVE_REJECT
                                 routes:
@@ -133,8 +155,8 @@ public class StarterWorkflowInitializer {
                                     on_exhausted: END
                               - id: escalate_gate
                                 kind: GATE
-                                title: "QA retry limit reached — operator decision"
-                                prompt: "QA still fails after three retries for {{inputs.task}}. Latest QA feedback: {{nodes.qa_verify.output.feedback}}. Approve to continue to the merge gate or reject to end the run."
+                                title: "Blocked or QA retries exhausted — operator decision"
+                                prompt: "Development is blocked or QA retries are exhausted for {{inputs.task}}. DEV status: {{nodes.sandbox_dev.output.status}}. DEV blocker: {{nodes.sandbox_dev.output.blocker}}. Draft PR: {{nodes.sandbox_dev.output.prUrl}}. Latest QA feedback: {{nodes.qa_verify.output.feedback}}. Approve to continue to the merge gate or reject to end the run."
                                 gate:
                                   mode: APPROVE_REJECT
                                 routes:
@@ -208,19 +230,29 @@ public class StarterWorkflowInitializer {
         }
     }
 
-    /** Seeds and publishes every starter whose slug has no revision yet. */
+    /** Seeds and publishes every starter whose slug has no current revision yet. */
     public synchronized int seed() {
         int seeded = 0;
         for (Starter starter : STARTERS) {
             List<WorkflowDefinition> revisions =
                     definitions.findBySlugOrderByVersionDesc(starter.slug());
-            if (!revisions.isEmpty() && !needsInputsUpgrade(starter, revisions)) {
+            WorkflowDefinition active = activeRevision(revisions);
+            if (!revisions.isEmpty() && !needsUpgrade(starter, active)) {
+                continue;
+            }
+            if (active != null
+                    && active.getCreatedBy() == WorkflowDefinition.CreatedBy.USER) {
+                // A user-authored active revision is never replaced by starter seeding.
                 continue;
             }
             try {
                 WorkflowDefinition draft = definitionService.createDraft(starter.slug(),
                         starter.name(), starter.description(), starter.category(),
                         starter.yaml(), WorkflowDefinition.CreatedBy.ARIA);
+                if (active != null
+                        && active.getCreatedBy() != WorkflowDefinition.CreatedBy.USER) {
+                    definitionService.archive(active.getId());
+                }
                 definitionService.publish(draft.getId());
                 seeded += 1;
             } catch (RuntimeException e) {
@@ -234,20 +266,31 @@ public class StarterWorkflowInitializer {
         return seeded;
     }
 
-    private static boolean needsInputsUpgrade(Starter starter,
-                                              List<WorkflowDefinition> revisions) {
-        if (!"sdd-homelab-uat".equals(starter.slug())) {
-            return false;
+    private static WorkflowDefinition activeRevision(List<WorkflowDefinition> revisions) {
+        if (revisions == null) {
+            return null;
         }
         return revisions.stream()
                 .filter(definition ->
                         definition.getStatus() == WorkflowDefinition.Status.ACTIVE)
                 .findFirst()
-                .map(definition -> {
-                    String inputsSchema = definition.getInputsSchemaJson();
-                    return inputsSchema == null || inputsSchema.isBlank()
-                            || "[]".equals(inputsSchema.trim());
-                })
-                .orElse(false);
+                .orElse(null);
+    }
+
+    private static boolean needsUpgrade(Starter starter, WorkflowDefinition active) {
+        if (!"sdd-homelab-uat".equals(starter.slug()) || active == null) {
+            return false;
+        }
+        String inputsSchema = active.getInputsSchemaJson();
+        if (inputsSchema == null || inputsSchema.isBlank()
+                || "[]".equals(inputsSchema.trim())) {
+            return true;
+        }
+        String yaml = active.getDefinitionYaml();
+        return !declaresUatUrl(inputsSchema) && !declaresUatUrl(yaml);
+    }
+
+    private static boolean declaresUatUrl(String document) {
+        return document != null && document.contains("uat_url");
     }
 }

@@ -1,6 +1,7 @@
 package io.aria.conductor.execution.runtime.core;
 
 import io.aria.conductor.agent.repository.LlmProviderRepository;
+import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
@@ -37,6 +38,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
     private static final Logger log = LoggerFactory.getLogger(OrcaCoreAdapter.class);
 
     public static final String CORE_ID = CoreIds.ORCA;
+    public static final String ARIA_PERSISTENT_FOLDER = "aria-main";
 
     private static final CoreCapabilities CAPABILITIES =
             new CoreCapabilities(ControlStrategy.UNVERIFIED, true, false, true);
@@ -116,12 +118,20 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         Objects.requireNonNull(spec, "spec");
         OrcaHttpClient.LlmConfig llm = resolveLlm();
         Map<String, String> env = OrcaHttpClient.gitEnv(resolveGitToken());
-        String persistentFolder = blankToNull(properties.getPersistentFolder());
+        String persistentFolder = persistentFolderFor(spec);
         String baseBranch = spec.settings() == null ? null
                 : blankToNull(spec.settings().workspaceBaseRef());
         String sessionId = "orca-" + handle.runId();
         return new OrcaCoreSession(sessionId, handle.runId(), client, properties, llm, env,
                 persistentFolder, null, baseBranch, toolCallRepository);
+    }
+
+    private String persistentFolderFor(ExecutionSpec spec) {
+        if (!AriaConstants.ARIA_AGENT_ID.equals(spec.agentId())) {
+            return null;
+        }
+        String configured = blankToNull(properties.getPersistentFolder());
+        return configured == null ? ARIA_PERSISTENT_FOLDER : configured;
     }
 
     private OrcaHttpClient.LlmConfig resolveLlm() {

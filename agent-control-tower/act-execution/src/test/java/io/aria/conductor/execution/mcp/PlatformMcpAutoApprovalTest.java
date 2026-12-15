@@ -53,7 +53,7 @@ class PlatformMcpAutoApprovalTest {
             // W4 declarative workflows: authoring and run control stay per-call.
             "create_workflow_draft", "update_workflow_draft", "publish_workflow_definition",
             "start_workflow_run", "resume_workflow_node", "replay_workflow_from_stage",
-            "cancel_workflow_run", "register_remote_mcp_server",
+            "cancel_workflow_run", "register_remote_mcp_server", "upload_workflow_artifact",
             // The 2026-11-11 amendment auto-approved only the five memory reads; the
             // three memory writes keep the per-call operator approval.
             "remember_fact", "forget_fact", "decide_memory_proposal");

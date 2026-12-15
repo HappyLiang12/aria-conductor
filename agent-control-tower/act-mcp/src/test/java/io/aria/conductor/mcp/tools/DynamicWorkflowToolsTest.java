@@ -5,6 +5,8 @@ import io.aria.conductor.common.model.RemoteMcpServer;
 import io.aria.conductor.common.model.WorkflowArtifact;
 import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowRun;
+import io.aria.conductor.execution.artifact.ArtifactKind;
+import io.aria.conductor.execution.artifact.ArtifactService;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpServerCommand;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpServerService;
@@ -17,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -36,8 +40,10 @@ class DynamicWorkflowToolsTest {
     private final WorkflowExecutionService executionService = mock(WorkflowExecutionService.class);
     private final DecisionLessonService lessonService = mock(DecisionLessonService.class);
     private final RemoteMcpServerService remoteMcpServerService = mock(RemoteMcpServerService.class);
+    private final ArtifactService artifactService = mock(ArtifactService.class);
     private final DynamicWorkflowTools tools = new DynamicWorkflowTools(definitionService,
-            executionService, lessonService, remoteMcpServerService, new McpProperties());
+            executionService, lessonService, remoteMcpServerService, new McpProperties(),
+            artifactService);
 
     @BeforeEach
     void defaults() {
@@ -264,6 +270,59 @@ class DynamicWorkflowToolsTest {
     void anUnknownTransportIsAValidationError() {
         assertThat(tools.registerRemoteMcpServer("homelab", "https://mcp.example",
                 "CARRIER_PIGEON", null, null))
+                .contains("\"ok\":false")
+                .contains("\"errorType\":\"VALIDATION\"");
+    }
+
+    @Test
+    void uploadWorkflowArtifactStoresBinaryContentAndReturnsDownloadUrl() {
+        byte[] png = new byte[] { (byte) 0x89, 0x50, 0x4E, 0x47 };
+        when(artifactService.registerFile(eq("wf-run-1"), eq("node-1"), eq("home.png"),
+                eq(ArtifactKind.IMAGE), eq("image/png"), any(byte[].class), any()))
+                .thenAnswer(invocation -> WorkflowArtifact.builder()
+                        .id("art-png").workflowRunId("wf-run-1").nodeRunId("node-1")
+                        .name("home.png").kind("IMAGE").mimeType("image/png")
+                        .sizeBytes((long) ((byte[]) invocation.getArgument(5)).length)
+                        .build());
+
+        String json = tools.uploadWorkflowArtifact("wf-run-1", "node-1", "home.png",
+                "image/png", Base64.getEncoder().encodeToString(png), null);
+
+        assertThat(json).contains("\"ok\":true")
+                .contains("\"artifactId\":\"art-png\"")
+                .contains("\"name\":\"home.png\"")
+                .contains("\"sizeBytes\":4")
+                .contains("\"downloadUrl\":\"/api/v1/artifacts/art-png/content\"")
+                .doesNotContain(new String(png, StandardCharsets.ISO_8859_1));
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(artifactService).registerFile(eq("wf-run-1"), eq("node-1"), eq("home.png"),
+                eq(ArtifactKind.IMAGE), eq("image/png"), bytes.capture(), any());
+        assertThat(bytes.getValue()).isEqualTo(png);
+    }
+
+    @Test
+    void uploadWorkflowArtifactStoresHtmlTextInline() {
+        when(artifactService.registerInline(eq("wf-run-1"), eq(null), eq("report.html"),
+                eq(ArtifactKind.HTML), eq("text/html"), eq("<h1>Report</h1>"), any()))
+                .thenAnswer(invocation -> WorkflowArtifact.builder()
+                        .id("art-html").workflowRunId("wf-run-1").name("report.html")
+                        .kind("HTML").mimeType("text/html").sizeBytes(17L).build());
+
+        String json = tools.uploadWorkflowArtifact("wf-run-1", null, "report.html",
+                "text/html", null, "<h1>Report</h1>");
+
+        assertThat(json).contains("\"ok\":true")
+                .contains("\"artifactId\":\"art-html\"")
+                .contains("\"sizeBytes\":17")
+                .contains("/api/v1/artifacts/art-html/content");
+        verify(artifactService).registerInline(eq("wf-run-1"), eq(null), eq("report.html"),
+                eq(ArtifactKind.HTML), eq("text/html"), eq("<h1>Report</h1>"), any());
+    }
+
+    @Test
+    void uploadWorkflowArtifactRequiresContent() {
+        assertThat(tools.uploadWorkflowArtifact("wf-run-1", null, "empty.txt", "text/plain",
+                null, null))
                 .contains("\"ok\":false")
                 .contains("\"errorType\":\"VALIDATION\"");
     }

@@ -1,0 +1,155 @@
+package io.aria.conductor.execution.runtime.core;
+
+import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
+import com.github.tomakehurst.wiremock.junit5.WireMockTest;
+import io.aria.conductor.execution.adk.TaskExecutionException;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@WireMockTest(httpPort = 0)
+class OrcaHttpClientTest {
+
+    private OrcaHttpClient client(WireMockRuntimeInfo wm, String token) {
+        return new OrcaHttpClient("http://localhost:" + wm.getHttpPort(), token,
+                Duration.ofSeconds(5), Duration.ofSeconds(2));
+    }
+
+    @Test
+    void healthReadsRuntimeFlagsAndSendsBearerToken(WireMockRuntimeInfo wm) {
+        stubFor(get(urlEqualTo("/health")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"orcadReachable\":true,"
+                        + "\"opencodeVersion\":\"1.2.3\",\"playwrightAvailable\":true}")));
+
+        OrcaHttpClient.Health health = client(wm, "bridge-secret").health();
+
+        assertThat(health.ok()).isTrue();
+        assertThat(health.orcadReachable()).isTrue();
+        assertThat(health.opencodeVersion()).isEqualTo("1.2.3");
+        assertThat(health.playwrightAvailable()).isTrue();
+        verify(getRequestedFor(urlEqualTo("/health"))
+                .withHeader("Authorization", equalTo("Bearer bridge-secret")));
+    }
+
+    @Test
+    void startSessionSendsLlmAndGitEnvAndParsesResult(WireMockRuntimeInfo wm) {
+        String runId = "run-http-1";
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+
+        OrcaHttpClient.LlmConfig llm = new OrcaHttpClient.LlmConfig(
+                "https://llm.example/v1", "sk-http-secret-1234567890", "gpt-4o");
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                runId, "aria-main", "https://github.com/example/repo.git", "main",
+                "do the work", "system rules", "http://aria-backend:8080/mcp",
+                llm, Map.of("GITHUB_TOKEN", "ghp_http_token_1234567890",
+                        "GH_TOKEN", "ghp_http_token_1234567890"));
+
+        OrcaHttpClient.SessionResult result = client(wm, "").startSession(request);
+
+        assertThat(result.runId()).isEqualTo(runId);
+        assertThat(result.status()).isEqualTo("RUNNING");
+        assertThat(result.terminal()).isFalse();
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                .withRequestBody(matchingJsonPath("$.runId", equalTo(runId)))
+                .withRequestBody(matchingJsonPath("$.persistentFolder", equalTo("aria-main")))
+                .withRequestBody(matchingJsonPath("$.repoUrl", equalTo("https://github.com/example/repo.git")))
+                .withRequestBody(matchingJsonPath("$.baseBranch", equalTo("main")))
+                .withRequestBody(matchingJsonPath("$.prompt", equalTo("do the work")))
+                .withRequestBody(matchingJsonPath("$.systemPrompt", equalTo("system rules")))
+                .withRequestBody(matchingJsonPath("$.mcpUrl", equalTo("http://aria-backend:8080/mcp")))
+                .withRequestBody(matchingJsonPath("$.llm.baseUrl", equalTo("https://llm.example/v1")))
+                .withRequestBody(matchingJsonPath("$.llm.apiKey", equalTo("sk-http-secret-1234567890")))
+                .withRequestBody(matchingJsonPath("$.llm.model", equalTo("gpt-4o")))
+                .withRequestBody(matchingJsonPath("$.env.GITHUB_TOKEN", equalTo("ghp_http_token_1234567890")))
+                .withRequestBody(matchingJsonPath("$.env.GH_TOKEN", equalTo("ghp_http_token_1234567890"))));
+        assertThat(request.toString()).doesNotContain("sk-http-secret-1234567890")
+                .doesNotContain("ghp_http_token_1234567890");
+        assertThat(llm.toString()).doesNotContain("sk-http-secret-1234567890");
+    }
+
+    @Test
+    void getSessionParsesToolCallsAndTokenUsage(WireMockRuntimeInfo wm) {
+        String runId = "run-http-2";
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"completed\","
+                        + "\"outputText\":\"finished\",\"errorMessage\":null,"
+                        + "\"toolCalls\":[{\"id\":\"call-1\",\"toolName\":\"bash\","
+                        + "\"arguments\":{\"command\":\"ls\"},\"result\":\"ok\","
+                        + "\"status\":\"completed\",\"createdAt\":\"2026-12-15T10:00:00Z\"}],"
+                        + "\"tokenUsage\":{\"inputTokens\":11,\"outputTokens\":7,\"totalTokens\":18}}")));
+
+        OrcaHttpClient.SessionResult result = client(wm, "").getSession(runId);
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.completed()).isTrue();
+        assertThat(result.outputText()).isEqualTo("finished");
+        assertThat(result.toolCalls()).singleElement().satisfies(call -> {
+            assertThat(call.id()).isEqualTo("call-1");
+            assertThat(call.toolName()).isEqualTo("bash");
+            assertThat(call.arguments()).contains("\"command\":\"ls\"");
+            assertThat(call.result()).isEqualTo("ok");
+            assertThat(call.status()).isEqualTo("COMPLETED");
+            assertThat(call.createdAt()).isEqualTo(Instant.parse("2026-12-15T10:00:00Z"));
+        });
+        assertThat(result.tokenUsage().inputTokens()).isEqualTo(11L);
+        assertThat(result.tokenUsage().outputTokens()).isEqualTo(7L);
+        assertThat(result.tokenUsage().totalTokens()).isEqualTo(18L);
+    }
+
+    @Test
+    void stopAndDeleteCallTheRuntimeEndpoints(WireMockRuntimeInfo wm) {
+        String runId = "run-http-3";
+        stubFor(post(urlEqualTo("/api/v1/sessions/" + runId + "/stop")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"stopped\":true}")));
+        stubFor(delete(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"deleted\":true}")));
+
+        OrcaHttpClient client = client(wm, "");
+        assertThat(client.stopSession(runId)).isTrue();
+        client.deleteSession(runId);
+
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions/" + runId + "/stop")));
+        verify(deleteRequestedFor(urlEqualTo("/api/v1/sessions/" + runId)));
+    }
+
+    @Test
+    void non2xxResponseMapsToProviderErrorWithoutLeakingSecrets(WireMockRuntimeInfo wm) {
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(500).withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":\"provider failed for key sk-http-secret-1234567890\"}")));
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                "run-http-4", null, null, null, "hello", null, null,
+                new OrcaHttpClient.LlmConfig("https://llm.example/v1",
+                        "sk-http-secret-1234567890", "gpt-4o"),
+                Map.of());
+
+        assertThatThrownBy(() -> client(wm, "").startSession(request))
+                .isInstanceOf(TaskExecutionException.class)
+                .hasMessageContaining("HTTP 500")
+                .hasMessageNotContaining("sk-http-secret-1234567890");
+    }
+
+    @Test
+    void unreachableRuntimeMapsToProviderError(WireMockRuntimeInfo wm) {
+        int port = wm.getHttpPort();
+        OrcaHttpClient client = new OrcaHttpClient("http://localhost:" + (port + 1), "",
+                Duration.ofSeconds(1), Duration.ofMillis(200));
+
+        assertThatThrownBy(client::health)
+                .isInstanceOf(TaskExecutionException.class)
+                .hasMessageContaining("Orca runtime is unreachable");
+    }
+}

@@ -1,0 +1,453 @@
+package io.aria.conductor.execution.runtime.core;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.aria.conductor.execution.adk.TaskExecutionException;
+import io.aria.conductor.execution.security.CredentialRedactor;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Dependency-free HTTP client for the split orca-runtime control server.
+ *
+ * <p>The runtime is an independent service (default
+ * {@code http://localhost:19478}); this client only speaks JSON over HTTP and
+ * never logs request bodies, provider keys or GitHub tokens. Errors are mapped
+ * to {@link TaskExecutionException} with a redacted message that never carries
+ * a credential.
+ */
+public class OrcaHttpClient implements AutoCloseable {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+
+    private final String baseUrl;
+    private final String bridgeToken;
+    private final Duration requestTimeout;
+    private final Duration healthTimeout;
+    private final HttpClient httpClient;
+
+    public OrcaHttpClient(String baseUrl, String bridgeToken,
+            Duration requestTimeout, Duration healthTimeout) {
+        String normalized = baseUrl == null || baseUrl.isBlank()
+                ? "http://localhost:19478" : baseUrl.trim();
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        this.baseUrl = normalized;
+        this.bridgeToken = bridgeToken == null ? "" : bridgeToken.trim();
+        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(60) : requestTimeout;
+        this.healthTimeout = healthTimeout == null ? Duration.ofSeconds(2) : healthTimeout;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+    }
+
+    public OrcaHttpClient(String baseUrl) {
+        this(baseUrl, "", Duration.ofSeconds(60), Duration.ofSeconds(2));
+    }
+
+    public String baseUrl() {
+        return baseUrl;
+    }
+
+    @Override
+    public void close() {
+        httpClient.close();
+    }
+
+    // ------------------------------------------------------------------ API
+
+    public Health health() {
+        HttpResponse<String> response = send("GET", "/health", null, healthTimeout);
+        requireSuccess("GET", "/health", response);
+        JsonNode node = parseBody(response.body(), "GET", "/health");
+        return new Health(
+                node.has("ok") ? node.path("ok").asBoolean(false) : true,
+                node.path("orcadReachable").asBoolean(false),
+                textOrNull(node, "opencodeVersion"),
+                node.path("playwrightAvailable").asBoolean(false));
+    }
+
+    public SessionResult startSession(SessionRequest request) {
+        String body = toJson(buildSessionBody(request));
+        HttpResponse<String> response = send("POST", "/api/v1/sessions", body, requestTimeout);
+        requireSuccess("POST", "/api/v1/sessions", response);
+        return parseSession(parseBody(response.body(), "POST", "/api/v1/sessions"));
+    }
+
+    public SessionResult getSession(String runId) {
+        String path = "/api/v1/sessions/" + encodeSegment(runId);
+        HttpResponse<String> response = send("GET", path, null, requestTimeout);
+        requireSuccess("GET", "/api/v1/sessions/{runId}", response);
+        return parseSession(parseBody(response.body(), "GET", "/api/v1/sessions/{runId}"));
+    }
+
+    public boolean stopSession(String runId) {
+        String path = "/api/v1/sessions/" + encodeSegment(runId) + "/stop";
+        HttpResponse<String> response = send("POST", path, null, requestTimeout);
+        requireSuccess("POST", "/api/v1/sessions/{runId}/stop", response);
+        if (response.body() == null || response.body().isBlank()) {
+            return true;
+        }
+        try {
+            JsonNode node = MAPPER.readTree(response.body());
+            return !node.has("stopped") || node.path("stopped").asBoolean(true);
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
+    public void deleteSession(String runId) {
+        String path = "/api/v1/sessions/" + encodeSegment(runId);
+        HttpResponse<String> response = send("DELETE", path, null, requestTimeout);
+        int status = response.statusCode();
+        if (status == 404 || status / 100 == 2) {
+            return;
+        }
+        requireSuccess("DELETE", "/api/v1/sessions/{runId}", response);
+    }
+
+    // ------------------------------------------------------------------ request encoding
+
+    private ObjectNode buildSessionBody(SessionRequest request) {
+        ObjectNode body = MAPPER.createObjectNode();
+        putIfPresent(body, "runId", request.runId());
+        putIfPresent(body, "persistentFolder", request.persistentFolder());
+        putIfPresent(body, "repoUrl", request.repoUrl());
+        putIfPresent(body, "baseBranch", request.baseBranch());
+        putIfPresent(body, "prompt", request.prompt());
+        putIfPresent(body, "systemPrompt", request.systemPrompt());
+        putIfPresent(body, "mcpUrl", request.mcpUrl());
+        if (request.llm() != null) {
+            ObjectNode llm = body.putObject("llm");
+            putIfPresent(llm, "baseUrl", request.llm().baseUrl());
+            putIfPresent(llm, "apiKey", request.llm().apiKey());
+            putIfPresent(llm, "model", request.llm().model());
+        }
+        if (request.env() != null && !request.env().isEmpty()) {
+            ObjectNode env = body.putObject("env");
+            for (Map.Entry<String, String> entry : request.env().entrySet()) {
+                if (entry.getKey() != null && !entry.getKey().isBlank()
+                        && entry.getValue() != null && !entry.getValue().isBlank()) {
+                    env.put(entry.getKey(), entry.getValue());
+                }
+            }
+        }
+        return body;
+    }
+
+    private static void putIfPresent(ObjectNode node, String field, String value) {
+        if (value != null && !value.isBlank()) {
+            node.put(field, value);
+        }
+    }
+
+    // ------------------------------------------------------------------ response parsing
+
+    private SessionResult parseSession(JsonNode node) {
+        String runId = textOrNull(node, "runId");
+        String rawStatus = textOrNull(node, "status");
+        String status = rawStatus == null || rawStatus.isBlank()
+                ? "RUNNING" : rawStatus.trim().toUpperCase(Locale.ROOT);
+        String outputText = textOrNull(node, "outputText");
+        if (outputText == null) {
+            outputText = textOrNull(node, "output");
+        }
+        String errorMessage = textOrNull(node, "errorMessage");
+        if (errorMessage == null) {
+            errorMessage = textOrNull(node, "error");
+        }
+        List<ToolCallData> toolCalls = parseToolCalls(node.get("toolCalls"));
+        TokenUsage usage = parseUsage(node.get("tokenUsage"));
+        if (usage == null) {
+            usage = parseUsage(node.get("usage"));
+        }
+        return new SessionResult(runId, status, outputText, errorMessage, toolCalls, usage);
+    }
+
+    private List<ToolCallData> parseToolCalls(JsonNode array) {
+        if (array == null || !array.isArray()) {
+            return List.of();
+        }
+        List<ToolCallData> calls = new ArrayList<>();
+        int index = 0;
+        for (JsonNode item : array) {
+            if (item == null || !item.isObject()) {
+                index++;
+                continue;
+            }
+            String id = firstText(item, "id", "toolCallId", "callId", "callID");
+            if (id == null || id.isBlank()) {
+                id = "call-" + (index + 1);
+            }
+            String toolName = firstText(item, "toolName", "tool", "name");
+            if (toolName == null || toolName.isBlank()) {
+                toolName = "unknown";
+            }
+            String arguments = valueAsText(firstNode(item, "arguments", "input", "args"));
+            String result = valueAsText(firstNode(item, "result", "output"));
+            String rawStatus = firstText(item, "status");
+            String status = rawStatus == null || rawStatus.isBlank()
+                    ? (result == null || result.isBlank() ? "RUNNING" : "COMPLETED")
+                    : rawStatus.trim().toUpperCase(Locale.ROOT);
+            Instant createdAt = parseInstant(firstText(item, "createdAt"));
+            calls.add(new ToolCallData(id, toolName, arguments, result, status, createdAt));
+            index++;
+        }
+        return calls;
+    }
+
+    private TokenUsage parseUsage(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return null;
+        }
+        Long input = firstLong(node, "inputTokens", "input_tokens", "input", "prompt_tokens", "promptTokens");
+        Long output = firstLong(node, "outputTokens", "output_tokens", "output", "completion_tokens", "completionTokens");
+        Long total = firstLong(node, "totalTokens", "total_tokens", "total");
+        String model = firstText(node, "model", "observedModel");
+        if (input == null && output == null && total == null && model == null) {
+            return null;
+        }
+        return new TokenUsage(input, output, total, model);
+    }
+
+    private static String firstText(JsonNode node, String... fields) {
+        for (String field : fields) {
+            JsonNode value = node.get(field);
+            if (value != null && value.isTextual() && !value.asText().isBlank()) {
+                return value.asText();
+            }
+        }
+        return null;
+    }
+
+    private static JsonNode firstNode(JsonNode node, String... fields) {
+        for (String field : fields) {
+            JsonNode value = node.get(field);
+            if (value != null && !value.isNull()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static String valueAsText(JsonNode value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (value.isTextual()) {
+            return value.asText();
+        }
+        try {
+            return MAPPER.writeValueAsString(value);
+        } catch (IOException e) {
+            return value.toString();
+        }
+    }
+
+    private static Long firstLong(JsonNode node, String... fields) {
+        for (String field : fields) {
+            JsonNode value = node.get(field);
+            if (value == null || value.isNull()) {
+                continue;
+            }
+            if (value.isIntegralNumber()) {
+                long number = value.asLong();
+                if (number >= 0) {
+                    return number;
+                }
+            } else if (value.isTextual() && !value.asText().isBlank()) {
+                try {
+                    long number = Long.parseLong(value.asText().trim());
+                    if (number >= 0) {
+                        return number;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // not a counter
+                }
+            }
+        }
+        return null;
+    }
+
+    private static Instant parseInstant(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Instant.parse(value.trim());
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String textOrNull(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value != null && value.isTextual() ? value.asText() : null;
+    }
+
+    // ------------------------------------------------------------------ transport
+
+    private JsonNode parseBody(String body, String method, String path) {
+        try {
+            JsonNode node = MAPPER.readTree(body == null || body.isBlank() ? "{}" : body);
+            if (node == null || !node.isObject()) {
+                throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                        "Orca runtime " + method + " " + path + " returned a non-object JSON body");
+            }
+            return node;
+        } catch (IOException e) {
+            throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                    "Orca runtime " + method + " " + path + " returned an unreadable JSON body");
+        }
+    }
+
+    private String toJson(JsonNode node) {
+        try {
+            return MAPPER.writeValueAsString(node);
+        } catch (IOException e) {
+            throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                    "Could not serialize the Orca session request");
+        }
+    }
+
+    private HttpResponse<String> send(String method, String path, String body, Duration timeout) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                .timeout(timeout)
+                .header("Accept", "application/json");
+        if (!bridgeToken.isEmpty()) {
+            builder.header("Authorization", "Bearer " + bridgeToken);
+        }
+        if (body == null) {
+            builder.method(method, HttpRequest.BodyPublishers.noBody());
+        } else {
+            builder.header("Content-Type", "application/json");
+            builder.method(method, HttpRequest.BodyPublishers.ofString(body));
+        }
+        try {
+            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (HttpTimeoutException e) {
+            throw new TaskExecutionException(TaskExecutionException.Cause.TIMEOUT,
+                    "Orca runtime " + method + " " + path + " timed out after " + timeout.toMillis() + "ms");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TaskExecutionException(TaskExecutionException.Cause.ABORTED,
+                    "Orca runtime " + method + " " + path + " was interrupted");
+        } catch (IOException e) {
+            throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                    "Orca runtime is unreachable at " + baseUrl + " (" + method + " " + path + ": "
+                            + e.getClass().getSimpleName() + ")");
+        }
+    }
+
+    private static void requireSuccess(String method, String path, HttpResponse<String> response) {
+        int status = response.statusCode();
+        if (status / 100 == 2) {
+            return;
+        }
+        String detail = response.body() == null ? "" : CredentialRedactor.redact(response.body());
+        if (detail.length() > 400) {
+            detail = detail.substring(0, 400) + "...";
+        }
+        detail = detail.replace('\n', ' ').replace('\r', ' ').trim();
+        throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                "Orca runtime " + method + " " + path + " returned HTTP " + status
+                        + (detail.isEmpty() ? "" : ": " + detail));
+    }
+
+    private static String encodeSegment(String value) {
+        return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    // ------------------------------------------------------------------ wire types
+
+    public record Health(boolean ok, boolean orcadReachable, String opencodeVersion,
+            boolean playwrightAvailable) {
+    }
+
+    public record LlmConfig(String baseUrl, String apiKey, String model) {
+        @Override
+        public String toString() {
+            return "LlmConfig[baseUrl=" + baseUrl + ", model=" + model + ", apiKey=redacted]";
+        }
+    }
+
+    public record SessionRequest(String runId, String persistentFolder, String repoUrl,
+            String baseBranch, String prompt, String systemPrompt, String mcpUrl,
+            LlmConfig llm, Map<String, String> env) {
+
+        public SessionRequest {
+            env = env == null ? Map.of() : Map.copyOf(env);
+        }
+
+        @Override
+        public String toString() {
+            return "SessionRequest[runId=" + runId + ", persistentFolder=" + persistentFolder
+                    + ", mcpUrl=" + mcpUrl + ", llm=" + llm + ", env=redacted]";
+        }
+    }
+
+    public record ToolCallData(String id, String toolName, String arguments, String result,
+            String status, Instant createdAt) {
+    }
+
+    public record TokenUsage(Long inputTokens, Long outputTokens, Long totalTokens, String model) {
+
+        public boolean reported() {
+            return inputTokens != null || outputTokens != null || totalTokens != null;
+        }
+    }
+
+    public record SessionResult(String runId, String status, String outputText,
+            String errorMessage, List<ToolCallData> toolCalls, TokenUsage tokenUsage) {
+
+        public SessionResult {
+            toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);
+        }
+
+        public boolean terminal() {
+            return "COMPLETED".equals(status) || "FAILED".equals(status) || "CANCELLED".equals(status);
+        }
+
+        public boolean failed() {
+            return "FAILED".equals(status);
+        }
+
+        public boolean cancelled() {
+            return "CANCELLED".equals(status);
+        }
+
+        public boolean completed() {
+            return "COMPLETED".equals(status);
+        }
+    }
+
+    /** Convenience builder for a request env map with an optional GitHub token. */
+    public static Map<String, String> gitEnv(String token) {
+        if (token == null || token.isBlank()) {
+            return Map.of();
+        }
+        Map<String, String> env = new LinkedHashMap<>();
+        env.put("GITHUB_TOKEN", token);
+        env.put("GH_TOKEN", token);
+        return Map.copyOf(env);
+    }
+}

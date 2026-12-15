@@ -6,8 +6,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.DecisionLesson;
 import io.aria.conductor.common.model.RemoteMcpServer;
+import io.aria.conductor.common.model.WorkflowArtifact;
 import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowRun;
+import io.aria.conductor.execution.artifact.ArtifactAccessException;
+import io.aria.conductor.execution.artifact.ArtifactKind;
+import io.aria.conductor.execution.artifact.ArtifactService;
 import io.aria.conductor.execution.mcp.McpProperties;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpServerCommand;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpServerService;
@@ -24,6 +28,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
 
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -54,6 +59,8 @@ public class DynamicWorkflowTools implements McpTool {
             "List workflow runs, newest first. Optional status (RUNNING, WAITING_DECISION, COMPLETED, FAILED, CANCELLED) and definitionId filter; blank means no filter.";
     public static final String DESC_LIST_WORKFLOW_ARTIFACTS =
             "List the artifacts a workflow run produced: id, name, kind, mimeType and storage uri.";
+    public static final String DESC_UPLOAD_WORKFLOW_ARTIFACT =
+            "Upload a workflow artifact directly to the artifact bus: supply contentBase64 for binary content (screenshots, clips, files) or contentText for inline HTML/JSON/TEXT. workflowRunId, name and one content field are required; nodeRunId is optional. Returns artifactId, name, sizeBytes and downloadUrl.";
     public static final String DESC_LIST_REMOTE_MCP_SERVERS =
             "List registered remote MCP servers: id, name, endpointUrl, transport, enabled and healthStatus. Auth secrets are never returned.";
     public static final String DESC_LIST_LESSONS_LEARNED =
@@ -79,6 +86,7 @@ public class DynamicWorkflowTools implements McpTool {
     private final DecisionLessonService lessonService;
     private final RemoteMcpServerService remoteMcpServerService;
     private final McpProperties mcpProperties;
+    private final ArtifactService artifactService;
 
     @Tool(name = "list_workflow_definitions", description = DESC_LIST_WORKFLOW_DEFINITIONS)
     public String listWorkflowDefinitions(
@@ -194,6 +202,88 @@ public class DynamicWorkflowTools implements McpTool {
         } catch (Exception e) {
             return ToolResponses.error("WORKFLOW_ARTIFACT_LIST_FAILED", e.getMessage(), e, mcpProperties.isDebug());
         }
+    }
+
+    @Tool(name = "upload_workflow_artifact", description = DESC_UPLOAD_WORKFLOW_ARTIFACT)
+    public String uploadWorkflowArtifact(
+            @ToolParam(description = "Workflow run id") String workflowRunId,
+            @ToolParam(description = "Optional node run id", required = false) String nodeRunId,
+            @ToolParam(description = "Artifact name (no path segments)") String name,
+            @ToolParam(description = "MIME type, e.g. image/png, text/html, application/json") String mimeType,
+            @ToolParam(description = "Base64-encoded bytes for binary artifacts; provide this or contentText",
+                    required = false) String contentBase64,
+            @ToolParam(description = "UTF-8 text for inline artifacts; provide this or contentBase64",
+                    required = false) String contentText) {
+        try {
+            if (workflowRunId == null || workflowRunId.isBlank()) {
+                throw new IllegalArgumentException("workflowRunId is required");
+            }
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("name is required");
+            }
+            String normalizedNode = nodeRunId == null || nodeRunId.isBlank() ? null : nodeRunId.trim();
+            String resolvedMime = mimeType == null || mimeType.isBlank()
+                    ? "application/octet-stream" : mimeType.trim();
+            String base64 = contentBase64 == null ? "" : contentBase64.trim();
+            if (base64.regionMatches(true, 0, "data:", 0, "data:".length())) {
+                int comma = base64.indexOf(',');
+                if (comma >= 0) {
+                    base64 = base64.substring(comma + 1).trim();
+                }
+            }
+            boolean hasBinary = !base64.isEmpty();
+            if (!hasBinary && contentText == null) {
+                throw new IllegalArgumentException("contentBase64 or contentText is required");
+            }
+            WorkflowArtifact artifact;
+            if (hasBinary) {
+                byte[] bytes;
+                try {
+                    bytes = Base64.getMimeDecoder().decode(base64);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("contentBase64 is not valid base64: " + e.getMessage());
+                }
+                artifact = artifactService.registerFile(workflowRunId.trim(), normalizedNode,
+                        name.trim(), binaryArtifactKind(resolvedMime), resolvedMime, bytes, null);
+            } else {
+                artifact = artifactService.registerInline(workflowRunId.trim(), normalizedNode,
+                        name.trim(), inlineArtifactKind(resolvedMime), resolvedMime, contentText, null);
+            }
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("artifactId", artifact.getId());
+            view.put("name", artifact.getName());
+            view.put("sizeBytes", artifact.getSizeBytes());
+            view.put("downloadUrl", "/api/v1/artifacts/" + artifact.getId() + "/content");
+            return ToolResponses.ok(view);
+        } catch (SecurityException e) {
+            return ToolResponses.error("FORBIDDEN", e.getMessage(), e, mcpProperties.isDebug());
+        } catch (IllegalArgumentException | ArtifactAccessException e) {
+            return ToolResponses.error("VALIDATION", e.getMessage(), e, mcpProperties.isDebug());
+        } catch (Exception e) {
+            return ToolResponses.error("ARTIFACT_UPLOAD_FAILED", e.getMessage(), e, mcpProperties.isDebug());
+        }
+    }
+
+    private static ArtifactKind binaryArtifactKind(String mimeType) {
+        String mime = mimeType.toLowerCase(Locale.ROOT);
+        if (mime.startsWith("image/")) {
+            return ArtifactKind.IMAGE;
+        }
+        if (mime.startsWith("video/")) {
+            return ArtifactKind.VIDEO;
+        }
+        return ArtifactKind.FILE;
+    }
+
+    private static ArtifactKind inlineArtifactKind(String mimeType) {
+        String mime = mimeType.toLowerCase(Locale.ROOT);
+        if (mime.contains("html")) {
+            return ArtifactKind.HTML;
+        }
+        if (mime.equals("application/json") || mime.endsWith("+json")) {
+            return ArtifactKind.JSON;
+        }
+        return ArtifactKind.TEXT;
     }
 
     @Tool(name = "list_remote_mcp_servers", description = DESC_LIST_REMOTE_MCP_SERVERS)

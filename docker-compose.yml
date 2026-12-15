@@ -48,6 +48,10 @@ services:
       ARIA_WORKSPACES_RESULT_ROOT: /workspaces/results
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       PACK_CREDENTIAL_KEY: ${PACK_CREDENTIAL_KEY:-}
+      # Split Orca runtime execution plane (HTTP control API, isolated from backend disk/internal network).
+      ARIA_ORCA_ENDPOINT: ${ARIA_ORCA_ENDPOINT:-http://orca-runtime:19478}
+      ARIA_ORCA_MCP_URL: ${ARIA_ORCA_MCP_URL:-http://aria-backend:8080/mcp}
+      ORCA_BRIDGE_TOKEN: ${ORCA_BRIDGE_TOKEN:-}
       # Real-time phone bridge (qwen-live-bridge), bundled into the runtime image.
       ARIA_LIVE_ENABLED: ${ARIA_LIVE_ENABLED:-false}
       ARIA_LIVE_BRIDGE_SCRIPT: ${ARIA_LIVE_BRIDGE_SCRIPT:-/opt/aria/qwen-live-bridge/dist/index.js}
@@ -88,11 +92,37 @@ services:
     networks:
       - aria-network
 
+  # Split execution plane: browser-capable workspace runner (Playwright + orcad +
+  # opencode). Reaches aria-backend's /mcp over aria-network only; zero shared
+  # volume or disk with the backend, and no route to the MariaDB internal plane.
+  orca-runtime:
+    build:
+      context: ./orca-runtime
+      dockerfile: Dockerfile
+    container_name: aria-orca-runtime
+    environment:
+      ORCA_BRIDGE_TOKEN: ${ORCA_BRIDGE_TOKEN:-}
+      ORCA_WORKSPACES_ROOT: /orca-workspaces
+      ORCA_RUNTIME_PORT: "19478"
+    ports:
+      - "127.0.0.1:${ORCA_RUNTIME_PORT:-19478}:19478"
+    volumes:
+      - orca_workspaces:/orca-workspaces
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:19478/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    networks:
+      - aria-network
+
 
 volumes:
   mariadb_data:
   knowledge_data:
   aria_workspaces:
+  orca_workspaces:
 
 networks:
   # Data plane: no route off the compose project. MariaDB is reachable only

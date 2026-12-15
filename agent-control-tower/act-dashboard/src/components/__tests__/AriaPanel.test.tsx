@@ -627,6 +627,9 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
     });
     renderPanel();
     await openPanelForTest();
+    // The panel focuses the composer 60ms after opening; wait for that timer
+    // before moving focus to Retry or a slow CI runner lets it steal the focus.
+    await waitFor(() => expect(textarea()).toHaveFocus(), { timeout: 5000 });
     fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
 
     const retry = await screen.findByRole('button', { name: 'Retry' });

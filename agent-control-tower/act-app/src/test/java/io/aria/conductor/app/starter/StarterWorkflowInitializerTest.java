@@ -140,6 +140,25 @@ class StarterWorkflowInitializerTest {
                         .contains("{{nodes.sandbox_dev.output.prUrl}}")
                         .contains("{{nodes.qa_report.output.name}}")
                         .contains("Decision Queue"));
+        assertThat(spec.nodes()).filteredOn(node -> "escalate_gate".equals(node.id()))
+                .singleElement()
+                .satisfies(node -> {
+                    assertThat(node.prompt())
+                            .contains("{{inputs.task}}")
+                            .contains("ends the run")
+                            .doesNotContain("{{nodes.qa_report")
+                            .doesNotContain("{{nodes.sandbox_dev")
+                            .doesNotContain("{{nodes.qa_verify");
+                    assertThat(node.routes()).satisfiesExactly(
+                            route -> {
+                                assertThat(route.when()).isEqualTo("decision == 'APPROVED'");
+                                assertThat(route.gotoTarget()).isEqualTo("END");
+                            },
+                            route -> {
+                                assertThat(route.when()).isEqualTo("decision == 'REJECTED'");
+                                assertThat(route.gotoTarget()).isEqualTo("END");
+                            });
+                });
     }
 
     @Test

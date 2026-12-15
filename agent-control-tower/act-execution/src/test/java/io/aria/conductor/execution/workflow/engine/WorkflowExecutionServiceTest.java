@@ -471,6 +471,184 @@ class WorkflowExecutionServiceTest {
     }
 
     @Test
+    void boundedLoopReentersThroughAnUnboundedForwardRoute() {
+        seedDefinition("def-forward-reentry", "forward-reentry", """
+                slug: forward-reentry
+                name: Forward Reentry
+                category: CUSTOM
+                entry: dev
+                nodes:
+                  - id: dev
+                    kind: TOOL
+                    tool: get_time
+                    routes:
+                      - when: output.ok == 'true'
+                        goto: qa
+                  - id: qa
+                    kind: TOOL
+                    tool: get_time
+                    routes:
+                      - when: true
+                        goto: dev
+                        max_attempts: 2
+                        on_exhausted: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any())).thenReturn("{\"ok\":true}");
+
+        WorkflowRun run = service.startRun("def-forward-reentry", Map.of(), "USER", "t");
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .containsExactly("dev", "qa", "dev", "qa", "dev", "qa");
+    }
+
+    @Test
+    void boundedLoopReentersThroughNextEdge() {
+        seedDefinition("def-next-reentry", "next-reentry", """
+                slug: next-reentry
+                name: Next Reentry
+                category: CUSTOM
+                entry: dev
+                nodes:
+                  - id: dev
+                    kind: TOOL
+                    tool: get_time
+                    next: qa
+                  - id: qa
+                    kind: TOOL
+                    tool: get_time
+                    routes:
+                      - when: true
+                        goto: dev
+                        max_attempts: 1
+                        on_exhausted: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any())).thenReturn("{\"ok\":true}");
+
+        WorkflowRun run = service.startRun("def-next-reentry", Map.of(), "USER", "t");
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .containsExactly("dev", "qa", "dev", "qa");
+    }
+
+    @Test
+    void sddQaRetryExhaustionEscalatesInsteadOfFailingUnbounded() {
+        seedDefinition("def-sdd-escalate", "sdd-escalate", """
+                slug: sdd-escalate
+                name: SDD Escalate
+                category: DEV
+                entry: sandbox_dev
+                nodes:
+                  - id: sandbox_dev
+                    kind: AGENT
+                    agent: dev
+                    prompt: "Develop"
+                    routes:
+                      - when: output.status == 'READY'
+                        goto: qa_verify
+                      - when: true
+                        goto: escalate_gate
+                  - id: qa_verify
+                    kind: AGENT
+                    agent: qa
+                    prompt: "Verify"
+                    routes:
+                      - when: output.verdict == 'PASS'
+                        goto: qa_report
+                      - when: true
+                        goto: sandbox_dev
+                        max_attempts: 2
+                        on_exhausted: escalate_gate
+                  - id: qa_report
+                    kind: REPORT
+                    report: sdd-qa-summary
+                    prompt: "<p>report</p>"
+                    next: merge_gate
+                  - id: merge_gate
+                    kind: GATE
+                    prompt: "Merge gate"
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: sandbox_dev
+                        max_attempts: 3
+                        on_exhausted: END
+                  - id: escalate_gate
+                    kind: GATE
+                    prompt: "Escalate"
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: END
+                """);
+        UUID devAgentId = UUID.randomUUID();
+        UUID qaAgentId = UUID.randomUUID();
+        when(agentRepository.findByName("dev")).thenReturn(Optional.of(Agent.builder()
+                .id(devAgentId).name("dev").healthStatus(HealthStatus.HEALTHY).build()));
+        when(agentRepository.findByName("qa")).thenReturn(Optional.of(Agent.builder()
+                .id(qaAgentId).name("qa").healthStatus(HealthStatus.HEALTHY).build()));
+        when(runService.createRun(any())).thenAnswer(invocation -> {
+            CreateRunRequest request = invocation.getArgument(0);
+            return RunResponse.builder()
+                    .id(UUID.randomUUID())
+                    .agentId(request.getAgentId())
+                    .status(RunStatus.PENDING)
+                    .build();
+        });
+
+        WorkflowRun run = service.startRun("def-sdd-escalate", Map.of(), "USER", "t");
+
+        for (int step = 0; step < 10
+                && WorkflowExecutionService.RUN_RUNNING.equals(service.getRun(run.getId()).getStatus());
+             step++) {
+            WorkflowNodeRun running = service.nodeRuns(run.getId()).stream()
+                    .filter(nodeRun -> WorkflowExecutionService.NODE_RUNNING.equals(nodeRun.getStatus()))
+                    .reduce((first, second) -> second)
+                    .orElseThrow();
+            boolean dev = "sandbox_dev".equals(running.getNodeId());
+            String output = dev
+                    ? "{\"status\":\"READY\",\"branch\":\"feat\","
+                    + "\"prUrl\":\"https://example.invalid/pull/1\",\"commitSha\":\"abc\","
+                    + "\"summary\":\"done\",\"blocker\":\"\"}"
+                    : "{\"verdict\":\"FAIL\",\"feedback\":\"tests missing\"}";
+            service.onRunCompleted(new RunCompletedEvent(this,
+                    UUID.fromString(running.getAgentRunId()), dev ? devAgentId : qaAgentId,
+                    RunStatus.COMPLETED, output));
+        }
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);
+        List<String> executed = service.nodeRuns(run.getId()).stream()
+                .map(WorkflowNodeRun::getNodeId).toList();
+        assertThat(executed).containsOnly("sandbox_dev", "qa_verify", "escalate_gate");
+        assertThat(executed.stream().filter("sandbox_dev"::equals).count()).isEqualTo(3);
+        assertThat(executed.stream().filter("qa_verify"::equals).count()).isEqualTo(3);
+        assertThat(executed.get(executed.size() - 1)).isEqualTo("escalate_gate");
+
+        Approval escalation = approvals.values().stream()
+                .filter(candidate -> candidate.getStatus() == ApprovalStatus.PENDING)
+                .reduce((first, second) -> second)
+                .orElseThrow();
+        escalation.setStatus(ApprovalStatus.APPROVED);
+        service.onApprovalDecided(new ApprovalDecidedEvent(this, escalation.getId(),
+                ApprovalStatus.APPROVED));
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .doesNotContain("qa_report", "merge_gate");
+    }
+
+    @Test
     void resumeFromNodeReExecutesTheFailedNodeInPlace() {
         seedDefinition("def-resume", "resume", """
                 slug: resume

@@ -156,12 +156,12 @@ public class StarterWorkflowInitializer {
                               - id: escalate_gate
                                 kind: GATE
                                 title: "Blocked or QA retries exhausted — operator decision"
-                                prompt: "Development is blocked or QA retries are exhausted for {{inputs.task}}. DEV status: {{nodes.sandbox_dev.output.status}}. DEV blocker: {{nodes.sandbox_dev.output.blocker}}. Draft PR: {{nodes.sandbox_dev.output.prUrl}}. Latest QA feedback: {{nodes.qa_verify.output.feedback}}. Approve to continue to the merge gate or reject to end the run."
+                                prompt: "Development is blocked or QA retries are exhausted for {{inputs.task}}. Open the run to review the DEV status and blocker, the Draft PR (if any), and the latest QA feedback. Approve to accept this outcome and close the run; reject to record a rejection. Either decision ends the run."
                                 gate:
                                   mode: APPROVE_REJECT
                                 routes:
                                   - when: decision == 'APPROVED'
-                                    goto: merge_gate
+                                    goto: END
                                   - when: decision == 'REJECTED'
                                     goto: END
                             """),

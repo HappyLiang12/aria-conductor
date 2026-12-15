@@ -12,6 +12,7 @@ import io.aria.conductor.common.model.RunExecutionBinding;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.model.SessionTrajectory;
 import io.aria.conductor.common.runtime.AgentExecutionSettings;
+import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.runtime.WorkspaceKind;
 import io.aria.conductor.common.runtime.WorkspaceMode;
@@ -30,9 +31,6 @@ import io.aria.conductor.execution.llm.LlmMessage;
 import io.aria.conductor.execution.llm.LlmToolCall;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
-import io.aria.conductor.execution.runtime.host.RunCoreLog;
-import io.aria.conductor.execution.runtime.sandbox.SandboxExecutionBackend;
-import io.aria.conductor.execution.runtime.sandbox.SandboxLaunchRejectedException;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -505,7 +503,7 @@ RunExecutionBindingRepository bindings,
                 result = turnResult;
                 break;
             }
-            String question = "qoder".equals(current.coreId())
+            String question = ("orca".equals(current.coreId()) || "qoder".equals(current.coreId()))
                     ? ClarificationQuestions.awaitingInput(turnResult.finalOutput())
                     : null;
             if (question == null) {
@@ -541,9 +539,10 @@ RunExecutionBindingRepository bindings,
             // no longer declares. A missing or incomplete agent record cannot be
             // read as a change, so it keeps the same-core continuation.
             Agent agent = agents == null ? null : agents.findById(spec.agentId()).orElse(null);
+            String currentAgentCore = agent == null ? null : CoreIds.canonical(agent.getAdkProvider());
             if (agent != null && agent.getAdkProvider() != null && !agent.getAdkProvider().isBlank()
                     && agent.getExecutionMode() != null
-                    && (!current.coreId().equals(agent.getAdkProvider())
+                    && (!CoreIds.canonical(current.coreId()).equals(currentAgentCore)
                         || current.mode() != agent.getExecutionMode())) {
                 // Operator-driven runtime migration: the agent's core/mode changed
                 // while the run waited for input, so the answer continues on the new
@@ -570,7 +569,7 @@ RunExecutionBindingRepository bindings,
                     RunExecutionBinding superseding = CoreRunLauncher.refreezeBinding(bindings, spec.runId(),
                             agent, migratedDeadline, "operator runtime migration");
                     ExecutionSpec migrated = new ExecutionSpec(spec.runId(), spec.agentId(),
-                            agent.getAdkProvider(), agent.getExecutionMode(), spec.settings(),
+                            currentAgentCore, agent.getExecutionMode(), spec.settings(),
                             superseding.getCredentialRef(), superseding.getConfigurationRevision(),
                             migratedDeadline);
                     current = migrated;
@@ -624,10 +623,7 @@ RunExecutionBindingRepository bindings,
             return new CoreResult(runtime.session().sessionId(), null, null, true, false);
         }
         if (failure != null) {
-            String coreLog = spec.mode() == ExecutionMode.HOST
-                    ? " (core log: " + RunCoreLog.pathIn(Path.of(runtime.lease().runtimeRoot()), spec.runId()) + ")"
-                    : "";
-            throw new IllegalStateException(failureText(spec.runId(), messageOf(failure), coreLog));
+            throw new IllegalStateException(failureText(spec.runId(), messageOf(failure), ""));
         }
         boolean cancelled = STATE_CANCELLED.equals(state);
         return new CoreResult(result.sessionId(), result.finalOutput(), result.usage(), cancelled,
@@ -826,9 +822,7 @@ RunExecutionBindingRepository bindings,
      * core's readiness wait exactly as it behaved before this seam existed.
      */
     private static LaunchRefusal launchRefusalOf(ExecutionBackend backend, UUID runId) {
-        return backend instanceof SandboxExecutionBackend sandbox
-                ? sandbox.launchRefusal(runId)
-                : LaunchRefusal.NONE;
+        return LaunchRefusal.NONE;
     }
 
     /**
@@ -948,15 +942,20 @@ RunExecutionBindingRepository bindings,
     }
 
     private void requireFrozenMatch(RunExecutionBinding binding, ExecutionSpec spec, CoreAdapter adapter) {
+        boolean coreMatch = Objects.equals(binding.getCoreId(), spec.coreId())
+                || (CoreIds.isLegacy(binding.getCoreId())
+                    && CoreIds.canonical(binding.getCoreId()).equals(CoreIds.canonical(spec.coreId())));
         if (!Objects.equals(binding.getAgentId(), spec.agentId())
-                || !Objects.equals(binding.getCoreId(), spec.coreId())
+                || !coreMatch
                 || binding.getExecutionMode() != spec.mode()) {
             throw new IllegalStateException("Run " + spec.runId() + " was frozen for "
                     + binding.getAgentId() + "/" + binding.getCoreId() + "/" + binding.getExecutionMode()
                     + " but the attempt requests " + spec.agentId() + "/" + spec.coreId() + "/" + spec.mode()
                     + "; the immutable binding is never re-resolved from mutable settings");
         }
-        if (binding.getCoreId() != null && !binding.getCoreId().equals(adapter.coreId())) {
+        if (binding.getCoreId() != null
+                && !binding.getCoreId().equals(adapter.coreId())
+                && !CoreIds.canonical(binding.getCoreId()).equals(CoreIds.canonical(adapter.coreId()))) {
             throw new IllegalStateException("Run " + spec.runId() + " was frozen for core "
                     + binding.getCoreId() + " but the attempt carries adapter " + adapter.coreId());
         }
@@ -1116,7 +1115,6 @@ RunExecutionBindingRepository bindings,
         }
         RuntimeHandle handle = runtime.handle();
         if (handle == null) {
-            cleanupProvablyNeverSpawnedLaunch(runtime, lease, launchFailure);
             runtimes.remove(runtime.spec().runId());
             return;
         }
@@ -1155,42 +1153,6 @@ RunExecutionBindingRepository bindings,
         }
         runtime.recordVerifiedStop(STATE_CANCELLED);
         runtimes.remove(runtime.spec().runId());
-    }
-
-    /**
-     * The cleanup of a launch the image provably refused before it spawned a child:
-     * destroy the environment (idempotent — the sandbox launch path normally destroyed
-     * it while raising the refusal) and release the lease against the refusal's own
-     * proof. Any other failure leaves this method doing nothing at all, which is the
-     * state in which a lease stays held rather than being released unverified.
-     */
-    private void cleanupProvablyNeverSpawnedLaunch(RunRuntimeRegistry.RunRuntime runtime, WorkspaceLease lease,
-            RuntimeException launchFailure) {
-        if (!(launchFailure instanceof SandboxLaunchRejectedException refused)) {
-            return;
-        }
-        Optional<StopProof> proof = refused.neverSpawnedStopProof();
-        if (proof.isEmpty()) {
-            // The launcher's fault did not prove the absence of a writer: hold the lease
-            // exactly as an unreadable launch outcome always has.
-            return;
-        }
-        UUID runId = runtime.spec().runId();
-        try {
-            if (runtime.backend() instanceof SandboxExecutionBackend sandbox) {
-                sandbox.destroyUnlaunched(runId);
-            }
-        } catch (RuntimeException e) {
-            log.error("Run {}: destroying the never-spawned launch failed: {}", runId, e.getMessage());
-        }
-        try {
-            workspaces.release(lease, proof.orElseThrow());
-        } catch (RuntimeException e) {
-            log.error("Run {}: releasing the never-spawned launch's lease failed: {}", runId, e.getMessage());
-        }
-        runtime.recordVerifiedStop(STATE_CANCELLED);
-        log.info("Run {}: the image refused the launch before spawning, so no writer ever existed; the"
-                + " environment is destroyed and the lease released", runId);
     }
 
     /** Stops, captures, destroys and releases through the one finalization owner. */
@@ -1534,7 +1496,7 @@ RunExecutionBindingRepository bindings,
     private void handleEvent(RunRuntimeRegistry.RunRuntime runtime, CoreEvent event) {
         runtimes.forward(runtime.spec().runId(), event);
         String type = event.type() == null ? "" : event.type();
-        if ("opencode.progress".equals(type)) {
+        if ("orca.progress".equals(type) || "opencode.progress".equals(type)) {
             publishProgress(runtime, event);
         } else if ("permission.request".equals(type)) {
             registerAsk(runtime, event);

@@ -10,7 +10,7 @@ import io.aria.conductor.common.model.RunErrorText;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.execution.engine.AgentLoopEngine;
 import io.aria.conductor.execution.runtime.CoreAttachment;
-import io.aria.conductor.execution.runtime.core.OpenCodeCoreAdapter;
+import io.aria.conductor.common.runtime.CoreIds;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -46,7 +46,8 @@ public class AriaObserveService {
 
     /**
      * Refusals that must answer JSON before a stream exists. A null or blank
-     * core is the documented default (opencode) and is accepted.
+     * core is the documented default (orca) and is accepted; legacy persisted
+     * core ids normalize to orca.
      */
     public Optional<AriaObservationValidator.Rejection> preflight(AriaObserveRequest request) {
         Agent aria = agentRepository.findById(AriaConstants.ARIA_AGENT_ID).orElse(null);
@@ -55,9 +56,10 @@ public class AriaObserveService {
                     HttpStatus.INTERNAL_SERVER_ERROR, "Aria agent not found"));
         }
         String core = aria.getAdkProvider();
-        if (core != null && !core.isBlank() && !OpenCodeCoreAdapter.CORE_ID.equalsIgnoreCase(core)) {
+        if (core != null && !core.isBlank()
+                && !CoreIds.ORCA.equalsIgnoreCase(CoreIds.canonical(core))) {
             return Optional.of(new AriaObservationValidator.Rejection(HttpStatus.CONFLICT,
-                    "Observations require the opencode core; Aria is on '" + core + "'"));
+                    "Observations require the orca core; Aria is on '" + core + "'"));
         }
         return Optional.empty();
     }

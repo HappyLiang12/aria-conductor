@@ -23,7 +23,7 @@ public class AgentTemplateService {
                     .role("ba")
                     .model("ali-copilot")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             "dev", CreateAgentRequest.builder()
                     .name("Developer Agent")
@@ -33,7 +33,7 @@ public class AgentTemplateService {
                     .role("dev")
                     .model("ali-copilot")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             "qa", CreateAgentRequest.builder()
                     .name("QA Agent")
@@ -43,7 +43,7 @@ public class AgentTemplateService {
                     .role("qa")
                     .model("ali-copilot")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             // PA Starter Pack: the personal-assistant specialists deliberately
             // record no model, so the crew surfaces the active provider default.
@@ -55,7 +55,7 @@ public class AgentTemplateService {
                     .role("inbox")
                     .model("")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             "calendar", CreateAgentRequest.builder()
                     .name("Calendar Planner Agent")
@@ -65,7 +65,7 @@ public class AgentTemplateService {
                     .role("calendar")
                     .model("")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             "travel", CreateAgentRequest.builder()
                     .name("Travel Concierge Agent")
@@ -75,7 +75,7 @@ public class AgentTemplateService {
                     .role("travel")
                     .model("")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build(),
             "errands", CreateAgentRequest.builder()
                     .name("Errands Assistant Agent")
@@ -85,7 +85,7 @@ public class AgentTemplateService {
                     .role("errands")
                     .model("")
                     .provider("alibaba")
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .build()
     );
 

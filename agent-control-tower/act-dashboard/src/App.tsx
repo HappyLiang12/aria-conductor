@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { WebSocketProvider, Layout } from './components/Layout';
 import OverviewPage from './pages/OverviewPage';
@@ -54,6 +54,7 @@ export default function App() {
               <Route path="/workflows" element={<WorkflowsPage />} />
               <Route path="/ops" element={<OpsPage />} />
               <Route path="/scheduled-jobs" element={<ScheduledJobsPage />} />
+              <Route path="/decisions" element={<Navigate to="/" replace />} />
               <Route path="/runs" element={<RunsPage />} />
               <Route path="*" element={<NotFoundPage />} />
             </Route>

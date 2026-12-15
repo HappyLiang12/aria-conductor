@@ -21,6 +21,7 @@ import io.aria.conductor.common.repository.AgentSkillRepository;
 import io.aria.conductor.common.repository.RoleSkillTemplateRepository;
 import io.aria.conductor.common.runtime.AgentExecutionPolicy;
 import io.aria.conductor.common.runtime.AgentExecutionSettings;
+import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.service.SkillContextProvider;
 import io.aria.conductor.common.model.SkillContext;
@@ -107,10 +108,11 @@ public class AgentService {
                 .role(request.getRole())
                 .model(request.getModel())
                 .provider(request.getProvider())
-                .adkProvider(request.getAdkProvider() != null ? request.getAdkProvider() : "opencode")
-                // Task 18 cutover: the execution selection is persisted as supplied. A
-                // missing selection stays null, so admission applies the documented
-                // defaults (opencode + SANDBOX) and never invents a stored mode.
+                // Legacy core ids persisted or submitted by older clients normalize to
+                // the single supported core (orca); a missing selection defaults to orca.
+                .adkProvider(CoreIds.canonicalForAdmission(request.getAdkProvider()))
+                // The execution selection is persisted as supplied. A missing mode stays
+                // null, so admission applies the documented default (SANDBOX).
                 .executionMode(request.getExecutionMode())
                 .workspaceMode(request.getWorkspaceMode())
                 .workspacePath(request.getWorkspacePath())
@@ -161,7 +163,7 @@ public class AgentService {
         if (request.getRole() != null) agent.setRole(request.getRole());
         if (request.getModel() != null) agent.setModel(request.getModel());
         if (request.getProvider() != null) agent.setProvider(request.getProvider());
-        if (request.getAdkProvider() != null) agent.setAdkProvider(request.getAdkProvider());
+        if (request.getAdkProvider() != null) agent.setAdkProvider(CoreIds.canonicalForAdmission(request.getAdkProvider()));
         if (request.getExecutionMode() != null) agent.setExecutionMode(request.getExecutionMode());
         if (request.getWorkspaceMode() != null) agent.setWorkspaceMode(request.getWorkspaceMode());
         if (request.getWorkspacePath() != null) agent.setWorkspacePath(request.getWorkspacePath());
@@ -209,10 +211,12 @@ public class AgentService {
      * batch runtime endpoint is the only converging action. Retirement is exempt.
      *
      * <p>Both sides of the comparison are normalized to the documented defaults
-     * ({@code opencode} + {@code SANDBOX}, the same defaults the admission policy
+     * ({@code orca} + {@code SANDBOX}, the same defaults the admission policy
      * applies at run time): a create/update that omits the selection would
-     * otherwise store a row whose raw pair (e.g. {@code opencode/null}) never
-     * matches the effective pair it will actually run on. The emergent runtime is
+     * otherwise store a row whose raw pair (e.g. {@code orca/null}) never
+     * matches the effective pair it will actually run on. Legacy persisted core
+     * ids ({@code opencode}/{@code qoder}) normalize to {@code orca} here too, so
+     * existing rows never look like a mixed fleet. The emergent runtime is
      * the distinct set of effective (adkProvider, executionMode) over non-retired
      * agents, mirroring how the fleet is listed/filtered everywhere else
      * ({@code findByHealthStatusNot(HealthStatus.RETIRED)}, pickup eligibility).
@@ -234,11 +238,11 @@ public class AgentService {
     private static final Object FLEET_RUNTIME_LOCK = new Object();
 
     private void doAssertNoRuntimeMix(String adkProvider, ExecutionMode executionMode) {
-        String incoming = (adkProvider != null ? adkProvider : "opencode")
+        String incoming = CoreIds.canonical(adkProvider)
                 + "/" + (executionMode != null ? executionMode : ExecutionMode.SANDBOX);
         Set<String> runtimes = agentRepository.findAll().stream()
                 .filter(a -> a.getHealthStatus() != HealthStatus.RETIRED)
-                .map(a -> (a.getAdkProvider() != null ? a.getAdkProvider() : "opencode")
+                .map(a -> CoreIds.canonical(a.getAdkProvider())
                         + "/" + (a.getExecutionMode() != null ? a.getExecutionMode() : ExecutionMode.SANDBOX))
                 .collect(Collectors.toSet());
         if (runtimes.size() > 1) {
@@ -426,7 +430,7 @@ public class AgentService {
                 .role(agent.getRole())
                 .model(agent.getModel())
                 .provider(agent.getProvider())
-                .adkProvider(agent.getAdkProvider())
+                .adkProvider(CoreIds.canonical(agent.getAdkProvider()))
                 .executionMode(agent.getExecutionMode())
                 .workspaceMode(agent.getWorkspaceMode())
                 .workspacePath(agent.getWorkspacePath())

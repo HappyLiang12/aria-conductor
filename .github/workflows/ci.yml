@@ -1,18 +1,8 @@
 name: CI
 
-# Rewired around the deterministic core E2E harness (Task 19):
-#   * the `build` job builds the Qoder ACP bridge (its dist/ is git-ignored), then
-#     the whole reactor with `-Pcore-e2e-harness`, runs the mandatory packaging IT
-#     in the profile lane (tests enabled; the default Failsafe lane excludes it),
-#     and uploads BOTH artifacts: the production `backend-jar` and the
-#     `backend-e2e-harness` distribution;
-#   * the smoke and Playwright lanes boot the harness distribution through
-#     `.github/actions/start-stack` (process sandbox transport, synthetic operator
-#     and peer credentials, explicit CoreE2eSetup) - never the production jar;
-#   * no PR lane needs a live-LLM key or a Qoder PAT: the harness supplies the
-#     deterministic LLM client. Live tiers stay in the nightly workflow.
-# The real OpenSandbox lane lives in its own requirement-triggered workflow
-# (sandbox-lifecycle.yml) and is never substituted by this process-transport job.
+# Aria 3.0 Orca single-core CI: the production backend jar is built once and the
+# smoke/Playwright lanes boot it through `.github/actions/start-stack` (H2 profile).
+# No PR lane needs a live-LLM key.
 
 on:
   pull_request:
@@ -49,7 +39,6 @@ jobs:
             java:
               - 'agent-control-tower/**'
               - '!agent-control-tower/act-dashboard/**'
-              - 'packages/qoder-acp-bridge/**'
               - 'e2e/**'
               - 'scripts/**'
               - '.github/workflows/ci.yml'
@@ -71,12 +60,10 @@ jobs:
         run: pwsh -NoProfile -File scripts/lib/startup-checks.test.ps1
 
   build:
-    name: Build Backend + Harness Distribution (once)
+    name: Build Backend
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [changes]
-    # E2E consumes the harness distribution even for frontend-only changes; skip only
-    # for docs-only PRs.
     if: needs.changes.outputs.java == 'true' || needs.changes.outputs.frontend == 'true' || github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@v4
@@ -85,42 +72,13 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: pnpm
-          cache-dependency-path: packages/qoder-acp-bridge/pnpm-lock.yaml
-      - name: Build the Qoder ACP bridge (git-ignored dist/)
-        # The harness packaging profile rebuilds dist/ itself (antrun + tsc); the
-        # node_modules install is the CI-side prerequisite for that build.
-        run: cd packages/qoder-acp-bridge && pnpm install --frozen-lockfile && pnpm build
-      - name: Run the Qoder ACP bridge unit tests
-        # The bridge owns launch-environment and framing contracts the Java side
-        # depends on; without this step its suite is never gated on a PR.
-        run: cd packages/qoder-acp-bridge && pnpm test
-      - name: Build all modules and the harness distribution (skip tests)
-        run: mvn -q -T 1C -f agent-control-tower/pom.xml -Pcore-e2e-harness install -DskipTests
-      - name: Run the harness packaging IT (profile lane, tests enabled)
-        # The default Failsafe lane EXCLUDES CoreE2ePackagingIntegrationTest; this
-        # profile lane clears that exclusion and is mandatory, so the shipped ZIP
-        # and the production jar boundary are always checked as they ship.
-        run: >
-          mvn -f agent-control-tower/pom.xml -Pcore-e2e-harness -pl act-app verify
-          -Dskip.unit.tests=true -Dit.test=CoreE2ePackagingIntegrationTest
+      - name: Build all modules (skip tests)
+        run: mvn -q -T 1C -f agent-control-tower/pom.xml install -DskipTests
       - name: Upload production backend jar
         uses: actions/upload-artifact@v4
         with:
           name: backend-jar
           path: agent-control-tower/act-app/target/act-app-*.jar
-          retention-days: 1
-      - name: Upload deterministic core E2E harness distribution
-        uses: actions/upload-artifact@v4
-        with:
-          name: backend-e2e-harness
-          path: agent-control-tower/act-app/target/act-app-*-backend-e2e-harness.zip
           retention-days: 1
 
   java-unit-tests:
@@ -178,19 +136,6 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: pnpm
-          cache-dependency-path: packages/qoder-acp-bridge/pnpm-lock.yaml
-      - name: Build the Qoder ACP bridge (git-ignored dist/)
-        # The core adapter contract ITs launch the real bridge against the mock peer
-        # CLI: the entry is a committed path whose dist/ is git-ignored, so the lane
-        # that runs them must build it (the harness `build` job does the same).
-        run: cd packages/qoder-acp-bridge && pnpm install --frozen-lockfile && pnpm build
       - name: Install reactor (skip tests)
         run: cd agent-control-tower && mvn -q -T 1C install -DskipTests
       - name: Run integration tier only
@@ -226,7 +171,7 @@ jobs:
           retention-days: 1
 
   e2e-smoke:
-    name: E2E Smoke Test (deterministic harness)
+    name: E2E Smoke Test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [build]
@@ -324,11 +269,6 @@ jobs:
             hs_err_pid*.log
 
   # ---------------------------------------------------------------------------
-  # BURN-IN complete (one week of green runs since 2026-07-25): the legacy
-  # e2e-workflow-governance / e2e-agent-dev-workflow jobs are removed — their
-  # specs are covered by the sharded matrix (plan Phase A3).
-  # The real OpenSandbox lane is NOT here: it runs in sandbox-lifecycle.yml and
-  # its results are reported separately (never substituted by this job).
   # ---------------------------------------------------------------------------
 
   docker-build:

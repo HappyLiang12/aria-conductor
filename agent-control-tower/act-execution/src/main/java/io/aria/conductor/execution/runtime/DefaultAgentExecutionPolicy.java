@@ -4,6 +4,7 @@ import io.aria.conductor.common.exception.ActionableIllegalArgumentException;
 import io.aria.conductor.common.exception.ErrorSurface;
 import io.aria.conductor.common.runtime.AgentExecutionPolicy;
 import io.aria.conductor.common.runtime.AgentExecutionSettings;
+import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.runtime.WorkspaceMode;
 
@@ -14,12 +15,13 @@ import java.util.Objects;
  * section 3.1).
  *
  * <p>Omitted values on a new agent resolve to the documented defaults
- * ({@value #DEFAULT_CORE_ID} + {@value #DEFAULT_EXECUTION_MODE}); an explicitly
- * unknown, removed, or unsupported core/mode is rejected with a precise error
- * and is never defaulted or substituted for another core/mode. Workspace
- * selection is validated structurally: a worktree never falls back to Direct,
- * Direct requires an explicitly selected directory, and a base ref is only
- * meaningful for a worktree.
+ * ({@value #DEFAULT_CORE_ID} + {@value #DEFAULT_EXECUTION_MODE}); legacy core
+ * ids ({@code opencode}, {@code qoder}) persisted by earlier releases normalize
+ * to {@code orca}; an explicitly unknown, removed, or unsupported core/mode is
+ * rejected with a precise error and is never defaulted or substituted for
+ * another core/mode. Workspace selection is validated structurally: a worktree
+ * never falls back to Direct, Direct requires an explicitly selected directory,
+ * and a base ref is only meaningful for a worktree.
  *
  * <p>The policy resolves no credentials and holds no launch collaborator;
  * credential/config readiness is checked separately by the caller and a missing
@@ -34,7 +36,7 @@ import java.util.Objects;
 public final class DefaultAgentExecutionPolicy implements AgentExecutionPolicy {
 
     /** Documented default core for a new agent that omits the core. */
-    static final String DEFAULT_CORE_ID = "opencode";
+    static final String DEFAULT_CORE_ID = CoreIds.ORCA;
 
     /** Documented default placement for a new agent that omits the mode. */
     static final ExecutionMode DEFAULT_EXECUTION_MODE = ExecutionMode.SANDBOX;
@@ -49,7 +51,10 @@ public final class DefaultAgentExecutionPolicy implements AgentExecutionPolicy {
     public AgentExecutionSettings normalize(AgentExecutionSettings requested) {
         Objects.requireNonNull(requested, "Agent execution settings are required");
 
-        String coreId = requested.coreId() == null ? DEFAULT_CORE_ID : requested.coreId();
+        String coreId = CoreIds.canonicalForAdmission(requested.coreId());
+        if (coreId == null) {
+            coreId = DEFAULT_CORE_ID;
+        }
         ExecutionMode executionMode = requested.executionMode() == null
                 ? DEFAULT_EXECUTION_MODE : requested.executionMode();
 

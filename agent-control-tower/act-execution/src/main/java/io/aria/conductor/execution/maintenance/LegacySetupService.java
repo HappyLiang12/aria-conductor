@@ -20,7 +20,7 @@ import java.util.UUID;
 /**
  * Explicit built-in setup (spec 7.3, plan section 2.1): creates the
  * system-seeded role agents that are missing, on the supported
- * {@code opencode} core in {@code SANDBOX} mode.
+ * {@code orca} core in {@code SANDBOX} mode.
  *
  * <p>This is the explicit replacement for the old startup repointing block,
  * and it is deliberately <em>not</em> a silent replacement for the scoped
@@ -37,7 +37,7 @@ import java.util.UUID;
 public class LegacySetupService {
 
     /** The supported core every created built-in uses; a removed core is never re-created. */
-    public static final String BUILTIN_CORE = "opencode";
+    public static final String BUILTIN_CORE = "orca";
 
     /** Built-in SANDBOX placement for every created agent. */
     public static final ExecutionMode BUILTIN_MODE = ExecutionMode.SANDBOX;

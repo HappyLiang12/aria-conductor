@@ -7,9 +7,9 @@ import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunExecutionBinding;
 import io.aria.conductor.common.runtime.AgentExecutionPolicy;
 import io.aria.conductor.common.runtime.AgentExecutionSettings;
+import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.common.runtime.WorkspaceKind;
-import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import lombok.extern.slf4j.Slf4j;
 
@@ -26,18 +26,13 @@ import java.util.UUID;
  * record and is never re-resolved from the agent's mutable settings), and hand
  * the attempt to the run coordinator.
  *
- * <p>The supported production cores are exactly the registered adapters
- * ({@code opencode}, {@code qoder}); an unknown core is refused instead of
- * being substituted. The credential reference is per core: the Qoder core
- * consumes the operator-bound runtime credential, the OpenCode core carries no
- * platform credential (its model credentials are delivered through the
- * reviewed sandbox/core environment).
+ * <p>The only supported production core is {@code orca}; legacy persisted core
+ * ids ({@code opencode}, {@code qoder}) normalize to {@code orca} on read and
+ * admission. An unknown core is refused instead of being substituted, and the
+ * Orca core carries no platform credential reference.
  */
 @Slf4j
 public class CoreRunLauncher {
-
-    /** The runtime credential reference of the Qoder core. */
-    public static final String QODER_CREDENTIAL_REFERENCE = CoreCredentialService.QODER_CREDENTIAL_REFERENCE;
 
     private final AgentExecutionPolicy policy;
     private final CoreAdapters adapters;
@@ -83,8 +78,8 @@ public class CoreRunLauncher {
         if (agent == null) {
             return false;
         }
-        String coreId = agent.getAdkProvider();
-        return coreId == null || coreId.isBlank() || adapters.supports(coreId);
+        String coreId = CoreIds.canonical(agent.getAdkProvider());
+        return adapters.supports(coreId);
     }
 
     /**
@@ -105,7 +100,7 @@ public class CoreRunLauncher {
         String configurationRevision;
         if (binding != null) {
             settings = frozenSettings(binding);
-            coreId = binding.getCoreId();
+            coreId = CoreIds.canonical(binding.getCoreId());
             mode = binding.getExecutionMode();
             deadline = binding.getDeadline();
             credentialRef = binding.getCredentialRef();
@@ -167,7 +162,7 @@ public class CoreRunLauncher {
         RunExecutionBinding row = bindings.findById(runId)
                 .orElseThrow(() -> new IllegalStateException("Run " + runId
                         + " has no frozen execution binding to supersede"));
-        String coreId = agent.getAdkProvider();
+        String coreId = CoreIds.canonicalForAdmission(agent.getAdkProvider());
         row.setCoreId(coreId);
         row.setExecutionMode(agent.getExecutionMode());
         row.setCredentialRef(credentialReference(coreId));
@@ -237,9 +232,9 @@ public class CoreRunLauncher {
         }
     }
 
-    /** The per-core credential reference; the OpenCode core carries none. */
+    /** The per-core credential reference; every supported Orca placement carries none. */
     static String credentialReference(String coreId) {
-        return "qoder".equals(coreId) ? QODER_CREDENTIAL_REFERENCE : null;
+        return null;
     }
 
     private static String configurationRevision(Agent agent) {

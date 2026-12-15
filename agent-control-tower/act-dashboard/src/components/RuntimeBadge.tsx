@@ -8,8 +8,8 @@ import { Badge } from './ui/badge';
  * predating the fields.
  *
  * UI polish: the text is the canonical `runtimeLabel()`, so an unknown mode
- * degrades to the core alone (`opencode`) instead of a bare `?`, and the pair
- * reads exactly like the shell's runtime chip (`opencode/HOST`). Only a record
+ * degrades to the core alone (`orca`) instead of a bare `?`, and the pair
+ * reads exactly like the shell's runtime chip (`orca/HOST`). Only a record
  * with no runtime at all falls back to "runtime unknown".
  *
  * Wave 2 F3: the shadcn `Badge` token surface. The `type-badge` hook is

@@ -82,18 +82,16 @@ class CoreConfigurationServiceTest {
                 // The ambient lookup is case-insensitive on Windows, so a lowercase or
                 // mixed-case spelling overrides the launcher's own variable just as well.
                 "home", "Home", "XDG_config_home", "aria_mcp_token")) {
-            assertThatThrownBy(() -> CoreRuntimeConfiguration.openCodeModelProviderEnvironment(
-                    Map.of(name, "synthetic-operator-value")))
+            assertThatThrownBy(() -> CoreConfigurationService.requireNoLauncherOwnedVariables(
+                    Map.of(name, "synthetic-operator-value"), "opencode.sandbox-env"))
                     .as("opencode.sandbox-env must not set %s", name)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining(name)
                     .hasMessageContaining("opencode.sandbox-env")
                     .hasMessageContaining("launcher owns");
         }
-        assertThat(CoreRuntimeConfiguration.openCodeModelProviderEnvironment(
-                Map.of("DEEPSEEK_API_KEY", "test-key")))
-                .as("positive control: a non-colliding provider key is still merged")
-                .containsEntry("DEEPSEEK_API_KEY", "test-key");
+        CoreConfigurationService.requireNoLauncherOwnedVariables(
+                Map.of("DEEPSEEK_API_KEY", "test-key"), "opencode.sandbox-env");
     }
 
     /**

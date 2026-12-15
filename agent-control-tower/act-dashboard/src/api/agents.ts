@@ -1,5 +1,5 @@
 import client from './client';
-import type { Agent, CreateAgentRequest, AgentTemplate } from '../types';
+import type { Agent, CreateAgentRequest, AgentTemplate, ExecutionMode } from '../types';
 
 export async function listAgents(): Promise<Agent[]> {
   const { data } = await client.get<Agent[]>('/api/v1/agents');
@@ -31,7 +31,7 @@ export interface ApplyRuntimeResult {
  *  action that may cross the fleet's uniform runtime). */
 export async function applyFleetRuntime(
   adkProvider: string,
-  executionMode: 'HOST' | 'SANDBOX',
+  executionMode: ExecutionMode,
 ): Promise<ApplyRuntimeResult> {
   const { data } = await client.put<ApplyRuntimeResult>('/api/v1/agents/runtime', {
     adkProvider,

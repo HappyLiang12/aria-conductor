@@ -190,10 +190,10 @@ describe('AgentCard runtime badge (UI polish)', () => {
   it('shows the backend default mode when the stored mode is null', () => {
     render(<AgentCard agent={{ ...baseAgent, adkProvider: 'opencode' }} {...cardProps} />);
 
-    expect(screen.getByText('opencode/SANDBOX')).toBeInTheDocument();
+    expect(screen.getByText('orca/SANDBOX')).toBeInTheDocument();
     expect(screen.queryByText(/\?/)).toBeNull();
     // Guards the reported `opencode · ?` regression exactly.
-    expect(screen.queryByText(/opencode · \?/)).toBeNull();
+    expect(screen.queryByText(/orca · \?/)).toBeNull();
   });
 
   it('shows the canonical core/mode pair when both are known', () => {
@@ -204,7 +204,7 @@ describe('AgentCard runtime badge (UI polish)', () => {
       />,
     );
 
-    expect(screen.getByText('qoder/SANDBOX')).toBeInTheDocument();
+    expect(screen.getByText('orca/SANDBOX')).toBeInTheDocument();
     expect(screen.queryByText(/\?/)).toBeNull();
   });
 
@@ -454,8 +454,8 @@ describe('AgentCard C identity and honest states (Task 09)', () => {
     );
 
     expect(screen.getByText('Active')).toBeInTheDocument();
-    expect(screen.getByText(/opencode/)).toBeInTheDocument();
+    expect(screen.getByText(/orca/)).toBeInTheDocument();
     expect(screen.getByText('Pickup off')).toBeInTheDocument();
-    expect(screen.queryByText(/Active.*opencode/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Active.*orca/)).not.toBeInTheDocument();
   });
 });

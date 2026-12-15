@@ -26,7 +26,7 @@ import static org.mockito.Mockito.when;
 /**
  * Upsert/idempotency behavior of {@link AriaDefaultAgentInitializer} after the
  * Task 18 cutover: creation belongs to {@link LegacySetupService} (create-only,
- * opencode + SANDBOX), an existing Aria row is never rewritten, and the
+ * orca + SANDBOX), an existing Aria row is never rewritten, and the
  * legacy-provider repointing block is gone -- no agent row is ever re-pointed
  * at startup.
  */
@@ -50,8 +50,8 @@ class AriaDefaultAgentInitializerUpsertTest {
 
     @Test
     void ariaIsCreatedOnTheBuiltinCoreAndMode() {
-        // The supported built-in selection has one owner (LegacySetupService): opencode + SANDBOX.
-        assertThat(LegacySetupService.BUILTIN_CORE).isEqualTo("opencode");
+        // The supported built-in selection has one owner (LegacySetupService): orca + SANDBOX.
+        assertThat(LegacySetupService.BUILTIN_CORE).isEqualTo("orca");
         assertThat(LegacySetupService.BUILTIN_MODE.name()).isEqualTo("SANDBOX");
     }
 

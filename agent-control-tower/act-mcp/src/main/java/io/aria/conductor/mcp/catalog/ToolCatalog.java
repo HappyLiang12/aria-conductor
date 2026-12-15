@@ -112,7 +112,7 @@ public class ToolCatalog implements ToolCatalogProvider {
                     "Get an agent by id: name, type, role, model, provider, healthStatus and skills.",
                     true),
             write("create_agent",
-                    "Create an agent on a governed core (qoder or opencode; opencode by default)."),
+                    "Create an agent on the governed Orca core (orca by default)."),
             write("update_agent",
                     "Update an agent. Only the fields you supply are applied; omitted fields keep their current value."),
             operatorOnly("retire_agent",

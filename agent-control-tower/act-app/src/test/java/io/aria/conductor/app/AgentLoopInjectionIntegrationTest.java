@@ -3,7 +3,6 @@ package io.aria.conductor.app;
 import io.aria.conductor.common.model.*;
 import io.aria.conductor.common.repository.AgentSkillRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
-import io.aria.conductor.execution.adk.opencode.OpenCodeProperties;
 import io.aria.conductor.execution.engine.AgentLoopEngine;
 import io.aria.conductor.execution.repository.PromptCallRepository;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
@@ -34,12 +33,12 @@ import static org.mockito.Mockito.verify;
 
 /**
  * Integration coverage of the Task 18 cutover dispatch for a default-core agent
- * (no explicit core resolves to {@code opencode}, no explicit mode to SANDBOX):
+ * (no explicit core resolves to {@code orca}, no explicit mode to SANDBOX):
  * the run is owned by the run coordinator through {@link CoreRunLauncher}. The
  * {@link CoreTask} the engine assembles for the core carries the same injection
  * material the turn loop built (knowledge + skills via {@code buildMessages}
- * reuse), and with no sandbox endpoint in the test environment the run
- * terminates {@code FAILED} with the coordinator's exact sandbox-launch refusal.
+ * reuse), and before wave 2 wires orcad the run terminates {@code FAILED} with
+ * the coordinator's exact {@code ORCA_RUNTIME_PENDING_W2} placeholder refusal.
  */
 @SpringBootTest
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -53,7 +52,6 @@ class AgentLoopInjectionIntegrationTest extends BaseH2IntegrationTest {
     @Autowired AgentSkillRepository agentSkillRepository;
     @Autowired RunExecutionBindingRepository runExecutionBindingRepository;
     @Autowired PromptCallRepository promptCallRepository;
-    @Autowired OpenCodeProperties openCodeProperties;
 
     @SpyBean CoreRunLauncher coreRunLauncher;
 
@@ -111,7 +109,7 @@ class AgentLoopInjectionIntegrationTest extends BaseH2IntegrationTest {
         RunExecutionBinding binding = runExecutionBindingRepository.findById(run.getId()).orElseThrow();
         assertThat(binding.getRunId()).isEqualTo(run.getId());
         assertThat(binding.getAgentId()).isEqualTo(agent.getId());
-        assertThat(binding.getCoreId()).isEqualTo("opencode");
+        assertThat(binding.getCoreId()).isEqualTo("orca");
         assertThat(binding.getExecutionMode()).isEqualTo(ExecutionMode.SANDBOX);
         assertThat(binding.getDeadline()).as("every attempt freezes a deadline").isNotNull();
         assertThat(binding.getDeadline().getNano())
@@ -122,9 +120,7 @@ class AgentLoopInjectionIntegrationTest extends BaseH2IntegrationTest {
         Run failed = runRepository.findById(run.getId()).orElseThrow();
         assertThat(failed.getStatus()).isEqualTo(RunStatus.FAILED);
         assertThat(failed.getErrorMessage())
-                .startsWith("OpenSandbox sandbox creation failed for image "
-                        + openCodeProperties.getImage() + ": Network connectivity error: Failed to connect to")
-                .endsWith(":18080");
+                .contains("ORCA_RUNTIME_PENDING_W2");
 
         assertThat(promptCallRepository.findByRunId(run.getId())).isEmpty();
     }

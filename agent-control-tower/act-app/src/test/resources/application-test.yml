@@ -36,15 +36,9 @@ llm:
     model: test-model
     max-tokens: 100
 
-opencode:
-  sandbox-server-url: http://localhost:18080
-  sandbox-api-key: test-opensandbox-key
-  sandbox-env:
-    DEEPSEEK_API_KEY: test-key
-
 adk:
-  # Supported production cores are exactly qoder and opencode (no fallback).
-  default-provider: opencode
+  # Single supported production core (Orca, no fallback).
+  default-provider: orca
 
 aria:
   kanban:

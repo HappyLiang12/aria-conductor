@@ -15,7 +15,6 @@ import io.aria.conductor.common.model.Run;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.execution.approval.ApprovalQueryService;
 import io.aria.conductor.execution.repository.ApprovalRepository;
-import io.aria.conductor.execution.adk.opencode.OpenCodeProperties;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanPriority;
 import io.aria.conductor.execution.kanban.KanbanRepository;
@@ -73,11 +72,7 @@ import static org.mockito.Mockito.when;
  * are not claimed here.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@TestPropertySource(properties = "opencode.sandbox-server-url=" + DashboardApprovalModeIntegrationTest.PINNED_SANDBOX_URL)
 class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
-
-    /** A port nothing listens on; never the live 18080 the shared test profile names. */
-    static final String PINNED_SANDBOX_URL = "http://127.0.0.1:1";
 
     @Autowired RunService runService;
     @Autowired KanbanTransitionService kanbanTransitionService;
@@ -86,18 +81,11 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
     @Autowired KanbanRepository kanbanRepository;
     @Autowired ApprovalRepository approvalRepository;
     @Autowired ApprovalQueryService approvalQueryService;
-    @Autowired OpenCodeProperties openCodeProperties;
 
     @MockBean CoreRunLauncher coreRunLauncher;
 
     @BeforeEach
     void isolateCoreExecution() {
-        // The pin is part of the hermeticity contract: the shared profile names a
-        // live 18080 on a developer host, so this assertion fails the class if the
-        // pin is dropped, before any test can inherit the live endpoint.
-        assertThat(openCodeProperties.getSandboxServerUrl())
-                .as("this class must never reach the live sandbox endpoint from the shared test profile")
-                .isEqualTo(PINNED_SANDBOX_URL);
         when(coreRunLauncher.owns(any())).thenReturn(true);
         when(coreRunLauncher.execute(any(), any(), any()))
                 .thenAnswer(invocation -> new CoreResult("sess-approval-mode", "done", null, false));

@@ -5,12 +5,15 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -29,6 +32,7 @@ class LocalOriginCorsConfigTest {
     private static final String LOCALHOST_ORIGIN = "http://localhost:5173";
     private static final String LOOPBACK_IP_ORIGIN = "http://127.0.0.1:5173";
     private static final String FOREIGN_ORIGIN = "http://evil.example.com";
+    private static final String TAILSCALE_ORIGIN = "https://aria-uat.tail812eed.ts.net";
 
     @Test
     void dashboardWebConfig_acceptsBothLoopbackSpellingsAndRefusesForeignOrigins() throws Exception {
@@ -42,6 +46,25 @@ class LocalOriginCorsConfigTest {
         assertLoopbackPreflight(mvcWith(io.aria.conductor.common.config.WebConfig.class), LOCALHOST_ORIGIN);
         assertLoopbackPreflight(mvcWith(io.aria.conductor.common.config.WebConfig.class), LOOPBACK_IP_ORIGIN);
         assertPreflightRefused(mvcWith(io.aria.conductor.common.config.WebConfig.class), FOREIGN_ORIGIN);
+    }
+
+    @Test
+    void tailscaleUatOrigin_isAllowedForPreflightAndPostByBothConfigurers() throws Exception {
+        for (Class<?> configurer : new Class<?>[]{WebConfig.class,
+                io.aria.conductor.common.config.WebConfig.class}) {
+            MockMvc mvc = mvcWith(configurer);
+            mvc.perform(options("/cors-probe")
+                            .header(HttpHeaders.ORIGIN, TAILSCALE_ORIGIN)
+                            .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, TAILSCALE_ORIGIN));
+            mvc.perform(post("/cors-probe")
+                            .header(HttpHeaders.ORIGIN, TAILSCALE_ORIGIN)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isOk())
+                    .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, TAILSCALE_ORIGIN));
+        }
     }
 
     private void assertLoopbackPreflight(MockMvc mockMvc, String origin) throws Exception {
@@ -78,6 +101,11 @@ class LocalOriginCorsConfigTest {
 
         @GetMapping("/cors-probe")
         String probe() {
+            return "pong";
+        }
+
+        @PostMapping("/cors-probe")
+        String postProbe() {
             return "pong";
         }
     }

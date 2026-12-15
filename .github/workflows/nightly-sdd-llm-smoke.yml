@@ -3,9 +3,8 @@ name: Nightly SDD LLM Smoke
 # Live-LLM canary for the governed SDD path (Task 19 retarget): a real BA run must
 # produce a spec through a live provider and pause the chain at WAITING_APPROVAL.
 #
-# Retargeted from the removed LangChain runtime to the OpenCode core (the default
-# and recommended core), placed in HOST mode so the runner needs no container
-# runtime. The live tier is gated on BOTH:
+# Targets the Aria 3.0 Orca single-core runtime (orca/HOST), gated until the Orca
+# runtime is wired in wave 2. The live tier is gated on BOTH:
 #   * an explicit workflow_dispatch with `live: true` (a scheduled run alone never
 #     spends live tokens on a provider), and
 #   * the DEEPSEEK_API_KEY repository secret.
@@ -28,7 +27,7 @@ permissions:
 
 jobs:
   nightly-sdd-llm-smoke:
-    name: Real-LLM SDD Loop Smoke (opencode, HOST)
+    name: Real-LLM SDD Loop Smoke (orca, HOST)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -63,19 +62,13 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Install the OpenCode core CLI (same pin as the sandbox image)
-        if: steps.live.outputs.enabled == 'true'
-        run: npm install -g opencode-ai@1.19.6 && opencode --version
-
       - name: Build backend (skip tests)
         if: steps.live.outputs.enabled == 'true'
         run: cd agent-control-tower && mvn -q -T 1C install -DskipTests
 
-      - name: Start backend (H2 + OpenCode core, live provider)
+      - name: Start backend (H2 + Orca core, live provider)
         if: steps.live.outputs.enabled == 'true'
         env:
-          # The model-provider variables the OpenCode core child resolves
-          # (application.yml `opencode.sandbox-env`) plus the provider settings.
           LLM_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           LLM_BASE_URL: https://api.deepseek.com/v1
           LLM_MODEL: deepseek-chat
@@ -86,13 +79,12 @@ jobs:
         run: |
           cd agent-control-tower
           java --enable-preview -jar act-app/target/act-app-*.jar \
-            --spring.profiles.active=h2 \
-            --aria.cores.opencode.executable=opencode > ../backend.log 2>&1 &
+            --spring.profiles.active=h2 > ../backend.log 2>&1 &
           timeout 180 bash -c 'until curl -sf http://localhost:8080/actuator/health > /dev/null 2>&1; do sleep 2; done'
 
-      - name: Prepare the SDD role agents (built-ins, OpenCode, HOST placement)
+      - name: Prepare the SDD role agents (built-ins, Orca, HOST placement)
         # The runner has no container runtime, so the seeded SDD role agents are
-        # pinned to the HOST-capable OpenCode selection through the production
+        # pinned to the Orca HOST selection through the production
         # agent route before the chain is instantiated. The workflow template
         # resolves its steps by agent role (ba/dev/qa). Phase 1 removed human
         # authentication: the loopback REST routes execute as the local operator.
@@ -104,9 +96,9 @@ jobs:
           for role in ba dev qa; do
             AGENT_ID=$(curl -sf "$API/api/v1/agents" | jq -r --arg role "$role" '.[] | select(.role == $role) | .id' | head -1)
             test -n "$AGENT_ID" && test "$AGENT_ID" != "null"
-            echo "pinning $role agent $AGENT_ID to opencode/HOST"
+            echo "pinning $role agent $AGENT_ID to orca/HOST"
             curl -sf -X PUT -H 'Content-Type: application/json' \
-              -d '{"adkProvider":"opencode","executionMode":"HOST"}' \
+              -d '{"adkProvider":"orca","executionMode":"HOST"}' \
               "$API/api/v1/agents/$AGENT_ID" > /dev/null
           done
 
@@ -134,7 +126,7 @@ jobs:
             STATUS=$(curl -sf "$API/api/v1/workflows/$CHAIN_ID" | jq -r '.status')
             echo "chain status: $STATUS"
             if [ "$STATUS" = "WAITING_APPROVAL" ]; then
-              echo "PASS: SDD loop reached WAITING_APPROVAL with a real LLM on the OpenCode core."
+              echo "PASS: SDD loop reached WAITING_APPROVAL with a real LLM on the Orca core."
               exit 0
             fi
             case "$STATUS" in

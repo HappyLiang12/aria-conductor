@@ -1,31 +1,28 @@
 # act-execution shard fragment 3 of 4 - a surefire includes file (one FQCN per line).
-# cost=14.79s  classes=26
+# cost=6.12s  classes=23
 # measured at 6370549 on Happy-Mac (MacBook Pro 14, Apple M5 Pro) (Apple M5 Pro 6P+12E (18 logical), 64GB unified)
 # by mvn clean test -Dspring.profiles.active=h2 (one process, idle box); regenerate with `node scripts/lane-plan.mjs gen`.
 
-io.aria.conductor.execution.approval.ApprovalAnswerServiceTest
-io.aria.conductor.execution.context.ConversationHistoryLoaderTest
-io.aria.conductor.execution.context.contributor.SystemContributorsTest
+io.aria.conductor.execution.context.ContextAssemblerTest
+io.aria.conductor.execution.context.ContextManifestRepositorySliceTest
+io.aria.conductor.execution.context.ProviderCeilingResolverTest
 io.aria.conductor.execution.controller.ApprovalControllerTest
-io.aria.conductor.execution.controller.RunToolCallControllerTest
-io.aria.conductor.execution.controller.RunToolCallControllerWebTest
+io.aria.conductor.execution.controller.CoreCredentialControllerTest
+io.aria.conductor.execution.credential.PackCredentialServiceTest
+io.aria.conductor.execution.engine.AgentLoopEngineContextTest
+io.aria.conductor.execution.engine.AgentLoopEngineCoreDispatchTest
 io.aria.conductor.execution.git.GitBranchConfigTest
-io.aria.conductor.execution.kanban.KanbanListenerNonTransactionalPublishTest
-io.aria.conductor.execution.kanban.KanbanMirrorPoolStarvationTest
-io.aria.conductor.execution.kanban.KanbanReviewAskCreatorTest
-io.aria.conductor.execution.kanban.KanbanServiceCreateValidationTest
-io.aria.conductor.execution.kanban.KanbanTransitionServiceTest
-io.aria.conductor.execution.listener.RunExecutionListenerTest
-io.aria.conductor.execution.mcp.PlatformMcpAutoApprovalTest
-io.aria.conductor.execution.pipeline.ToolRiskResolverTest
-io.aria.conductor.execution.repository.BoundedTrajectoryQueryTest
-io.aria.conductor.execution.runtime.CoreExecutionServiceTelemetryInjectionTest
+io.aria.conductor.execution.git.GitBranchServiceTest
+io.aria.conductor.execution.housekeeping.HousekeepingServiceExecuteTest
+io.aria.conductor.execution.housekeeping.HousekeepingServiceTest
+io.aria.conductor.execution.kanban.AgentRepositoryCandidatesTest
+io.aria.conductor.execution.kanban.KanbanServiceEventTest
+io.aria.conductor.execution.llm.LlmErrorClassifierTest
+io.aria.conductor.execution.repository.ApprovalAskRepositoryTest
+io.aria.conductor.execution.repository.ApprovalStatusCountRepositoryTest
+io.aria.conductor.execution.runtime.AgentExecutionPolicyTest
+io.aria.conductor.execution.runtime.ClarificationQuestionsTest
 io.aria.conductor.execution.runtime.RunAdmissionQueueTest
+io.aria.conductor.execution.runtime.RunFinalizerTest
 io.aria.conductor.execution.runtime.RunInputCoordinatorTest
-io.aria.conductor.execution.runtime.RuntimeLedgerTypesTest
-io.aria.conductor.execution.runtime.TaskDeadlinePropertiesTest
-io.aria.conductor.execution.runtime.core.QoderCoreSessionReportedUsageTest
-io.aria.conductor.execution.runtime.host.WindowsProcessControllerOrphanAttributionTest
-io.aria.conductor.execution.runtime.progress.CoreProgressPumpTest
 io.aria.conductor.execution.telemetry.RunTelemetryServiceSliceTest
-io.aria.conductor.execution.tool.WorkspaceManagerTest

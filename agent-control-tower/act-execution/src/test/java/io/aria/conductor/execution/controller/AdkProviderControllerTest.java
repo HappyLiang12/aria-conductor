@@ -31,21 +31,17 @@ import static org.mockito.Mockito.when;
 
 /**
  * Covers {@code GET /api/v1/adk/providers} and {@code GET /api/v1/adk/providers/{id}/health}.
- *
- * <p>Standalone unit test (no Spring context): the inventory is the production
- * core catalog ({@code opencode} + {@code qoder}) and the adapter registry that
- * admission accepts — never a provider bean list. The unit test therefore drives
- * the real {@link CoreCatalog}/{@link CoreAdapters} value types.
+ * The production inventory is the Orca single-core catalog.
  */
 @ExtendWith(MockitoExtension.class)
 class AdkProviderControllerTest {
 
-    @Mock CoreAdapter opencodeAdapter;
+    @Mock CoreAdapter orcaAdapter;
 
     private static CoreCatalog catalogOf(String... coreIds) {
         Map<String, Set<ExecutionMode>> modes = new LinkedHashMap<>();
         for (String coreId : coreIds) {
-            modes.put(coreId, EnumSet.of(ExecutionMode.HOST, ExecutionMode.SANDBOX));
+            modes.put(coreId, EnumSet.allOf(ExecutionMode.class));
         }
         return new CoreCatalog(modes);
     }
@@ -87,45 +83,32 @@ class AdkProviderControllerTest {
     }
 
     @Test
-    void listProviders_servesExactlyTheProductionCoreCatalog_withOpencodeAsDefault() {
-        // The production default is part of the cutover contract: opencode, and it
-        // must be the one (and only) row the inventory marks as default.
+    void listProviders_servesExactlyTheProductionOrcaCoreAsDefault() {
         AdkProviderController controller = controller(
-                catalogOf("qoder", "opencode"), adaptersOf("opencode", "qoder"));
+                catalogOf("orca"), adaptersOf("orca"));
 
         ResponseEntity<List<Map<String, Object>>> response = controller.listProviders();
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         List<Map<String, Object>> body = response.getBody();
-        assertThat(body).hasSize(2);
-        Map<String, Map<String, Object>> byId = body.stream()
-                .collect(Collectors.toMap(e -> (String) e.get("id"), e -> e));
-        assertThat(byId.keySet()).containsExactlyInAnyOrder("opencode", "qoder");
-
-        assertThat(byId.get("opencode").get("displayName")).isEqualTo("OpenCode");
-        assertThat(byId.get("opencode").get("supportsTaskExecution")).isEqualTo(true);
-        assertThat(byId.get("opencode").get("isDefault")).isEqualTo(true);
-
-        assertThat(byId.get("qoder").get("displayName")).isEqualTo("Qoder");
-        assertThat(byId.get("qoder").get("supportsTaskExecution")).isEqualTo(true);
-        assertThat(byId.get("qoder").get("isDefault")).isEqualTo(false);
-
-        assertThat(body.stream().filter(e -> Boolean.TRUE.equals(e.get("isDefault")))
-                .map(e -> e.get("id"))).containsExactly("opencode");
+        assertThat(body).hasSize(1);
+        Map<String, Object> entry = body.get(0);
+        assertThat(entry.get("id")).isEqualTo("orca");
+        assertThat(entry.get("displayName")).isEqualTo("Orca");
+        assertThat(entry.get("supportsTaskExecution")).isEqualTo(true);
+        assertThat(entry.get("isDefault")).isEqualTo(true);
     }
 
     @Test
     void listProviders_reportsCatalogEntriesWithoutAnAdapterAsNonExecutable() {
-        // An id the catalog knows but no adapter serves is refused by admission and
-        // must not be advertised as task-executing.
         AdkProviderController controller = controller(
-                catalogOf("opencode", "legacy-core"), adaptersOf("opencode"));
+                catalogOf("orca", "legacy-core"), adaptersOf("orca"));
 
         ResponseEntity<List<Map<String, Object>>> response = controller.listProviders();
 
         Map<String, Map<String, Object>> byId = response.getBody().stream()
                 .collect(Collectors.toMap(e -> (String) e.get("id"), e -> e));
-        assertThat(byId.get("opencode").get("supportsTaskExecution")).isEqualTo(true);
+        assertThat(byId.get("orca").get("supportsTaskExecution")).isEqualTo(true);
         assertThat(byId.get("legacy-core").get("supportsTaskExecution")).isEqualTo(false);
         assertThat(byId.get("legacy-core").get("isDefault")).isEqualTo(false);
     }
@@ -143,41 +126,39 @@ class AdkProviderControllerTest {
 
     @Test
     void health_returnsTheAdapterServiceDescriptor() {
-        when(opencodeAdapter.coreId()).thenReturn("opencode");
-        when(opencodeAdapter.serviceHealthy()).thenReturn(true);
+        when(orcaAdapter.coreId()).thenReturn("orca");
+        when(orcaAdapter.serviceHealthy()).thenReturn(true);
         AdkProviderController controller = controller(
-                catalogOf("opencode"), new CoreAdapters(List.of(opencodeAdapter)));
+                catalogOf("orca"), new CoreAdapters(List.of(orcaAdapter)));
 
-        ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("opencode");
+        ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("orca");
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(response.getBody())
-                .containsEntry("providerId", "opencode")
+                .containsEntry("providerId", "orca")
                 .containsEntry("healthy", true);
-        verify(opencodeAdapter).serviceHealthy();
+        verify(orcaAdapter).serviceHealthy();
     }
 
     @Test
     void health_returnsUnhealthy_whenServiceProbeFails() {
-        // Simulates e.g. the OpenSandbox server being down: the descriptor reports false
-        // and the endpoint must NOT hard-code healthy=true.
-        when(opencodeAdapter.coreId()).thenReturn("opencode");
-        when(opencodeAdapter.serviceHealthy()).thenReturn(false);
+        when(orcaAdapter.coreId()).thenReturn("orca");
+        when(orcaAdapter.serviceHealthy()).thenReturn(false);
         AdkProviderController controller = controller(
-                catalogOf("opencode"), new CoreAdapters(List.of(opencodeAdapter)));
+                catalogOf("orca"), new CoreAdapters(List.of(orcaAdapter)));
 
-        ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("opencode");
+        ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("orca");
 
         assertThat(response.getStatusCode().is2xxSuccessful()).isTrue();
         assertThat(response.getBody())
-                .containsEntry("providerId", "opencode")
+                .containsEntry("providerId", "orca")
                 .containsEntry("healthy", false);
     }
 
     @Test
     void health_returnsNotFoundForUnknownProvider() {
         AdkProviderController controller = controller(
-                catalogOf("opencode"), adaptersOf("opencode"));
+                catalogOf("orca"), adaptersOf("orca"));
 
         ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("nope");
 
@@ -186,10 +167,8 @@ class AdkProviderControllerTest {
 
     @Test
     void health_returnsNotFoundForACatalogEntryWithoutAnAdapter() {
-        // The catalog names the core but no adapter serves it: admission refuses it, so
-        // health must not claim a state it cannot probe.
         AdkProviderController controller = controller(
-                catalogOf("opencode", "ghost-core"), adaptersOf("opencode"));
+                catalogOf("orca", "ghost-core"), adaptersOf("orca"));
 
         ResponseEntity<Map<String, Object>> response = controller.getProviderHealth("ghost-core");
 

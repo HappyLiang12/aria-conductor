@@ -101,16 +101,16 @@ public class StarterWorkflowInitializer {
                                 prompt: |
                                   Work on repository {{inputs.repo_url}} (base branch {{inputs.branch}}).
                                   1. Clone {{inputs.repo_url}} (base branch {{inputs.branch}}) and create a new feature branch for this task.
-                                  2. Implement the requested change: {{inputs.task}}. When UI screenshots are needed, use the preinstalled Playwright Chromium in this runtime against {{inputs.uat_url}}; do NOT reinstall Playwright.
+                                  2. Implement the requested change: {{inputs.task}}. For UI screenshots against {{inputs.uat_url}}, require('playwright') is already available with preinstalled Chromium via NODE_PATH for instant screenshots; do NOT reinstall Playwright or Chromium.
                                   3. Commit the change, push using the injected GH_TOKEN/GITHUB_TOKEN environment variable, and open a Draft PR with: gh pr create --draft --base {{inputs.branch}}.
                                   4. Upload updated screenshots and evidence files through the MCP tool upload_workflow_artifact using workflowRunId={{run.id}} and nodeRunId={{nodeRun.id}}.
                                   5. Address any QA feedback from the previous attempt: {{nodes.qa_verify.output.feedback}}
-                                  6. Return strict JSON only: {"status":"READY"|"BLOCKED","branch":"...","prUrl":"...","commitSha":"...","summary":"...","blocker":"..."}. Set "status":"BLOCKED" (with blocker details) when clone, push, PR creation, or required environment setup fails.
+                                  6. You MUST output the final JSON object as your last text message: {"status":"READY"|"BLOCKED","branch":"...","prUrl":"...","commitSha":"...","summary":"...","blocker":"..."}. Set "status":"BLOCKED" (with blocker details) when clone, push, PR creation, or required environment setup fails.
                                 routes:
-                                  - when: output.status == 'BLOCKED'
-                                    goto: escalate_gate
-                                  - when: true
+                                  - when: output.status == 'READY'
                                     goto: qa_verify
+                                  - when: true
+                                    goto: escalate_gate
                               - id: qa_verify
                                 kind: AGENT
                                 title: Verify the Draft PR
@@ -120,12 +120,12 @@ public class StarterWorkflowInitializer {
                                   Use gh pr view and gh pr diff to inspect the actual changes and confirm the requested task is genuinely delivered: {{inputs.task}}.
                                   Return strict JSON only: {"verdict":"PASS"|"FAIL","feedback":"..."}.
                                 routes:
-                                  - when: output.verdict != 'PASS'
+                                  - when: output.verdict == 'PASS'
+                                    goto: qa_report
+                                  - when: true
                                     goto: sandbox_dev
                                     max_attempts: 2
                                     on_exhausted: escalate_gate
-                                  - when: true
-                                    goto: qa_report
                               - id: qa_report
                                 kind: REPORT
                                 title: QA summary
@@ -281,16 +281,10 @@ public class StarterWorkflowInitializer {
         if (!"sdd-homelab-uat".equals(starter.slug()) || active == null) {
             return false;
         }
-        String inputsSchema = active.getInputsSchemaJson();
-        if (inputsSchema == null || inputsSchema.isBlank()
-                || "[]".equals(inputsSchema.trim())) {
-            return true;
-        }
-        String yaml = active.getDefinitionYaml();
-        return !declaresUatUrl(inputsSchema) && !declaresUatUrl(yaml);
+        return !normalizeYaml(active.getDefinitionYaml()).equals(normalizeYaml(starter.yaml()));
     }
 
-    private static boolean declaresUatUrl(String document) {
-        return document != null && document.contains("uat_url");
+    private static String normalizeYaml(String yaml) {
+        return yaml == null ? "" : yaml.replace("\r\n", "\n").trim();
     }
 }

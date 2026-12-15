@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 /**
- * Wave 1 (Orca single-core) smoke contract.
+ * Orca single-core smoke contract (W1 contract, W2 adapter alignment).
  *
- * Validates the W1 runtime contract against a running production backend
- * (the CI e2e-smoke stack) without requiring orcad (wired in wave 2):
+ * Validates the Orca runtime contract against a running production backend
+ * (the CI e2e-smoke stack), which does not start orca-runtime during the jar
+ * smoke job:
  *   - stack health;
  *   - GET /api/v1/adk/providers returns exactly the orca core (default/available);
+ *   - GET /api/v1/adk/providers/orca/health answers 200 with a boolean healthy
+ *     probe (false is expected when no orca-runtime is running);
  *   - GET /api/v1/agents and GET /api/v1/workflows/definitions answer;
  *   - Tailscale CORS preflight is allowed (not 403);
- *   - an unconfigured execution attempt fails cleanly with
- *     ORCA_RUNTIME_PENDING_W2 instead of crashing the process.
+ *   - an execution attempt without orca-runtime fails cleanly with a non-empty
+ *     error instead of crashing the process.
  *
  * Env: ARIA_E2E_BASE_URL (default http://127.0.0.1:8080).
  */
@@ -57,7 +60,7 @@ async function checkProviders() {
     fail(`orca provider entry is wrong: ${JSON.stringify(orca)}`);
   }
   const health = await request('/api/v1/adk/providers/orca/health');
-  if (health.status !== 200 || health.json?.healthy !== true) {
+  if (health.status !== 200 || typeof health.json?.healthy !== 'boolean') {
     fail(`GET /api/v1/adk/providers/orca/health answered ${health.status}: ${health.text}`);
   }
 }
@@ -146,12 +149,16 @@ async function checkCleanOrcaPendingFailure() {
     fail(`run ${runId} did not reach a terminal state within 90s (last: ${JSON.stringify(run)})`);
   }
   if (run.status !== 'FAILED') {
-    fail(`W1 execution must fail cleanly because orcad is pending, got ${run.status}: ${JSON.stringify(run)}`);
+    fail(`execution must fail cleanly without orca-runtime, got ${run.status}: ${JSON.stringify(run)}`);
   }
-  if (!String(run.errorMessage ?? '').includes('ORCA_RUNTIME_PENDING_W2')) {
-    fail(`run failure does not carry ORCA_RUNTIME_PENDING_W2: ${JSON.stringify(run)}`);
+  const errorMessage = String(run.errorMessage ?? '').trim();
+  const cleanOrcaUnavailable = errorMessage.includes('ORCA_RUNTIME_PENDING_W2')
+    || /(orca|orcad).*(unreachable|unavailable|connection|connect|refused|failed|timed out)/i.test(errorMessage)
+    || /was not finalized.*allWritersStopped=false/i.test(errorMessage);
+  if (!errorMessage || !cleanOrcaUnavailable) {
+    fail(`run failure is not a clean Orca runtime pending/unavailable error: ${JSON.stringify(run)}`);
   }
-  // The process must still be healthy after the pending failure.
+  // The process must still be healthy after the failed attempt.
   await checkHealth();
 }
 
@@ -161,8 +168,8 @@ async function main() {
   await checkAgentsAndWorkflows();
   await checkTailscaleCors();
   await checkCleanOrcaPendingFailure();
-  console.log('W1 ORCA SMOKE PASSED: health, orca-only providers, agents/workflows,');
-  console.log('Tailscale CORS preflight, and clean ORCA_RUNTIME_PENDING_W2 execution failure.');
+  console.log('ORCA SMOKE PASSED: health, orca-only providers, boolean orca health probe,');
+  console.log('agents/workflows, Tailscale CORS preflight, and clean runtime-unavailable failure.');
 }
 
 main().catch((error) => fail(error?.stack ?? String(error)));

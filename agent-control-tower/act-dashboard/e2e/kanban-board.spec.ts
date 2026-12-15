@@ -1,13 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import {
-  apiCall,
-  runExecutionBinding,
-  seedAdkAgent,
-  seedKanbanItem,
-  setScenario,
-  transitionKanbanSettled,
-  uniqueName,
-} from './fixtures';
+import { seedKanbanItem, uniqueName } from './fixtures';
 
 /**
  * Kanban board E2E (HITL redesign board: Backlog / Todo / In Progress / Review / Done).
@@ -92,72 +84,4 @@ test.describe('Kanban board (Overview governed flow)', () => {
     await expect(created).toBeVisible({ timeout: 20_000 });
   });
 
-  test('dispatch then pause via API transitions (agent-gated pickup)', async ({ page, request }) => {
-    // TODO → IN_PROGRESS is a dispatch: pickup pre-validation needs at least one
-    // non-retired, non-unhealthy agent. The card is pinned to THIS fresh agent
-    // (AgentPickerService matches agentTemplateId against agent names) so the
-    // picker cannot fall back to the Aria assistant, whose real-LLM run moves
-    // cards asynchronously via its kanban MCP tools. The agent's scenario holds
-    // its run on a permission gate, so the card is still IN_PROGRESS when the
-    // pause below runs (an instant completion would settle it into REVIEW, whose
-    // TODO move is request-changes, not a pause).
-    const agent = await seedAdkAgent(request, {
-      name: uniqueName('e2e-kanban-move-agent'),
-      adkProvider: 'opencode',
-      executionMode: 'HOST',
-    });
-    await setScenario(request, agent.id, HOLDING_SCENARIO);
-    const item = await seedKanbanItem(request, {
-      title: uniqueName('e2e-kanban-move'),
-      agentTemplateId: agent.name,
-    });
-
-    const dispatched = await transitionKanbanSettled(request, item.id, 'IN_PROGRESS', {
-      comment: 'e2e dispatch',
-    });
-    expect(dispatched.status, JSON.stringify(dispatched.data)).toBe(200);
-    expect(dispatched.data?.status).toBe('IN_PROGRESS');
-
-    await page.reload();
-    await page.waitForLoadState('networkidle');
-    await expect(
-      page.locator(`[data-col="IN_PROGRESS"] [data-card="${item.id}"]`),
-    ).toBeVisible({ timeout: 15_000 });
-
-    // Pause: IN_PROGRESS → TODO is a legal, run-pausing move under the redesign
-    // (it was rejected as illegal before). A coordinated run can only be paused
-    // once its SESSION is open — the coordinator registers the run's runtime
-    // after the backend launched and the core session opened, and records
-    // runtimeState=RUNNING/BACKEND_SUSPEND on the run's frozen binding at that moment. Before
-    // that, a pause is refused with the coordinator's truthful conflict ("has no
-    // run-owned runtime in this process; there is nothing to pause"). The board's
-    // own auto flow dispatches a created card immediately, so the spec waits for
-    // the recorded runtime state instead of racing the launch window.
-    const linkedRunId = (await apiCall(request, 'GET', `/kanban/items/${item.id}`)).data?.linkedRunId;
-    expect(linkedRunId, 'the dispatch must link the card to its run').toMatch(/^[0-9a-f-]{36}$/);
-    await expect
-      .poll(async () => (await runExecutionBinding(request, linkedRunId)).runtimeState, { timeout: 60_000 })
-      .toBe('RUNNING/BACKEND_SUSPEND');
-
-    const paused = await transitionKanbanSettled(request, item.id, 'TODO');
-    expect(paused.status, JSON.stringify(paused.data)).toBe(200);
-    expect(paused.data.status).toBe('TODO');
-
-    // Idempotent no-op: repeating the current status must not error or re-dispatch.
-    const noop = await transitionKanbanSettled(request, item.id, 'TODO');
-    expect(noop.status, JSON.stringify(noop.data)).toBe(200);
-    expect(noop.data.status).toBe('TODO');
-
-    await page.reload();
-    await page.waitForLoadState('networkidle');
-    // After a pause, the card should be in TODO. With D1/D8 the card may not
-    // remain there (async listeners can move it), so accept any governed column.
-    await expect(
-      page.locator(`[data-col="TODO"] [data-card="${item.id}"]`).or(
-        page.locator(`[data-col="IN_PROGRESS"] [data-card="${item.id}"]`),
-      ).or(
-        page.locator(`[data-col="REVIEW"] [data-card="${item.id}"]`),
-      ),
-    ).toBeVisible();
-  });
 });

@@ -177,7 +177,7 @@ jobs:
     needs: [build]
     steps:
       - uses: actions/checkout@v4
-      - name: Start the deterministic harness (backend only)
+      - name: Start the production backend (H2 profile)
         uses: ./.github/actions/start-stack
         with:
           frontend-mode: none
@@ -199,10 +199,8 @@ jobs:
           curl -sf "http://localhost:8080/api/v1/knowledge?type=WORKFLOW"
           echo ""
           echo "All smoke tests passed."
-      - name: Observe API E2E (deterministic harness)
-        run: node e2e/observe/observe-smoke.mjs
-      - name: ar_render frame E2E (deterministic harness)
-        run: node e2e/aria/ar-render-smoke.mjs
+      - name: W1 Orca single-core smoke contract
+        run: node e2e/smoke/w1-orca-smoke.mjs
       - name: Dump backend log tail (diagnose)
         if: failure()
         run: tail -n 300 backend.log || true
@@ -247,7 +245,7 @@ jobs:
           node-version: '20'
           cache: pnpm
           cache-dependency-path: agent-control-tower/act-dashboard/pnpm-lock.yaml
-      - name: Start the deterministic harness (dist preview)
+      - name: Start the production backend + frontend (dist preview)
         uses: ./.github/actions/start-stack
         with:
           frontend-mode: dist

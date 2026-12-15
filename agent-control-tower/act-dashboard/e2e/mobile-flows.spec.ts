@@ -22,7 +22,7 @@ const AGENT = {
   healthStatus: 'HEALTHY',
   description: '',
   model: '',
-  provider: 'opencode',
+  provider: 'deepseek',
   createdAt: '2026-01-01T00:00:00Z',
 };
 

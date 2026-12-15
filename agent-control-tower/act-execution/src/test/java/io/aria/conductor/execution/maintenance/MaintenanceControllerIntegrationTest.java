@@ -66,7 +66,7 @@ class MaintenanceControllerIntegrationTest {
     /* ------------------------------------------------------------------ */
 
     @Test
-    void initializeMissingBuiltinsCreatesTheThreeRoleBuiltinsWithOpenCodeSandbox() {
+    void initializeMissingBuiltinsCreatesTheThreeRoleBuiltinsWithOrcaSandbox() {
         assertThat(agents.findAll()).isEmpty();
 
         LegacySetupService.SetupReceipt receipt = setupService.initializeMissingBuiltins();
@@ -81,7 +81,7 @@ class MaintenanceControllerIntegrationTest {
         assertThat(builtin(QA_BUILTIN_ID).getName()).isEqualTo("SDD QA Agent");
         assertThat(builtin(QA_BUILTIN_ID).getRole()).isEqualTo("qa");
         for (UUID id : List.of(BA_BUILTIN_ID, DEV_BUILTIN_ID, QA_BUILTIN_ID)) {
-            assertThat(builtin(id).getAdkProvider()).isEqualTo("opencode");
+            assertThat(builtin(id).getAdkProvider()).isEqualTo("orca");
             assertThat(builtin(id).getExecutionMode()).isEqualTo(ExecutionMode.SANDBOX);
             assertThat(builtin(id).getAgentType()).isEqualTo(AgentType.ADK);
             assertThat(builtin(id).getHealthStatus()).isEqualTo(HealthStatus.HEALTHY);
@@ -145,7 +145,7 @@ class MaintenanceControllerIntegrationTest {
     private Agent agent(UUID id, String name, String role, String provider) {
         return Agent.builder().id(id).name(name).role(role).agentType(AgentType.ADK)
                 .adkProvider(provider)
-                .executionMode("opencode".equals(provider) ? ExecutionMode.SANDBOX : null)
+                .executionMode("orca".equals(provider) ? ExecutionMode.SANDBOX : null)
                 .config("{}").healthStatus(HealthStatus.HEALTHY).pickupEnabled(true).build();
     }
 

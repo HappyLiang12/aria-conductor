@@ -114,7 +114,7 @@ class RunDispatchGroupMigrationIntegrationTest extends BaseH2IntegrationTest {
         return agentRepository.saveAndFlush(Agent.builder()
                 .name(name)
                 .agentType(AgentType.ADK)
-                .adkProvider("opencode")
+                .adkProvider("orca")
                 .healthStatus(HealthStatus.HEALTHY)
                 .pickupEnabled(Boolean.TRUE)
                 .build());

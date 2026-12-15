@@ -98,7 +98,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
     /** The deadline freeze exact value: now + the documented 45 minute default, to the second. */
     private static final Instant DEADLINE = NOW.plus(Duration.ofMinutes(45));
     /** The frozen settings snapshot exactly as the launcher serializes it (Task 2's pinned format). */
-    private static final String SETTINGS_JSON = "{\"coreId\":\"qoder\",\"executionMode\":\"HOST\","
+    private static final String SETTINGS_JSON = "{\"coreId\":\"orca\",\"executionMode\":\"HOST\","
             + "\"workspaceMode\":\"DIRECT\",\"workspacePath\":\"C:/work\",\"workspaceBaseRef\":null}";
 
     @Autowired RunExecutionBindingRepository bindings;
@@ -118,21 +118,19 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
     private final RecordingAdapter adapter = new RecordingAdapter();
 
     private CoreExecutionService coordinator() {
-        when(credentials.resolve("qoder:operator")).thenReturn(new SecretBundle("qoder:operator",
-                Map.of("QODER_PERSONAL_ACCESS_TOKEN", "synthetic-secret")));
         return new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
                 new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials,
                 bindings, CLOCK, Duration.ofMinutes(5));
     }
 
     private CoreRunLauncher launcher(CoreExecutionService coordinator) {
-        CoreCatalog catalog = new CoreCatalog(Map.of("qoder", Set.of(ExecutionMode.HOST)));
+        CoreCatalog catalog = new CoreCatalog(Map.of("orca", Set.of(ExecutionMode.HOST)));
         return new CoreRunLauncher(new DefaultAgentExecutionPolicy(catalog), new CoreAdapters(List.of(adapter)),
                 coordinator, bindings, new TaskDeadlineProperties(), CLOCK);
     }
 
-    private static Agent qoderHostAgent() {
-        return Agent.builder().id(AGENT).name("e2e-core-binding-agent").adkProvider("qoder")
+    private static Agent orcaHostAgent() {
+        return Agent.builder().id(AGENT).name("e2e-core-binding-agent").adkProvider("orca")
                 .executionMode(ExecutionMode.HOST).workspaceMode(WorkspaceMode.DIRECT)
                 .workspacePath("C:/work").updatedAt(AGENT_UPDATED_AT).build();
     }
@@ -157,7 +155,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
     void theRunOwnedStateTransitionsUpdateOnlyTheRuntimeHalfAndAdvanceTheVersionByOne() {
         CoreRunLauncher launcher = launcher(coordinator());
 
-        CoreResult result = launcher.execute(run(), qoderHostAgent(), new CoreTask("system", List.of(), "do work"));
+        CoreResult result = launcher.execute(run(), orcaHostAgent(), new CoreTask("system", List.of(), "do work"));
 
         assertThat(result.sessionId()).isEqualTo("session-1");
         assertThat(result.finalOutput()).isEqualTo("final output");
@@ -177,10 +175,10 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
         assertThat(stored.getUpdatedAt()).isNotNull();
         // The frozen half is exactly the freeze: never re-resolved, never re-frozen.
         assertThat(stored.getAgentId()).isEqualTo(AGENT);
-        assertThat(stored.getCoreId()).isEqualTo("qoder");
+        assertThat(stored.getCoreId()).isEqualTo("orca");
         assertThat(stored.getExecutionMode()).isEqualTo(ExecutionMode.HOST);
         assertThat(stored.getSettingsJson()).isEqualTo(SETTINGS_JSON);
-        assertThat(stored.getCredentialRef()).isEqualTo("qoder:operator");
+        assertThat(stored.getCredentialRef()).isNull();
         assertThat(stored.getConfigurationRevision()).isEqualTo(configurationRevision());
         assertThat(stored.getDeadline()).isEqualTo(DEADLINE);
         assertThat(stored.getWorkspaceKind()).isNull();
@@ -206,7 +204,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
             bindings.save(row);
         };
 
-        assertThatThrownBy(() -> launcher.execute(run(), qoderHostAgent(), new CoreTask("system", List.of(), "do work")))
+        assertThatThrownBy(() -> launcher.execute(run(), orcaHostAgent(), new CoreTask("system", List.of(), "do work")))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Run " + RUN + " was frozen with deadline " + DEADLINE
                         + " but its binding row now carries " + movedDeadline
@@ -214,7 +212,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
 
         RunExecutionBinding stored = bindings.findById(RUN).orElseThrow();
         assertThat(stored.getDeadline()).isEqualTo(movedDeadline);
-        assertThat(stored.getCoreId()).isEqualTo("qoder");
+        assertThat(stored.getCoreId()).isEqualTo("orca");
         // The external write is the last write of the row: the run's own terminal
         // transition was refused, so the version stays where the external writer left it.
         assertThat(stored.getVersion()).isEqualTo(2L);
@@ -244,7 +242,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
             }
         };
 
-        CoreResult result = launcher.execute(run(), qoderHostAgent(), new CoreTask("system", List.of(), "do work"));
+        CoreResult result = launcher.execute(run(), orcaHostAgent(), new CoreTask("system", List.of(), "do work"));
 
         assertThat(result.cancelled()).isTrue();
         RunExecutionBinding stored = bindings.findById(RUN).orElseThrow();
@@ -254,7 +252,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
         assertThat(stored.getUsageInputTokens()).isEqualTo(12L);
         assertThat(stored.getUsageOutputTokens()).isEqualTo(7L);
         assertThat(stored.getObservedModel()).isEqualTo("efficient");
-        assertThat(stored.getCoreId()).isEqualTo("qoder");
+        assertThat(stored.getCoreId()).isEqualTo("orca");
         assertThat(stored.getSettingsJson()).isEqualTo(SETTINGS_JSON);
         assertThat(stored.getDeadline()).isEqualTo(DEADLINE);
     }
@@ -379,7 +377,7 @@ class CoreBindingPersistIntegrationTest extends BaseH2IntegrationTest {
 
         @Override
         public String coreId() {
-            return "qoder";
+            return "orca";
         }
 
         @Override

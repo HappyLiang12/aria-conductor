@@ -2,7 +2,7 @@ import { expect } from '@playwright/test';
 import type { APIRequestContext, Locator, Page } from '@playwright/test';
 
 /**
- * Phase E shared fixtures (Task 17: governed cores + deterministic harness).
+ * Phase E shared fixtures (Aria 3.0 Orca single-core).
  *
  * ALL seeding goes through the REST API via Playwright's APIRequestContext —
  * never through the UI. API_URL parameterizes the backend for isolated stacks
@@ -71,6 +71,14 @@ export function uniqueName(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
 }
 
+/** Dismiss any visible notification summaries so fixed top-right toasts never intercept clicks. */
+export async function dismissToasts(page: Page): Promise<void> {
+  const dismiss = page.locator('.toast-dismiss');
+  for (let guard = 0; guard < 10 && (await dismiss.count()) > 0; guard += 1) {
+    await dismiss.first().click({ timeout: 2_000 }).catch(() => undefined);
+  }
+}
+
 /** Default ephemeral lifetime of an E2E-seeded agent (test-data lifecycle, V84). */
 export const E2E_AGENT_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -91,7 +99,7 @@ export function ephemeralTestData(ttlMs = E2E_AGENT_TTL_MS) {
  * provided, so every pre-existing caller keeps its exact request body.
  */
 export interface ExecutionSelectionOpts {
-  executionMode?: 'HOST' | 'SANDBOX';
+  executionMode?: 'HOST' | 'SANDBOX' | 'REMOTE';
   workspaceMode?: 'WORKTREE' | 'DIRECT';
   workspacePath?: string;
   workspaceBaseRef?: string;
@@ -216,12 +224,9 @@ export async function seedKanbanItem(
 }
 
 /**
- * POST /runs — starts a run for the agent's frozen execution binding. Under the
- * deterministic harness the run is driven by the recorded peer scenario(s)
- * selected with {@link setScenario}; a run without a selected scenario fails
- * loudly instead of reaching an external model. The run starts asynchronously
- * (AFTER_COMMIT listener), so callers must poll — never assume a terminal state
- * from this response.
+ * POST /runs — starts a run for the agent's frozen execution binding. The run
+ * starts asynchronously (AFTER_COMMIT listener), so callers must poll — never
+ * assume a terminal state from this response.
  */
 export async function seedRun(
   request: APIRequestContext,
@@ -302,10 +307,20 @@ export async function pollUntil<T = any>(
 
 export interface SeedAdkAgentOpts extends ExecutionSelectionOpts {
   name?: string;
-  /** The governed core: the production catalog is exactly `qoder` | `opencode`. */
-  adkProvider?: 'qoder' | 'opencode';
+  /** The single governed core in Aria 3.0: `orca`. */
+  adkProvider?: 'orca';
   model?: string;
   config?: string;
+}
+
+/** Legacy persisted core ids from pre-Orca releases normalize to `orca`. */
+function canonicalCoreId(coreId: string | undefined): 'orca' {
+  const normalized = (coreId ?? '').trim().toLowerCase();
+  if (normalized === '' || normalized === 'orca'
+      || normalized === 'opencode' || normalized === 'qoder') {
+    return 'orca';
+  }
+  return 'orca';
 }
 
 /**
@@ -323,41 +338,13 @@ export async function seedAdkAgent(
     agentType: 'ADK',
     role: 'dev',
     model: opts.model ?? 'deepseek-chat',
-    adkProvider: opts.adkProvider ?? 'opencode',
+    adkProvider: canonicalCoreId(opts.adkProvider),
     ...(opts.config ? { config: opts.config } : {}),
     ...ephemeralTestData(),
     ...executionSelection(opts),
   });
   if (status !== 201) {
     throw new Error(`seedAdkAgent failed: HTTP ${status} ${JSON.stringify(data)}`);
-  }
-  return data;
-}
-
-/**
- * Harness-only control route that selects the deterministic peer scenario for
- * an agent's runs (Tasks 7/16). It drives the committed mock peers, never the
- * database: no run, approval or binding row is written here.
- *
- * The core E2E harness serves this route under the `core-e2e` profile only and
- * requires operator authority (the synthetic operator credential). The recorded
- * scenario is the exact fixture the peer is launched with; a peer refuses to
- * start without both its control token and a declared scenario id.
- */
-export const SCENARIO_CONTROL_PATH = '/maintenance/core-e2e/scenario';
-
-export async function setScenario(request: APIRequestContext, agentId: string, scenario: string) {
-  const { status, data } = await operatorApiCall(request, 'POST', SCENARIO_CONTROL_PATH, {
-    agentId,
-    scenario,
-  });
-  if (status !== 200) {
-    throw new Error(
-      `setScenario failed for agent ${agentId}: HTTP ${status} ${JSON.stringify(data)}`,
-    );
-  }
-  if (data?.agentId !== agentId || data?.scenario !== scenario) {
-    throw new Error(`setScenario recorded a different selection: ${JSON.stringify(data)}`);
   }
   return data;
 }
@@ -539,39 +526,6 @@ export async function settleRunApproval(
     }
     await new Promise((r) => setTimeout(r, 1_000));
   }
-}
-
-/**
- * The run's frozen execution binding row, read through the harness's
- * operator-only read-only route (Task 19 fix round 2). The evidence a core-run
- * spec asserts: the frozen core/mode/settings the run was admitted with, the
- * observed runtime state the coordinator recorded against that same row, and
- * the row version.
- */
-export async function runExecutionBinding(
-  request: APIRequestContext,
-  runId: string,
-): Promise<{
-  runId: string;
-  agentId: string;
-  coreId: string;
-  executionMode: string;
-  settingsJson: string;
-  runtimeState: string | null;
-  usageInputTokens: number | null;
-  usageOutputTokens: number | null;
-  observedModel: string | null;
-  version: number;
-}> {
-  const { status, data } = await operatorApiCall(
-    request,
-    'GET',
-    `/maintenance/core-e2e/binding?runId=${runId}`,
-  );
-  if (status !== 200) {
-    throw new Error(`runExecutionBinding failed for run ${runId}: HTTP ${status} ${JSON.stringify(data)}`);
-  }
-  return data;
 }
 
 /**

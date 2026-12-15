@@ -351,7 +351,7 @@ test.describe('decision-first overview', () => {
 
     const queue = page.getByTestId('attention-queue');
     await expect(queue.getByTestId('attention-issue')).toHaveCount(1);
-    await expect(queue).toContainText('OpenCode API unreachable');
+    await expect(queue).toContainText('Orca API unreachable');
     await expect(queue).toContainText('2 runs');
     // The visible count is the issue count, not the symptom count.
     await expect(page.locator('.attention-queue__count')).toHaveText('1');

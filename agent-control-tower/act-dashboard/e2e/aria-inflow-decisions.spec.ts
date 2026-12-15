@@ -171,7 +171,7 @@ test.describe('Aria in-flow decisions (live)', () => {
  * residual in `task-6-fix1-report.md`. No route stub, no WebSocket stub and no
  * fabricated approval row here: a track that needs those is not this track.
  */
-test.describe('Aria in-flow decisions (deterministic harness)', () => {
+test.describe('Aria in-flow decisions (live)', () => {
   test('the panel mounts and re-reads reconciled, ungated and with no phantom card', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');

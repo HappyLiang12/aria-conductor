@@ -36,7 +36,7 @@ class ActIntegrationTest extends BaseH2IntegrationTest {
     @org.junit.jupiter.api.BeforeEach
     void seedAriaAgent() {
         // Ensure Aria agent exists (cleanup-all.sql runs after ApplicationRunner and wipes it).
-        // Seeded on the production built-in pair (opencode/SANDBOX, LegacySetupService
+        // Seeded on the production built-in pair (orca/SANDBOX, LegacySetupService
         // BUILTIN_CORE/BUILTIN_MODE) so the fleet-runtime uniformity guard sees a uniform
         // fleet; "langchain" is a removed core and would make every API create a 409.
         UUID ariaId = UUID.fromString("00000000-0000-0000-0000-000000000001");
@@ -46,7 +46,7 @@ class ActIntegrationTest extends BaseH2IntegrationTest {
                     .name("Aria")
                     .role("AI operator assistant")
                     .agentType(AgentType.ADK)
-                    .adkProvider("opencode")
+                    .adkProvider("orca")
                     .executionMode(ExecutionMode.SANDBOX)
                     .config("{\"maxToolCallRounds\":15}")
                     .healthStatus(HealthStatus.HEALTHY)

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 /**
- * The main Aria chat surface. Aria's core is pinned to opencode/SANDBOX, so a
+ * The main Aria chat surface. Aria's core is pinned to the Orca single core, so a
  * stack without a container runtime (or an LLM key) cannot answer a real turn;
  * this spec drives the real browser against stubbed Aria endpoints and the SSE
  * contract the backend actually emits. Live-progress rendering from WS frames

@@ -53,7 +53,7 @@ import static org.mockito.Mockito.doAnswer;
  * {@code AriaDefaultAgentInitializer} creates the Aria row) — the same wiring
  * {@link KanbanPickupEligibilityIntegrationTest} explains.
  *
- * <p>The dispatched agent carries the post-cutover core ({@code opencode} — the
+ * <p>The dispatched agent carries the post-cutover core ({@code orca} — the
  * V64 repair of the V42 SDD seeds), so the run is owned by the run coordinator:
  * {@code AgentLoopEngine} routes it through the real {@code CoreRunLauncher}
  * (admission, frozen binding) into {@code CoreExecutionService.execute}, and a

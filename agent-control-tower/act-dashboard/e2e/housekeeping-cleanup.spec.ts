@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { apiCall, dispatchSeededCard, expandTestStaleAgents, pollRunTerminal, seedAgent, seedKanbanItem, transitionKanban, transitionKanbanSettled, uniqueName } from './fixtures';
+import { apiCall, dismissToasts, dispatchSeededCard, expandTestStaleAgents, pollRunTerminal, seedAgent, seedKanbanItem, transitionKanban, transitionKanbanSettled, uniqueName } from './fixtures';
 
 /**
  * Housekeeping e2e (no-LLM gate track): scan renders counts, kanban quick-clear
@@ -94,6 +94,7 @@ test.describe('Housekeeping cleanup', () => {
     expect(await styleOf(sel)).toEqual(await styleOf(add));
 
     // Clicking always produces visible feedback: bulk bar or the no-leftovers note.
+    await dismissToasts(page);
     await sel.click();
     await expect(
       page
@@ -117,6 +118,7 @@ test.describe('Housekeeping cleanup', () => {
       .filter({ hasText: agent.name });
     await expect(card).toBeVisible({ timeout: 15_000 });
 
+    await dismissToasts(page);
     await page.getByRole('button', { name: /select cleanup candidates/i }).click();
     await page.getByRole('button', { name: /retire selected/i }).click();
     // Task 10: bulk retire is gated by the shared confirmation dialog.

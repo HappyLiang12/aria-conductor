@@ -112,7 +112,7 @@ class DashboardApprovalModesMigrationIntegrationTest extends BaseH2IntegrationTe
         Agent agent = agentRepository.saveAndFlush(Agent.builder()
                 .name("v87-mode-agent")
                 .agentType(AgentType.ADK)
-                .adkProvider("opencode")
+                .adkProvider("orca")
                 .healthStatus(HealthStatus.HEALTHY)
                 .pickupEnabled(Boolean.TRUE)
                 .build());

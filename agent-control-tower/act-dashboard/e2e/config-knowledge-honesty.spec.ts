@@ -14,7 +14,7 @@ const agent = (id: string, name: string, role: string) => ({
   healthStatus: 'HEALTHY',
   description: '',
   model: '',
-  provider: 'opencode',
+  provider: 'deepseek',
   createdAt: '2026-01-01T00:00:00Z',
 });
 

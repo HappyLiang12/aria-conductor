@@ -121,7 +121,7 @@ test('Agent creation with config.maxToolCallRounds', async ({ page }) => {
         name,
         agentType: 'ADK',
         role: 'test',
-        adkProvider: 'opencode',
+        adkProvider: 'orca',
         config: { maxToolCallRounds: 3 },
       }),
     });

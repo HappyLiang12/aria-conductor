@@ -121,6 +121,11 @@ has no compose mode any more: the containerized full-stack mode existed only to 
 removed LangChain runtime, and the opencode **Sandbox** mode needs the backend on the host
 (see the topology note under *Starting the stack*). Wait ~60 seconds for all services to be healthy.
 
+> **Aria 3.0 execution plane:** Aria 3.0 runs its execution plane — **opencode + orcad + Playwright** —
+> in a separate `aria-orca-runtime` container. It is isolated from the control plane
+> (`aria-backend`, `aria-frontend`, `aria-mariadb`): it shares no volume or disk with the backend,
+> has no route to the internal MariaDB network, and reaches the backend only over `aria-network`.
+
 ### 3. Open the Dashboard
 
 The Dashboard port depends on the topology you started:

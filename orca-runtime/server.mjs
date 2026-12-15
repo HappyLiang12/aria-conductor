@@ -395,6 +395,7 @@ function createTurnState() {
     rawTextLines: [],
     toolIndex: new Map(),
     usage: null,
+    errors: [],
     secrets: [],
   };
 }
@@ -423,6 +424,8 @@ function handleJsonEvent(event, session, state) {
   const type = String(event.type || '').toLowerCase();
   const partType = String(part.type || '').toLowerCase();
   const partState = (part.state && typeof part.state === 'object') ? part.state : {};
+
+  captureJsonError(event, container, part, type, partType, state);
 
   const textValue = typeof part.text === 'string' ? part.text
     : (typeof event.text === 'string' ? event.text : null);
@@ -497,6 +500,49 @@ function handleJsonEvent(event, session, state) {
   }
 }
 
+function extractErrorDetail(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'object') {
+    for (const key of ['message', 'error', 'detail', 'reason', 'text']) {
+      const child = value[key];
+      if (typeof child === 'string' && child.trim()) return child.trim();
+      if (child && typeof child === 'object') {
+        const nested = extractErrorDetail(child);
+        if (nested) return nested;
+      }
+    }
+    try {
+      const json = JSON.stringify(value);
+      return json && json !== '{}' ? json : '';
+    } catch {
+      return '';
+    }
+  }
+  return String(value).trim();
+}
+
+function captureJsonError(event, container, part, type, partType, state) {
+  const isErrorType = type === 'error' || partType === 'error';
+  let source = null;
+  if (event.error !== undefined && event.error !== null) source = event.error;
+  else if (container.error !== undefined && container.error !== null) source = container.error;
+  else if (part.error !== undefined && part.error !== null) source = part.error;
+  if (!isErrorType && source === null) return;
+  if (source === null) {
+    source = partType === 'error' ? part : (type === 'error' ? event : container);
+  }
+  const detail = extractErrorDetail(source)
+    || extractErrorDetail(part.message)
+    || extractErrorDetail(container.message)
+    || extractErrorDetail(event.message)
+    || 'agent reported an error event';
+  const redacted = redactSecrets(detail, state.secrets || []).slice(0, 2000);
+  if (redacted && state.errors[state.errors.length - 1] !== redacted) {
+    state.errors.push(redacted);
+  }
+}
+
 function handleLine(line, session, state) {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -533,6 +579,15 @@ function killSessionChild(session) {
   timer.unref?.();
 }
 
+function logSessionStart(session) {
+  console.log(`[session] start runId=${session.runId}`);
+}
+
+function logSessionFinish(session) {
+  console.log(`[session] finish runId=${session.runId} status=${session.status}`
+    + ` toolCalls=${session.toolCalls.length} outputLen=${(session.outputText || '').length}`);
+}
+
 function finalizeSession(session, state, code, signal, stderrText) {
   if (session.finished) return;
   session.finished = true;
@@ -540,20 +595,36 @@ function finalizeSession(session, state, code, signal, stderrText) {
   session.updatedAt = new Date().toISOString();
   if (session.cancelled) {
     session.status = 'CANCELLED';
+    logSessionFinish(session);
     return;
   }
   const joined = state.textParts.join('\n');
   session.outputText = joined || state.rawTextLines.join('\n');
   if (state.usage) session.tokenUsage = state.usage;
+  const errorText = (state.errors || []).map((entry, index, all) =>
+    all.length > 1 ? `[error ${index + 1}] ${entry}` : entry).join('; ');
+  const stderrDetail = redactSecrets((stderrText || '').trim(), state.secrets || []).trim();
+  const combined = [errorText, stderrDetail].filter(Boolean).join('\n');
+  if ((state.errors && state.errors.length > 0)
+    || (code === 0 && !session.outputText && (stderrText || '').trim().length > 0)) {
+    session.status = 'FAILED';
+    session.errorMessage = redactSecrets(
+      combined || stderrDetail || 'opencode failed with no output',
+      state.secrets || [],
+    ).slice(0, 2000);
+    logSessionFinish(session);
+    return;
+  }
   if (code === 0) {
     session.status = 'COMPLETED';
     session.errorMessage = null;
+    logSessionFinish(session);
     return;
   }
-  const detail = (stderrText || '').trim();
   const fallback = `opencode exited with code ${code === null || code === undefined ? 'unknown' : code}${signal ? ` (${signal})` : ''}`;
   session.status = 'FAILED';
-  session.errorMessage = redactSecrets(detail || fallback, state.secrets).slice(0, 2000);
+  session.errorMessage = redactSecrets(combined || fallback, state.secrets || []).slice(0, 2000);
+  logSessionFinish(session);
 }
 
 function sessionView(session) {
@@ -608,6 +679,7 @@ async function handleStartSession(req, res) {
     updatedAt: new Date().toISOString(),
   };
   sessions.set(runId, session);
+  logSessionStart(session);
 
   const agentEnv = buildAgentEnv(body.env, state.secrets);
   try {
@@ -617,6 +689,7 @@ async function handleStartSession(req, res) {
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
     session.updatedAt = new Date().toISOString();
+    logSessionFinish(session);
     sendJson(res, 502, { error: session.errorMessage, runId });
     return;
   }
@@ -636,6 +709,7 @@ async function handleStartSession(req, res) {
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
     session.updatedAt = new Date().toISOString();
+    logSessionFinish(session);
     sendJson(res, 500, { error: 'could not write workspace configuration', runId });
     return;
   }

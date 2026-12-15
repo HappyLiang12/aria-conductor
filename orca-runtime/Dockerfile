@@ -15,7 +15,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     ORCAD_PORT=19477 \
     OPENCODE_BIN=opencode \
     ORCA_IDE_BIN=/opt/orca-server/bin/orca-ide \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
+    NODE_PATH=/usr/local/lib/node_modules:/usr/lib/node_modules
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl git jq tar && \
@@ -43,6 +44,10 @@ RUN mkdir -p /opt/orca-server && \
 
 # OpenCode CLI used to execute each session turn.
 RUN npm install -g opencode-ai && opencode --version
+
+# Global Playwright package matching the base image's preinstalled Chromium so
+# sandboxed agents can require('playwright') immediately via NODE_PATH.
+RUN npm install -g playwright@1.52.0 && node -e "require('playwright')"
 
 RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca && \
     mkdir -p /orca-workspaces/aria-main /orca-workspaces/runs /app && \

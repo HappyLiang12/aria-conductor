@@ -765,10 +765,10 @@ class WorkflowExecutionServiceTest {
                     agent: worker
                     prompt: "Develop"
                     routes:
-                      - when: output.status == 'BLOCKED'
-                        goto: escalate_gate
-                      - when: true
+                      - when: output.status == 'READY'
                         goto: qa_verify
+                      - when: true
+                        goto: escalate_gate
                   - id: qa_verify
                     kind: TOOL
                     tool: get_time
@@ -794,6 +794,52 @@ class WorkflowExecutionServiceTest {
                 RunStatus.COMPLETED,
                 "{\"status\":\"BLOCKED\",\"branch\":\"feat\",\"prUrl\":\"\",\"commitSha\":\"\","
                         + "\"summary\":\"\",\"blocker\":\"push failed\"}"));
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .contains("sandbox_dev", "escalate_gate")
+                .doesNotContain("qa_verify");
+    }
+
+    @Test
+    void emptyDevelopmentOutputFailsClosedToEscalationGate() {
+        seedDefinition("def-empty-status", "empty-status-route", """
+                slug: empty-status-route
+                name: Empty Status Route
+                category: CUSTOM
+                entry: sandbox_dev
+                nodes:
+                  - id: sandbox_dev
+                    kind: AGENT
+                    agent: worker
+                    prompt: "Develop"
+                    routes:
+                      - when: output.status == 'READY'
+                        goto: qa_verify
+                      - when: true
+                        goto: escalate_gate
+                  - id: qa_verify
+                    kind: TOOL
+                    tool: get_time
+                    next: END
+                  - id: escalate_gate
+                    kind: GATE
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+
+        WorkflowRun run = service.startRun("def-empty-status", Map.of(), "USER", "t");
+        service.onRunCompleted(new RunCompletedEvent(this, agentRunId, agentId,
+                RunStatus.COMPLETED, ""));
 
         assertThat(service.getRun(run.getId()).getStatus())
                 .isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);

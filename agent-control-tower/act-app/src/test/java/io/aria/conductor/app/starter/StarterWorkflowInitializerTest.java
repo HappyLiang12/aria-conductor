@@ -82,17 +82,20 @@ class StarterWorkflowInitializerTest {
                             .contains("upload_workflow_artifact")
                             .contains("workflowRunId={{run.id}}")
                             .contains("nodeRunId={{nodeRun.id}}")
-                            .contains("Playwright")
+                            .contains("require('playwright')")
+                            .contains("NODE_PATH")
                             .contains("{{inputs.uat_url}}")
+                            .contains("last text message")
                             .contains("BLOCKED");
-                    assertThat(node.routes()).anySatisfy(route -> {
-                        assertThat(route.when()).isEqualTo("output.status == 'BLOCKED'");
-                        assertThat(route.gotoTarget()).isEqualTo("escalate_gate");
-                    });
-                    assertThat(node.routes()).anySatisfy(route -> {
-                        assertThat(route.when()).isEqualTo("true");
-                        assertThat(route.gotoTarget()).isEqualTo("qa_verify");
-                    });
+                    assertThat(node.routes()).satisfiesExactly(
+                            route -> {
+                                assertThat(route.when()).isEqualTo("output.status == 'READY'");
+                                assertThat(route.gotoTarget()).isEqualTo("qa_verify");
+                            },
+                            route -> {
+                                assertThat(route.when()).isEqualTo("true");
+                                assertThat(route.gotoTarget()).isEqualTo("escalate_gate");
+                            });
                 });
         assertThat(spec.nodes()).filteredOn(node -> "qa_verify".equals(node.id()))
                 .singleElement()
@@ -104,16 +107,17 @@ class StarterWorkflowInitializerTest {
                             .contains("{{nodes.sandbox_dev.output.prUrl}}")
                             .contains("{{nodes.sandbox_dev.output.branch}}")
                             .contains("{{inputs.task}}");
-                    assertThat(node.routes()).anySatisfy(route -> {
-                        assertThat(route.when()).isEqualTo("output.verdict != 'PASS'");
-                        assertThat(route.gotoTarget()).isEqualTo("sandbox_dev");
-                        assertThat(route.maxAttempts()).isEqualTo(2);
-                        assertThat(route.onExhausted()).isEqualTo("escalate_gate");
-                    });
-                    assertThat(node.routes()).anySatisfy(route -> {
-                        assertThat(route.when()).isEqualTo("true");
-                        assertThat(route.gotoTarget()).isEqualTo("qa_report");
-                    });
+                    assertThat(node.routes()).satisfiesExactly(
+                            route -> {
+                                assertThat(route.when()).isEqualTo("output.verdict == 'PASS'");
+                                assertThat(route.gotoTarget()).isEqualTo("qa_report");
+                            },
+                            route -> {
+                                assertThat(route.when()).isEqualTo("true");
+                                assertThat(route.gotoTarget()).isEqualTo("sandbox_dev");
+                                assertThat(route.maxAttempts()).isEqualTo(2);
+                                assertThat(route.onExhausted()).isEqualTo("escalate_gate");
+                            });
                 });
         assertThat(spec.nodes()).filteredOn(node -> "qa_report".equals(node.id()))
                 .singleElement()
@@ -179,7 +183,37 @@ class StarterWorkflowInitializerTest {
     }
 
     @Test
-    void anActiveV3SddRevisionWithUatUrlIsNotUpgraded() {
+    void upgradesAnExistingAriaSeededV3WithStaleFailOpenYaml() {
+        when(definitions.findBySlugOrderByVersionDesc("sdd-homelab-uat"))
+                .thenReturn(List.of(WorkflowDefinition.builder()
+                        .id("sdd-v3-old")
+                        .slug("sdd-homelab-uat")
+                        .version(3)
+                        .status(WorkflowDefinition.Status.ACTIVE)
+                        .createdBy(WorkflowDefinition.CreatedBy.ARIA)
+                        .inputsSchemaJson("[{\"name\":\"task\",\"required\":true},"
+                                + "{\"name\":\"uat_url\",\"default\":\"http://aria-frontend:3000\"}]")
+                        .definitionYaml("slug: sdd-homelab-uat\nroutes: fail-open\n")
+                        .build()));
+        stubOtherSlugsExisting();
+        when(definitionService.createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(), any()))
+                .thenReturn(WorkflowDefinition.builder()
+                        .id("sdd-v4")
+                        .slug("sdd-homelab-uat")
+                        .version(4)
+                        .status(WorkflowDefinition.Status.DRAFT)
+                        .build());
+
+        assertThat(initializer.seed()).isEqualTo(1);
+
+        verify(definitionService).archive("sdd-v3-old");
+        verify(definitionService).createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(),
+                eq(WorkflowDefinition.CreatedBy.ARIA));
+        verify(definitionService).publish("sdd-v4");
+    }
+
+    @Test
+    void anActiveSddRevisionMatchingTheCurrentStarterYamlIsNotUpgraded() {
         when(definitions.findBySlugOrderByVersionDesc("sdd-homelab-uat"))
                 .thenReturn(List.of(WorkflowDefinition.builder()
                         .id("sdd-v3")
@@ -189,7 +223,7 @@ class StarterWorkflowInitializerTest {
                         .createdBy(WorkflowDefinition.CreatedBy.ARIA)
                         .inputsSchemaJson("[{\"name\":\"task\",\"required\":true},"
                                 + "{\"name\":\"uat_url\",\"default\":\"http://aria-frontend:3000\"}]")
-                        .definitionYaml("slug: sdd-homelab-uat\n")
+                        .definitionYaml(sddStarterYaml())
                         .build()));
         stubOtherSlugsExisting();
 
@@ -197,6 +231,12 @@ class StarterWorkflowInitializerTest {
 
         verify(definitionService, never()).archive(anyString());
         verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
+    }
+
+    private static String sddStarterYaml() {
+        return StarterWorkflowInitializer.STARTERS.stream()
+                .filter(starter -> "sdd-homelab-uat".equals(starter.slug()))
+                .findFirst().orElseThrow().yaml();
     }
 
     @Test

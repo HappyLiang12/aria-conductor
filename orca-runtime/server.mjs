@@ -338,6 +338,10 @@ function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt) {
     fs.writeFileSync(path.join(workspace, instructionsFile), systemPrompt, { mode: 0o600 });
     config.instructions = [instructionsFile];
   }
+  config.permission = {
+    ...(config.permission && typeof config.permission === 'object' ? config.permission : {}),
+    external_directory: 'allow',
+  };
   fs.writeFileSync(path.join(workspace, 'opencode.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
   return modelId;
 }

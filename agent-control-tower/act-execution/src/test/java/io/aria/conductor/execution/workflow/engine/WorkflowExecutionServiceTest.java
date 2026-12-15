@@ -655,6 +655,154 @@ class WorkflowExecutionServiceTest {
     }
 
     @Test
+    void agentPromptExposesRunAndNodeRunIdsForArtifactUpload() {
+        seedDefinition("def-context", "context-agent", """
+                slug: context-agent
+                name: Context Agent
+                category: CUSTOM
+                entry: task
+                nodes:
+                  - id: task
+                    kind: AGENT
+                    agent: worker
+                    prompt: "runId={{run.id}} nodeRunId={{nodeRun.id}}"
+                    next: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+
+        WorkflowRun run = service.startRun("def-context", Map.of(), "USER", "t");
+        WorkflowNodeRun task = service.nodeRuns(run.getId()).get(0);
+
+        ArgumentCaptor<CreateRunRequest> request = ArgumentCaptor.forClass(CreateRunRequest.class);
+        verify(runService).createRun(request.capture());
+        assertThat(request.getValue().getPromptSeed())
+                .contains("runId=" + run.getId())
+                .contains("nodeRunId=" + task.getId());
+    }
+
+    @Test
+    void reportAndGatePromptsExposeRunAndNodeRunIds() {
+        seedDefinition("def-report-context", "report-context", """
+                slug: report-context
+                name: Report Context
+                category: CUSTOM
+                entry: summary
+                nodes:
+                  - id: summary
+                    kind: REPORT
+                    report: summary
+                    prompt: "<p>run={{run.id}} nodeRun={{nodeRun.id}}</p>"
+                    next: review
+                  - id: review
+                    kind: GATE
+                    prompt: "Gate run={{run.id}} nodeRun={{nodeRun.id}}"
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: END
+                """);
+
+        WorkflowRun run = service.startRun("def-report-context", Map.of(), "USER", "t");
+
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);
+        List<WorkflowNodeRun> nodeRuns = service.nodeRuns(run.getId());
+        WorkflowNodeRun report = nodeRuns.stream()
+                .filter(nodeRun -> "summary".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        WorkflowNodeRun gate = nodeRuns.stream()
+                .filter(nodeRun -> "review".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        assertThat(service.artifacts(run.getId()).get(0).getInlineContent())
+                .contains("run=" + run.getId())
+                .contains("nodeRun=" + report.getId());
+        Approval approval = approvals.get(UUID.fromString(gate.getApprovalId()));
+        assertThat(approval.getContextMarkdown())
+                .contains("run=" + run.getId())
+                .contains("nodeRun=" + gate.getId());
+    }
+
+    @Test
+    void toolPromptExposesRunAndNodeRunIds() {
+        seedDefinition("def-tool-context", "tool-context", """
+                slug: tool-context
+                name: Tool Context
+                category: CUSTOM
+                entry: clock
+                nodes:
+                  - id: clock
+                    kind: TOOL
+                    tool: get_time
+                    args:
+                      run: "{{run.id}}"
+                      nodeRun: "{{nodeRun.id}}"
+                    next: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any())).thenReturn("{\"ok\":true}");
+
+        WorkflowRun run = service.startRun("def-tool-context", Map.of(), "USER", "t");
+        WorkflowNodeRun clock = service.nodeRuns(run.getId()).get(0);
+
+        verify(toolPort).invokeTool(eq("get_time"), org.mockito.ArgumentMatchers.argThat(
+                arguments -> run.getId().equals(arguments.get("run"))
+                        && clock.getId().equals(arguments.get("nodeRun"))));
+    }
+
+    @Test
+    void blockedDevelopmentRoutesToEscalationGateInsteadOfQa() {
+        seedDefinition("def-blocked", "blocked-route", """
+                slug: blocked-route
+                name: Blocked Route
+                category: CUSTOM
+                entry: sandbox_dev
+                nodes:
+                  - id: sandbox_dev
+                    kind: AGENT
+                    agent: worker
+                    prompt: "Develop"
+                    routes:
+                      - when: output.status == 'BLOCKED'
+                        goto: escalate_gate
+                      - when: true
+                        goto: qa_verify
+                  - id: qa_verify
+                    kind: TOOL
+                    tool: get_time
+                    next: END
+                  - id: escalate_gate
+                    kind: GATE
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+
+        WorkflowRun run = service.startRun("def-blocked", Map.of(), "USER", "t");
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_RUNNING);
+
+        service.onRunCompleted(new RunCompletedEvent(this, agentRunId, agentId,
+                RunStatus.COMPLETED,
+                "{\"status\":\"BLOCKED\",\"branch\":\"feat\",\"prUrl\":\"\",\"commitSha\":\"\","
+                        + "\"summary\":\"\",\"blocker\":\"push failed\"}"));
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .contains("sandbox_dev", "escalate_gate")
+                .doesNotContain("qa_verify");
+    }
+
+    @Test
     void agentVerdictRoutesFromPlainJsonOutput() {
         WorkflowRun run = startVerdictRouteRun(
                 "{\"verdict\":\"FAIL\",\"feedback\":\"tests failed\"}");

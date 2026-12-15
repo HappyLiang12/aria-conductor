@@ -221,7 +221,7 @@ public class WorkflowExecutionService {
         nodeRun.setErrorSummary(null);
         nodeRun.setCompletedAt(null);
         nodeRun.setStartedAt(Instant.now());
-        nodeRun.setInputsSnapshotJson(write(buildContext(run)));
+        nodeRun.setInputsSnapshotJson(write(buildContext(run, nodeRun)));
         nodeRunRepository.save(nodeRun);
 
         run.setStatus(RUN_RUNNING);
@@ -549,7 +549,7 @@ public class WorkflowExecutionService {
 
     private NodeOutcome executeTool(WorkflowRun run, WorkflowSpec spec, WorkflowNodeRun nodeRun,
                                     NodeSpec node, boolean contained) {
-        Map<String, Object> context = buildContext(run);
+        Map<String, Object> context = buildContext(run, nodeRun);
         Map<String, Object> arguments = toolArguments(node, context);
         long started = System.currentTimeMillis();
         String result = toolInvocationPort.invokeTool(node.tool(), arguments);
@@ -562,7 +562,7 @@ public class WorkflowExecutionService {
 
     private NodeOutcome dispatchAgent(WorkflowRun run, WorkflowSpec spec, WorkflowNodeRun nodeRun,
                                       NodeSpec node, boolean contained) {
-        Map<String, Object> context = buildContext(run);
+        Map<String, Object> context = buildContext(run, nodeRun);
         Agent agent = resolveAgent(node.agent());
         if (agent == null) {
             failRun(run, nodeRun, "AGENT_NOT_FOUND",
@@ -596,7 +596,7 @@ public class WorkflowExecutionService {
 
     private NodeOutcome openGate(WorkflowRun run, WorkflowSpec spec, WorkflowNodeRun nodeRun,
                                  NodeSpec node) {
-        Map<String, Object> context = buildContext(run);
+        Map<String, Object> context = buildContext(run, nodeRun);
         GateSpec gate = node.gate();
         String markdown = node.prompt() == null || node.prompt().isBlank()
                 ? "Approve workflow node " + node.id()
@@ -640,7 +640,7 @@ public class WorkflowExecutionService {
 
     private NodeOutcome executeReport(WorkflowRun run, WorkflowSpec spec, WorkflowNodeRun nodeRun,
                                       NodeSpec node, boolean contained) {
-        Map<String, Object> context = buildContext(run);
+        Map<String, Object> context = buildContext(run, nodeRun);
         Map<String, Object> variables = interpolator.interpolateMap(node.args(), context);
         WorkflowReportPort.ReportRender render;
         if (node.prompt() != null && !node.prompt().isBlank()) {
@@ -671,7 +671,7 @@ public class WorkflowExecutionService {
         WorkflowDefinition childDefinition =
                 definitionService.resolveBySlugForSubworkflow(node.subworkflow());
         Map<String, Object> childInputs =
-                interpolator.interpolateMap(node.args(), buildContext(run));
+                interpolator.interpolateMap(node.args(), buildContext(run, nodeRun));
         String title = (node.title() == null || node.title().isBlank()
                 ? childDefinition.getName() : node.title()) + " (" + run.getDefinitionSlug() + ")";
         WorkflowRun child = startRunInternal(childDefinition, childInputs, TRIGGER_SUBWORKFLOW,
@@ -1024,7 +1024,28 @@ public class WorkflowExecutionService {
     }
 
     private Map<String, Object> buildContext(WorkflowRun run) {
+        return buildContext(run, null);
+    }
+
+    private Map<String, Object> buildContext(WorkflowRun run, WorkflowNodeRun currentNodeRun) {
         Map<String, Object> context = new LinkedHashMap<>();
+        Map<String, Object> runContext = new LinkedHashMap<>();
+        runContext.put("id", run.getId());
+        runContext.put("definitionId", run.getDefinitionId());
+        runContext.put("definitionSlug", run.getDefinitionSlug());
+        runContext.put("definitionVersion", run.getDefinitionVersion());
+        runContext.put("title", run.getTitle());
+        runContext.put("status", run.getStatus());
+        context.put("run", runContext);
+        if (currentNodeRun != null) {
+            Map<String, Object> nodeRunContext = new LinkedHashMap<>();
+            nodeRunContext.put("id", currentNodeRun.getId());
+            nodeRunContext.put("nodeId", currentNodeRun.getNodeId());
+            nodeRunContext.put("kind", currentNodeRun.getKind());
+            nodeRunContext.put("attempt", currentNodeRun.getAttempt());
+            nodeRunContext.put("status", currentNodeRun.getStatus());
+            context.put("nodeRun", nodeRunContext);
+        }
         context.put("inputs", readMap(run.getInputsJson()));
         Map<String, Object> nodes = new LinkedHashMap<>();
         List<WorkflowNodeRun> nodeRuns =

@@ -73,6 +73,7 @@ services:
       - aria_workspaces:/workspaces
     networks:
       - aria-internal
+      - aria-network
 
   frontend:
     build:
@@ -85,7 +86,7 @@ services:
     ports:
       - "${ARIA_BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     networks:
-      - aria-internal
+      - aria-network
 
 
 volumes:
@@ -95,7 +96,11 @@ volumes:
 
 networks:
   # Data plane: no route off the compose project. MariaDB is reachable only
-  # from the backend and the frontend proxy.
+  # from the backend on this isolated network.
   aria-internal:
     driver: bridge
     internal: true
+  # External-capable plane: lets backend reach LLM/GitHub egress and lets the
+  # backend and frontend publish host ports.
+  aria-network:
+    driver: bridge

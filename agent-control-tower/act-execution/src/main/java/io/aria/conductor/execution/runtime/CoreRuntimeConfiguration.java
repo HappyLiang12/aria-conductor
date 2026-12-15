@@ -6,13 +6,19 @@ import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import io.aria.conductor.execution.approval.PermissionReplySink;
 import io.aria.conductor.execution.credential.CoreCredentialService;
+import io.aria.conductor.execution.git.GitTokenSource;
+import io.aria.conductor.execution.llm.LlmProperties;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.RunWorkspaceLeaseRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
+import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.runtime.core.OrcaCoreAdapter;
+import io.aria.conductor.execution.runtime.core.OrcaHttpClient;
+import io.aria.conductor.execution.runtime.core.OrcaProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
@@ -31,12 +37,11 @@ import java.util.Set;
 /**
  * Production wiring of the run-owned core runtime (Aria 3.0 Orca single-core).
  * The only supported production core is {@code orca}, admitted for
- * {@code HOST}, {@code SANDBOX} and {@code REMOTE} placements. The legacy
- * OpenCode/Qoder adapters and OpenSandbox/Host backends are removed; the
- * placeholder Orca adapter reports the core healthy and fails cleanly with
- * {@code ORCA_RUNTIME_PENDING_W2} until wave 2 wires {@code orcad}.
+ * {@code HOST}, {@code SANDBOX} and {@code REMOTE} placements, all executing
+ * through the split orca-runtime HTTP control plane.
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(OrcaProperties.class)
 public class CoreRuntimeConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(CoreRuntimeConfiguration.class);
@@ -123,12 +128,19 @@ public class CoreRuntimeConfiguration {
         return new RepositoryRunBindingReader(bindings);
     }
 
+    @Bean(destroyMethod = "close")
+    public OrcaHttpClient orcaHttpClient(OrcaProperties properties) {
+        return new OrcaHttpClient(properties.getEndpoint(), properties.getBridgeToken(),
+                properties.getRequestTimeout(), properties.getHealthTimeout());
+    }
+
     @Bean
-    public ExecutionBackendRegistry executionBackendRegistry() {
+    public ExecutionBackendRegistry executionBackendRegistry(OrcaHttpClient orcaHttpClient,
+            OrcaProperties orcaProperties) {
         List<ExecutionBackend> backends = List.of(
-                new OrcaExecutionBackend(ExecutionMode.HOST),
-                new OrcaExecutionBackend(ExecutionMode.SANDBOX),
-                new OrcaExecutionBackend(ExecutionMode.REMOTE));
+                new OrcaExecutionBackend(ExecutionMode.HOST, orcaHttpClient, orcaProperties),
+                new OrcaExecutionBackend(ExecutionMode.SANDBOX, orcaHttpClient, orcaProperties),
+                new OrcaExecutionBackend(ExecutionMode.REMOTE, orcaHttpClient, orcaProperties));
         return new ExecutionBackendRegistry(backends);
     }
 
@@ -195,8 +207,12 @@ public class CoreRuntimeConfiguration {
     }
 
     @Bean
-    public OrcaCoreAdapter orcaCoreAdapter() {
-        return new OrcaCoreAdapter();
+    public OrcaCoreAdapter orcaCoreAdapter(OrcaHttpClient orcaHttpClient,
+            OrcaProperties orcaProperties, LlmProviderRepository llmProviders,
+            LlmProperties llmProperties, GitTokenSource gitTokenSource,
+            ToolCallRepository toolCallRepository) {
+        return new OrcaCoreAdapter(orcaHttpClient, orcaProperties, llmProviders,
+                llmProperties, gitTokenSource, toolCallRepository);
     }
 
     @Bean

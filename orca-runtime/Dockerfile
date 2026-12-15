@@ -1,0 +1,63 @@
+# Aria Conductor - split Orca runtime execution plane
+# Browser-capable workspace runner (Playwright + orcad + opencode), isolated from
+# the backend and the MariaDB data plane. Build context: ./orca-runtime
+
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+
+ARG ORCA_VERSION=1.4.310
+ARG ORCA_SERVER_URL=https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-x64.tar.gz
+ARG INSTALL_GH=true
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    HOME=/home/orca \
+    ORCA_WORKSPACES_ROOT=/orca-workspaces \
+    ORCA_RUNTIME_PORT=19478 \
+    ORCAD_PORT=19477 \
+    OPENCODE_BIN=opencode \
+    ORCA_IDE_BIN=/opt/orca-server/bin/orca-ide \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates curl git jq tar && \
+    if [ "$INSTALL_GH" = "true" ]; then \
+        curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+            -o /usr/share/keyrings/githubcli-archive-keyring.gpg && \
+        chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg && \
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+            > /etc/apt/sources.list.d/github-cli.list && \
+        apt-get update && apt-get install -y --no-install-recommends gh; \
+    fi && \
+    rm -rf /var/lib/apt/lists/*
+
+# Orca server (orcad) - the runtime's session/project supervisor.
+RUN mkdir -p /opt/orca-server && \
+    curl -fsSL "${ORCA_SERVER_URL}" -o /tmp/orca-server.tar.gz && \
+    tar -xzf /tmp/orca-server.tar.gz -C /opt/orca-server && \
+    rm -f /tmp/orca-server.tar.gz && \
+    if [ ! -x /opt/orca-server/bin/orca-ide ]; then \
+        ORCA_IDE_FOUND="$(find /opt/orca-server -type f -name 'orca-ide' -perm -111 | head -n 1)"; \
+        if [ -z "$ORCA_IDE_FOUND" ]; then echo "orca-ide binary not found in orca-server archive" >&2; exit 1; fi; \
+        mkdir -p /opt/orca-server/bin && ln -sf "$ORCA_IDE_FOUND" /opt/orca-server/bin/orca-ide; \
+    fi && \
+    /opt/orca-server/bin/orca-ide --version || true
+
+# OpenCode CLI used to execute each session turn.
+RUN npm install -g opencode-ai && opencode --version
+
+RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca && \
+    mkdir -p /orca-workspaces/aria-main /orca-workspaces/runs /app && \
+    chown -R orca:orca /orca-workspaces /home/orca /app && \
+    git config --system --add safe.directory '*'
+
+COPY server.mjs /app/server.mjs
+RUN chmod 0644 /app/server.mjs && chown orca:orca /app/server.mjs
+
+USER orca
+WORKDIR /app
+
+EXPOSE 19478
+
+HEALTHCHECK --interval=15s --timeout=5s --retries=5 --start-period=20s \
+    CMD curl -sf http://localhost:19478/health || exit 1
+
+ENTRYPOINT ["node", "/app/server.mjs"]

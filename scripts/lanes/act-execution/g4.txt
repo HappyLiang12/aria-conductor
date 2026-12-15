@@ -23,6 +23,8 @@ io.aria.conductor.execution.runtime.CoreConfigurationServiceTest
 io.aria.conductor.execution.runtime.CoreExecutionServiceTelemetryInjectionTest
 io.aria.conductor.execution.runtime.CoreExecutionServiceTest
 io.aria.conductor.execution.runtime.CoreRuntimeConfigurationTest
+io.aria.conductor.execution.runtime.core.OrcaCoreAdapterTest
+io.aria.conductor.execution.runtime.core.OrcaHttpClientTest
 io.aria.conductor.execution.runtime.RuntimeLedgerTypesTest
 io.aria.conductor.execution.runtime.TaskDeadlinePropertiesTest
 io.aria.conductor.execution.security.CredentialRedactorTest

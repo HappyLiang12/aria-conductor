@@ -37,10 +37,10 @@ import static org.mockito.Mockito.verify;
  * the run is owned by the run coordinator through {@link CoreRunLauncher}. The
  * {@link CoreTask} the engine assembles for the core carries the same injection
  * material the turn loop built (knowledge + skills via {@code buildMessages}
- * reuse), and before wave 2 wires orcad the run terminates {@code FAILED} with
- * the coordinator's exact {@code ORCA_RUNTIME_PENDING_W2} placeholder refusal.
+ * reuse), and without a reachable split orca-runtime the run terminates
+ * {@code FAILED} with the coordinator's refusal.
  */
-@SpringBootTest
+@SpringBootTest(properties = "aria.orca.endpoint=http://127.0.0.1:1")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class AgentLoopInjectionIntegrationTest extends BaseH2IntegrationTest {
 
@@ -116,11 +116,10 @@ class AgentLoopInjectionIntegrationTest extends BaseH2IntegrationTest {
                 .as("the frozen deadline is persisted at TIMESTAMP granularity")
                 .isZero();
 
-        // --- terminal state: the coordinator's exact sandbox-launch refusal ---
+        // --- terminal state: the unreachable split runtime fails the attempt cleanly ---
         Run failed = runRepository.findById(run.getId()).orElseThrow();
         assertThat(failed.getStatus()).isEqualTo(RunStatus.FAILED);
-        assertThat(failed.getErrorMessage())
-                .contains("ORCA_RUNTIME_PENDING_W2");
+        assertThat(failed.getErrorMessage()).isNotBlank();
 
         assertThat(promptCallRepository.findByRunId(run.getId())).isEmpty();
     }

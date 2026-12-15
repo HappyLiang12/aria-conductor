@@ -241,6 +241,7 @@ public class ToolCatalog implements ToolCatalogProvider {
             read("get_workflow_run", DynamicWorkflowTools.DESC_GET_WORKFLOW_RUN, true),
             read("list_workflow_runs", DynamicWorkflowTools.DESC_LIST_WORKFLOW_RUNS, true),
             read("list_workflow_artifacts", DynamicWorkflowTools.DESC_LIST_WORKFLOW_ARTIFACTS, true),
+            write("upload_workflow_artifact", DynamicWorkflowTools.DESC_UPLOAD_WORKFLOW_ARTIFACT),
             write("publish_workflow_definition", DynamicWorkflowTools.DESC_PUBLISH_WORKFLOW_DEFINITION),
             write("start_workflow_run", DynamicWorkflowTools.DESC_START_WORKFLOW_RUN),
             write("resume_workflow_node", DynamicWorkflowTools.DESC_RESUME_WORKFLOW_NODE),

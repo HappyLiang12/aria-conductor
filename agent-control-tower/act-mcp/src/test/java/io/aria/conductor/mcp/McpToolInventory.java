@@ -50,7 +50,7 @@ final class McpToolInventory {
             // declarative workflows, remote MCP registry, learned lessons
             "list_workflow_definitions", "create_workflow_draft", "update_workflow_draft",
             "validate_workflow_yaml", "get_workflow_run", "list_workflow_runs",
-            "list_workflow_artifacts", "publish_workflow_definition", "start_workflow_run",
+            "list_workflow_artifacts", "upload_workflow_artifact", "publish_workflow_definition", "start_workflow_run",
             "resume_workflow_node", "replay_workflow_from_stage", "cancel_workflow_run",
             "list_remote_mcp_servers", "register_remote_mcp_server", "list_lessons_learned",
             "ar_render"));

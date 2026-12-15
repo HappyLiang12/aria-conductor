@@ -124,6 +124,11 @@ public class McpTestBootstrap {
      * ASK reading applies; integration calls here carry no run id.
      */
     @Bean
+    io.aria.conductor.execution.artifact.ArtifactService artifactService() {
+        return org.mockito.Mockito.mock(io.aria.conductor.execution.artifact.ArtifactService.class);
+    }
+
+    @Bean
     io.aria.conductor.execution.approval.RunApprovalModeReader runApprovalModeReader() {
         return runId -> io.aria.conductor.common.model.ApprovalMode.ASK;
     }

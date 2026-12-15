@@ -151,6 +151,7 @@ class ToolCatalogParityTest {
         expected.put("get_workflow_run", ToolPolicy.WORKER_READ);
         expected.put("list_workflow_runs", ToolPolicy.WORKER_READ);
         expected.put("list_workflow_artifacts", ToolPolicy.WORKER_READ);
+        expected.put("upload_workflow_artifact", ToolPolicy.WORKER_WRITE);
         expected.put("publish_workflow_definition", ToolPolicy.WORKER_WRITE);
         expected.put("start_workflow_run", ToolPolicy.WORKER_WRITE);
         expected.put("resume_workflow_node", ToolPolicy.WORKER_WRITE);
@@ -240,8 +241,8 @@ class ToolCatalogParityTest {
      */
     @Test
     void theCatalogCoversTheMemorySurface() {
-        assertThat(catalog.tools()).hasSize(79);
-        assertThat(catalog.names()).hasSize(77);
+        assertThat(catalog.tools()).hasSize(80);
+        assertThat(catalog.names()).hasSize(78);
         assertThat(catalog.tools())
                 .filteredOn(tool -> tool.policy() == ToolPolicy.OPERATOR_ONLY)
                 .hasSize(10);
@@ -273,8 +274,8 @@ class ToolCatalogParityTest {
                     .contains("ar_render (WORKER_READ)")
                     // R3: the ask tool is visible with its own class, not hidden as operator-only.
                     .contains("ask_knowledge (APPROVAL_REQUIRED)");
-            // 79 descriptors minus the 10 operator-only entries.
-            assertThat(section.content().lines()).hasSize(69);
+            // 80 descriptors minus the 10 operator-only entries.
+            assertThat(section.content().lines()).hasSize(70);
             assertThat(section.content().length()).isLessThan(3_000);
             assertThat(section.truncated()).isFalse();
         });

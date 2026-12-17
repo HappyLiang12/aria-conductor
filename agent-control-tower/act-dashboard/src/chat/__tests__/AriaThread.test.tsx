@@ -170,6 +170,26 @@ describe('AriaThread message identity and inline HTML (W3-B)', () => {
     expect(await within(assistantRoot).findByText('Two runs are waiting on you.')).toBeInTheDocument();
   });
 
+  it('shows each message timestamp beside its label (ARIA-F5)', async () => {
+    const when = new Date('2026-12-17T10:30:00Z');
+    await renderMessages([
+      { ...userTurn, createdAt: when },
+      { ...assistantTurn('Noted.'), createdAt: new Date('2026-12-17T10:31:00Z') },
+    ]);
+
+    const userRoot = document.querySelector('[data-role="user"]') as HTMLElement;
+    const assistantRoot = document.querySelector('[data-role="assistant"]') as HTMLElement;
+    const userTime = userRoot.querySelector('time[data-slot="aui_message-timestamp"]');
+    const assistantTime = assistantRoot.querySelector('time[data-slot="aui_message-timestamp"]');
+    expect(userTime).not.toBeNull();
+    expect(assistantTime).not.toBeNull();
+    expect(userTime).toHaveAttribute('dateTime', when.toISOString());
+    expect(assistantTime).toHaveAttribute('dateTime', '2026-12-17T10:31:00.000Z');
+    // The label element still carries the participant name.
+    expect(within(userRoot).getByText('You')).toBeInTheDocument();
+    expect(within(assistantRoot).getByText('Aria')).toBeInTheDocument();
+  });
+
   it('renders a fenced HTML block as a sandboxed preview and keeps the prose', async () => {
     await renderMessages([
       assistantTurn(

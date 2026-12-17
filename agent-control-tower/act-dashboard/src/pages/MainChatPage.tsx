@@ -16,6 +16,7 @@ import {
 import { cancelRun } from '../api/runs';
 import { listMemoryProposals, type MemoryProposalView } from '../api/memory';
 import { useSlashCommands } from '../hooks/useSlashCommands';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { WebLiveBar } from '../components/aria/WebLiveBar';
@@ -500,6 +501,17 @@ export default function MainChatPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => typeof window !== 'undefined' && window.innerWidth <= 900,
   );
+  const narrowChat = useMediaQuery('(max-width: 900px)');
+  // ARIA-F7: the mobile conversations overlay closes on Escape as well as the
+  // scrim tap, so it can never trap the operator on a phone.
+  useEffect(() => {
+    if (!narrowChat || sidebarCollapsed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSidebarCollapsed(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [narrowChat, sidebarCollapsed]);
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
   // The mode shown in the composer and sent with each turn; the ref is what the
   // long-lived `trackedStream` reads, so a change applies to the next turn
@@ -1260,7 +1272,7 @@ export default function MainChatPage() {
         open={pendingDelete !== null}
         danger
         title="Delete conversation"
-        message="This cancels any live runs and destroys this conversation's history. Runs already recorded stay on the Runs page."
+        message="This cancels any live runs and destroys this conversation's history. Runs already recorded stay on the Runs page, and their threads stay listed on Run chats without a transcript."
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />

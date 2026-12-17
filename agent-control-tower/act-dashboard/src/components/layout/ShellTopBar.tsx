@@ -227,12 +227,14 @@ export function ShellTopBar() {
         <span className="hidden truncate text-xs text-muted-foreground sm:inline">Local</span>
       </div>
 
-      <div className="ml-2 flex min-w-0 flex-wrap items-center gap-1.5">
+      {/* SHELL-F14: on phones the status badges move to their own single-line,
+          horizontally scrollable row instead of wrapping the header to 3 rows. */}
+      <div className="ml-2 flex min-w-0 flex-wrap items-center gap-1.5 max-sm:order-last max-sm:ml-0 max-sm:basis-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-0.5">
         <Badge
           variant="outline"
           data-testid="runtime-badge"
           title={runtimeTitle}
-          className={runtimeCore ? undefined : 'text-muted-foreground'}
+          className={`shrink-0 whitespace-nowrap${runtimeCore ? '' : ' text-muted-foreground'}`}
         >
           {runtimeLabel}
         </Badge>
@@ -241,7 +243,7 @@ export function ShellTopBar() {
           data-testid="ws-indicator"
           role="status"
           aria-label={isConnected ? 'Live feed connected' : 'Live feed offline'}
-          className="inline-flex items-center gap-1.5 px-1 text-xs text-muted-foreground"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1 text-xs text-muted-foreground"
         >
           <span
             aria-hidden="true"
@@ -255,7 +257,7 @@ export function ShellTopBar() {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-1.5 text-xs"
+                className="shrink-0 gap-1.5 whitespace-nowrap text-xs"
                 title={providerBadgeTitle}
               />
             }
@@ -299,7 +301,7 @@ export function ShellTopBar() {
         />
       </div>
 
-      <div className="flex items-center gap-1.5 pl-2">
+      <div className="flex items-center gap-1.5 pl-2 max-sm:ml-auto">
         <Badge variant="ghost" className="hidden font-normal text-muted-foreground tabular-nums sm:inline-flex" aria-label="Current time">
           {formatClock(now, true)}
         </Badge>

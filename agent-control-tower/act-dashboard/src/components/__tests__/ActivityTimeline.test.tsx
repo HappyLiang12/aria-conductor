@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ActivityTimeline from '../ActivityTimeline';
 import type { ActivityEvent } from '../../types';
+import { formatTimestamp } from '../../utils/formatTime';
 
 vi.mock('../../api/dashboard', () => ({
   getRecentActivity: vi.fn(),
@@ -171,12 +172,38 @@ describe('ActivityTimeline', () => {
 
   it('caps the timeline at the 10 most recent events', async () => {
     getActivity.mockResolvedValue(
-      Array.from({ length: 15 }, (_, i) => makeEvent({ resourceId: `event-${i}-padding` })),
+      Array.from({ length: 15 }, (_, i) => makeEvent({
+        resourceId: `event-${i}-padding`,
+        details: `marker-${i}`,
+      })),
     );
     const { container } = renderTimeline();
 
     await screen.findAllByText(/Run · started/);
     expect(container.querySelectorAll('[data-testid="activity-event"]')).toHaveLength(10);
+  });
+
+  // SHELL-F11: consecutive identical events fold into one counted row with a
+  // time range, and a status that repeats the action is not printed twice.
+  it('collapses consecutive identical events into one counted row with a time range', async () => {
+    getActivity.mockResolvedValue([
+      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:36:00Z' }),
+      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:35:00Z' }),
+      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:34:00Z' }),
+      makeEvent({ resourceType: 'agent', action: 'created', details: "Agent 'Atlas' of type ADK created", timestamp: '2026-07-25T10:33:00Z' }),
+    ]);
+    renderTimeline();
+
+    const rows = await screen.findAllByTestId('activity-event');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveAttribute('data-count', '3');
+    expect(rows[0]).toHaveTextContent('Run · complete');
+    expect(rows[0]).not.toHaveTextContent(/completed with status/i);
+    expect(rows[0]).toHaveTextContent('×3');
+    // The time column spans the folded events chronologically.
+    expect(rows[0]).toHaveTextContent(formatTimestamp('2026-07-25T10:34:00Z'));
+    expect(rows[0]).toHaveTextContent(formatTimestamp('2026-07-25T10:36:00Z'));
+    expect(rows[1]).not.toHaveAttribute('data-count');
   });
 });
 

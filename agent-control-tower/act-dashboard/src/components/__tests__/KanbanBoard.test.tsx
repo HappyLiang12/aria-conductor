@@ -1349,6 +1349,8 @@ describe('KanbanBoard honest query states and mobile lane selector', () => {
     const { container } = ui(qc);
 
     const select = await screen.findByRole('combobox', { name: /select lane/i });
+    // SHELL-F7: the lane row reserves the FAB's bottom-right lane on phones.
+    expect(screen.getByTestId('kanban-lane-row')).toHaveClass('pr-[72px]');
     expect(select).toHaveValue('TODO');
     expect(screen.getByText('Todo item')).toBeInTheDocument();
     expect(screen.queryByText('Review me')).not.toBeInTheDocument();
@@ -1361,6 +1363,22 @@ describe('KanbanBoard honest query states and mobile lane selector', () => {
     expect(screen.queryByText('Todo item')).not.toBeInTheDocument();
     expect(screen.queryByTestId('lane-TODO')).not.toBeInTheDocument();
     mockedMedia.mockReturnValue(false);
+  });
+
+  // SHELL-F9: 120px lane floor + 8px gap keeps all five lanes inside the 740px
+  // scroller at 1440x900 (the old 140px/12px grid overflowed by 18px).
+  it('sizes the five desktop lanes to fit the scroller without inner overflow', async () => {
+    mockedMedia.mockReturnValue(false);
+    mockedList.mockResolvedValue([baseItem({ id: 'k-1', title: 'One' })] as never);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = ui(qc);
+
+    await screen.findByTestId('lane-TODO');
+    const grid = container.querySelector('.kanban > div.grid') as HTMLElement;
+    expect(grid).not.toBeNull();
+    expect(grid.className).toContain('md:grid-cols-[repeat(5,minmax(120px,1fr))]');
+    expect(grid.className).toContain('gap-2');
+    expect(grid.className).not.toContain('minmax(140px');
   });
 });
 

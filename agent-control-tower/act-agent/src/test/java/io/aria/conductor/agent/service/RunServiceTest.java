@@ -350,6 +350,18 @@ class RunServiceTest {
     }
 
     @Test
+    void getRun_mapsConversationIdForActiveAriaThreads() {
+        UUID id = UUID.randomUUID();
+        Run run = TestDataBuilder.aRun().withId(id).withStatus(RunStatus.COMPLETED).build();
+        run.setConversationId("conv-42");
+        when(runRepository.findById(id)).thenReturn(Optional.of(run));
+
+        RunResponse response = service.getRun(id);
+
+        assertThat(response.getConversationId()).isEqualTo("conv-42");
+    }
+
+    @Test
     void getRun_returnsTheRunsToolCallsForAudit() {
         // Issue #166: an answer's tool calls must be visible on the run detail, so a
         // reader can tell a grounded answer from an ungrounded one. The progress stream is

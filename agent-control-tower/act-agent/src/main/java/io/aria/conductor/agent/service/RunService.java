@@ -605,6 +605,7 @@ public class RunService {
         return RunResponse.builder()
                 .id(run.getId())
                 .agentId(run.getAgentId())
+                .conversationId(run.getConversationId())
                 .status(run.getStatus())
                 .promptSeed(run.getPromptSeed())
                 .maxIterations(run.getMaxIterations())

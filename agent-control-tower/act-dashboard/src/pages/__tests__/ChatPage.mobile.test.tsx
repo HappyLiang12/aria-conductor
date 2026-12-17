@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -304,5 +304,28 @@ describe('ChatPage run conversations (Task 9)', () => {
 
     expect(await screen.findByText(/Failed to load this transcript/)).toBeInTheDocument();
     expect(screen.queryByText(/No messages recorded yet/)).not.toBeInTheDocument();
+  });
+
+  // ARIA-F8: an Aria-assistant run without a conversationId is a deleted-conversation
+  // ghost; active Aria conversations and non-Aria runs stay in the list.
+  it('hides detached Aria-assistant runs while keeping active and non-Aria runs', async () => {
+    const { getRunTrajectory } = await import('../../api/runs');
+    const ARIA_AGENT_ID = '00000000-0000-0000-0000-000000000001';
+    vi.mocked(getRunTrajectory).mockClear();
+    runsData = [
+      { ...run('aria-ghost'), agentId: ARIA_AGENT_ID, conversationId: null },
+      { ...run('aria-live'), agentId: ARIA_AGENT_ID, conversationId: 'conv-live' },
+      { ...run('worker-run'), agentId: 'a-1', conversationId: null },
+    ];
+    renderChat();
+
+    expect(await screen.findByTestId('thread-aria-live')).toBeInTheDocument();
+    expect(screen.getByTestId('thread-worker-run')).toBeInTheDocument();
+    expect(screen.queryByTestId('thread-aria-ghost')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.chat-ch')).toHaveLength(2);
+
+    // The ghost cannot be auto-selected: the first live thread is opened instead.
+    await waitFor(() => expect(getRunTrajectory).toHaveBeenCalledWith('aria-live'));
+    expect(getRunTrajectory).not.toHaveBeenCalledWith('aria-ghost');
   });
 });

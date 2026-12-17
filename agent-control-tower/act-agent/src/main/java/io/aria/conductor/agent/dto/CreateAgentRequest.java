@@ -7,6 +7,7 @@ import io.aria.conductor.common.runtime.WorkspaceMode;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -34,6 +35,9 @@ public class CreateAgentRequest {
     private String role;
 
     @Size(max = 120, message = "Model must be at most 120 characters")
+    @Pattern(
+            regexp = "^[A-Za-z0-9._:/@-]*$",
+            message = "Model must contain only letters, digits, spaces-free symbols . _ : / @ -")
     private String model;
 
     private String provider;

@@ -482,7 +482,9 @@ describe('Toast summaries (UX-01)', () => {
     expect(screen.getByRole('button', { name: 'View' })).toBe(view);
   });
 
-  it('shows at most five summary groups and reveals the rest through More notifications', () => {
+  // TOAST-1: the stack is bounded to three visible groups so it cannot grow
+  // over page controls; the rest stay behind the explicit disclosure.
+  it('shows at most three summary groups and reveals the rest through More notifications', () => {
     renderToast();
     emit(
       { type: 'run.completed', payload: {}, timestamp: 't0' },
@@ -494,7 +496,8 @@ describe('Toast summaries (UX-01)', () => {
       { type: 'report.generated', payload: {}, timestamp: 't6' },
     );
 
-    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(5);
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(3);
+    expect(screen.queryByText('Approval Expired')).not.toBeInTheDocument();
     expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
     expect(screen.queryByText('Report Generated')).not.toBeInTheDocument();
 
@@ -509,8 +512,27 @@ describe('Toast summaries (UX-01)', () => {
     expect(screen.getByText('Report Generated')).toBeInTheDocument();
 
     fireEvent.click(fewer);
-    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(5);
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(3);
     expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
+  });
+
+  it('keeps the container click-through, cards clickable, and offers Clear all', () => {
+    const { container } = renderToast();
+    emit(
+      { type: 'run.completed', payload: {}, timestamp: 't0' },
+      { type: 'approval.requested', payload: {}, timestamp: 't1' },
+    );
+
+    const stack = container.querySelector('.toast-container') as HTMLElement;
+    expect(stack).toHaveClass('pointer-events-none');
+    const card = container.querySelector('.toast-item') as HTMLElement;
+    expect(card).toHaveClass('pointer-events-auto');
+
+    // Clear all empties the local stack without touching persisted read state.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(0);
+    expect(markRead).not.toHaveBeenCalled();
+    expect(markAllRead).not.toHaveBeenCalled();
   });
 
   it('dismisses a local summary without marking persisted notifications read', () => {

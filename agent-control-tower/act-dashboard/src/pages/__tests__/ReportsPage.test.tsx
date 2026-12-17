@@ -141,6 +141,11 @@ describe('ReportsPage gated mutations (Task 33)', () => {
     const button = await screen.findByRole('button', { name: /Regenerate/ });
     await waitFor(() => expect(button).not.toBeDisabled());
     await userEvent.click(button);
+    // REP-F3: Regenerate is a mutating LLM call, so it opens the shared
+    // confirmation dialog and only fires from Confirm.
+    const dialog = await screen.findByRole('dialog');
+    expect(mockRegenerateReport).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
   }
 
   async function confirmArchive() {

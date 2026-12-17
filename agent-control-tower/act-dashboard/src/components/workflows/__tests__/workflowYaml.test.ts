@@ -10,7 +10,17 @@ describe('formatDuration', () => {
     expect(formatDuration(60000)).toBe('1m 0s');
     expect(formatDuration(90000)).toBe('1m 30s');
     expect(formatDuration(3599000)).toBe('59m 59s');
-    expect(formatDuration(3599500)).toBe('60m 0s');
+    // A rounded 60 minutes carries into the hours tier (WF-F3).
+    expect(formatDuration(3599500)).toBe('1h 0m 0s');
+  });
+
+  it('formats hours and days instead of raw minutes (WF-F3)', () => {
+    expect(formatDuration(3600000)).toBe('1h 0m 0s');
+    expect(formatDuration(3723000)).toBe('1h 2m 3s');
+    expect(formatDuration(185818000)).toBe('2d 3h 36m');
+    expect(formatDuration(86400000)).toBe('1d 0h 0m');
+    // Just under a day still reads as hours.
+    expect(formatDuration(86399000)).toBe('23h 59m 59s');
   });
 
   it('keeps sub-minute and missing durations readable', () => {

@@ -112,6 +112,17 @@ export function DrawerProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  // CREW-F15: the floating Aria button hides while a drawer owns the screen so
+  // it can never cover a drawer's footer Close control. CSS reads the attribute
+  // (see `body[data-drawer-open="true"] .ai-fab`), keeping AriaPanel decoupled.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const anyOpen = state.taskDrawer.open || state.agentDrawer.open;
+    if (anyOpen) document.body.dataset.drawerOpen = 'true';
+    else delete document.body.dataset.drawerOpen;
+    return () => { delete document.body.dataset.drawerOpen; };
+  }, [state.taskDrawer.open, state.agentDrawer.open]);
+
   useEffect(() => {
     const onTask = (e: Event) => {
       const detail = (e as CustomEvent<OpenTaskEventDetail>).detail;

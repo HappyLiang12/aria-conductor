@@ -101,6 +101,8 @@ function humanContextLabel(id: string): string {
  * moves to C, and an agent the roster cannot name reads "Agent unavailable"
  * instead of a short uuid or a guessed name (UX-03).
  */
+const RUN_PAGE_SIZE = 50;
+
 export function RunsPage() {
   const queryClient = useQueryClient();
   const { lastMessage } = useWebSocketContext();
@@ -112,6 +114,8 @@ export function RunsPage() {
   const [filterStatus, setFilterStatus] = useState<RunStatus | ''>('');
   const [filterAgent, setFilterAgent] = useState<string>('');
   const [expandedRun, setExpandedRun] = useState<string | null>(linkedRunId);
+  // CREW-F9: a permalink briefly highlights the row it scrolled to.
+  const [flashRunId, setFlashRunId] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<PresentedError | null>(null);
   // FULL is confirmation-gated: the control only requests it, and the dialog's
@@ -126,7 +130,7 @@ export function RunsPage() {
     approvalMode: 'AUTO',
   });
 
-  const { data: runs, isLoading, error } = useQuery({
+  const { data: runs, isLoading, error, refetch: refetchRuns } = useQuery({
     queryKey: ['runs'],
     queryFn: listRuns,
   });
@@ -252,10 +256,57 @@ export function RunsPage() {
   }) ?? []).slice().sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   const narrowRuns = useMediaQuery('(max-width: 767px)');
   const [page, setPage] = useState(1);
-  const PAGE_SIZE = 50;
-  const pageCount = Math.max(1, Math.ceil(filteredRuns.length / PAGE_SIZE));
+  const pageCount = Math.max(1, Math.ceil(filteredRuns.length / RUN_PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
-  const pagedRuns = filteredRuns.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const pagedRuns = filteredRuns.slice((safePage - 1) * RUN_PAGE_SIZE, safePage * RUN_PAGE_SIZE);
+  const runsLoaded = runs !== undefined;
+  const linkedRunMissing = Boolean(linkedRunId)
+    && !isLoading
+    && !error
+    && runsLoaded
+    && !(runs ?? []).some((r) => r.id === linkedRunId);
+
+  // CREW-F9: a permalinked run may sit off the first page (newest-first sort);
+  // jump to the page that holds it before scrolling.
+  useEffect(() => {
+    if (!linkedRunId || !runs) return;
+    const idx = filteredRuns.findIndex((r) => r.id === linkedRunId);
+    if (idx < 0) return;
+    const targetPage = Math.floor(idx / RUN_PAGE_SIZE) + 1;
+    setPage((current) => (current === targetPage ? current : targetPage));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedRunId, runs, filterStatus, filterAgent]);
+
+  // CREW-F9: scroll the expanded row into view and flash it so a deep link
+  // (or an "Open run" click) cannot leave the operator hunting off-screen.
+  useEffect(() => {
+    if (!expandedRun || !runsLoaded) return undefined;
+    const target = document.querySelector(`[data-run-id="${expandedRun}"]`);
+    if (!(target instanceof HTMLElement)) return undefined;
+    target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    setFlashRunId(expandedRun);
+    const timer = window.setTimeout(() => setFlashRunId(null), 1600);
+    return () => window.clearTimeout(timer);
+  }, [expandedRun, runsLoaded, safePage]);
+
+  /** Clears an invalid `?run=` permalink back to the unfiltered list. */
+  const clearLinkedRun = () => {
+    setExpandedRun(null);
+    const params = new URLSearchParams(searchParams);
+    params.delete('run');
+    setSearchParams(params, { replace: true });
+  };
+
+  // CREW-F10: the create response may omit the frozen core/mode until the run
+  // is admitted. The run belongs to this agent, so its frozen pair is the
+  // evidence to show instead of "runtime unknown" for the whole run.
+  const runtimeOf = (run: Run): { coreId: string | null; executionMode: string | null } => {
+    if (run.coreId || run.executionMode) {
+      return { coreId: run.coreId ?? null, executionMode: run.executionMode ?? null };
+    }
+    const agent = agentMap.get(run.agentId);
+    return { coreId: agent?.adkProvider ?? null, executionMode: agent?.executionMode ?? null };
+  };
 
   const getDuration = (run: { createdAt: string; completedAt: string | null }): string => {
     const start = new Date(run.createdAt);
@@ -267,7 +318,7 @@ export function RunsPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1400px] p-4 sm:p-6">
+    <div className="mx-auto w-full max-w-[1400px] p-4 pb-24 sm:p-6 sm:pb-24">
       <PageHeader
         title="Runs"
         description="Every run this workspace started: the frozen core it was admitted against, the usage it reported, and the evidence behind each status."
@@ -403,7 +454,26 @@ export function RunsPage() {
       />
 
       {isLoading && <StateNotice kind="loading" title="Loading runs…" />}
-      {error && <ErrorNotice presented={presentError(error, 'Failed to load runs.')} />}
+      {error && (
+        <ErrorNotice
+          presented={presentError(error, 'Failed to load runs.')}
+          onRetry={() => { void refetchRuns(); }}
+        />
+      )}
+      {linkedRunMissing && (
+        <div
+          role="status"
+          data-testid="run-not-found"
+          className="mb-3 flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm leading-[22px] text-warning"
+        >
+          <span className="min-w-0 break-words">
+            Run not found — the link may be stale, or the run was removed.
+          </span>
+          <Button type="button" variant="outline" size="sm" onClick={clearLinkedRun}>
+            Show all runs
+          </Button>
+        </div>
+      )}
 
       {!error && !isLoading && filteredRuns.length === 0 && (
         <StateNotice
@@ -425,12 +495,17 @@ export function RunsPage() {
           {narrowRuns ? (
             <div className="space-y-2" data-testid="run-cards">
               {pagedRuns.map((run) => (
-                <div key={run.id} data-testid={`run-row-${run.id}`} className="rounded-lg border border-border bg-card p-3">
+                <div
+                  key={run.id}
+                  data-testid={`run-row-${run.id}`}
+                  data-run-id={run.id}
+                  className={`rounded-lg border border-border bg-card p-3${flashRunId === run.id ? ' ring-2 ring-primary' : ''}`}
+                >
                   <div className="min-w-0 break-words text-sm font-medium text-foreground">{agentNameOf(run.agentId)}</div>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    <RuntimeBadge core={run.coreId} mode={run.executionMode} />
+                    <RuntimeBadge core={runtimeOf(run).coreId} mode={runtimeOf(run).executionMode} />
                     <StatusBadge status={run.status} />
-                    <span className="text-xs text-muted-foreground">{formatTimestamp(run.createdAt)} · {getDuration(run)}</span>
+                    <span className="text-xs text-muted-foreground" title={run.createdAt}>{formatTimestamp(run.createdAt)} · {getDuration(run)}</span>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <CopyReferenceButton variant="outline" size="xs" reference={runRef(run.id, 'run')} />
@@ -487,14 +562,14 @@ export function RunsPage() {
                     <tr
                       data-run-id={run.id}
                       data-testid={`run-row-${run.id}`}
-                      className={expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}
+                      className={`${expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}${flashRunId === run.id ? ' ring-2 ring-primary ring-inset' : ''}`}
                     >
                       <td className={`${TD_CLASS} max-w-0 truncate font-medium text-foreground`} title={agentNameOf(run.agentId)}>{agentNameOf(run.agentId)}</td>
-                      <td className={TD_CLASS}><RuntimeBadge core={run.coreId} mode={run.executionMode} /></td>
+                      <td className={TD_CLASS}><RuntimeBadge core={runtimeOf(run).coreId} mode={runtimeOf(run).executionMode} /></td>
                       <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{run.iterationCount}</td>
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{tokenUsageCell(reportedTokenCount(run))}</td>
-                      <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`}>{formatTimestamp(run.createdAt)}</td>
+                      <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
                         <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">

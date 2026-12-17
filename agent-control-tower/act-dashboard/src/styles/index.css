@@ -161,6 +161,8 @@ body {
   .ai-panel{right:12px;left:12px;width:auto;height:calc(100vh - 110px)}
 }
 .ai-fab{cursor:pointer}
+/* CREW-F15: a drawer owns the screen; the floating orb must not cover its Close control. */
+body[data-drawer-open="true"] .ai-fab{display:none}
 /* The slash menu is positioned inside the relative composer. */
 .ai-slash{position:absolute;bottom:calc(100% - 4px);left:0.85rem;right:0.85rem;z-index:100}
 /* A turn's activity stays a clipped card; the disclosure body uses tokens. */

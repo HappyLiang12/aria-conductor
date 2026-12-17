@@ -30,9 +30,11 @@ function PathActionButton({ action }: { action: { path: string; label: string } 
  * `error-notice`/`error-text`/`error-remedy` hooks and the `error-remedy` test
  * id stay as the compatibility shim.
  */
-export function ErrorNotice({ presented, className }: {
+export function ErrorNotice({ presented, className, onRetry }: {
   presented: PresentedError;
   className?: string;
+  /** CREW-F17: when the surface can re-run the failed read, offer Retry. */
+  onRetry?: () => void;
 }) {
   const { isCopied, copyToClipboard } = useCopyToClipboard();
   const action = presented.action;
@@ -68,6 +70,13 @@ export function ErrorNotice({ presented, className }: {
             {isCopied ? 'Copied' : 'Copy error details'}
           </Button>
         </AlertDescription>
+      )}
+      {onRetry && (
+        <AlertAction>
+          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+            Retry
+          </Button>
+        </AlertAction>
       )}
       {action && (
         <AlertAction>

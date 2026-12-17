@@ -60,6 +60,18 @@ describe('ErrorNotice', () => {
     expect(screen.getByRole('alert')).toHaveAttribute('data-slot', 'alert');
   });
 
+  it('offers Retry when the surface can re-run the failed read (CREW-F17)', async () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <ErrorNotice presented={{ text: 'The server could not complete this request.' }} onRetry={onRetry} />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it('renders no action button when the failure names no fixable surface', () => {
     renderNotice({ text: 'The bridge stream ended.' });
 

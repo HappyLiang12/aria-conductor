@@ -4,6 +4,7 @@ import { ChevronDown, Eraser, Sparkles, TriangleAlert } from 'lucide-react';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
+import { listProviders } from '../api/llmProviders';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { apiErrorMessage } from '../api/operatorSession';
 import { sanitizeTechnicalText } from '../utils/reference';
@@ -199,9 +200,19 @@ export default function CrewPage() {
     return next;
   };
 
-  const { data: agents, isLoading, error: queryError } = useQuery({
+  const { data: agents, isLoading, error: queryError, refetch: refetchAgents } = useQuery({
     queryKey: ['agents'],
     queryFn: listAgents,
+  });
+
+  // CREW-F13: template defaults (model/provider) may not match the provisioned
+  // LLM providers. Read the inventory while the Add Agent dialog is open so the
+  // dialog can warn before the operator hires an agent that cannot reach a model.
+  const { data: llmProviders } = useQuery({
+    queryKey: ['llm-providers'],
+    queryFn: listProviders,
+    enabled: dialogOpen,
+    retry: false,
   });
 
   const { data: templates } = useQuery({
@@ -483,6 +494,22 @@ export default function CrewPage() {
 
   const cancelRetire = () => setConfirmingRetire(false);
 
+  // CREW-F13: effective template model/provider vs the configured providers.
+  const selectedTemplate = templates?.find((t) => t.role === form.role);
+  const provisionedProviders = llmProviders ?? [];
+  const effectiveModel = form.model.trim() || selectedTemplate?.model || '';
+  const effectiveProvider = selectedTemplate?.provider ?? '';
+  const modelUnprovisioned = provisionedProviders.length > 0
+    && effectiveModel !== ''
+    && !provisionedProviders.some((p) => p.defaultModel === effectiveModel);
+  const providerUnprovisioned = provisionedProviders.length > 0
+    && effectiveProvider !== ''
+    && !provisionedProviders.some((p) => p.id === effectiveProvider || p.name === effectiveProvider);
+  const templateMismatch = modelUnprovisioned || providerUnprovisioned;
+  const provisionedModelList = provisionedProviders
+    .map((p) => (p.defaultModel ? `${p.id}/${p.defaultModel}` : p.id))
+    .join(', ');
+
   const openDialog = useCallback(() => {
     const active = document.activeElement;
     addAgentOpenerRef.current =
@@ -674,8 +701,11 @@ export default function CrewPage() {
             <div className="crew-empty px-3 py-7 text-center text-sm leading-[22px] text-muted-foreground">Loading crew…</div>
           )}
           {queryError && !isLoading && (
-            <div className="crew-empty px-3 py-7 text-center text-sm leading-[22px] text-destructive">
-              Failed to load agents. Retry from the rail.
+            <div className="px-3 py-4">
+              <ErrorNotice
+                presented={presentError(queryError, 'Failed to load agents.')}
+                onRetry={() => { void refetchAgents(); }}
+              />
             </div>
           )}
           {!isLoading && !queryError && activeAgents.length === 0 && (
@@ -792,7 +822,8 @@ export default function CrewPage() {
               Add Agent
             </h3>
             <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
-              Provision a new agent on the crew. You can refine its prompt in the drawer afterwards.
+              Provision a new agent on the crew. Its configuration and assigned skills appear in the
+              drawer afterwards.
             </p>
             <form onSubmit={handleSubmit} className={`flex flex-col gap-3 ${dialogFieldOverrides}`}>
               <Field id="add-agent-name" label="Name" error={nameError ?? undefined}>
@@ -851,6 +882,22 @@ export default function CrewPage() {
                   />
                 )}
               </Field>
+
+              {templateMismatch && (
+                <div
+                  role="status"
+                  data-testid="template-provider-warning"
+                  className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning"
+                >
+                  <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 break-words wrap-anywhere">
+                    Template default {effectiveModel || 'model'}
+                    {effectiveProvider ? ` / ${effectiveProvider}` : ''} is not among the configured
+                    LLM providers{provisionedModelList ? ` (${provisionedModelList})` : ''}. Set
+                    Model to the active provider's model so the agent reaches a provisioned LLM.
+                  </span>
+                </div>
+              )}
 
               <Field id="add-agent-core" label="Agent core">
                 {(control) => (

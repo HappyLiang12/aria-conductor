@@ -93,6 +93,17 @@ public class AgentService {
         // defaults inside the guard (the row itself is still stored as supplied below).
         assertNoRuntimeMix(request.getAdkProvider(), request.getExecutionMode());
 
+        String normalizedName = request.getName() == null ? null : request.getName().trim();
+        if (normalizedName != null && !normalizedName.isEmpty()) {
+            boolean duplicate = agentRepository.findByHealthStatusNot(HealthStatus.RETIRED).stream()
+                    .anyMatch(existing -> existing.getName() != null
+                            && normalizedName.equalsIgnoreCase(existing.getName().trim()));
+            if (duplicate) {
+                throw new IllegalStateException(
+                        "An active agent named \"" + normalizedName + "\" already exists");
+            }
+        }
+
         // Test-data provenance (V84): omitted means operator-owned. An E2E row without
         // an expiry would never become collectable, so it is refused here as well as by
         // bean validation (defense in depth for non-web callers).
@@ -102,7 +113,7 @@ public class AgentService {
         }
 
         Agent agent = Agent.builder()
-                .name(request.getName())
+                .name(normalizedName != null ? normalizedName : request.getName())
                 .description(request.getDescription())
                 .agentType(request.getAgentType())
                 .role(request.getRole())

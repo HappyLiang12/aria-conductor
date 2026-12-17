@@ -26,6 +26,12 @@ const STATE_CLASS: Record<VaultState, string> = {
   UNCONFIGURED: 'border-warning/30 bg-warning/10 text-warning',
 };
 
+const REASON_WORD: Record<string, string> = {
+  'qmd-disabled': 'external vault not configured',
+  'weknora-disabled': 'external service not configured',
+  'qmd-error': 'vault read degraded',
+};
+
 const CHIP_CLASS =
   'inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2 py-1 text-xs';
 
@@ -78,7 +84,9 @@ export function VaultHealthNotice({ scope }: { scope: VaultScope }) {
           <span className="font-medium">{source.label}</span>
           <span>{STATE_WORD[source.state]}</span>
           {source.reason && (
-            <code className="font-mono text-[10.5px] opacity-80">{source.reason}</code>
+            <span className="text-[10.5px] opacity-80">
+              {REASON_WORD[source.reason] ?? 'external read path unavailable'}
+            </span>
           )}
         </span>
       ))}

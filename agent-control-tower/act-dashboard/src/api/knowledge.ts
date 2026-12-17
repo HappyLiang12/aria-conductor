@@ -28,8 +28,11 @@ export async function reviewKnowledge(id: string, req: KnowledgeReviewRequest): 
   return data;
 }
 
-export async function promoteKnowledge(id: string): Promise<KnowledgeItem> {
-  const { data } = await client.post<KnowledgeItem>(`/api/v1/knowledge/${id}/promote`);
+export async function promoteKnowledge(
+  id: string,
+  req: { targetType: string; targetName?: string },
+): Promise<KnowledgeItem> {
+  const { data } = await client.post<KnowledgeItem>(`/api/v1/knowledge/${id}/promote`, req);
   return data;
 }
 
@@ -42,10 +45,11 @@ export async function getKnowledgeVersions(id: string): Promise<KnowledgeVersion
 export interface UpdateKnowledgeRequest {
   status?: 'APPROVED' | 'REJECTED' | 'PROMOTED';
   reason?: string;
+  targetType?: string;
 }
 export async function updateKnowledge(id: string, req: UpdateKnowledgeRequest): Promise<KnowledgeItem> {
   if (req.status === 'PROMOTED') {
-    return promoteKnowledge(id);
+    return promoteKnowledge(id, { targetType: req.targetType ?? 'GUIDELINE' });
   }
   if (req.status === 'APPROVED' || req.status === 'REJECTED') {
     return reviewKnowledge(id, { decision: req.status, reason: req.reason });

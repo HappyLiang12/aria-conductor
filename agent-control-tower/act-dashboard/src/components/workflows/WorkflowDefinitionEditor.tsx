@@ -13,6 +13,7 @@ import { Field } from '../ui/field';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import { Textarea } from '../ui/textarea';
+import { ConfirmDialog } from '../ConfirmDialog';
 import type {
   WorkflowCategory,
   WorkflowDefinition,
@@ -83,6 +84,7 @@ export function WorkflowDefinitionEditor({
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<WorkflowValidationResult | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -93,6 +95,7 @@ export function WorkflowDefinitionEditor({
     setYaml(definition?.definitionYaml ?? STARTER_YAML);
     setValidation(null);
     setValidationError(null);
+    setConfirmArchive(false);
   }, [open, definition]);
 
   const draft: WorkflowDefinitionDraft = {
@@ -104,7 +107,8 @@ export function WorkflowDefinitionEditor({
   };
   const readOnly = definition !== null && definition.status !== 'DRAFT';
   const canSubmit = !readOnly && draft.slug.length > 0 && draft.name.length > 0
-    && yaml.trim().length > 0 && !busy;
+    && yaml.trim().length > 0 && !busy && (validation === null || validation.valid);
+  const lineNumbers = yaml.split('\n').map((_, index) => index + 1).join('\n');
 
   const handleValidate = async () => {
     setValidating(true);
@@ -121,7 +125,7 @@ export function WorkflowDefinitionEditor({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
+      <DialogContent className="max-h-[90vh] w-[min(92vw,64rem)] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
         <DialogHeader>
           <DialogTitle>
             {definition
@@ -137,7 +141,7 @@ export function WorkflowDefinitionEditor({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           <Field label="Slug">
             {(control) => (
               <Input
@@ -189,19 +193,24 @@ export function WorkflowDefinitionEditor({
 
         <Field label="Definition YAML" description="Validated by the engine's workflow parser before it can be published.">
           {(control) => (
-            <Textarea
-              {...control}
-              value={yaml}
-              rows={16}
-              spellCheck={false}
-              disabled={readOnly}
-              className="min-h-80 font-mono text-xs leading-[18px]"
-              onChange={(event) => {
-                setYaml(event.target.value);
-                setValidation(null);
-                setValidationError(null);
-              }}
-            />
+            <div className="flex min-w-0 max-w-full gap-2 rounded-md border border-input bg-background">
+              <pre aria-hidden="true" className="m-0 shrink-0 overflow-hidden border-r border-border px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none">
+                {lineNumbers}
+              </pre>
+              <Textarea
+                {...control}
+                value={yaml}
+                rows={16}
+                spellCheck={false}
+                readOnly={readOnly}
+                className="workflow-editor-textarea min-h-64 min-w-0 flex-1 rounded-none border-0 bg-transparent font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
+                onChange={(event) => {
+                  setYaml(event.target.value);
+                  setValidation(null);
+                  setValidationError(null);
+                }}
+              />
+            </div>
           )}
         </Field>
 
@@ -246,8 +255,8 @@ export function WorkflowDefinitionEditor({
         )}
 
         <DialogFooter className="flex-wrap">
-          {definition && definition.status !== 'ARCHIVED' && (
-            <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onArchive}>
+          {definition && definition.status === 'DRAFT' && (
+            <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmArchive(true)}>
               Archive
             </Button>
           )}
@@ -265,6 +274,14 @@ export function WorkflowDefinitionEditor({
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmDialog
+        open={confirmArchive}
+        danger
+        title="Archive this workflow?"
+        message="Archiving removes this revision from the active catalog. Publish a new revision to restore the workflow."
+        onConfirm={() => { setConfirmArchive(false); onArchive(); }}
+        onCancel={() => setConfirmArchive(false)}
+      />
     </Dialog>
   );
 }

@@ -199,7 +199,6 @@ body.light {
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 14px;
 }
-.scheduled-jobs-page { padding: 0; }
 
 /* Knowledge: min-height, column margin and the bounded library scroll are not
    re-declared by utilities on those nodes. */
@@ -379,3 +378,10 @@ body.light {
 body.light .ai-compose-input:focus-visible { outline-color: hsl(var(--ring)); border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18); }
 .ai-compose textarea::placeholder { color: var(--text-placeholder); }
 body.light .ai-compose textarea::placeholder { color: hsl(var(--muted-foreground)); }
+
+.workflow-editor-textarea { field-sizing: fixed; }
+
+.report-main { min-width: 0; max-width: 100%; overflow-x: hidden; }
+.report-main iframe { max-width: 100%; }
+
+.memory-page [data-slot="tabs-list"] { max-width: 100%; overflow-x: auto; }

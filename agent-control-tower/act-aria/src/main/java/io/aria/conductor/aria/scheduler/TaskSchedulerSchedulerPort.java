@@ -14,7 +14,6 @@ import org.springframework.scheduling.support.CronExpression;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -63,9 +62,12 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
         cancel(job.getId());
         ScheduledFuture<?> future;
         if ("ONE_SHOT".equals(job.getScheduleType())) {
-            Duration delay = parseDuration(job.getScheduleExpression());
+            Instant at = ScheduledJobService.parseOneShotInstant(job.getScheduleExpression());
+            if (at == null) {
+                throw new IllegalArgumentException("Invalid one-shot timestamp: \"" + job.getScheduleExpression() + "\"");
+            }
             future = taskScheduler.schedule(
-                    () -> fireCallback(job), Instant.now().plus(delay));
+                    () -> fireCallback(job), at.isAfter(Instant.now()) ? at : Instant.now());
         } else {
             future = taskScheduler.schedule(
                     () -> fireCallback(job), new CronTrigger(normalizeCron(job.getScheduleExpression())));
@@ -105,22 +107,6 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
 
     private String normalizeCron(String expression) {
         return expression.trim().split("\\s+").length == 5 ? "0 " + expression : expression;
-    }
-
-    private Duration parseDuration(String expression) {
-        try {
-            String cronExpr = normalizeCron(expression);
-            CronExpression cron = CronExpression.parse(cronExpr);
-            LocalDateTime now = LocalDateTime.now();
-            LocalDateTime next = cron.next(now);
-            if (next == null)
-                throw new IllegalArgumentException("Cron expression has no future matches: " + expression);
-            return Duration.between(now, next);
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid cron expression: \"" + expression + "\"", e);
-        }
     }
 
     private void fireCallback(ScheduledJob job) {

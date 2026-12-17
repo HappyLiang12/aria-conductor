@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { cn } from 'cn';
 import type { WorkflowNodeRun } from '../../api/dynamicWorkflows';
 import { buildWorkflowGraph, formatDuration } from './workflowYaml';
+import { Button } from '../ui/button';
 
 export interface WorkflowDagGraphProps {
   definitionYaml: string | null | undefined;
@@ -58,6 +59,7 @@ export function WorkflowDagGraph({
   selectedNodeId = null,
   onSelectNode,
 }: WorkflowDagGraphProps) {
+  const [zoom, setZoom] = useState(1);
   const graph = useMemo(
     () => buildWorkflowGraph(definitionYaml, nodeRuns, activeNodeIds),
     [definitionYaml, nodeRuns, activeNodeIds],
@@ -94,8 +96,17 @@ export function WorkflowDagGraph({
   const height = PAD * 2 + maxRows * CARD_HEIGHT + Math.max(0, maxRows - 1) * ROW_GAP;
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-border bg-muted/10 p-2" data-testid="workflow-dag">
-      <div className="relative" style={{ width, height }}>
+    <div className="min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-muted/10">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
+        <Button type="button" variant="outline" size="xs" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.1).toFixed(2)))}>−</Button>
+        <span className="min-w-[3rem] text-center font-mono text-xs text-muted-foreground">{Math.round(zoom * 100)}%</span>
+        <Button type="button" variant="outline" size="xs" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, +(z + 0.1).toFixed(2)))}>+</Button>
+        <Button type="button" variant="outline" size="xs" onClick={() => setZoom(1)}>Fit</Button>
+        <span className="ml-auto text-[11px] text-muted-foreground">Scroll to explore →</span>
+      </div>
+      <div className="min-w-0 max-w-full overflow-auto p-2" data-testid="workflow-dag">
+      <div className="relative origin-top-left" style={{ width: width * zoom, height: height * zoom }}>
+        <div className="relative origin-top-left" style={{ width, height, transform: `scale(${zoom})` }}>
         <svg
           className="pointer-events-none absolute inset-0"
           width={width}
@@ -170,11 +181,11 @@ export function WorkflowDagGraph({
                     NODE_STATUS_DOT[node.status] ?? NODE_STATUS_DOT.PENDING,
                   )}
                 />
-                <span className="truncate text-[13px] leading-5 font-semibold text-foreground">
+                <span className="truncate text-[13px] leading-5 font-semibold text-foreground" title={node.title}>
                   {node.title}
                 </span>
               </span>
-              <span className="truncate font-mono text-[11px] leading-4 text-muted-foreground">
+              <span className="truncate font-mono text-[11px] leading-4 text-muted-foreground" title={`${node.id} · ${node.kind}`}>
                 {node.id} · {node.kind}
               </span>
               <span className="flex w-full items-center justify-between gap-2 text-[11px] leading-4 text-muted-foreground">
@@ -187,6 +198,8 @@ export function WorkflowDagGraph({
             </button>
           );
         })}
+        </div>
+      </div>
       </div>
     </div>
   );

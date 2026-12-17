@@ -5,6 +5,7 @@ import type { QueryPhase } from '../../utils/queryState';
 import { StateNotice } from '../StateNotice';
 import { StatusBadge } from '../StatusBadge';
 import { Select } from '../ui/select';
+import { formatTimestamp } from '../../utils/formatTime';
 
 export interface WorkflowRunListProps {
   runs: WorkflowRun[];
@@ -27,7 +28,7 @@ const STATUSES: Array<WorkflowRunStatus | 'ALL'> = [
 
 function formatCreatedAt(iso: string): string {
   const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? iso : new Date(parsed).toLocaleString();
+  return Number.isNaN(parsed) ? iso : formatTimestamp(iso);
 }
 
 /** The run ledger, newest first; a row click drives the inspector. */

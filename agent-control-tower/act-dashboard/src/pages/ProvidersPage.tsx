@@ -77,7 +77,7 @@ function NotChecked() {
 function MonoValue({ value, title }: { value: string; title?: string }) {
   return (
     <span
-      className="font-mono text-xs break-words wrap-anywhere text-muted-foreground"
+      className="font-mono text-xs whitespace-nowrap text-muted-foreground"
       title={title ?? value}
     >
       {value}
@@ -133,9 +133,14 @@ export function ProvidersPage() {
         title="Agent Providers"
         description="Read-only inventory of the agent cores this build registers and the backend each agent is frozen to. Core and execution mode are configured in Configure → Runtime."
         actions={
-          <Button type="button" variant="outline" onClick={() => openConfigure('runtime')}>
-            Open Configure → Runtime
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => openConfigure('llm')}>
+              LLM Providers → Configure
+            </Button>
+            <Button type="button" variant="outline" onClick={() => openConfigure('runtime')}>
+              Open Configure → Runtime
+            </Button>
+          </div>
         }
       />
 

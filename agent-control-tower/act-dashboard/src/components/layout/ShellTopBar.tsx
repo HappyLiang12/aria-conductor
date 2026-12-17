@@ -224,7 +224,7 @@ export function ShellTopBar() {
       <SidebarTrigger />
       <div className="flex min-w-0 flex-col leading-tight">
         <span className="truncate text-sm font-semibold text-foreground">Aria Conductor</span>
-        <span className="truncate text-xs text-muted-foreground">Local</span>
+        <span className="hidden truncate text-xs text-muted-foreground sm:inline">Local</span>
       </div>
 
       <div className="ml-2 flex min-w-0 flex-wrap items-center gap-1.5">
@@ -300,7 +300,7 @@ export function ShellTopBar() {
       </div>
 
       <div className="flex items-center gap-1.5 pl-2">
-        <Badge variant="ghost" className="font-normal text-muted-foreground tabular-nums" aria-label="Current time">
+        <Badge variant="ghost" className="hidden font-normal text-muted-foreground tabular-nums sm:inline-flex" aria-label="Current time">
           {formatClock(now, true)}
         </Badge>
         <NotificationBell />

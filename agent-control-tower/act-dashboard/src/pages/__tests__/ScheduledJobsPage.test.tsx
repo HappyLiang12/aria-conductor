@@ -183,5 +183,24 @@ describe('ScheduledJobsPage cron preview (JOB-F5)', () => {
     await previewFor('0 9 * * 8');
 
     expect(screen.getByText('Invalid expression')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+
+  // Spring accepts 6-field cron with a leading seconds column; the preview
+  // drops seconds and previews the remaining 5 fields instead of blocking it.
+  it('previews a 6-field Spring cron (leading seconds) and keeps Create enabled', async () => {
+    const items = await previewFor('0 0 9 * * *');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
+  it('still rejects field counts other than 5 or 6', async () => {
+    await previewFor('0 0 9 * * * *');
+
+    expect(screen.getByText('Invalid expression')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
   });
 });

@@ -43,13 +43,24 @@ class AgentTemplateServiceTest {
                 .filteredOn(t -> List.of("ba", "dev", "qa").contains(t.getId()))
                 .allSatisfy(t -> {
                     assertThat(t.getAgentType()).isEqualTo(AgentType.ADK);
-                    assertThat(t.getProvider()).isEqualTo("alibaba");
+                    // CREW-F13: no hardcoded model/provider aliases; the agent
+                    // inherits the active LLM provider's default.
+                    assertThat(t.getModel()).isEmpty();
+                    assertThat(t.getProvider()).isEmpty();
                     // Task 18 cutover: the removed langchain provider is never a template
                     // default; the templates seed the supported orca core.
                     assertThat(t.getAdkProvider()).isEqualTo("orca");
                     assertThat(t.getLabel()).isNotBlank();
                     assertThat(t.getDescription()).isNotBlank();
                 });
+    }
+
+    @Test
+    void listTemplates_neverCarriesAHardcodedModelOrProviderAlias() {
+        assertThat(service.listTemplates()).allSatisfy(t -> {
+            assertThat(t.getModel()).isEmpty();
+            assertThat(t.getProvider()).isEmpty();
+        });
     }
 
     @Test
@@ -84,7 +95,9 @@ class AgentTemplateServiceTest {
 
         assertThat(dev.getRole()).isEqualTo("dev");
         assertThat(dev.getLabel()).isEqualTo("Developer Agent");
-        assertThat(dev.getModel()).isEqualTo("ali-copilot");
+        // CREW-F13: the created agent inherits the active provider default rather
+        // than a stale ali-copilot/alibaba pair.
+        assertThat(dev.getModel()).isEmpty();
     }
 
     @ParameterizedTest

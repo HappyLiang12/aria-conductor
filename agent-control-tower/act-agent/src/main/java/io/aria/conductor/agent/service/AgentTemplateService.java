@@ -14,6 +14,13 @@ import java.util.Map;
 @Service
 public class AgentTemplateService {
 
+    /**
+     * CREW-F13: templates deliberately record no model or provider, so an agent
+     * created from a template inherits the active LLM provider's default (the PA
+     * starter pack always worked this way). Hardcoded aliases such as
+     * {@code ali-copilot} / {@code alibaba} would otherwise travel into every new
+     * agent even when that provider is not provisioned.
+     */
     private static final Map<String, CreateAgentRequest> TEMPLATES = Map.of(
             "ba", CreateAgentRequest.builder()
                     .name("Business Analyst Agent")
@@ -21,8 +28,8 @@ public class AgentTemplateService {
                             + "and produces structured specification documents")
                     .agentType(AgentType.ADK)
                     .role("ba")
-                    .model("ali-copilot")
-                    .provider("alibaba")
+                    .model("")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
             "dev", CreateAgentRequest.builder()
@@ -31,8 +38,8 @@ public class AgentTemplateService {
                             + "and reviews diffs against project conventions")
                     .agentType(AgentType.ADK)
                     .role("dev")
-                    .model("ali-copilot")
-                    .provider("alibaba")
+                    .model("")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
             "qa", CreateAgentRequest.builder()
@@ -41,12 +48,11 @@ public class AgentTemplateService {
                             + "and screens evidence packs before release")
                     .agentType(AgentType.ADK)
                     .role("qa")
-                    .model("ali-copilot")
-                    .provider("alibaba")
+                    .model("")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
-            // PA Starter Pack: the personal-assistant specialists deliberately
-            // record no model, so the crew surfaces the active provider default.
+            // PA Starter Pack: the personal-assistant specialists.
             "inbox", CreateAgentRequest.builder()
                     .name("Inbox Triage Agent")
                     .description("Triages email threads, drafts concise replies, "
@@ -54,7 +60,7 @@ public class AgentTemplateService {
                     .agentType(AgentType.ADK)
                     .role("inbox")
                     .model("")
-                    .provider("alibaba")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
             "calendar", CreateAgentRequest.builder()
@@ -64,7 +70,7 @@ public class AgentTemplateService {
                     .agentType(AgentType.ADK)
                     .role("calendar")
                     .model("")
-                    .provider("alibaba")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
             "travel", CreateAgentRequest.builder()
@@ -74,7 +80,7 @@ public class AgentTemplateService {
                     .agentType(AgentType.ADK)
                     .role("travel")
                     .model("")
-                    .provider("alibaba")
+                    .provider("")
                     .adkProvider("orca")
                     .build(),
             "errands", CreateAgentRequest.builder()
@@ -84,7 +90,7 @@ public class AgentTemplateService {
                     .agentType(AgentType.ADK)
                     .role("errands")
                     .model("")
-                    .provider("alibaba")
+                    .provider("")
                     .adkProvider("orca")
                     .build()
     );

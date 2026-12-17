@@ -84,6 +84,7 @@ export function WorkflowDefinitionEditor({
   const [validation, setValidation] = useState<WorkflowValidationResult | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [yamlScrollTop, setYamlScrollTop] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +96,7 @@ export function WorkflowDefinitionEditor({
     setValidation(null);
     setValidationError(null);
     setConfirmArchive(false);
+    setYamlScrollTop(0);
   }, [open, definition]);
 
   const draft: WorkflowDefinitionDraft = {
@@ -193,17 +195,23 @@ export function WorkflowDefinitionEditor({
 
         <Field label="Definition YAML" description="Validated by the engine's workflow parser before it can be published.">
           {(control) => (
-            <div className="flex min-w-0 max-w-full gap-2 rounded-md border border-input bg-background">
-              <pre aria-hidden="true" className="m-0 shrink-0 overflow-hidden border-r border-border px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none">
-                {lineNumbers}
-              </pre>
+            <div className="flex min-w-0 max-w-full gap-2 overflow-hidden rounded-md border border-input bg-background">
+              <div className="h-64 max-h-80 shrink-0 overflow-hidden border-r border-border" aria-hidden="true">
+                <pre
+                  className="m-0 px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none"
+                  style={{ transform: `translateY(-${yamlScrollTop}px)` }}
+                >
+                  {lineNumbers}
+                </pre>
+              </div>
               <Textarea
                 {...control}
                 value={yaml}
                 rows={16}
                 spellCheck={false}
                 readOnly={readOnly}
-                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
+                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
+                onScroll={(event) => setYamlScrollTop(event.currentTarget.scrollTop)}
                 onChange={(event) => {
                   setYaml(event.target.value);
                   setValidation(null);

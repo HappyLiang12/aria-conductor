@@ -133,13 +133,13 @@ export function Layout() {
     <DrawerProvider>
       <SidebarProvider open={sidebarOpen} onOpenChange={setSidebarOpen}>
         <AppSidebar />
-        <SidebarInset>
+        <SidebarInset className="min-w-0">
           <div className="top-stack" ref={stackRef}>
             <ShellTopBar />
             <MobileNav />
             <ConnectionBanner />
           </div>
-          <div className="content">
+          <div className="content min-w-0 max-w-full overflow-x-clip">
             <Outlet />
           </div>
         </SidebarInset>

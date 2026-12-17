@@ -1190,7 +1190,7 @@ RunExecutionBindingRepository bindings,
                 persistState(runtime, ControlState.PAUSED.name());
                 runtime.recordVerifiedControl(ControlState.PAUSED.name());
             } else {
-                recordPendingControl(runtime, ControlState.PAUSED, refusal("Pause", runId, ack));
+                recordPendingControl(runtime, ControlState.PAUSED, refusal("Pause", ack));
             }
             return ack;
         });
@@ -1211,7 +1211,7 @@ RunExecutionBindingRepository bindings,
                 persistState(runtime, ControlState.RUNNING.name());
                 runtime.recordVerifiedControl(ControlState.RUNNING.name());
             } else {
-                recordPendingControl(runtime, ControlState.RUNNING, refusal("Resume", runId, ack));
+                recordPendingControl(runtime, ControlState.RUNNING, refusal("Resume", ack));
             }
             return ack;
         });
@@ -1360,10 +1360,23 @@ RunExecutionBindingRepository bindings,
         return new ControlAck(frozen, false);
     }
 
-    private static String refusal(String action, UUID runId, ControlAck ack) {
-        return action + " refused for run " + runId + ": the core reported "
-                + (ack == null ? "no acknowledgement" : ack.state())
-                + " (verified=" + (ack != null && ack.verified()) + ")";
+    /**
+     * Plain-language refusal for an unverified pause or resume. This reason ends up in
+     * the API's 409 message, so it says what happened in operator words -- no internal
+     * control-state enum or {@code verified=false} flag -- and names the alternative.
+     */
+    private static String refusal(String action, ControlAck ack) {
+        String requested = action.toLowerCase(java.util.Locale.ROOT);
+        if (ack == null) {
+            return "the core did not respond to the " + requested + " request; cancel the run instead";
+        }
+        String state = ack.state() == null ? "running" : ack.state().name().toLowerCase(java.util.Locale.ROOT);
+        if (!ack.verified()) {
+            return "the core is still " + state + " and did not confirm the " + requested
+                    + "; cancel the run instead";
+        }
+        return "the core reported " + state + " instead of confirming the " + requested
+                + "; cancel the run instead";
     }
 
     private static String stopRefusal(UUID runId, StopProof proof) {

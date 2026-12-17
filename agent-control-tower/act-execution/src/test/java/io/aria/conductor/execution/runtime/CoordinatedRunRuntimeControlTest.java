@@ -85,12 +85,12 @@ class CoordinatedRunRuntimeControlTest {
                 CompletableFuture.completedFuture(new ControlAck(ControlState.RUNNING, false)));
         when(coordinator.pendingControl(runId)).thenReturn(Optional.of(new RunRuntimeRegistry.ControlRequest(
                 ControlState.PAUSED, Instant.now(),
-                "Pause refused for run " + runId + ": the core reported RUNNING (verified=false)")));
+                "the core is still running and did not confirm the pause; cancel the run instead")));
 
         assertThatThrownBy(() -> control.pause(runId))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("was not paused")
-                .hasMessageContaining("the core reported RUNNING (verified=false)");
+                .hasMessageContaining("the core is still running and did not confirm the pause");
     }
 
     @Test

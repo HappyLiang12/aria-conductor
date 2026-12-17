@@ -723,7 +723,7 @@ class CoreExecutionServiceTest {
         assertThat(binding.getRuntimeState()).isEqualTo("RUNNING/BACKEND_SUSPEND");
         assertThat(service.pendingControl(RUN)).hasValue(new RunRuntimeRegistry.ControlRequest(
                 ControlState.PAUSED, NOW,
-                "Pause refused for run " + RUN + ": the core reported RUNNING (verified=false)"));
+                "the core is still running and did not confirm the pause; cancel the run instead"));
         verify(permissions, never()).manualPause(RUN);
     }
 

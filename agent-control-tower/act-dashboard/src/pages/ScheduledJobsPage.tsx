@@ -55,7 +55,10 @@ function getNextCronRuns(expr: string, count = 3): Date[] | null {
     const hrs = parseCronField(fields[1], 0, 23);
     const days = parseCronField(fields[2], 1, 31);
     const months = parseCronField(fields[3], 1, 12);
-    const dows = parseCronField(fields[4], 0, 6); // 0=Sunday
+    // Spring accepts both 0 and 7 for Sunday (0=Sunday); collapse 7 onto 0 so
+    // `0 9 * * 7` previews as valid instead of being filtered out as out of range.
+    const dows = [...new Set(parseCronField(fields[4], 0, 7).map((v) => (v === 7 ? 0 : v)))]
+      .sort((a, b) => a - b);
 
     const results: Date[] = [];
     const from = new Date();

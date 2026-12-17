@@ -605,12 +605,16 @@ export default function CrewPage() {
       return;
     }
     const selectedTemplate = templates?.find((t) => t.role === form.role);
+    // CREW-F13: templates leave provider empty to inherit the active LLM provider
+    // default. Never substitute a hardcoded alias (e.g. 'openai') for that empty
+    // default -- omit provider so the backend resolves the active provider.
+    const templateProvider = selectedTemplate?.provider?.trim() || undefined;
     const body: CreateAgentRequest = {
       name,
       agentType: selectedTemplate?.agentType || 'ADK',
       role: form.role,
       model: form.model.trim() || selectedTemplate?.model || undefined,
-      provider: selectedTemplate?.provider || 'openai',
+      provider: templateProvider,
       description: selectedTemplate?.description,
       // Guarded by `selectionError`: the id was validated against the live
       // provider inventory, which is the same source the admission policy uses.

@@ -152,3 +152,36 @@ describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument();
   });
 });
+
+// JOB-F5: the preview parser must accept the same day-of-week grammar Spring
+// does (7 is Sunday), so an expression the backend accepts is never previewed
+// as invalid.
+describe('ScheduledJobsPage cron preview (JOB-F5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListJobs.mockResolvedValue([]);
+  });
+
+  async function previewFor(expression: string) {
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ New Job' }));
+    fireEvent.change(screen.getByLabelText('Schedule Expression'), {
+      target: { value: expression },
+    });
+    return document.querySelectorAll('.cron-preview-item');
+  }
+
+  it('previews day-of-week 7 as Sunday instead of reporting it invalid', async () => {
+    const items = await previewFor('0 9 * * 7');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+  });
+
+  it('still rejects a day-of-week value Spring does not accept (8)', async () => {
+    await previewFor('0 9 * * 8');
+
+    expect(screen.getByText('Invalid expression')).toBeInTheDocument();
+  });
+});

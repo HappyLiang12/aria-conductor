@@ -46,6 +46,18 @@ interface ChatMessage {
 }
 
 // ---------- Helpers ----------
+/** The built-in Aria assistant id (AriaConstants.ARIA_AGENT_ID on the backend). */
+const ARIA_AGENT_ID = '00000000-0000-0000-0000-000000000001';
+
+/**
+ * ARIA-F8: an Aria-assistant run with no conversationId is a deleted-conversation
+ * ghost, not a live thread. Active Aria conversation runs carry the id and every
+ * non-Aria run stays visible regardless.
+ */
+function isDetachedAriaRun(run: Run): boolean {
+  return run.agentId === ARIA_AGENT_ID && !run.conversationId;
+}
+
 const ROLE_AVATAR_MAP: Record<string, string> = {
   coder: 'dev',
   developer: 'dev',
@@ -180,7 +192,7 @@ export default function ChatPage() {
   // Build threads from runs
   const threads: ChatThread[] = useMemo(() => {
     if (!runs) return [];
-    return runs.map((run): ChatThread => {
+    return runs.filter((run) => !isDetachedAriaRun(run)).map((run): ChatThread => {
       const agent = agentMap.get(run.agentId);
       const operatorName = 'Operator';
       const agentName = agent?.name ?? 'Agent unavailable';

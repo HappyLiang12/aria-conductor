@@ -484,3 +484,36 @@ describe('ReportsPage archived visibility (Delete soft-archive)', () => {
     expect(showArchivedToggle()).not.toBeChecked();
   });
 });
+
+describe('ReportsPage Generate Report dialog', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListReports.mockResolvedValue([REPORT]);
+    mockGetReportHtml.mockResolvedValue('<html><body>brief</body></html>');
+  });
+
+  it('closes on Escape when no generation is pending', async () => {
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ Generate Report' }));
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Generate New Report' })).not.toBeInTheDocument());
+  });
+
+  it('ignores Escape while generation is pending', async () => {
+    mockGenerateReport.mockReturnValue(new Promise(() => {}));
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ Generate Report' }));
+    await userEvent.type(screen.getByLabelText('Title *'), 'New Brief');
+    await userEvent.type(screen.getByLabelText('Topic / Prompt *'), 'Summarise the quarter');
+    await userEvent.click(screen.getByRole('button', { name: '✦ Generate' }));
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
+  });
+});

@@ -168,6 +168,20 @@ class RunControllerTest extends WebMvcTestBase {
     }
 
     @Test
+    void getRun_serializesConversationIdForActiveAriaThreads() throws Exception {
+        // ARIA-F8: the dashboard distinguishes an active Aria conversation run
+        // (conversationId present) from a deleted-conversation ghost (null).
+        UUID id = UUID.randomUUID();
+        RunResponse response = run(id, UUID.randomUUID(), RunStatus.COMPLETED);
+        response.setConversationId("conv-42");
+        when(runService.getRun(id)).thenReturn(response);
+
+        mvc.perform(get("/api/v1/runs/" + id))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationId").value("conv-42"));
+    }
+
+    @Test
     void getRun_returns404WhenMissing() throws Exception {
         UUID id = UUID.randomUUID();
         when(runService.getRun(id)).thenThrow(new ResourceNotFoundException("Run", id));

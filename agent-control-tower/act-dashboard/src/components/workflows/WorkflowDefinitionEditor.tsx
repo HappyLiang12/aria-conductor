@@ -13,7 +13,6 @@ import { Field } from '../ui/field';
 import { Input } from '../ui/input';
 import { Select } from '../ui/select';
 import { Textarea } from '../ui/textarea';
-import { ConfirmDialog } from '../ConfirmDialog';
 import type {
   WorkflowCategory,
   WorkflowDefinition,
@@ -124,7 +123,8 @@ export function WorkflowDefinitionEditor({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] w-[min(92vw,64rem)] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
         <DialogHeader>
           <DialogTitle>
@@ -203,7 +203,7 @@ export function WorkflowDefinitionEditor({
                 rows={16}
                 spellCheck={false}
                 readOnly={readOnly}
-                className="workflow-editor-textarea min-h-64 min-w-0 flex-1 rounded-none border-0 bg-transparent font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
+                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
                 onChange={(event) => {
                   setYaml(event.target.value);
                   setValidation(null);
@@ -274,15 +274,47 @@ export function WorkflowDefinitionEditor({
           </Button>
         </DialogFooter>
       </DialogContent>
-      <ConfirmDialog
+      </Dialog>
+      {/* WF-F4: nested Base UI dialog, not the shared inline ConfirmDialog,
+          because the outer editor's modal marks DOM outside its portal inert
+          (aria-hidden + data-base-ui-inert), which would strand a sibling
+          overlay and make Confirm unreachable. Nested Base UI dialogs share
+          the stack and keep the topmost popup interactive. */}
+      <Dialog
         open={confirmArchive}
-        danger
-        title="Archive this workflow?"
-        message="Archiving removes this revision from the active catalog. Publish a new revision to restore the workflow."
-        onConfirm={() => { setConfirmArchive(false); onArchive(); }}
-        onCancel={() => setConfirmArchive(false)}
-      />
-    </Dialog>
+        onOpenChange={(next) => {
+          if (!next) setConfirmArchive(false);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[85vh] w-[min(92vw,28rem)] max-w-[calc(100vw-2rem)] overflow-y-auto"
+          data-testid="workflow-archive-confirm"
+        >
+          <DialogHeader>
+            <DialogTitle>Archive this workflow?</DialogTitle>
+            <DialogDescription>
+              Archiving removes this revision from the active catalog. Publish a new revision to restore the workflow.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmArchive(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setConfirmArchive(false);
+                onArchive();
+              }}
+            >
+              Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

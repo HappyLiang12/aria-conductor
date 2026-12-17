@@ -210,7 +210,7 @@ export function WorkflowsPage() {
     ?? errorMessage(cancelMutation.error);
 
   return (
-    <PageFrame>
+    <PageFrame className="overflow-x-clip">
       <PageHeader
         title="Workflows"
         description="Declarative, runnable workflows: author the YAML, launch a run, and recover it from a single page."

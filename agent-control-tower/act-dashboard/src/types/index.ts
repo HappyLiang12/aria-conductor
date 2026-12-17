@@ -74,6 +74,12 @@ export interface Agent {
 export interface Run {
   id: string;
   agentId: string;
+  /**
+   * The Aria chat conversation this run belongs to. Absent/null on older
+   * backends and on detached runs (deleted-conversation ghosts or dispatched
+   * children); ChatPage hides detached Aria runs from its thread list.
+   */
+  conversationId?: string | null;
   status: RunStatus;
   promptSeed: string;
   maxIterations: number;

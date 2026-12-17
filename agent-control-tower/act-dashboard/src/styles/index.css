@@ -381,7 +381,12 @@ body.light .ai-compose-input:focus-visible { outline-color: hsl(var(--ring)); bo
 .ai-compose textarea::placeholder { color: var(--text-placeholder); }
 body.light .ai-compose textarea::placeholder { color: hsl(var(--muted-foreground)); }
 
-.workflow-editor-textarea { field-sizing: fixed; }
+.workflow-editor-textarea {
+  field-sizing: fixed !important;
+  height: 16rem;
+  max-height: 20rem;
+  overflow-y: auto;
+}
 
 .report-main { min-width: 0; max-width: 100%; overflow-x: hidden; }
 .report-main iframe { max-width: 100%; }

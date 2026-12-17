@@ -178,8 +178,8 @@ export function ProvidersPage() {
                 <tr>
                   <th className={TH_CLASS}>ID</th>
                   <th className={TH_CLASS}>Display Name</th>
-                  <th className={TH_CLASS}>Capability</th>
-                  <th className={TH_CLASS}>Default</th>
+                  <th className={`${TH_CLASS} hidden sm:table-cell`}>Capability</th>
+                  <th className={`${TH_CLASS} hidden sm:table-cell`}>Default</th>
                   <th className={TH_CLASS}>Health</th>
                 </tr>
               </thead>
@@ -203,7 +203,7 @@ export function ProvidersPage() {
                           {p.displayName}
                         </span>
                       </td>
-                      <td className={TD_CLASS}>
+                      <td className={`${TD_CLASS} hidden sm:table-cell`}>
                         <Badge
                           variant="outline"
                           title={p.supportsTaskExecution ? 'Supports task execution' : 'Turn-based core only'}
@@ -212,7 +212,7 @@ export function ProvidersPage() {
                           {p.supportsTaskExecution ? 'Task' : 'Turn'}
                         </Badge>
                       </td>
-                      <td className={TD_CLASS}>
+                      <td className={`${TD_CLASS} hidden sm:table-cell`}>
                         {p.isDefault ? (
                           <Badge
                             variant="secondary"

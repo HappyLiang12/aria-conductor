@@ -209,6 +209,20 @@ export function ReportsPage() {
     },
   });
 
+  // Escape dismisses the Generate Report dialog while a generation is not
+  // pending (the backdrop and Cancel already close it the same way).
+  useEffect(() => {
+    if (!showCreate || generateMutation.isPending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCreate(false);
+        setCreateError(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCreate, generateMutation.isPending]);
+
   const amendMutation = useMutation({
     mutationFn: ({ id, instruction }: { id: string; instruction: string }) =>
       amendReport(id, { instruction }),

@@ -281,10 +281,46 @@ describe('WorkflowsPage', () => {
     expect(yaml).toHaveAttribute('readonly');
     expect(yaml).not.toBeDisabled();
     expect(yaml).toHaveValue(QUOTE_YAML);
+    // Bounded, scrollable editor: a long YAML document must not stretch the
+    // dialog to thousands of pixels.
+    expect(yaml).toHaveClass('workflow-editor-textarea', 'h-64', 'max-h-80', 'overflow-auto');
 
     // WF-F4: Archive is a draft-only action; the read-only inspector hides it.
     expect(within(dialog).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument();
     expect(mockArchiveDefinition).not.toHaveBeenCalled();
+  });
+
+  // WF-F4: a DRAFT definition archives only through the shared confirmation;
+  // cancelling leaves the draft intact and confirming calls archiveDefinition.
+  it('archives a DRAFT definition only after confirming in the shared dialog', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order v2');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit YAML' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit quote-to-order-next' });
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    expect(mockArchiveDefinition).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole('dialog', { name: 'Archive this workflow?' });
+
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(mockArchiveDefinition).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
+    const confirmAgain = await screen.findByRole('dialog', { name: 'Archive this workflow?' });
+    await userEvent.click(within(confirmAgain).getByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(mockArchiveDefinition).toHaveBeenCalledWith('def-draft'));
+    expect(mockArchiveDefinition).toHaveBeenCalledTimes(1);
+    expect(mockArchiveDefinition).not.toHaveBeenCalledWith('def-active');
+  });
+
+  it('clips page-level horizontal overflow when a run inspector is open', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+
+    const heading = screen.getByRole('heading', { name: 'Workflows' });
+    expect(heading.closest('.overflow-x-clip')).not.toBeNull();
   });
 
   it('validates YAML and creates a draft revision', async () => {    mockValidateYaml

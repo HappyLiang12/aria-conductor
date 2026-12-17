@@ -140,6 +140,27 @@ describe('ProvidersPage C inventory (Task 12)', () => {
     expect(capability).toHaveClass('text-xs', 'leading-[18px]', 'normal-case');
   });
 
+  // MOB-F2: below sm the Capability and Default columns are hidden so the
+  // inventory fits a 390px viewport without horizontal scrolling; the ID stays
+  // nowrap monospace and the remaining columns wrap.
+  it('hides the Capability and Default columns below sm', async () => {
+    ui();
+    const providerRow = (await screen.findByText('OpenCode')).closest('tr') as HTMLElement;
+    const headers = await screen.findAllByRole('columnheader');
+    const capabilityHeader = headers.find((header) => header.textContent === 'Capability') as HTMLElement;
+    const defaultHeader = headers.find((header) => header.textContent === 'Default') as HTMLElement;
+    expect(capabilityHeader).toHaveClass('hidden', 'sm:table-cell');
+    expect(defaultHeader).toHaveClass('hidden', 'sm:table-cell');
+
+    const capabilityCell = within(providerRow).getByText('Task').closest('td') as HTMLElement;
+    expect(capabilityCell).toHaveClass('hidden', 'sm:table-cell');
+    const defaultCell = within(providerRow).getByText('Default').closest('td') as HTMLElement;
+    expect(defaultCell).toHaveClass('hidden', 'sm:table-cell');
+
+    const idValue = within(providerRow).getByText('opencode');
+    expect(idValue).toHaveClass('font-mono', 'whitespace-nowrap');
+  });
+
   it('wraps long provider, agent and core labels instead of truncating them', async () => {
     const { listAdkProviders } = await import('../../api/adk');
     const { listAgents } = await import('../../api/agents');

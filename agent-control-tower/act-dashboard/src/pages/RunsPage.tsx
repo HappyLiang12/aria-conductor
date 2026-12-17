@@ -35,7 +35,7 @@ const TH_CLASS =
   'border-b border-border bg-muted/40 px-3.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
 const TD_CLASS = 'border-b border-border px-3.5 py-2.5 text-sm align-middle';
 
-const FILTER_CONTROL = 'w-auto! min-w-[9.5rem]';
+const FILTER_CONTROL = 'w-auto! min-w-[9.5rem] max-w-[14rem] truncate';
 
 /**
  * H2: how a turn's context was assembled (`GET /memory/runs/{id}/context-manifest`)

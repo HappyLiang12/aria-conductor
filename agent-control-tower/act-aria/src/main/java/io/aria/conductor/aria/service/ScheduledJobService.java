@@ -79,7 +79,9 @@ public class ScheduledJobService {
         ScheduledJobEntity entity = jobRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found: " + id));
         Instant now = Instant.now();
-        entity.setStatus("ACTIVE");
+        // Resolve the next fire BEFORE mutating: a resume that cannot schedule
+        // (expired/malformed one-shot, invalid cron) must leave the paused row
+        // untouched -- the refusal is a rollback, not a half-applied ACTIVE status.
         Instant nextFireAt = computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now);
         if (nextFireAt == null) {
             if ("ONE_SHOT".equalsIgnoreCase(entity.getScheduleType())) {
@@ -88,6 +90,7 @@ public class ScheduledJobService {
             }
             throw new IllegalArgumentException("Invalid cron expression: \"" + entity.getScheduleExpression() + "\"");
         }
+        entity.setStatus("ACTIVE");
         entity.setNextFireAt(nextFireAt);
         entity.setUpdatedAt(now);
         ScheduledJobEntity saved = jobRepository.save(entity);

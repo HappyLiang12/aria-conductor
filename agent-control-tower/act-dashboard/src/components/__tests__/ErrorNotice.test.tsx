@@ -95,8 +95,16 @@ describe('ErrorNotice', () => {
     expect(slot.className).toContain('flex');
     const retry = within(slot).getByRole('button', { name: 'Retry' });
     expect(within(slot).getByRole('button', { name: /LLM Providers/ })).toBeInTheDocument();
-    // The wider two-button group reserves a matching right gutter.
-    expect(alert.className).toContain('has-data-[slot=alert-action]:pr-72');
+    // The wider two-button group reserves a matching right gutter at sm+ only;
+    // below sm the actions flow inline and the gutter is dropped so the copy
+    // keeps the narrow-screen width.
+    expect(alert.className).toContain('sm:has-data-[slot=alert-action]:pr-72');
+    expect(alert.className).not.toMatch(/(?:^|\s)has-data-\[slot=alert-action\]:pr-72/);
+    expect(slot.className).toContain('max-sm:static');
+    expect(slot.className).toContain('max-sm:mt-2');
+    expect(slot.className).toContain('max-sm:justify-start');
+    expect(slot.className).toContain('justify-start');
+    expect(slot.className).toContain('sm:justify-end');
 
     await userEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);

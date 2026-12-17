@@ -249,6 +249,18 @@ describe('presentError redacts technical ids from visible text', () => {
     expect(presented.rawText).toContain(uuid);
   });
 
+  it('rewrites the developer-facing generic 500 body and keeps the raw text (CREW-F17)', () => {
+    const raw = 'An unexpected error occurred. Check the backend log for the stack trace.';
+    const presented = presentError(
+      { response: { status: 500, data: { message: raw } } },
+      'x',
+    );
+
+    expect(presented.text).toMatch(/server could not complete this request/i);
+    expect(presented.text).not.toMatch(/stack trace/i);
+    expect(presented.rawText).toBe(raw);
+  });
+
   it('keeps clean text untouched, with no copy affordance', () => {
     const presented = presentError(
       { response: { status: 500, data: { message: 'store unavailable' } } },

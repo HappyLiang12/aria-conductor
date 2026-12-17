@@ -156,3 +156,19 @@ describe('DrawerContext Escape handling (regression)', () => {
     expect(getByTestId('task-open').textContent).toBe('true');
   });
 });
+
+// CREW-F15: the floating Aria button hides while a drawer is open (CSS reads
+// `body[data-drawer-open="true"]`), so it cannot cover the drawer's Close.
+describe('DrawerContext FAB clearance (CREW-F15)', () => {
+  it('publishes data-drawer-open while a drawer is open and clears it after', () => {
+    const { getByTestId } = render(
+      <DrawerProvider>
+        <Probe />
+      </DrawerProvider>,
+    );
+    expect(document.body.dataset.drawerOpen).toBeUndefined();
+
+    act(() => getByTestId('open-agent').click());
+    expect(document.body.dataset.drawerOpen).toBe('true');
+  });
+});

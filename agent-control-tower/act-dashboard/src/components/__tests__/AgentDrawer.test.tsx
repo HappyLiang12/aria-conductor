@@ -1042,3 +1042,34 @@ describe('AgentDrawer focus return and stop confirmation (Task 10)', () => {
     expect(box).toHaveValue('Draft instruction that must survive');
   });
 });
+
+// CREW-F12: the persisted `config` column is text, so the drawer must parse a
+// JSON-string config instead of showing every value as "—".
+describe('AgentDrawer config display (CREW-F12)', () => {
+  afterEach(() => {
+    drawerState.open = true;
+    drawerState.agentId = 'a-1';
+    agentFixture.byId = {};
+  });
+
+  it('parses a JSON-string config and shows its values', async () => {
+    drawerState.open = true;
+    drawerState.agentId = 'a-2';
+    agentFixture.byId = {
+      'a-2': {
+        ...agentFixture.fallback,
+        id: 'a-2',
+        name: 'Config Agent',
+        config: '{"maxToolCallRounds":15,"temperature":0.2}',
+      },
+    };
+    ui();
+
+    const summary = await screen.findByText('Config');
+    const details = summary.closest('details') as HTMLElement;
+    expect(details).not.toBeNull();
+    expect(within(details).getByText('15')).toBeInTheDocument();
+    expect(within(details).getByText('temperature')).toBeInTheDocument();
+    expect(within(details).getByText('0.2')).toBeInTheDocument();
+  });
+});

@@ -82,7 +82,9 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
 } {
   switch (health) {
     case 'HEALTHY':
-      return { label: 'Active', className: 'border-success bg-success-surface text-success' };
+      // CREW-F18: same word the drawer's StatusBadge uses ("Healthy") so one
+      // lifecycle value never reads two ways across the crew surfaces.
+      return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
     case 'DEGRADED':
       return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };
     case 'UNHEALTHY':
@@ -158,7 +160,8 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   // exactly two honest signals for that — the recorded model (or none) and the
   // last recorded health probe — so those are what the card shows. There is no
   // version or heartbeat field to show, and none is invented.
-  const lastProbedLabel = agent.lastProbedAt ? formatTimestamp(agent.lastProbedAt) : 'never probed';
+  // CREW-F18: "Never probed" instead of the old "last probed never probed".
+  const lastProbedLabel = agent.lastProbedAt ? formatTimestamp(agent.lastProbedAt) : 'Never probed';
   const lifecycleTitle =
     `Lifecycle state — set at creation or retire (recorded ${formatTimestamp(agent.createdAt)}), `
     + 'not a live heartbeat.';
@@ -245,7 +248,7 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
         )}
         {onSelect && (
           <label
-            className="ml-auto inline-flex min-h-11 cursor-pointer items-center justify-center px-1"
+            className="ml-auto inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center px-1"
             title={`Select ${displayName} for bulk retire`}
             onClick={(e) => e.stopPropagation()}
           >
@@ -325,7 +328,7 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           className="ml-auto min-w-0 shrink-0 truncate"
           title="Last recorded health probe of this agent's core — not a live heartbeat."
         >
-          last probed {lastProbedLabel}
+          {agent.lastProbedAt ? `last probed ${lastProbedLabel}` : lastProbedLabel}
         </span>
       </div>
     </article>

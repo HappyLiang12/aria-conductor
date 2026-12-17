@@ -38,6 +38,16 @@ export interface PresentedError {
   code?: string;
 }
 
+/**
+ * CREW-F17: the backend's catch-all 500 body is developer-facing ("An unexpected
+ * error occurred. Check the backend log for the stack trace."). Operators get
+ * user copy instead; the server text stays one click away as Copy error details.
+ */
+const GENERIC_SERVER_FAULT_PATTERN =
+  /check the backend log for the stack trace|an unexpected error occurred/i;
+const SERVER_FAULT_TEXT =
+  'The server could not complete this request. Retry in a moment; if it keeps failing, copy the error details and check the server log.';
+
 const LLM_ACTION: ErrorAction = { tab: 'llm', label: 'Open Configure → LLM Providers' };
 const RUNTIME_ACTION: ErrorAction = { tab: 'runtime', label: 'Open Configure → Runtime' };
 const CONFIG_ACTION: ErrorAction = { tab: 'config', label: 'Open Configure → System Config' };
@@ -166,7 +176,8 @@ export function presentRunError(
 
 /** An API error (axios shape) mapped to its backend text, surface and next step. */
 export function presentError(error: unknown, fallback: string): PresentedError {
-  const text = apiErrorMessage(error, fallback);
+  const rawText = apiErrorMessage(error, fallback);
+  const text = GENERIC_SERVER_FAULT_PATTERN.test(rawText) ? SERVER_FAULT_TEXT : rawText;
   const data = (error as { response?: { data?: { surface?: unknown; code?: unknown } } } | undefined)
     ?.response?.data;
   const surface = typeof data?.surface === 'string' ? data.surface : undefined;
@@ -175,7 +186,7 @@ export function presentError(error: unknown, fallback: string): PresentedError {
   const safe = sanitizeTechnicalText(text);
   return {
     text: safe,
-    ...(safe !== text ? { rawText: text } : {}),
+    ...(safe !== rawText ? { rawText } : {}),
     action: errorActionForSurface(surface) ?? errorActionFor(text),
     code,
     ...(remedy !== null ? { remedy } : {}),

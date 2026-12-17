@@ -103,6 +103,38 @@ describe('RunsPage run traceability (H2)', () => {
     expect(await screen.findByText('Context Manifest')).toBeInTheDocument();
   });
 
+  it('scrolls a permalinked run into view and flashes its row (CREW-F9)', async () => {
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      value: scrollSpy,
+      configurable: true,
+    });
+    try {
+      ui(['/runs?run=r-2']);
+
+      await screen.findByText('Tokens Used');
+      await waitFor(() => expect(scrollSpy).toHaveBeenCalled());
+      expect(scrollSpy.mock.calls[0][0]).toMatchObject({ block: 'center' });
+      const row = document.querySelector('[data-run-id="r-2"]') as HTMLElement;
+      expect(row).not.toBeNull();
+      expect(row.className).toContain('ring-2');
+    } finally {
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView;
+    }
+  });
+
+  it('reports an unknown ?run= id inline and offers a reset (CREW-F9)', async () => {
+    ui(['/runs?run=missing-run']);
+
+    const notice = await screen.findByTestId('run-not-found');
+    expect(notice).toHaveTextContent(/run not found/i);
+    expect(notice).not.toHaveTextContent('missing-run');
+
+    fireEvent.click(within(notice).getByRole('button', { name: /show all runs/i }));
+    await waitFor(() => expect(screen.queryByTestId('run-not-found')).not.toBeInTheDocument());
+    expect(await screen.findByTestId('run-row-r-2')).toBeInTheDocument();
+  });
+
   it('offers an "Open run" permalink that opens that run and keeps Copy reference', async () => {
     ui();
 

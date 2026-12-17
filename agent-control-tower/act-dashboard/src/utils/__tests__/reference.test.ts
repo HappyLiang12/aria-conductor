@@ -47,6 +47,15 @@ describe('sanitizeTechnicalText', () => {
     expect(out).toBe('TASK failed');
   });
 
+  it('strips ANSI SGR escape codes from tool output (SHELL-F6)', () => {
+    const raw = 'run failed: \u001b[93m\u001b[1m! \u001b[0mpermission requested: external_directory (/tmp/*); auto-rejecting';
+    expect(sanitizeTechnicalText(raw)).toBe(
+      'run failed: ! permission requested: external_directory (/tmp/*); auto-rejecting',
+    );
+    // ESC-less SGR fragments (as some logs persist them) are stripped too.
+    expect(sanitizeTechnicalText('[31mred[0m')).toBe('red');
+  });
+
   it('leaves ordinary prose untouched', () => {
     expect(sanitizeTechnicalText('Provider health check reported unhealthy'))
       .toBe('Provider health check reported unhealthy');

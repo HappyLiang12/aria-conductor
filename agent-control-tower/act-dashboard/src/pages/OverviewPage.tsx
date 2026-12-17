@@ -160,8 +160,8 @@ export default function OverviewPage() {
           data-testid="overview-grid"
           className={
             reviewId
-              ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0!'
-              : 'overview-grid grid grid-cols-1! items-start gap-4 p-0! min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
+              ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0! pb-20'
+              : 'overview-grid grid grid-cols-1! items-start gap-4 p-0! pb-20 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
           }
         >
         <div className="overview-main flex min-w-0 flex-col gap-4" data-overview-column>

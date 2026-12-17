@@ -40,7 +40,12 @@ function formatTime(iso: string): string {
  * touching the backend contract those rows are pinned to.
  */
 function humanizeDetails(details: string): string {
-  return sanitizeTechnicalText(details).replace(/ of type ADK created/gi, ' created');
+  const clean = sanitizeTechnicalText(details).replace(/ of type ADK created/gi, ' created');
+  // SHELL-F11: "Run completed with status: COMPLETED" restates the action;
+  // keep only the status token.
+  const completed = clean.match(/^(?:run\s+)?completed with status:\s*(\S+)$/i);
+  if (completed) return `status ${completed[1]}`;
+  return clean;
 }
 
 function describe(ev: ActivityEvent): string {
@@ -48,8 +53,58 @@ function describe(ev: ActivityEvent): string {
     ? ev.resourceType.charAt(0).toUpperCase() + ev.resourceType.slice(1)
     : 'Event';
   const action = ev.action ? ev.action.replace(/_/g, ' ') : 'updated';
-  const extra = ev.details ? ` — ${humanizeDetails(ev.details).slice(0, 60)}` : '';
+  const detail = ev.details ? humanizeDetails(ev.details) : '';
+  // A status that merely repeats the action ("Run · complete — status COMPLETE")
+  // adds no signal, so it is dropped rather than printed twice.
+  if (
+    detail.startsWith('status ')
+    && action.replace(/\s+/g, '').toLowerCase() === detail.slice('status '.length).toLowerCase()
+  ) {
+    return `${subject} · ${action}`;
+  }
+  const extra = detail ? ` — ${detail.slice(0, 60)}` : '';
   return `${subject} · ${action}${extra}`;
+}
+
+interface ActivityGroup {
+  message: string;
+  variant: ActivityVariant | null;
+  count: number;
+  /** Event timestamps in arrival order (newest first). */
+  times: string[];
+}
+
+/**
+ * SHELL-F11: the audit feed repeats the same event once per run (8/10 rows read
+ * "Run completed with status: COMPLETED"). Consecutive identical events fold
+ * into one counted row spanning their time range.
+ */
+export function groupActivity(events: ActivityEvent[]): ActivityGroup[] {
+  const groups: ActivityGroup[] = [];
+  for (const ev of events) {
+    const message = describe(ev);
+    const variant = eventVariant(ev.resourceType, ev.action);
+    const last = groups[groups.length - 1];
+    if (last && last.message === message && last.variant === variant) {
+      last.count += 1;
+      last.times.push(ev.timestamp);
+    } else {
+      groups.push({ message, variant, count: 1, times: [ev.timestamp] });
+    }
+  }
+  return groups;
+}
+
+function groupTimeLabel(group: ActivityGroup): string {
+  if (group.count === 1) return formatTime(group.times[0]);
+  const parsed = group.times
+    .map((t) => ({ t, ms: Date.parse(t) }))
+    .filter((p) => !Number.isNaN(p.ms))
+    .sort((a, b) => a.ms - b.ms);
+  if (parsed.length < 2) return formatTime(group.times[0]);
+  const start = formatTime(parsed[0].t);
+  const end = formatTime(parsed[parsed.length - 1].t);
+  return start === end ? start : `${start}–${end}`;
 }
 
 export default function ActivityTimeline() {
@@ -73,6 +128,7 @@ export default function ActivityTimeline() {
 
   const phase = queryPhase({ data: events, isPending, isError, isSuccess });
   const recent: ActivityEvent[] = (events ?? []).slice(0, 10);
+  const groups = groupActivity(recent);
 
   return (
     <section className="flex flex-col gap-2" id="panel-timeline">
@@ -96,15 +152,15 @@ export default function ActivityTimeline() {
               <Link to="/runs" className="font-medium text-primary hover:underline">Open runs</Link>
             </div>
           )}
-          {recent.map((ev, idx) => {
-            const variant = eventVariant(ev.resourceType, ev.action);
+          {groups.map((group, idx) => {
+            const { variant } = group;
             return (
               <div
-                key={`${ev.timestamp}-${idx}`}
+                key={`${group.times[0]}-${idx}`}
                 data-testid="activity-event"
                 data-variant={variant ?? undefined}
+                data-count={group.count > 1 ? group.count : undefined}
                 className="flex min-w-0 gap-3 border-b border-border/60 py-2 last:border-0"
-                title={ev.conversationId ? 'Conversation activity' : undefined}
               >
                 <span
                   aria-hidden="true"
@@ -114,13 +170,22 @@ export default function ActivityTimeline() {
                   data-activity-time
                   className="w-28 shrink-0 text-[12px] leading-[18px] text-muted-foreground tabular-nums"
                 >
-                  {formatTime(ev.timestamp)}
+                  {groupTimeLabel(group)}
                 </div>
                 <div
                   data-activity-message
                   className="min-w-0 text-[13px] leading-5 break-words text-card-foreground"
                 >
-                  {describe(ev)}
+                  {group.message}
+                  {group.count > 1 && (
+                    <span
+                      data-activity-count
+                      className="ml-1.5 rounded-sm bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-[14px] text-muted-foreground"
+                      title={`${group.count} consecutive identical events`}
+                    >
+                      ×{group.count}
+                    </span>
+                  )}
                 </div>
               </div>
             );

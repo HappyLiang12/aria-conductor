@@ -187,9 +187,10 @@ describe('ActivityTimeline', () => {
   // time range, and a status that repeats the action is not printed twice.
   it('collapses consecutive identical events into one counted row with a time range', async () => {
     getActivity.mockResolvedValue([
-      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:36:00Z' }),
-      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:35:00Z' }),
-      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:34:00Z' }),
+      // The audit emits uppercase action + status; both say the same thing.
+      makeEvent({ action: 'COMPLETE', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:36:00Z' }),
+      makeEvent({ action: 'COMPLETE', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:35:00Z' }),
+      makeEvent({ action: 'COMPLETE', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:34:00Z' }),
       makeEvent({ resourceType: 'agent', action: 'created', details: "Agent 'Atlas' of type ADK created", timestamp: '2026-07-25T10:33:00Z' }),
     ]);
     renderTimeline();
@@ -197,13 +198,43 @@ describe('ActivityTimeline', () => {
     const rows = await screen.findAllByTestId('activity-event');
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveAttribute('data-count', '3');
-    expect(rows[0]).toHaveTextContent('Run · complete');
-    expect(rows[0]).not.toHaveTextContent(/completed with status/i);
+    expect(rows[0]).toHaveTextContent('Run · COMPLETE');
+    // The redundant "status COMPLETED" token is gone, not merely reworded.
+    expect(rows[0]).not.toHaveTextContent(/status/i);
     expect(rows[0]).toHaveTextContent('×3');
     // The time column spans the folded events chronologically.
     expect(rows[0]).toHaveTextContent(formatTimestamp('2026-07-25T10:34:00Z'));
     expect(rows[0]).toHaveTextContent(formatTimestamp('2026-07-25T10:36:00Z'));
     expect(rows[1]).not.toHaveAttribute('data-count');
+  });
+
+  it('drops a restated status across case and verb stems, keeps a distinct status', async () => {
+    getActivity.mockResolvedValue([
+      makeEvent({ action: 'COMPLETE', details: 'Run completed with status: COMPLETED', timestamp: '2026-07-25T10:36:00Z' }),
+      makeEvent({ action: 'COMPLETE', details: 'Run completed with status: FAILED', timestamp: '2026-07-25T10:35:00Z' }),
+      makeEvent({ action: 'run_completed', details: 'Run completed with status: COMPLETE', timestamp: '2026-07-25T10:34:00Z' }),
+    ]);
+    renderTimeline();
+
+    const rows = await screen.findAllByTestId('activity-event');
+    expect(rows).toHaveLength(3);
+    const messageOf = (row: HTMLElement) => row.querySelector('[data-activity-message]')?.textContent;
+    expect(messageOf(rows[0])).toBe('Run · COMPLETE');
+    // A status that differs from the action is real information: keep it.
+    expect(rows[1]).toHaveTextContent('Run · COMPLETE — status FAILED');
+    expect(messageOf(rows[2])).toBe('Run · run completed');
+  });
+
+  it('keeps the conversation affordance title when an event carries a conversation id', async () => {
+    getActivity.mockResolvedValue([
+      makeEvent({ action: 'complete', details: 'Run completed with status: COMPLETED', conversationId: 'conv-1', timestamp: '2026-07-25T10:36:00Z' }),
+      makeEvent({ action: 'started', resourceId: 'x1', timestamp: '2026-07-25T10:30:00Z' }),
+    ]);
+    renderTimeline();
+
+    const rows = await screen.findAllByTestId('activity-event');
+    expect(rows[0]).toHaveAttribute('title', 'Conversation activity');
+    expect(rows[1]).not.toHaveAttribute('title');
   });
 });
 

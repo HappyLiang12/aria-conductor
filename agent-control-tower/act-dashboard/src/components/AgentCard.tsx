@@ -73,8 +73,8 @@ function initialsOf(name: string): string {
 
 /**
  * Health is the stored lifecycle/health flag, presented honestly: an absent
- * flag is Unknown (not the optimistic "Active"), and UNHEALTHY is its own
- * state rather than being folded into Retired (UX-3).
+ * flag is Unknown (never an optimistic "Active" or "Healthy"), and UNHEALTHY
+ * is its own state rather than being folded into Retired (UX-3).
  */
 function healthPresentation(health: AgentHealthStatus | undefined): {
   label: string;
@@ -82,8 +82,8 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
 } {
   switch (health) {
     case 'HEALTHY':
-      // CREW-F18: same word the drawer's StatusBadge uses ("Healthy") so one
-      // lifecycle value never reads two ways across the crew surfaces.
+      // CREW-F18: same word AgentTeam and the drawer's StatusBadge use
+      // ("Healthy") so one lifecycle value never reads two ways.
       return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
     case 'DEGRADED':
       return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };

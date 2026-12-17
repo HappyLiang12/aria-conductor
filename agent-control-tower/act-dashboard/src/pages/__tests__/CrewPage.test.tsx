@@ -843,6 +843,40 @@ describe('CrewPage template provider mismatch (CREW-F13)', () => {
     const warning = await within(dialog).findByTestId('template-provider-warning');
     expect(warning).toHaveTextContent(/ali-copilot/);
     expect(warning).toHaveTextContent(/alibaba/);
+    expect(warning).toHaveTextContent(/Template default/);
     expect(warning).toHaveTextContent(/ds\/deepseek-flash/);
+  });
+
+  it('names an operator-typed model as the Model, not a template default', async () => {
+    const { listAgents, getTemplates } = await import('../../api/agents');
+    const { listProviders } = await import('../../api/llmProviders');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 't-qa', label: 'QA', agentType: 'ADK', role: 'qa',
+        model: 'ali-copilot', provider: 'alibaba', adkProvider: 'orca', description: '',
+      },
+    ]);
+    (listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 'ds', name: 'ds', type: 'OPENAI', baseUrl: '', apiKeyMasked: '',
+        defaultModel: 'deepseek-flash', defaultMaxTokens: 4096, active: true,
+        createdAt: '2026-01-01T00:00:00Z', updatedAt: null,
+      },
+    ]);
+
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    await within(dialog).findByRole('option', { name: 'QA' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'qa');
+
+    const modelInput = within(dialog).getByLabelText(/Model/);
+    fireEvent.change(modelInput, { target: { value: 'gpt-4o-mini' } });
+
+    const warning = await within(dialog).findByTestId('template-provider-warning');
+    await waitFor(() => expect(warning).toHaveTextContent('Model gpt-4o-mini'));
+    expect(warning).toHaveTextContent(/template provider alibaba/);
+    expect(warning).not.toHaveTextContent(/Template default/);
   });
 });

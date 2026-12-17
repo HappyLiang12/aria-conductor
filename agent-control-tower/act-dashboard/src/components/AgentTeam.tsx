@@ -43,7 +43,9 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
 } {
   switch (health) {
     case 'HEALTHY':
-      return { label: 'Active', className: 'border-success bg-success-surface text-success' };
+      // Same word the crew card and drawer StatusBadge use ("Healthy") so one
+      // lifecycle value never reads two ways across the crew surfaces.
+      return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
     case 'DEGRADED':
       return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };
     case 'UNHEALTHY':

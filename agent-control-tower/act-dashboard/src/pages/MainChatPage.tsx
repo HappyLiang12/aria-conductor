@@ -502,17 +502,22 @@ export default function MainChatPage() {
     () => typeof window !== 'undefined' && window.innerWidth <= 900,
   );
   const narrowChat = useMediaQuery('(max-width: 900px)');
+  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  const [pendingFullMode, setPendingFullMode] = useState(false);
   // ARIA-F7: the mobile conversations overlay closes on Escape as well as the
   // scrim tap, so it can never trap the operator on a phone.
+  // A ConfirmDialog (delete conversation / Full approval mode) owns Escape
+  // while it is open: the press dismisses the dialog and the overlay underneath
+  // must stay open instead of collapsing with it.
   useEffect(() => {
     if (!narrowChat || sidebarCollapsed) return;
+    if (pendingDelete !== null || pendingFullMode) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setSidebarCollapsed(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [narrowChat, sidebarCollapsed]);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
+  }, [narrowChat, sidebarCollapsed, pendingDelete, pendingFullMode]);
   // The mode shown in the composer and sent with each turn; the ref is what the
   // long-lived `trackedStream` reads, so a change applies to the next turn
   // without rebuilding the adapter (the runtime captures it at mount).
@@ -522,7 +527,6 @@ export default function MainChatPage() {
   // active run keeps until it settles; null means no run or a re-adopted run
   // whose recorded mode the active-run read does not expose.
   const [activeRunMode, setActiveRunMode] = useState<ApprovalMode | null>(null);
-  const [pendingFullMode, setPendingFullMode] = useState(false);
 
   const { progress, replay } = useLiveProgress(activeRunId);
   const { subscribe } = useWebSocketContext();

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ErrorNotice, RunErrorNotice } from '../ErrorNotice';
@@ -69,6 +69,36 @@ describe('ErrorNotice', () => {
     );
 
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Retry and a configure action in one non-overlapping action slot', async () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <ErrorNotice
+          presented={{
+            text: 'The server could not complete this request.',
+            action: { tab: 'llm', label: 'Open Configure → LLM Providers' },
+          }}
+          onRetry={onRetry}
+        />
+      </MemoryRouter>,
+    );
+
+    const alert = screen.getByRole('alert');
+    // Both controls live in ONE action group: two sibling AlertActions are both
+    // absolutely positioned top-right and would cover each other.
+    const slots = alert.querySelectorAll('[data-slot="alert-action"]');
+    expect(slots).toHaveLength(1);
+    const slot = slots[0] as HTMLElement;
+    expect(slot.className).toContain('flex');
+    const retry = within(slot).getByRole('button', { name: 'Retry' });
+    expect(within(slot).getByRole('button', { name: /LLM Providers/ })).toBeInTheDocument();
+    // The wider two-button group reserves a matching right gutter.
+    expect(alert.className).toContain('has-data-[slot=alert-action]:pr-72');
+
+    await userEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 

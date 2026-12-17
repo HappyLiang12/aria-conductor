@@ -159,9 +159,12 @@ export default function OverviewPage() {
         <div
           data-testid="overview-grid"
           className={
+            // SHELL-F10: `pb-20` must stay effective. A `p-0!` reset on the same
+            // element outranks it (important beats a longhand utility), so the
+            // padding is spelled out without any important shorthand.
             reviewId
-              ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 p-0! pb-20'
-              : 'overview-grid grid grid-cols-1! items-start gap-4 p-0! pb-20 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
+              ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 px-0 pt-0 pb-20'
+              : 'overview-grid grid grid-cols-1! items-start gap-4 px-0 pt-0 pb-20 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
           }
         >
         <div className="overview-main flex min-w-0 flex-col gap-4" data-overview-column>

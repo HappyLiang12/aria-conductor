@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router-dom';
+import { cn } from 'cn';
 import {
   openConfigure,
   presentRunError,
@@ -38,13 +39,21 @@ export function ErrorNotice({ presented, className, onRetry }: {
 }) {
   const { isCopied, copyToClipboard } = useCopyToClipboard();
   const action = presented.action;
+  const hasActionSlot = Boolean(onRetry || action);
   // A sanitized message keeps the raw server text one click away; an
   // unmangled message keeps the notice exactly as it was (no stray button).
   const rawText = presented.rawText;
   return (
     <Alert
       variant="destructive"
-      className={className ? `error-notice ${className}` : 'error-notice'}
+      className={cn(
+        'error-notice',
+        // The action slot is absolutely positioned in the top-right corner.
+        // Two buttons (Retry + a configure action) need the wider gutter so
+        // they stay clear of the title/description instead of covering them.
+        onRetry && action && 'has-data-[slot=alert-action]:pr-72',
+        className,
+      )}
     >
       <AlertTitle className="error-text text-sm font-medium break-words">
         {presented.text}
@@ -71,16 +80,16 @@ export function ErrorNotice({ presented, className, onRetry }: {
           </Button>
         </AlertDescription>
       )}
-      {onRetry && (
-        <AlertAction>
-          <Button type="button" variant="outline" size="sm" onClick={onRetry}>
-            Retry
-          </Button>
-        </AlertAction>
-      )}
-      {action && (
-        <AlertAction>
-          {('tab' in action
+      {hasActionSlot && (
+        // One flex action group: two sibling AlertActions both absolute
+        // top-right would stack on top of each other.
+        <AlertAction className="flex flex-wrap items-center justify-end gap-2">
+          {onRetry && (
+            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+          {action && ('tab' in action
             ? (
               <Button
                 type="button"

@@ -43,24 +43,6 @@ import {
   type ToolCallMessagePartComponent,
   useAuiState,
 } from "@assistant-ui/react";
-
-/**
- * ARIA-F5: a message's timeline timestamp, formatted with the dashboard's
- * single timestamp rule. Absent or invalid dates render nothing.
- */
-function MessageTimestamp({ createdAt }: { createdAt: Date | undefined }) {
-  if (!(createdAt instanceof Date) || Number.isNaN(createdAt.getTime())) return null;
-  return (
-    <time
-      data-slot="aui_message-timestamp"
-      dateTime={createdAt.toISOString()}
-      title={createdAt.toISOString()}
-      className="font-mono text-[11px] leading-[16px] tabular-nums"
-    >
-      {formatTimestamp(createdAt.toISOString())}
-    </time>
-  );
-}
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -92,6 +74,24 @@ import {
   type FC,
   type PropsWithChildren,
 } from "react";
+
+/**
+ * ARIA-F5: a message's timeline timestamp, formatted with the dashboard's
+ * single timestamp rule. Absent or invalid dates render nothing.
+ */
+function MessageTimestamp({ createdAt }: { createdAt: Date | undefined }) {
+  if (!(createdAt instanceof Date) || Number.isNaN(createdAt.getTime())) return null;
+  return (
+    <time
+      data-slot="aui_message-timestamp"
+      dateTime={createdAt.toISOString()}
+      title={createdAt.toISOString()}
+      className="font-mono text-[11px] leading-[16px] tabular-nums"
+    >
+      {formatTimestamp(createdAt.toISOString())}
+    </time>
+  );
+}
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 

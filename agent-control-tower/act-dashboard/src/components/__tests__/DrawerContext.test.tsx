@@ -4,13 +4,14 @@ import { DrawerProvider, useDrawerContext, TASK_DRAWER_EVENT } from '../DrawerCo
 
 /** Probe that exposes drawer state + open/close actions for assertions. */
 function Probe() {
-  const { state, openTaskDrawer, openAgentDrawer } = useDrawerContext();
+  const { state, openTaskDrawer, openAgentDrawer, closeAgentDrawer } = useDrawerContext();
   return (
     <div>
       <span data-testid="task-open">{String(state.taskDrawer.open)}</span>
       <span data-testid="agent-open">{String(state.agentDrawer.open)}</span>
       <button data-testid="open-task" onClick={() => openTaskDrawer('k-1')} />
       <button data-testid="open-agent" onClick={() => openAgentDrawer('a-1')} />
+      <button data-testid="close-agent" onClick={() => closeAgentDrawer()} />
       {/* A focusable control inside an open drawer (real DOM class contract):
           Escape typed here must not slam the drawer shut. */}
       {state.agentDrawer.open && (
@@ -170,5 +171,11 @@ describe('DrawerContext FAB clearance (CREW-F15)', () => {
 
     act(() => getByTestId('open-agent').click());
     expect(document.body.dataset.drawerOpen).toBe('true');
+
+    // Closing the drawer (its Close control / Escape) clears the flag so the
+    // floating Aria button comes back.
+    act(() => getByTestId('close-agent').click());
+    expect(getByTestId('agent-open').textContent).toBe('false');
+    expect(document.body.dataset.drawerOpen).toBeUndefined();
   });
 });

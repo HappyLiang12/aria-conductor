@@ -380,6 +380,38 @@ describe('MainChatPage', () => {
     }
   });
 
+  it('keeps the mobile conversations overlay open when Escape closes a confirm dialog', async () => {
+    mockDelete.mockResolvedValue(undefined);
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 900px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderPage();
+      await screen.findByRole('button', { name: 'Deploy the crew' });
+      expect(screen.getByRole('button', { name: /hide conversations/i })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Delete conversation Deploy the crew/i }));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+      // Escape closes the dialog (it owns the key) — the overlay underneath
+      // must not collapse with it, or the operator loses their place.
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('button', { name: /hide conversations/i })).toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('enables Send as soon as the composer has text and sends on click', async () => {
     holdStream();
     renderPage();

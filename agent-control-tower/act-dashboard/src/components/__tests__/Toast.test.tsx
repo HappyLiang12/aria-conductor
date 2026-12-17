@@ -503,6 +503,9 @@ describe('Toast summaries (UX-01)', () => {
 
     const more = screen.getByRole('button', { name: 'More notifications' });
     expect(more).toHaveAttribute('aria-expanded', 'false');
+    // The stack is pointer-events-none; the disclosure must opt back in or it
+    // is unclickable on the rendered page.
+    expect(more).toHaveClass('pointer-events-auto');
     fireEvent.click(more);
 
     const fewer = screen.getByRole('button', { name: 'Fewer notifications' });
@@ -527,6 +530,10 @@ describe('Toast summaries (UX-01)', () => {
     expect(stack).toHaveClass('pointer-events-none');
     const card = container.querySelector('.toast-item') as HTMLElement;
     expect(card).toHaveClass('pointer-events-auto');
+
+    // Top-level controls in the click-through stack opt back in like the cards.
+    const clearAll = container.querySelector('.toast-clear-all') as HTMLElement;
+    expect(clearAll).toHaveClass('pointer-events-auto');
 
     // Clear all empties the local stack without touching persisted read state.
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));

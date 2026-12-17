@@ -319,7 +319,10 @@ export function Toast() {
           type="button"
           variant="ghost"
           size="sm"
-          className="toast-more"
+          // The stack is click-through (pointer-events-none); the disclosure is
+          // a top-level control like the cards and Clear all, so it must opt
+          // back in or it can never be clicked.
+          className="toast-more pointer-events-auto"
           aria-expanded={expanded}
           aria-controls={expanded ? moreId : undefined}
           onClick={() => setExpanded((value) => !value)}

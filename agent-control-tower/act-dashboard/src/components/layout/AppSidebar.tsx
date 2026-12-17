@@ -171,6 +171,9 @@ export function AppSidebar() {
                             data-view={view}
                             aria-current={active(path) ? 'page' : undefined}
                             className={`${RAIL_LINK}${active(path) ? ` ${RAIL_ACTIVE}` : ''}`}
+                            onClick={() => {
+                              if (isMobile && openMobile) setOpenMobile(false);
+                            }}
                           />
                         }
                       >

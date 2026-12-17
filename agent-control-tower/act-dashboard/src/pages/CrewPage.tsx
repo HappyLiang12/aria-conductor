@@ -560,6 +560,10 @@ export default function CrewPage() {
       setNameError('Name is required');
       return;
     }
+    if (name.length > 100) {
+      setNameError('Name must be 100 characters or fewer');
+      return;
+    }
     setNameError(null);
     if (submissionBlocked) {
       // The blocking selection problem is already rendered in the dialog and the
@@ -797,6 +801,7 @@ export default function CrewPage() {
                     {...control}
                     autoFocus
                     value={form.name}
+                    maxLength={100}
                     placeholder="e.g. Atlas-7 · Release Steward"
                     className={dialogControlClass}
                     onChange={(e) => {
@@ -839,6 +844,7 @@ export default function CrewPage() {
                   <Input
                     {...control}
                     value={form.model}
+                    maxLength={120}
                     placeholder="e.g. gpt-4o-mini"
                     className={dialogControlClass}
                     onChange={(e) => setForm({ ...form, model: e.target.value })}

@@ -7,6 +7,7 @@ import io.aria.conductor.common.runtime.WorkspaceMode;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -22,6 +23,7 @@ import java.util.Map;
 public class CreateAgentRequest {
 
     @NotBlank(message = "Agent name is required")
+    @Size(max = 100, message = "Agent name must be at most 100 characters")
     private String name;
 
     private String description;
@@ -31,6 +33,7 @@ public class CreateAgentRequest {
 
     private String role;
 
+    @Size(max = 120, message = "Model must be at most 120 characters")
     private String model;
 
     private String provider;

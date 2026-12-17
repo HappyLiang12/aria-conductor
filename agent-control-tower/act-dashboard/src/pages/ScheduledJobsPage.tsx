@@ -7,6 +7,7 @@ import type { ScheduledJob, CreateScheduledJobRequest, JobCategory, JobStatus } 
 import { apiErrorMessage } from '../api/operatorSession';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar } from '../components/layout/FilterBar';
+import { PageFrame } from '../components/layout/PageFrame';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -42,7 +43,7 @@ function parseCronField(field: string, min: number, max: number): number[] {
       if (!isNaN(v)) values.add(v);
     }
   }
-  return [...values].sort((a, b) => a - b);
+  return [...values].filter((value) => value >= min && value <= max).sort((a, b) => a - b);
 }
 
 /** Compute the next N fire times from a 5-field cron expression. */
@@ -58,25 +59,24 @@ function getNextCronRuns(expr: string, count = 3): Date[] | null {
 
     const results: Date[] = [];
     const from = new Date();
-    from.setSeconds(0, 0);
-    from.setMinutes(from.getMinutes() + 1); // start from next minute
+    from.setUTCSeconds(0, 0);
+    from.setUTCMinutes(from.getUTCMinutes() + 1); // start from next minute (cron is UTC)
 
-    // search forward up to 2 years
-    const limit = new Date(from);
-    limit.setFullYear(limit.getFullYear() + 2);
+    // bound the minute scan (JOB-F5): 366 days is more than enough for a valid cron
+    const limit = new Date(from.getTime() + 366 * 24 * 60 * 60 * 1000);
 
     let cursor = new Date(from);
     while (results.length < count && cursor <= limit) {
-      const m = cursor.getMonth() + 1;
-      const d = cursor.getDate();
-      const h = cursor.getHours();
-      const mn = cursor.getMinutes();
-      const dw = cursor.getDay();
+      const m = cursor.getUTCMonth() + 1;
+      const d = cursor.getUTCDate();
+      const h = cursor.getUTCHours();
+      const mn = cursor.getUTCMinutes();
+      const dw = cursor.getUTCDay();
 
       if (months.includes(m) && days.includes(d) && hrs.includes(h) && mins.includes(mn) && dows.includes(dw)) {
         results.push(new Date(cursor));
       }
-      cursor.setMinutes(cursor.getMinutes() + 1);
+      cursor.setUTCMinutes(cursor.getUTCMinutes() + 1);
     }
     return results.length > 0 ? results : null;
   } catch {
@@ -146,11 +146,13 @@ export function ScheduledJobsPage() {
     scheduleExpression: '', notificationTitle: '', notificationBody: '',
   });
   const [cronPreview, setCronPreview] = useState<Date[] | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const openCreateModal = () => {
     setEditingJob(null);
     setForm({ scheduleType: 'RECURRING', category: 'REMINDER', title: '', scheduleExpression: '', notificationTitle: '', notificationBody: '' });
     setCronPreview(null);
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -169,6 +171,7 @@ export function ScheduledJobsPage() {
     } else {
       setCronPreview(null);
     }
+    setFormError(null);
     setModalOpen(true);
   };
 
@@ -191,15 +194,39 @@ export function ScheduledJobsPage() {
   const createMut = useMutation({
     mutationFn: createJob,
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] }); setModalOpen(false); },
-    onError: (err: unknown) => { setToastMsg(`Create failed: ${(err as Error)?.message || 'Unknown error'}`); },
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err, 'Create failed.');
+      setFormError(message);
+      setToastMsg(message);
+    },
   });
   const updateMut = useMutation({
     mutationFn: (req: { id: string; data: CreateScheduledJobRequest }) => updateJob(req.id, req.data),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] }); setModalOpen(false); },
-    onError: (err: unknown) => { setToastMsg(`Update failed: ${(err as Error)?.message || 'Unknown error'}`); },
+    onError: (err: unknown) => {
+      const message = apiErrorMessage(err, 'Update failed.');
+      setFormError(message);
+      setToastMsg(message);
+    },
   });
 
+  const oneShotDate = form.scheduleType === 'ONE_SHOT' && form.scheduleExpression
+    ? new Date(form.scheduleExpression)
+    : null;
+  const scheduleError = form.scheduleExpression.trim() === ''
+    ? null
+    : form.scheduleType === 'RECURRING'
+      ? (cronPreview === null ? 'Enter a valid 5-field cron (min hour day month weekday).' : null)
+      : (oneShotDate === null || Number.isNaN(oneShotDate.getTime())
+          ? 'Enter a valid ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z.'
+          : oneShotDate.getTime() <= Date.now() ? 'One-shot time must be in the future.' : null);
+
   const handleSubmit = () => {
+    if (scheduleError) {
+      setFormError(scheduleError);
+      return;
+    }
+    setFormError(null);
     if (editingJob) {
       updateMut.mutate({ id: editingJob.id, data: form });
     } else {
@@ -208,6 +235,7 @@ export function ScheduledJobsPage() {
   };
 
   return (
+    <PageFrame>
     <div className="page scheduled-jobs-page space-y-4">
       <PageHeader
         title="Scheduled Jobs"
@@ -313,6 +341,7 @@ export function ScheduledJobsPage() {
       {modalOpen && (
         <Dialog open onOpenChange={(next) => { if (!next) setModalOpen(false); }}>
           <DialogContent
+            showCloseButton={false}
             className={DIALOG_SHELL}
             aria-modal="true"
             aria-labelledby="job-dialog-title"
@@ -373,19 +402,22 @@ export function ScheduledJobsPage() {
               <Field
                 id="job-schedule"
                 label="Schedule Expression"
-                description={form.scheduleType === 'RECURRING' ? 'cron: min hour day month weekday' : undefined}
+                error={scheduleError ?? undefined}
+                description={form.scheduleType === 'RECURRING'
+                  ? 'cron: min hour day month weekday (UTC)'
+                  : 'ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z'}
               >
                 {(control) => (
                   <Input {...control} required className={DIALOG_CONTROL_CLASS}
                     value={form.scheduleExpression}
                     onChange={e => updateForm('scheduleExpression', e.target.value)}
-                    placeholder={form.scheduleType === 'ONE_SHOT' ? '2026-07-15T09:00:00' : '0 9 * * *'} />
+                    placeholder={form.scheduleType === 'ONE_SHOT' ? '2027-01-01T09:00:00Z' : '0 9 * * *'} />
                 )}
               </Field>
               {/* Cron Preview */}
               {form.scheduleType === 'RECURRING' && form.scheduleExpression && (
                 <div className="cron-preview rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
-                  <div className="cron-preview-label mb-1 font-medium text-muted-foreground">Next 3 runs:</div>
+                  <div className="cron-preview-label mb-1 font-medium text-muted-foreground">Next 3 runs (UTC cron · local time):</div>
                   {cronPreview === null ? (
                     <div className="cron-preview-item text-destructive">Invalid expression</div>
                   ) : (
@@ -412,10 +444,15 @@ export function ScheduledJobsPage() {
                 )}
               </Field>
             </div>
+            {formError && (
+              <div role="alert" className="border-t border-destructive/30 px-5 py-2 text-xs leading-[18px] text-destructive">
+                {formError}
+              </div>
+            )}
             <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
               <Button variant="outline" size="sm" type="button" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button size="sm" type="submit"
-                disabled={createMut.isPending || updateMut.isPending}>
+                disabled={createMut.isPending || updateMut.isPending || Boolean(scheduleError)}>
                 {createMut.isPending || updateMut.isPending ? 'Saving…' : editingJob ? 'Update' : 'Create'}
               </Button>
             </div>
@@ -457,6 +494,7 @@ export function ScheduledJobsPage() {
         </div>
       )}
     </div>
+    </PageFrame>
   );
 }
 

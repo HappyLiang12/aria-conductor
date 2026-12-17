@@ -999,6 +999,14 @@ export default function MainChatPage() {
       className={`mc-shell grid h-[calc(100vh-var(--top-stack-h,67px))] min-h-0 max-[900px]:grid-cols-1 ${sidebarCollapsed ? 'sidebar-collapsed grid-cols-1' : 'grid-cols-1 min-[901px]:grid-cols-[260px_minmax(0,1fr)]'}`}
     >
       {!sidebarCollapsed && (
+        <button
+          type="button"
+          aria-label="Close conversations overlay"
+          className="fixed inset-0 z-[55] bg-black/30 min-[901px]:hidden"
+          onClick={() => setSidebarCollapsed(true)}
+        />
+      )}
+      {!sidebarCollapsed && (
         <ConversationSidebar
           items={conversations}
           activeId={conversationId}
@@ -1118,7 +1126,7 @@ export default function MainChatPage() {
           <PendingMemoryStrip />
           {/* The `.ai-compose*` hooks are kept for the chat E2E and the panel
               parity; the token utilities are the only paint. */}
-          <div className="ai-compose mc-compose relative z-auto flex flex-col flex-nowrap items-stretch gap-2 rounded-t-xl border border-border bg-card p-3">
+          <div className="ai-compose mc-compose relative z-auto flex flex-col flex-nowrap items-stretch gap-2 rounded-t-xl border border-border bg-card p-3 max-[900px]:gap-1.5 max-[900px]:p-2.5">
             {slash.open && (
               <SlashCommandMenu
                 items={slash.items}
@@ -1165,7 +1173,7 @@ export default function MainChatPage() {
               aria-controls={slash.open ? 'slash-command-listbox' : undefined}
               aria-describedby="mc-scope-note"
             />
-            <div className="mc-compose-actions flex w-full flex-wrap items-center gap-2">
+            <div className="mc-compose-actions flex w-full flex-wrap items-center gap-2 max-[900px]:pr-20">
               {/* The approval authority sits with the turn it governs. The
                   selector stays enabled during a run: a change applies to the
                   next run, and the hint states the mode the active run keeps. */}

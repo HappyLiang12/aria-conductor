@@ -364,6 +364,18 @@ export function formatDuration(durationMs: number | null): string {
   const seconds = durationMs / 1000;
   if (seconds < 60) return `${seconds.toFixed(1)}s`;
   const totalSeconds = Math.round(seconds);
+  if (totalSeconds >= 86400) {
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    return `${days}d ${hours}h ${minutes}m`;
+  }
+  if (totalSeconds >= 3600) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const rest = totalSeconds % 60;
+    return `${hours}h ${minutes}m ${rest}s`;
+  }
   const minutes = Math.floor(totalSeconds / 60);
   const rest = totalSeconds % 60;
   return `${minutes}m ${rest}s`;

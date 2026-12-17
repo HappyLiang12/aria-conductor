@@ -584,7 +584,7 @@ export function MemoryPage() {
             setEntityStatus(String(next) as MemoryEntityStatus);
           }}
         >
-          <TabsList aria-label="Entity status" className="mb-3">
+          <TabsList aria-label="Entity status" className="mb-3 max-w-full overflow-x-auto">
             {ENTITY_PAGES.map((page) => (
               <TabsTrigger
                 key={page.status}
@@ -704,7 +704,7 @@ export function MemoryPage() {
           value={proposalStatus}
           onValueChange={(next) => setProposalStatus(String(next) as MemoryFactStatus)}
         >
-          <TabsList aria-label="Proposal status" className="mb-3">
+          <TabsList aria-label="Proposal status" className="mb-3 max-w-full overflow-x-auto">
             {PROPOSAL_PAGES.map((page) => (
               <TabsTrigger
                 key={page.status}
@@ -800,7 +800,7 @@ export function MemoryPage() {
           value={lessonFilter}
           onValueChange={(next) => setLessonFilter(String(next) as LessonFilter)}
         >
-          <TabsList aria-label="Lesson status" className="mb-3">
+          <TabsList aria-label="Lesson status" className="mb-3 max-w-full overflow-x-auto">
             {LESSON_PAGES.map((page) => (
               <TabsTrigger
                 key={page.value}
@@ -1009,6 +1009,8 @@ export function MemoryPage() {
                 {(props) => (
                   <Input
                     {...props}
+                    aria-invalid={formError ? true : undefined}
+                    aria-describedby={formError ? 'memory-form-error' : props['aria-describedby']}
                     ref={createDialog.initialFocusRef}
                     value={form.kind}
                     onChange={(event) => setForm({ ...form, kind: event.target.value })}
@@ -1019,6 +1021,8 @@ export function MemoryPage() {
                 {(props) => (
                   <Input
                     {...props}
+                    aria-invalid={formError ? true : undefined}
+                    aria-describedby={formError ? 'memory-form-error' : props['aria-describedby']}
                     value={form.canonicalKey}
                     onChange={(event) => setForm({ ...form, canonicalKey: event.target.value })}
                     placeholder="e.g. person:happy"
@@ -1029,6 +1033,8 @@ export function MemoryPage() {
                 {(props) => (
                   <Input
                     {...props}
+                    aria-invalid={formError ? true : undefined}
+                    aria-describedby={formError ? 'memory-form-error' : props['aria-describedby']}
                     value={form.displayName}
                     onChange={(event) => setForm({ ...form, displayName: event.target.value })}
                     placeholder="e.g. Happy"
@@ -1052,7 +1058,7 @@ export function MemoryPage() {
                 )}
               </Field>
               {formError && (
-                <div className="error-text text-xs text-destructive" role="alert">
+                <div id="memory-form-error" className="error-text text-xs text-destructive" role="alert">
                   {formError}
                 </div>
               )}

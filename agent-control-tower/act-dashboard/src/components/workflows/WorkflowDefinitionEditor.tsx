@@ -208,9 +208,10 @@ export function WorkflowDefinitionEditor({
                 {...control}
                 value={yaml}
                 rows={16}
+                wrap="off"
                 spellCheck={false}
                 readOnly={readOnly}
-                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] break-words whitespace-pre-wrap focus-visible:ring-0"
+                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre focus-visible:ring-0"
                 onScroll={(event) => setYamlScrollTop(event.currentTarget.scrollTop)}
                 onChange={(event) => {
                   setYaml(event.target.value);

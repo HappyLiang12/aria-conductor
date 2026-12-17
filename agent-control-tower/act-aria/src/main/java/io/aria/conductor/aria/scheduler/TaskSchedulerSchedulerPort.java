@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,12 +34,27 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
 
     public TaskSchedulerSchedulerPort(ScheduledJobRepository jobRepository,
                                        @Lazy ScheduledJobService scheduledJobService) {
+        this(jobRepository, scheduledJobService, newThreadPoolTaskScheduler());
+    }
+
+    /**
+     * Test seam: lets a test capture the instant/trigger actually handed to the scheduler
+     * without arming real threads.
+     */
+    TaskSchedulerSchedulerPort(ScheduledJobRepository jobRepository,
+                               @Lazy ScheduledJobService scheduledJobService,
+                               ThreadPoolTaskScheduler taskScheduler) {
         this.jobRepository = jobRepository;
         this.scheduledJobService = scheduledJobService;
-        this.taskScheduler = new ThreadPoolTaskScheduler();
-        this.taskScheduler.setPoolSize(4);
-        this.taskScheduler.setThreadNamePrefix("scheduled-job-");
-        this.taskScheduler.initialize();
+        this.taskScheduler = taskScheduler;
+    }
+
+    private static ThreadPoolTaskScheduler newThreadPoolTaskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(4);
+        scheduler.setThreadNamePrefix("scheduled-job-");
+        scheduler.initialize();
+        return scheduler;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -69,8 +85,14 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
             future = taskScheduler.schedule(
                     () -> fireCallback(job), at.isAfter(Instant.now()) ? at : Instant.now());
         } else {
+            // JOB-F2: cron is evaluated in UTC -- the same zone
+            // ScheduledJobService.computeNextFireAt pins the listing's nextFireAt to.
+            // Without the explicit zone Spring falls back to the host's default
+            // timezone, so on a non-UTC host the armed fire and the displayed time
+            // disagree.
             future = taskScheduler.schedule(
-                    () -> fireCallback(job), new CronTrigger(normalizeCron(job.getScheduleExpression())));
+                    () -> fireCallback(job),
+                    new CronTrigger(normalizeCron(job.getScheduleExpression()), ZoneOffset.UTC));
         }
         scheduledTasks.put(job.getId(), future);
         return job.getId();

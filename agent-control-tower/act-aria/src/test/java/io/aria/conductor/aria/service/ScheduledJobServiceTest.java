@@ -294,6 +294,11 @@ class ScheduledJobServiceTest {
         assertThatThrownBy(() -> scheduledJobService.resume("j1"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("One-shot schedule must be a valid future ISO-8601 timestamp");
+        // The refusal is validated BEFORE any mutation: the row stays exactly as it
+        // was (PAUSED, no next fire), not activated-then-rolled-back.
+        assertThat(entity.getStatus()).isEqualTo("PAUSED");
+        assertThat(entity.getNextFireAt()).isNull();
+        assertThat(entity.getUpdatedAt()).isNull();
         verify(jobRepository, never()).save(any());
         verify(schedulerPort, never()).resume(any());
     }

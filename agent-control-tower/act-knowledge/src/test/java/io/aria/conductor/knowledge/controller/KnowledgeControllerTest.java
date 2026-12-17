@@ -510,6 +510,25 @@ class KnowledgeControllerTest extends WebMvcTestBase {
         assertThat(captor.getValue().getTargetName()).isEqualTo("release-workflow");
     }
 
+    @Test
+    void promoteKnowledge_acceptsTargetTypeOnlyBody_targetNameStaysOptional() throws Exception {
+        // KM-F1 contract: the dashboard now sends {"targetType": ...}; targetName
+        // remains optional and defaults to the source item's name in the service.
+        UUID sourceId = UUID.randomUUID();
+        when(knowledgeService.promoteKnowledgeItem(eq(sourceId), any(PromoteKnowledgeRequest.class)))
+                .thenReturn(itemResponse(UUID.randomUUID()).build());
+
+        mvc.perform(post("/api/v1/knowledge/" + sourceId + "/promote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("targetType", "SKILL"))))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<PromoteKnowledgeRequest> captor = ArgumentCaptor.forClass(PromoteKnowledgeRequest.class);
+        verify(knowledgeService).promoteKnowledgeItem(eq(sourceId), captor.capture());
+        assertThat(captor.getValue().getTargetType()).isEqualTo(KnowledgeType.SKILL);
+        assertThat(captor.getValue().getTargetName()).isNull();
+    }
+
     static Stream<Arguments> invalidPromoteBodies() {
         return Stream.of(
                 Arguments.of("empty body", "{}"),

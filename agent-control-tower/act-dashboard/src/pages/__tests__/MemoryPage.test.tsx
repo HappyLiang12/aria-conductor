@@ -994,7 +994,10 @@ describe('MemoryPage vault health (M2)', () => {
     expect(chip).toHaveAttribute('data-vault-state', 'DISABLED');
     expect(chip).toHaveTextContent(/verified memory vault/i);
     expect(chip).toHaveTextContent(/off/i);
-    expect(chip).toHaveTextContent(/qmd-disabled/);
+    // KM-F7: friendly wording in the badge, raw code only in the tooltip.
+    expect(chip).toHaveTextContent(/external vault not configured/i);
+    expect(chip).not.toHaveTextContent(/qmd-disabled/);
+    expect(chip).toHaveAttribute('title', expect.stringContaining('qmd-disabled'));
   });
 
   it('shows a degraded vault with its real reason code', async () => {
@@ -1004,7 +1007,9 @@ describe('MemoryPage vault health (M2)', () => {
     const chip = await screen.findByTestId('vault-source-memory-vault');
     expect(chip).toHaveAttribute('data-vault-state', 'DEGRADED');
     expect(chip).toHaveTextContent(/degraded/i);
-    expect(chip).toHaveTextContent(/qmd-error/);
+    expect(chip).toHaveTextContent(/vault read degraded/i);
+    expect(chip).not.toHaveTextContent(/qmd-error/);
+    expect(chip).toHaveAttribute('title', expect.stringContaining('qmd-error'));
   });
 
   it('never paints an unavailable status read as healthy', async () => {

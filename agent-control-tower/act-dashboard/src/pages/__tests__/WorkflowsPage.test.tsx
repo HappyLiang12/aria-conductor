@@ -267,10 +267,10 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockListDefinitions).toHaveBeenCalledWith('PA', 'DRAFT'));
   });
 
-  // W3 QA finding #1: an ACTIVE definition could be run but never inspected or
-  // archived from the UI. Inspect YAML opens the read-only editor, which carries
-  // the Archive action.
-  it('inspects an ACTIVE definition read-only and archives it from the editor', async () => {
+  // W3 QA finding #1 + WF-F1/WF-F4: an ACTIVE definition can be inspected from
+  // the UI. The YAML stays copyable (readOnly, not disabled), and the read-only
+  // inspector exposes no destructive Archive action.
+  it('inspects an ACTIVE definition read-only without archive', async () => {
     renderPage();
     await screen.findByText('Quote to Order');
 
@@ -278,17 +278,13 @@ describe('WorkflowsPage', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Inspect quote-to-order' });
 
     const yaml = within(dialog).getByLabelText('Definition YAML');
-    expect(yaml).toBeDisabled();
+    expect(yaml).toHaveAttribute('readonly');
+    expect(yaml).not.toBeDisabled();
     expect(yaml).toHaveValue(QUOTE_YAML);
 
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
-
-    await waitFor(() => expect(mockArchiveDefinition).toHaveBeenCalledWith('def-active'));
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('dialog', { name: 'Inspect quote-to-order' }),
-      ).not.toBeInTheDocument(),
-    );
+    // WF-F4: Archive is a draft-only action; the read-only inspector hides it.
+    expect(within(dialog).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument();
+    expect(mockArchiveDefinition).not.toHaveBeenCalled();
   });
 
   it('validates YAML and creates a draft revision', async () => {    mockValidateYaml

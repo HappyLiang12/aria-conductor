@@ -29,6 +29,7 @@ const STATE_CLASS: Record<VaultState, string> = {
 const REASON_WORD: Record<string, string> = {
   'qmd-disabled': 'external vault not configured',
   'weknora-disabled': 'external service not configured',
+  'weknora-unconfigured': 'external service not configured',
   'qmd-error': 'vault read degraded',
 };
 

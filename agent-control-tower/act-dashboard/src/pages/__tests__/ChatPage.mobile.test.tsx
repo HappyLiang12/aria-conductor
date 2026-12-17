@@ -129,7 +129,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     const shell = screen.getByTestId('chat-shell');
     expect(shell).toHaveClass(
       'max-[900px]:grid-cols-1!',
-      'max-[900px]:h-auto!',
+      'max-[900px]:h-full!',
       'max-[900px]:min-h-0!',
       'max-[900px]:gap-0!',
     );

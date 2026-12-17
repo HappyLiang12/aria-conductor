@@ -6,6 +6,7 @@ import io.aria.conductor.aria.service.ScheduledJobService;
 import io.aria.conductor.common.model.ScheduledJob;
 import io.aria.conductor.common.port.SchedulerPort;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
@@ -32,6 +33,7 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
     private final ScheduledJobService scheduledJobService;
     private final Map<String, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
 
+    @Autowired
     public TaskSchedulerSchedulerPort(ScheduledJobRepository jobRepository,
                                        @Lazy ScheduledJobService scheduledJobService) {
         this(jobRepository, scheduledJobService, newThreadPoolTaskScheduler());

@@ -123,6 +123,8 @@ public class AgentTemplateService {
                     + ". Available: " + TEMPLATES.keySet());
         }
         log.info("Creating agent from template: {}", templateName);
-        return agentService.createAgent(template);
+        // Templates own fixed display names; repeated deploys must keep working
+        // even while a previously deployed same-named agent is still active.
+        return agentService.createAgent(template, false);
     }
 }

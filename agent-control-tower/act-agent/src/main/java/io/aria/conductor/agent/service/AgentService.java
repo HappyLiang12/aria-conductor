@@ -86,6 +86,21 @@ public class AgentService {
 
     @Transactional
     public AgentResponse createAgent(CreateAgentRequest request) {
+        return createAgent(request, true);
+    }
+
+    /**
+     * Shared create path. The active-name uniqueness guard (CREW-F4) runs only when
+     * {@code enforceUniqueName} is true -- the manual {@code POST /api/v1/agents}
+     * path, which still refuses a duplicate with 409.
+     *
+     * <p>Template deploys ({@code POST /api/v1/agents/from-template/{name}}) pass
+     * {@code false}: a template owns a fixed display name ("Developer Agent", ...),
+     * so a repeated deploy while an earlier same-named agent is still active must
+     * still create a new row (the Crew catalog's roster-growth contract).
+     */
+    @Transactional
+    AgentResponse createAgent(CreateAgentRequest request, boolean enforceUniqueName) {
         log.info("Creating agent: name={}, type={}", request.getName(), request.getAgentType());
 
         // Fleet runtime uniformity (2026-10-11): a create must not introduce a second
@@ -94,7 +109,7 @@ public class AgentService {
         assertNoRuntimeMix(request.getAdkProvider(), request.getExecutionMode());
 
         String normalizedName = request.getName() == null ? null : request.getName().trim();
-        if (normalizedName != null && !normalizedName.isEmpty()) {
+        if (enforceUniqueName && normalizedName != null && !normalizedName.isEmpty()) {
             boolean duplicate = agentRepository.findByHealthStatusNot(HealthStatus.RETIRED).stream()
                     .anyMatch(existing -> existing.getName() != null
                             && normalizedName.equalsIgnoreCase(existing.getName().trim()));

@@ -104,7 +104,7 @@ class AgentTemplateServiceTest {
     @ValueSource(strings = {"dev", "DEV", "Dev", "ba", "qa", "QA"})
     void createFromTemplate_isCaseInsensitiveAndDelegatesMatchingTemplate(String name) {
         UUID createdId = UUID.randomUUID();
-        when(agentService.createAgent(org.mockito.ArgumentMatchers.any()))
+        when(agentService.createAgent(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(false)))
                 .thenReturn(AgentResponse.builder().id(createdId).build());
 
         AgentResponse response = service.createFromTemplate(name);
@@ -112,7 +112,9 @@ class AgentTemplateServiceTest {
         assertThat(response.getId()).isEqualTo(createdId);
 
         ArgumentCaptor<CreateAgentRequest> captor = ArgumentCaptor.forClass(CreateAgentRequest.class);
-        verify(agentService).createAgent(captor.capture());
+        // Templates deploy fixed names, so the template path opts out of the
+        // active-name uniqueness guard that protects manual creates.
+        verify(agentService).createAgent(captor.capture(), org.mockito.ArgumentMatchers.eq(false));
         assertThat(captor.getValue().getRole()).isEqualTo(name.toLowerCase());
         assertThat(captor.getValue().getAgentType()).isEqualTo(AgentType.ADK);
     }
@@ -123,5 +125,7 @@ class AgentTemplateServiceTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("architect");
         verify(agentService, never()).createAgent(org.mockito.ArgumentMatchers.any());
+        verify(agentService, never()).createAgent(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 }

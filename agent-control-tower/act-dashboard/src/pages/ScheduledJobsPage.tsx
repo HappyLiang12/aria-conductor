@@ -46,9 +46,13 @@ function parseCronField(field: string, min: number, max: number): number[] {
   return [...values].filter((value) => value >= min && value <= max).sort((a, b) => a - b);
 }
 
-/** Compute the next N fire times from a 5-field cron expression. */
+/** Compute the next N fire times from a 5-field or Spring 6-field cron expression. */
 function getNextCronRuns(expr: string, count = 3): Date[] | null {
-  const fields = expr.trim().split(/\s+/);
+  const rawFields = expr.trim().split(/\s+/);
+  // Spring cron accepts a leading seconds column (6 fields). The preview
+  // resolves to the minute, so drop the seconds column and preview the
+  // remaining 5; any other field count stays invalid.
+  const fields = rawFields.length === 6 ? rawFields.slice(1) : rawFields;
   if (fields.length !== 5) return null;
   try {
     const mins = parseCronField(fields[0], 0, 59);
@@ -219,7 +223,7 @@ export function ScheduledJobsPage() {
   const scheduleError = form.scheduleExpression.trim() === ''
     ? null
     : form.scheduleType === 'RECURRING'
-      ? (cronPreview === null ? 'Enter a valid 5-field cron (min hour day month weekday).' : null)
+      ? (cronPreview === null ? 'Enter a valid 5-field cron (min hour day month weekday) or 6-field Spring cron (sec min hour day month weekday).' : null)
       : (oneShotDate === null || Number.isNaN(oneShotDate.getTime())
           ? 'Enter a valid ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z.'
           : oneShotDate.getTime() <= Date.now() ? 'One-shot time must be in the future.' : null);
@@ -407,7 +411,7 @@ export function ScheduledJobsPage() {
                 label="Schedule Expression"
                 error={scheduleError ?? undefined}
                 description={form.scheduleType === 'RECURRING'
-                  ? 'cron: min hour day month weekday (UTC)'
+                  ? 'cron: min hour day month weekday (UTC), or 6-field with leading seconds'
                   : 'ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z'}
               >
                 {(control) => (

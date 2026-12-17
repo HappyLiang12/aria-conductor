@@ -80,6 +80,25 @@ function renderShellTopBar(isConnected?: boolean) {
   return { ...result, queryClient };
 }
 
+describe('ShellTopBar mobile compactness (SHELL-F14)', () => {
+  it('keeps status badges on one scrollable row and hides Local below sm', async () => {
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    renderShellTopBar(true);
+    await waitFor(() => expect(document.body.textContent).toContain('Agent cores healthy'));
+
+    const runtime = screen.getByTestId('runtime-badge');
+    const statusRow = runtime.parentElement as HTMLElement;
+    expect(statusRow.className).toContain('max-sm:basis-full');
+    expect(statusRow.className).toContain('max-sm:flex-nowrap');
+    expect(statusRow.className).toContain('max-sm:overflow-x-auto');
+    expect(statusRow.className).toContain('max-sm:order-last');
+    expect(runtime.className).toContain('whitespace-nowrap');
+    expect(screen.getByTestId('ws-indicator').className).toContain('whitespace-nowrap');
+    // The Local subtitle stays in the DOM for desktop but is hidden on phones.
+    expect(screen.getByText('Local').className).toContain('hidden');
+  });
+});
+
 describe('ShellTopBar health signals', () => {
   it('does not claim System Healthy when every provider is unhealthy', async () => {
     mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: false });

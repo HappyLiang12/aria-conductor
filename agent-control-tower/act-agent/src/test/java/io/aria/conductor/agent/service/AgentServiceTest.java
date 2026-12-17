@@ -255,6 +255,72 @@ class AgentServiceTest {
         verifyNoInteractions(executionPolicy);
     }
 
+    // ---- CREW-F4: active agent names are unique (trimmed, case-insensitive) ----
+
+    @Test
+    void createAgent_rejectsAnActiveDuplicateNameCaseInsensitivelyAndTrimmed() {
+        when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenReturn(List.of(
+                Agent.builder().id(agentId).name("Triage Bot").healthStatus(HealthStatus.HEALTHY).build()));
+
+        assertThatThrownBy(() -> service.createAgent(CreateAgentRequest.builder()
+                .name("  triage bot  ").agentType(AgentType.ADK).build()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already exists");
+        verify(agentRepository).findByHealthStatusNot(HealthStatus.RETIRED);
+        verify(agentRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void createAgent_aRetiredSameNameAgentDoesNotBlockCreation() {
+        Agent retiredSameName = Agent.builder().id(agentId).name("Triage Bot")
+                .healthStatus(HealthStatus.RETIRED).build();
+        // Honor the repository query's contract against a DB that holds only the
+        // retired row: the guard excludes RETIRED, so it sees no duplicate.
+        when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenAnswer(inv -> {
+            HealthStatus excluded = inv.getArgument(0);
+            return List.of(retiredSameName).stream()
+                    .filter(a -> a.getHealthStatus() != excluded).toList();
+        });
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("Triage Bot").agentType(AgentType.ADK).build());
+
+        verify(agentRepository).findByHealthStatusNot(HealthStatus.RETIRED);
+        verify(agentRepository).save(any(Agent.class));
+        assertThat(response.getName()).isEqualTo("Triage Bot");
+    }
+
+    @Test
+    void createAgent_storesTheTrimmedNameWhenNoActiveDuplicateExists() {
+        when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenReturn(List.of());
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("  triage-bot  ").agentType(AgentType.ADK).build());
+
+        ArgumentCaptor<Agent> saved = ArgumentCaptor.forClass(Agent.class);
+        verify(agentRepository).save(saved.capture());
+        assertThat(saved.getValue().getName()).isEqualTo("triage-bot");
+        assertThat(response.getName()).isEqualTo("triage-bot");
+    }
+
+    @Test
+    void templateCreatePath_skipsTheActiveNameUniquenessGuard() {
+        // POST /agents/from-template/{name} deploys a fixed template name, so a
+        // repeated deploy while the earlier same-named agent is active must still
+        // create a row; only the manual create path enforces uniqueness.
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("Triage Bot").agentType(AgentType.ADK).build(), false);
+
+        verify(agentRepository, never()).findByHealthStatusNot(HealthStatus.RETIRED);
+        verify(agentRepository).save(any(Agent.class));
+        assertThat(response.getName()).isEqualTo("Triage Bot");
+    }
+
     // ---- Test-data lifecycle (PR1): origin + expiry on the create path ----
 
     @Test

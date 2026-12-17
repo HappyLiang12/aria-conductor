@@ -338,7 +338,11 @@ describe('MainChatPage', () => {
     await screen.findByRole('button', { name: 'Deploy the crew' });
 
     fireEvent.click(screen.getByRole('button', { name: /Delete conversation Deploy the crew/i }));
-    expect(await screen.findByRole('dialog')).toBeTruthy();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeTruthy();
+    // ARIA-F8: the delete copy names the surviving Run chats threads so a
+    // deleted conversation's run-backed thread is not a surprise on /chat.
+    expect(dialog.textContent).toMatch(/Run chats/i);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(mockDelete).not.toHaveBeenCalled();
 
@@ -347,6 +351,65 @@ describe('MainChatPage', () => {
 
     await waitFor(() => expect(mockDelete).toHaveBeenCalledWith('conv-1'));
     await screen.findByText('Ask Aria anything.');
+  });
+
+  it('closes the mobile conversations overlay on Escape (ARIA-F7)', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 900px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderPage();
+      await screen.findByRole('button', { name: 'Deploy the crew' });
+      expect(screen.getByRole('button', { name: /hide conversations/i })).toBeInTheDocument();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /show conversations/i })).toBeInTheDocument(),
+      );
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
+  it('keeps the mobile conversations overlay open when Escape closes a confirm dialog', async () => {
+    mockDelete.mockResolvedValue(undefined);
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes('max-width: 900px'),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderPage();
+      await screen.findByRole('button', { name: 'Deploy the crew' });
+      expect(screen.getByRole('button', { name: /hide conversations/i })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Delete conversation Deploy the crew/i }));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+      // Escape closes the dialog (it owns the key) — the overlay underneath
+      // must not collapse with it, or the operator loses their place.
+      fireEvent.keyDown(window, { key: 'Escape' });
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(screen.getByRole('button', { name: /hide conversations/i })).toBeInTheDocument();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it('enables Send as soon as the composer has text and sends on click', async () => {

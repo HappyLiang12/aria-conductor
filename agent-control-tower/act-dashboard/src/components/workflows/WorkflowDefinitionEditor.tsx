@@ -83,6 +83,8 @@ export function WorkflowDefinitionEditor({
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<WorkflowValidationResult | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [confirmArchive, setConfirmArchive] = useState(false);
+  const [yamlScrollTop, setYamlScrollTop] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -93,6 +95,8 @@ export function WorkflowDefinitionEditor({
     setYaml(definition?.definitionYaml ?? STARTER_YAML);
     setValidation(null);
     setValidationError(null);
+    setConfirmArchive(false);
+    setYamlScrollTop(0);
   }, [open, definition]);
 
   const draft: WorkflowDefinitionDraft = {
@@ -104,7 +108,8 @@ export function WorkflowDefinitionEditor({
   };
   const readOnly = definition !== null && definition.status !== 'DRAFT';
   const canSubmit = !readOnly && draft.slug.length > 0 && draft.name.length > 0
-    && yaml.trim().length > 0 && !busy;
+    && yaml.trim().length > 0 && !busy && (validation === null || validation.valid);
+  const lineNumbers = yaml.split('\n').map((_, index) => index + 1).join('\n');
 
   const handleValidate = async () => {
     setValidating(true);
@@ -120,8 +125,9 @@ export function WorkflowDefinitionEditor({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] w-[min(92vw,64rem)] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
         <DialogHeader>
           <DialogTitle>
             {definition
@@ -137,7 +143,7 @@ export function WorkflowDefinitionEditor({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           <Field label="Slug">
             {(control) => (
               <Input
@@ -189,19 +195,31 @@ export function WorkflowDefinitionEditor({
 
         <Field label="Definition YAML" description="Validated by the engine's workflow parser before it can be published.">
           {(control) => (
-            <Textarea
-              {...control}
-              value={yaml}
-              rows={16}
-              spellCheck={false}
-              disabled={readOnly}
-              className="min-h-80 font-mono text-xs leading-[18px]"
-              onChange={(event) => {
-                setYaml(event.target.value);
-                setValidation(null);
-                setValidationError(null);
-              }}
-            />
+            <div className="flex min-w-0 max-w-full gap-2 overflow-hidden rounded-md border border-input bg-background">
+              <div className="h-64 max-h-80 shrink-0 overflow-hidden border-r border-border" aria-hidden="true">
+                <pre
+                  className="m-0 px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none"
+                  style={{ transform: `translateY(-${yamlScrollTop}px)` }}
+                >
+                  {lineNumbers}
+                </pre>
+              </div>
+              <Textarea
+                {...control}
+                value={yaml}
+                rows={16}
+                wrap="off"
+                spellCheck={false}
+                readOnly={readOnly}
+                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre focus-visible:ring-0"
+                onScroll={(event) => setYamlScrollTop(event.currentTarget.scrollTop)}
+                onChange={(event) => {
+                  setYaml(event.target.value);
+                  setValidation(null);
+                  setValidationError(null);
+                }}
+              />
+            </div>
           )}
         </Field>
 
@@ -246,8 +264,8 @@ export function WorkflowDefinitionEditor({
         )}
 
         <DialogFooter className="flex-wrap">
-          {definition && definition.status !== 'ARCHIVED' && (
-            <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={onArchive}>
+          {definition && definition.status === 'DRAFT' && (
+            <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmArchive(true)}>
               Archive
             </Button>
           )}
@@ -265,7 +283,47 @@ export function WorkflowDefinitionEditor({
           </Button>
         </DialogFooter>
       </DialogContent>
-    </Dialog>
+      </Dialog>
+      {/* WF-F4: nested Base UI dialog, not the shared inline ConfirmDialog,
+          because the outer editor's modal marks DOM outside its portal inert
+          (aria-hidden + data-base-ui-inert), which would strand a sibling
+          overlay and make Confirm unreachable. Nested Base UI dialogs share
+          the stack and keep the topmost popup interactive. */}
+      <Dialog
+        open={confirmArchive}
+        onOpenChange={(next) => {
+          if (!next) setConfirmArchive(false);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="max-h-[85vh] w-[min(92vw,28rem)] max-w-[calc(100vw-2rem)] overflow-y-auto"
+          data-testid="workflow-archive-confirm"
+        >
+          <DialogHeader>
+            <DialogTitle>Archive this workflow?</DialogTitle>
+            <DialogDescription>
+              Archiving removes this revision from the active catalog. Publish a new revision to restore the workflow.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setConfirmArchive(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => {
+                setConfirmArchive(false);
+                onArchive();
+              }}
+            >
+              Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

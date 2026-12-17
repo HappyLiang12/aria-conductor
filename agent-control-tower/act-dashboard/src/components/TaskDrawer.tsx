@@ -391,6 +391,7 @@ export function TaskDrawer() {
         className={`drawer${open ? ' open' : ''} fixed inset-y-0 right-0 z-[100] flex w-[min(460px,94vw)] flex-col border-l border-border bg-card text-card-foreground shadow-2xl transition-transform`}
         data-slot="sheet-content"
         aria-hidden={!open}
+        inert={!open}
         aria-label="Task details drawer"
       >
         <header

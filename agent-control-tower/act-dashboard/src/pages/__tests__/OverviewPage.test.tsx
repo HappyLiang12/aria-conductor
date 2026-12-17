@@ -138,6 +138,30 @@ describe('OverviewPage decision-first layout', () => {
     expect(layout.classList.contains('overview-grid')).toBe(true);
   });
 
+  // SHELL-F10: the grid reserves bottom clearance beneath the floating Aria orb.
+  // An important shorthand (`p-0!`) outranks `pb-20` and silently cancels it.
+  it('keeps the FAB bottom clearance effective on the grid', () => {
+    const { container } = ui();
+    const layout = container.querySelector('[data-testid="overview-grid"]') as HTMLElement;
+    const classes = Array.from(layout.classList);
+    expect(classes).toContain('pb-20');
+    expect(classes.some((c) => /^p[xytrbl]?-\S*!$/.test(c))).toBe(false);
+  });
+
+  it('keeps the FAB bottom clearance effective in review mode too', () => {
+    mockState = {
+      taskDrawer: { open: false, itemId: null },
+      agentDrawer: { open: false, agentId: null },
+      reviewTargetId: 'k-1',
+    };
+    const { container } = ui();
+    const layout = container.querySelector('[data-testid="overview-grid"]') as HTMLElement;
+    const classes = Array.from(layout.classList);
+    expect(classes).toContain('overview-grid--review');
+    expect(classes).toContain('pb-20');
+    expect(classes.some((c) => /^p[xytrbl]?-\S*!$/.test(c))).toBe(false);
+  });
+
   it('never claims all clear while a queue source failed or is loading', () => {
     setQueues({ phase: 'error', count: null }, { phase: 'success', count: 0 });
     const { rerender } = ui();

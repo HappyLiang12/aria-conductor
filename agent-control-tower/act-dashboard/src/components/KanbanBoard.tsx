@@ -522,22 +522,28 @@ export default function KanbanBoard() {
           aria-label={narrow ? 'Kanban board' : undefined}
         >
           {narrow && (
-            <Field label="Lane">
-              {(control) => (
-                <Select
-                  {...control}
-                  aria-label="Select lane"
-                  value={selectedLane}
-                  onChange={(e) => setSelectedLane(e.target.value as KanbanStatus)}
-                >
-                  {COLUMNS.map((col) => (
-                    <option key={col.key} value={col.key}>{col.label}</option>
-                  ))}
-                </Select>
-              )}
-            </Field>
+            // SHELL-F7: reserve the bottom-right FAB lane so the lane selector
+            // is never covered by the floating Aria button on a phone.
+            <div className="pr-[72px]" data-testid="kanban-lane-row">
+              <Field label="Lane">
+                {(control) => (
+                  <Select
+                    {...control}
+                    aria-label="Select lane"
+                    value={selectedLane}
+                    onChange={(e) => setSelectedLane(e.target.value as KanbanStatus)}
+                  >
+                    {COLUMNS.map((col) => (
+                      <option key={col.key} value={col.key}>{col.label}</option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            </div>
           )}
-          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-3 md:grid-cols-[repeat(5,minmax(140px,1fr))]'}>
+          {/* SHELL-F9: 120px lane floor + 8px gap lets all five lanes fit the
+              740px scroller at 1440x900 without an 18px inner horizontal clip. */}
+          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-2 md:grid-cols-[repeat(5,minmax(120px,1fr))]'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
               // REVIEW is a decision lane: only cards with an open ask need a

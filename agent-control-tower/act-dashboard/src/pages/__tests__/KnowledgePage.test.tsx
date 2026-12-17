@@ -191,7 +191,12 @@ describe('KnowledgePage promote confirmation (#UI audit Task 10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(updateKnowledge).toHaveBeenCalledTimes(1));
-    expect(updateKnowledge).toHaveBeenCalledWith('k-live', { status: 'PROMOTED' });
+    // KM-F1: the promote body carries the item's type so the backend can
+    // apply source-type defaults instead of rejecting an empty body.
+    expect(updateKnowledge).toHaveBeenCalledWith('k-live', {
+      status: 'PROMOTED',
+      targetType: 'SKILL',
+    });
     // Completion clears the pending state.
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
@@ -727,13 +732,19 @@ describe('KnowledgePage vault health (M2)', () => {
     });
     ui();
 
+    // KM-F7: the badge reads as plain language; the raw reason code stays in
+    // the details tooltip instead of leaking into user-facing copy.
     const vault = await screen.findByTestId('vault-source-knowledge-vault');
     expect(vault).toHaveAttribute('data-vault-state', 'DEGRADED');
-    expect(vault).toHaveTextContent(/qmd-error/);
+    expect(vault).toHaveTextContent(/vault read degraded/i);
+    expect(vault).not.toHaveTextContent(/qmd-error/);
+    expect(vault).toHaveAttribute('title', expect.stringContaining('qmd-error'));
 
     const weknora = screen.getByTestId('vault-source-knowledge-weknora');
     expect(weknora).toHaveAttribute('data-vault-state', 'UNCONFIGURED');
-    expect(weknora).toHaveTextContent(/weknora-unconfigured/);
+    expect(weknora).toHaveTextContent(/external service not configured/i);
+    expect(weknora).not.toHaveTextContent(/weknora-unconfigured/);
+    expect(weknora).toHaveAttribute('title', expect.stringContaining('weknora-unconfigured'));
 
     expect(screen.queryByTestId('vault-source-memory-vault')).not.toBeInTheDocument();
   });

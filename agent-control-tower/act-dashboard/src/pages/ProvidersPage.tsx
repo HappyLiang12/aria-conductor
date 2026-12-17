@@ -77,7 +77,7 @@ function NotChecked() {
 function MonoValue({ value, title }: { value: string; title?: string }) {
   return (
     <span
-      className="font-mono text-xs break-words wrap-anywhere text-muted-foreground"
+      className="font-mono text-xs whitespace-nowrap text-muted-foreground"
       title={title ?? value}
     >
       {value}
@@ -133,9 +133,14 @@ export function ProvidersPage() {
         title="Agent Providers"
         description="Read-only inventory of the agent cores this build registers and the backend each agent is frozen to. Core and execution mode are configured in Configure → Runtime."
         actions={
-          <Button type="button" variant="outline" onClick={() => openConfigure('runtime')}>
-            Open Configure → Runtime
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => openConfigure('llm')}>
+              LLM Providers → Configure
+            </Button>
+            <Button type="button" variant="outline" onClick={() => openConfigure('runtime')}>
+              Open Configure → Runtime
+            </Button>
+          </div>
         }
       />
 
@@ -173,8 +178,8 @@ export function ProvidersPage() {
                 <tr>
                   <th className={TH_CLASS}>ID</th>
                   <th className={TH_CLASS}>Display Name</th>
-                  <th className={TH_CLASS}>Capability</th>
-                  <th className={TH_CLASS}>Default</th>
+                  <th className={`${TH_CLASS} hidden sm:table-cell`}>Capability</th>
+                  <th className={`${TH_CLASS} hidden sm:table-cell`}>Default</th>
                   <th className={TH_CLASS}>Health</th>
                 </tr>
               </thead>
@@ -198,7 +203,7 @@ export function ProvidersPage() {
                           {p.displayName}
                         </span>
                       </td>
-                      <td className={TD_CLASS}>
+                      <td className={`${TD_CLASS} hidden sm:table-cell`}>
                         <Badge
                           variant="outline"
                           title={p.supportsTaskExecution ? 'Supports task execution' : 'Turn-based core only'}
@@ -207,7 +212,7 @@ export function ProvidersPage() {
                           {p.supportsTaskExecution ? 'Task' : 'Turn'}
                         </Badge>
                       </td>
-                      <td className={TD_CLASS}>
+                      <td className={`${TD_CLASS} hidden sm:table-cell`}>
                         {p.isDefault ? (
                           <Badge
                             variant="secondary"

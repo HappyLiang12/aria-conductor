@@ -24,6 +24,7 @@ import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-ic
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { formatTimestamp } from "@/utils/formatTime";
 import {
   ActionBarMorePrimitive,
   ActionBarPrimitive,
@@ -73,6 +74,24 @@ import {
   type FC,
   type PropsWithChildren,
 } from "react";
+
+/**
+ * ARIA-F5: a message's timeline timestamp, formatted with the dashboard's
+ * single timestamp rule. Absent or invalid dates render nothing.
+ */
+function MessageTimestamp({ createdAt }: { createdAt: Date | undefined }) {
+  if (!(createdAt instanceof Date) || Number.isNaN(createdAt.getTime())) return null;
+  return (
+    <time
+      data-slot="aui_message-timestamp"
+      dateTime={createdAt.toISOString()}
+      title={createdAt.toISOString()}
+      className="font-mono text-[11px] leading-[16px] tabular-nums"
+    >
+      {formatTimestamp(createdAt.toISOString())}
+    </time>
+  );
+}
 
 export type ThreadGroupPart = MessagePrimitive.GroupedParts.GroupPart;
 
@@ -592,6 +611,7 @@ const AssistantMessage: FC = () => {
     ReasoningGroup,
     TaskGroup: TaskGroupComponent,
   } = useContext(ThreadComponentsContext);
+  const createdAt = useAuiState((s) => s.message.createdAt);
   const groupBy = TaskGroupComponent ? taskAwareGroupBy : messageGroupBy;
 
   const ACTION_BAR_PT = "pt-1";
@@ -615,6 +635,9 @@ const AssistantMessage: FC = () => {
           A
         </span>
         <span>Aria</span>
+        <span className="ms-auto">
+          <MessageTimestamp createdAt={createdAt} />
+        </span>
       </div>
       <div
         data-slot="aui_assistant-message-content"
@@ -770,6 +793,7 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 );
 
 const UserMessage: FC = () => {
+  const createdAt = useAuiState((s) => s.message.createdAt);
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
@@ -783,6 +807,7 @@ const UserMessage: FC = () => {
           data-slot="aui_user-message-label"
           className="mb-1 flex items-center justify-end gap-1.5 text-xs leading-[18px] text-muted-foreground"
         >
+          <MessageTimestamp createdAt={createdAt} />
           <span>You</span>
           <span
             aria-hidden="true"

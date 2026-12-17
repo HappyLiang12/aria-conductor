@@ -14,6 +14,7 @@ import { Textarea } from '../ui/textarea';
 import { WorkflowDagGraph } from './WorkflowDagGraph';
 import { WorkflowKanbanView } from './WorkflowKanbanView';
 import { formatDuration } from './workflowYaml';
+import { formatTimestamp as sharedFormatTimestamp } from '../../utils/formatTime';
 
 export interface WorkflowRunInspectorProps {
   detail: WorkflowRunDetail;
@@ -44,7 +45,7 @@ function prettyJson(json: string | null): string {
 function formatTimestamp(iso: string | null): string {
   if (!iso) return '—';
   const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? iso : new Date(parsed).toLocaleString();
+  return Number.isNaN(parsed) ? iso : sharedFormatTimestamp(iso);
 }
 
 function hasBrief(brief: WorkflowFailureBrief | null | undefined): brief is WorkflowFailureBrief {
@@ -58,15 +59,15 @@ function DataBlock({ label, value, testId, destructive = false }: {
   destructive?: boolean;
 }) {
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex min-w-0 max-w-full flex-col gap-1">
       <span className="text-[11px] leading-4 font-semibold tracking-wide text-muted-foreground uppercase">
         {label}
       </span>
       <pre
         className={
           destructive
-            ? 'm-0 max-h-40 overflow-auto rounded-sm border border-destructive/40 bg-destructive/5 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-words text-destructive'
-            : 'm-0 max-h-40 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-words text-muted-foreground'
+            ? 'm-0 max-h-40 overflow-auto rounded-sm border border-destructive/40 bg-destructive/5 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-all text-destructive'
+            : 'm-0 max-h-40 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-all text-muted-foreground'
         }
         data-testid={testId}
       >
@@ -172,7 +173,7 @@ function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, rep
   };
 
   return (
-    <div className="flex flex-col gap-3" data-testid="node-inspector">
+    <div className="flex min-w-0 max-w-full flex-col gap-3" data-testid="node-inspector">
       <header className="flex flex-wrap items-center gap-2">
         <h3 className="text-sm font-semibold text-foreground">{nodeRun.nodeId}</h3>
         <span className="font-mono text-xs text-muted-foreground">{nodeRun.kind}</span>
@@ -214,7 +215,7 @@ function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, rep
         </div>
       )}
 
-      <div className="flex flex-col gap-2 rounded-md border border-border bg-muted/20 p-2">
+      <div className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-muted/20 p-2">
         <span className="text-[11px] leading-4 font-semibold tracking-wide text-muted-foreground uppercase">
           Replay / fork from this stage
         </span>
@@ -227,7 +228,7 @@ function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, rep
           rows={3}
           spellCheck={false}
           placeholder='{"customer": "Acme"}'
-          className="font-mono text-xs"
+          className="min-w-0 w-full font-mono text-xs"
           aria-invalid={overridesError ? true : undefined}
           onChange={(event) => setOverridesText(event.target.value)}
         />
@@ -269,7 +270,7 @@ export function WorkflowRunInspector({
   const cancellable = run.status === 'RUNNING' || run.status === 'WAITING_DECISION';
 
   return (
-    <div className="flex flex-col gap-4" data-testid="workflow-run-inspector">
+    <div className="flex w-full min-w-0 max-w-full flex-col gap-4 overflow-x-hidden" data-testid="workflow-run-inspector">
       <header className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base leading-6 font-semibold text-foreground">{run.title}</h2>
@@ -365,8 +366,8 @@ export function WorkflowRunInspector({
         />
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" aria-label="Selected node">
+      <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <section className="flex min-w-0 max-w-full flex-col gap-2 overflow-hidden rounded-lg border border-border bg-card p-3" aria-label="Selected node">
           <h3 className="text-xs leading-[18px] font-semibold tracking-wide text-muted-foreground uppercase">
             Node inspector
           </h3>
@@ -389,7 +390,7 @@ export function WorkflowRunInspector({
           )}
         </section>
 
-        <section className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3" aria-label="Audit timeline">
+        <section className="flex min-w-0 max-w-full flex-col gap-2 overflow-hidden rounded-lg border border-border bg-card p-3" aria-label="Audit timeline">
           <h3 className="text-xs leading-[18px] font-semibold tracking-wide text-muted-foreground uppercase">
             Audit events
           </h3>
@@ -414,7 +415,7 @@ export function WorkflowRunInspector({
                 {event.payloadJson && (
                   <details>
                     <summary className="cursor-pointer text-[11px] text-muted-foreground">Payload</summary>
-                    <pre className="m-0 mt-1 max-h-40 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-[11px] leading-4 whitespace-pre-wrap break-words text-muted-foreground">
+                    <pre className="m-0 mt-1 max-h-40 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-[11px] leading-4 whitespace-pre-wrap break-all text-muted-foreground">
                       {prettyJson(event.payloadJson)}
                     </pre>
                   </details>
@@ -434,7 +435,7 @@ export function WorkflowRunInspector({
             This run has not produced artifacts yet.
           </p>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="artifact-gallery">
+          <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="artifact-gallery">
             {detail.artifacts.map((artifact) => (
               <ArtifactPreview key={artifact.id} artifact={artifact} />
             ))}

@@ -18,6 +18,13 @@ public class RunResponse {
 
     private UUID id;
     private UUID agentId;
+    /**
+     * The Aria chat conversation this run belongs to. Active Aria conversation
+     * runs carry it; detached runs (a deleted conversation's leftover history or
+     * a dispatched child) leave it null, which lets the dashboard hide ghosts
+     * from the /chat thread list without hiding non-Aria runs.
+     */
+    private String conversationId;
     private RunStatus status;
     private String promptSeed;
     private int maxIterations;

@@ -6,6 +6,7 @@ import io.aria.conductor.aria.service.ScheduledJobService;
 import io.aria.conductor.common.model.ScheduledJob;
 import io.aria.conductor.common.port.SchedulerPort;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
@@ -14,9 +15,9 @@ import org.springframework.scheduling.support.CronExpression;
 import org.springframework.scheduling.support.CronTrigger;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,14 +33,30 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
     private final ScheduledJobService scheduledJobService;
     private final Map<String, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
 
+    @Autowired
     public TaskSchedulerSchedulerPort(ScheduledJobRepository jobRepository,
                                        @Lazy ScheduledJobService scheduledJobService) {
+        this(jobRepository, scheduledJobService, newThreadPoolTaskScheduler());
+    }
+
+    /**
+     * Test seam: lets a test capture the instant/trigger actually handed to the scheduler
+     * without arming real threads.
+     */
+    TaskSchedulerSchedulerPort(ScheduledJobRepository jobRepository,
+                               @Lazy ScheduledJobService scheduledJobService,
+                               ThreadPoolTaskScheduler taskScheduler) {
         this.jobRepository = jobRepository;
         this.scheduledJobService = scheduledJobService;
-        this.taskScheduler = new ThreadPoolTaskScheduler();
-        this.taskScheduler.setPoolSize(4);
-        this.taskScheduler.setThreadNamePrefix("scheduled-job-");
-        this.taskScheduler.initialize();
+        this.taskScheduler = taskScheduler;
+    }
+
+    private static ThreadPoolTaskScheduler newThreadPoolTaskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(4);
+        scheduler.setThreadNamePrefix("scheduled-job-");
+        scheduler.initialize();
+        return scheduler;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -63,12 +80,21 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
         cancel(job.getId());
         ScheduledFuture<?> future;
         if ("ONE_SHOT".equals(job.getScheduleType())) {
-            Duration delay = parseDuration(job.getScheduleExpression());
+            Instant at = ScheduledJobService.parseOneShotInstant(job.getScheduleExpression());
+            if (at == null) {
+                throw new IllegalArgumentException("Invalid one-shot timestamp: \"" + job.getScheduleExpression() + "\"");
+            }
             future = taskScheduler.schedule(
-                    () -> fireCallback(job), Instant.now().plus(delay));
+                    () -> fireCallback(job), at.isAfter(Instant.now()) ? at : Instant.now());
         } else {
+            // JOB-F2: cron is evaluated in UTC -- the same zone
+            // ScheduledJobService.computeNextFireAt pins the listing's nextFireAt to.
+            // Without the explicit zone Spring falls back to the host's default
+            // timezone, so on a non-UTC host the armed fire and the displayed time
+            // disagree.
             future = taskScheduler.schedule(
-                    () -> fireCallback(job), new CronTrigger(normalizeCron(job.getScheduleExpression())));
+                    () -> fireCallback(job),
+                    new CronTrigger(normalizeCron(job.getScheduleExpression()), ZoneOffset.UTC));
         }
         scheduledTasks.put(job.getId(), future);
         return job.getId();
@@ -105,22 +131,6 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
 
     private String normalizeCron(String expression) {
         return expression.trim().split("\\s+").length == 5 ? "0 " + expression : expression;
-    }
-
-    private Duration parseDuration(String expression) {
-        try {
-            String cronExpr = normalizeCron(expression);
-            CronExpression cron = CronExpression.parse(cronExpr);
-            LocalDateTime now = LocalDateTime.now();
-            LocalDateTime next = cron.next(now);
-            if (next == null)
-                throw new IllegalArgumentException("Cron expression has no future matches: " + expression);
-            return Duration.between(now, next);
-        } catch (IllegalArgumentException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IllegalArgumentException("Invalid cron expression: \"" + expression + "\"", e);
-        }
     }
 
     private void fireCallback(ScheduledJob job) {

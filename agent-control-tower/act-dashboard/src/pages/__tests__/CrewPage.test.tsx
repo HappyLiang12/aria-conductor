@@ -30,6 +30,9 @@ vi.mock('../../api/adk', () => ({
   listAdkProviders: vi.fn().mockResolvedValue([]),
   getAdkProviderHealth: vi.fn().mockResolvedValue({ providerId: 'opencode', healthy: true }),
 }));
+vi.mock('../../api/llmProviders', () => ({
+  listProviders: vi.fn().mockResolvedValue([]),
+}));
 vi.mock('../../components/AgentCard', () => ({
   AgentCard: ({ agent, onSelect, selected }: {
     agent: { id: string; name: string };
@@ -425,7 +428,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       agentType: 'ADK',
       role: 'dev',
       model: undefined,
-      provider: 'openai',
+      provider: undefined,
       description: undefined,
       adkProvider: 'opencode',
       executionMode: 'HOST',
@@ -451,11 +454,45 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       agentType: 'ADK',
       role: 'dev',
       model: undefined,
-      provider: 'openai',
+      provider: undefined,
       description: undefined,
       adkProvider: 'opencode',
       executionMode: 'SANDBOX',
     });
+  });
+
+  it('omits provider when the template default is empty so the active provider applies', async () => {
+    const { createAgent, getTemplates } = await import('../../api/agents');
+    (createAgent as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'agent-3' });
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 't-dev', label: 'Developer Agent', agentType: 'ADK', role: 'dev',
+        model: '', provider: '', adkProvider: 'orca', description: 'dev role',
+      },
+    ]);
+    await openWithGovernedCores();
+    await screen.findByText('OpenCode');
+    // The role option renders only once the template query has resolved.
+    await screen.findByRole('option', { name: 'Developer Agent' });
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('Name'), 'Template-Dev');
+    await user.click(screen.getByRole('button', { name: 'Hire Agent' }));
+
+    await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(1));
+    expect(createAgent).toHaveBeenCalledWith({
+      name: 'Template-Dev',
+      agentType: 'ADK',
+      role: 'dev',
+      model: undefined,
+      provider: undefined,
+      description: 'dev role',
+      adkProvider: 'opencode',
+      executionMode: 'SANDBOX',
+    });
+    // CREW-F13: no hardcoded provider alias is sent when the template has none.
+    const sent = (createAgent as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(sent.provider).not.toBe('openai');
   });
 });
 
@@ -802,5 +839,78 @@ describe('CrewPage real crew vs test/stale agents (D2)', () => {
     const details = container.querySelector('details') as HTMLElement;
     expect(within(details).getByText('Test / stale (1)')).toBeInTheDocument();
     expect(within(details).getByText('Production Agent')).toBeInTheDocument();
+  });
+});
+
+// CREW-F13: template defaults can name a model/provider that is not provisioned
+// (ali-copilot / alibaba beside the only active ds / deepseek-flash). The Add
+// Agent dialog warns before the operator hires into that mismatch.
+describe('CrewPage template provider mismatch (CREW-F13)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('warns when the template default model/provider is not provisioned', async () => {
+    const { listAgents, getTemplates } = await import('../../api/agents');
+    const { listProviders } = await import('../../api/llmProviders');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 't-qa', label: 'QA', agentType: 'ADK', role: 'qa',
+        model: 'ali-copilot', provider: 'alibaba', adkProvider: 'orca', description: '',
+      },
+    ]);
+    (listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 'ds', name: 'ds', type: 'OPENAI', baseUrl: '', apiKeyMasked: '',
+        defaultModel: 'deepseek-flash', defaultMaxTokens: 4096, active: true,
+        createdAt: '2026-01-01T00:00:00Z', updatedAt: null,
+      },
+    ]);
+
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    await within(dialog).findByRole('option', { name: 'QA' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'qa');
+
+    const warning = await within(dialog).findByTestId('template-provider-warning');
+    expect(warning).toHaveTextContent(/ali-copilot/);
+    expect(warning).toHaveTextContent(/alibaba/);
+    expect(warning).toHaveTextContent(/Template default/);
+    expect(warning).toHaveTextContent(/ds\/deepseek-flash/);
+  });
+
+  it('names an operator-typed model as the Model, not a template default', async () => {
+    const { listAgents, getTemplates } = await import('../../api/agents');
+    const { listProviders } = await import('../../api/llmProviders');
+    (listAgents as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 't-qa', label: 'QA', agentType: 'ADK', role: 'qa',
+        model: 'ali-copilot', provider: 'alibaba', adkProvider: 'orca', description: '',
+      },
+    ]);
+    (listProviders as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 'ds', name: 'ds', type: 'OPENAI', baseUrl: '', apiKeyMasked: '',
+        defaultModel: 'deepseek-flash', defaultMaxTokens: 4096, active: true,
+        createdAt: '2026-01-01T00:00:00Z', updatedAt: null,
+      },
+    ]);
+
+    ui();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    await within(dialog).findByRole('option', { name: 'QA' });
+    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'qa');
+
+    const modelInput = within(dialog).getByLabelText(/Model/);
+    fireEvent.change(modelInput, { target: { value: 'gpt-4o-mini' } });
+
+    const warning = await within(dialog).findByTestId('template-provider-warning');
+    await waitFor(() => expect(warning).toHaveTextContent('Model gpt-4o-mini'));
+    expect(warning).toHaveTextContent(/template provider alibaba/);
+    expect(warning).not.toHaveTextContent(/Template default/);
   });
 });

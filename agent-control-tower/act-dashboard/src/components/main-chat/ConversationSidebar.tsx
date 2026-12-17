@@ -68,7 +68,7 @@ export function ConversationSidebar({
                   </button>
                   <button
                     type="button"
-                    className="mc-conversation-delete mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-sm leading-none text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 [.mc-conversation:hover_&]:opacity-100"
+                    className="mc-conversation-delete mr-1 flex size-6 shrink-0 items-center justify-center rounded-md text-sm leading-none text-muted-foreground opacity-100 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 md:opacity-0 md:[.mc-conversation:hover_&]:opacity-100"
                     aria-label={`Delete conversation ${item.title}`}
                     onClick={() => onDelete(item.conversationId)}
                     disabled={disabled}

@@ -161,6 +161,8 @@ body {
   .ai-panel{right:12px;left:12px;width:auto;height:calc(100vh - 110px)}
 }
 .ai-fab{cursor:pointer}
+/* CREW-F15: a drawer owns the screen; the floating orb must not cover its Close control. */
+body[data-drawer-open="true"] .ai-fab{display:none}
 /* The slash menu is positioned inside the relative composer. */
 .ai-slash{position:absolute;bottom:calc(100% - 4px);left:0.85rem;right:0.85rem;z-index:100}
 /* A turn's activity stays a clipped card; the disclosure body uses tokens. */
@@ -199,7 +201,6 @@ body.light {
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 14px;
 }
-.scheduled-jobs-page { padding: 0; }
 
 /* Knowledge: min-height, column margin and the bounded library scroll are not
    re-declared by utilities on those nodes. */
@@ -379,3 +380,15 @@ body.light {
 body.light .ai-compose-input:focus-visible { outline-color: hsl(var(--ring)); border-color: hsl(var(--ring)); box-shadow: 0 0 0 3px hsl(var(--ring) / 0.18); }
 .ai-compose textarea::placeholder { color: var(--text-placeholder); }
 body.light .ai-compose textarea::placeholder { color: hsl(var(--muted-foreground)); }
+
+.workflow-editor-textarea {
+  field-sizing: fixed !important;
+  height: 16rem;
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.report-main { min-width: 0; max-width: 100%; overflow-x: hidden; }
+.report-main iframe { max-width: 100%; }
+
+.memory-page [data-slot="tabs-list"] { max-width: 100%; overflow-x: auto; }

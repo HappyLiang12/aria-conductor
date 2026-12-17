@@ -32,6 +32,14 @@ const CORRELATION_PREFIX_PATTERN =
 /** After a suffix is redacted, "Run [id] completed" reads "Run completed". */
 const REDACTED_CORRELATION_PATTERN = /\b(run|task|agent|approval)\s+\[id\]/gi;
 
+/**
+ * ANSI SGR ("select graphic rendition") escapes printed by tool output, with or
+ * without the ESC byte: `\u001b[93m`, `[1m`, `[0m`. Real samples reach the
+ * "Needs attention" history verbatim (SHELL-F6), where control codes render as
+ * literal `[93m` text.
+ */
+const ANSI_SGR_PATTERN = /\u001b?\[[0-9;]*m/g;
+
 function normalized(label: string | undefined, fallback: string): string {
   const trimmed = (label ?? '').trim();
   return trimmed === '' ? fallback : trimmed;
@@ -64,6 +72,7 @@ export function referencePayload(reference: TechnicalReference): string {
  */
 export function sanitizeTechnicalText(text: string): string {
   return text
+    .replace(ANSI_SGR_PATTERN, '')
     .replace(CORRELATION_PREFIX_PATTERN, '$1')
     .replace(new RegExp(UUID_PATTERN.source, 'gi'), '[id]')
     .replace(SHORT_ID_SLICE_PATTERN, '[id]')

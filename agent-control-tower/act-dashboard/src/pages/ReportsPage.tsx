@@ -145,6 +145,7 @@ export function ReportsPage() {
   // Delete awaiting confirmation. Archiving is irreversible from the UI, so the
   // Delete control only opens the shared dialog (Task 10).
   const [confirmingArchive, setConfirmingArchive] = useState(false);
+  const [confirmingRegenerate, setConfirmingRegenerate] = useState(false);
 
   const { data: reports, isLoading, error } = useQuery({
     queryKey: ['reports'],
@@ -207,6 +208,20 @@ export function ReportsPage() {
       setCreateError(extractError(err) ?? 'Failed to generate report');
     },
   });
+
+  // Escape dismisses the Generate Report dialog while a generation is not
+  // pending (the backdrop and Cancel already close it the same way).
+  useEffect(() => {
+    if (!showCreate || generateMutation.isPending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowCreate(false);
+        setCreateError(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showCreate, generateMutation.isPending]);
 
   const amendMutation = useMutation({
     mutationFn: ({ id, instruction }: { id: string; instruction: string }) =>
@@ -468,8 +483,8 @@ export function ReportsPage() {
               </aside>
 
               {/* ============== RIGHT: TOOLBAR + PREVIEW + CHAT ============== */}
-              <div className="report-main min-w-0 grid gap-3">
-                <div className="report-toolbar flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/60 p-3">
+              <div className="report-main grid min-w-0 max-w-full gap-3 overflow-x-hidden">
+                <div className="report-toolbar flex min-w-0 max-w-full flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card/60 p-3">
                   <div className="min-w-0">
                     <div className="report-title truncate text-sm leading-[22px] font-semibold text-foreground" title={selected?.title ?? ''}>
                       {selected?.title ?? 'No report selected'}
@@ -480,7 +495,7 @@ export function ReportsPage() {
                         : 'Pick a report from the left, or generate a new one.'}
                     </div>
                   </div>
-                  <div className="actions flex flex-wrap items-center gap-2">
+                  <div className="actions flex min-w-0 max-w-full flex-wrap items-center gap-2">
                     {copyToast && (
                       <span className="text-xs text-muted-foreground">{copyToast}</span>
                     )}
@@ -493,7 +508,7 @@ export function ReportsPage() {
                     </Button>
                     <Button
                       variant="outline"
-                      onClick={() => selected && regenerateMutation.mutate(selected.id)}
+                      onClick={() => selected && setConfirmingRegenerate(true)}
                       disabled={!selected}
                       busy={regenerateMutation.isPending}
                       busyLabel="Regenerating…"
@@ -554,7 +569,7 @@ export function ReportsPage() {
                               <div>
                                 <Button
                                   className="mt-1"
-                                  onClick={() => selected && regenerateMutation.mutate(selected.id)}
+                                  onClick={() => selected && setConfirmingRegenerate(true)}
                                   busy={regenerateMutation.isPending}
                                   busyLabel="Regenerating…"
                                 >
@@ -574,7 +589,7 @@ export function ReportsPage() {
                               <AlertDescription>HTML file not found on disk.</AlertDescription>
                               <div>
                                 <Button
-                                  onClick={() => selected && regenerateMutation.mutate(selected.id)}
+                                  onClick={() => selected && setConfirmingRegenerate(true)}
                                   busy={regenerateMutation.isPending}
                                   busyLabel="Regenerating…"
                                 >
@@ -593,12 +608,12 @@ export function ReportsPage() {
                   </CardContent>
                 </Card>
 
-                <div className="report-chat rounded-lg border border-border bg-card/60 p-3">
-                  <div className="row flex items-end gap-2">
+                <div className="report-chat min-w-0 max-w-full rounded-lg border border-border bg-card/60 p-3">
+                  <div className="row flex min-w-0 max-w-full flex-wrap items-end gap-2">
                     <Textarea
                       aria-label="Ask the agent to amend this report"
                       placeholder='Ask the agent to amend, e.g. "add a risk section", "reorder by impact", "highlight critical blockers"…'
-                      className="min-h-11 flex-1"
+                      className="min-h-11 min-w-0 flex-1 basis-[12rem]"
                       value={amendInstruction}
                       onChange={(e) => setAmendInstruction(e.target.value)}
                       disabled={!selected || amendMutation.isPending}
@@ -629,8 +644,10 @@ export function ReportsPage() {
       )}
 
       {/* ============== GENERATE REPORT MINI DIALOG ============== */}
+      {showCreate && (
+        <>
       <div
-        className={`mini-scrim ${showCreate ? 'open' : ''} fixed inset-0 z-40 bg-black/50 backdrop-blur-sm`}
+        className="mini-scrim open fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
         onClick={() => {
           if (!generateMutation.isPending) {
             setShowCreate(false);
@@ -639,7 +656,7 @@ export function ReportsPage() {
         }}
       />
       <div
-        className={`mini-dialog ${showCreate ? 'open' : ''} fixed top-1/2 left-1/2 z-50 w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card p-5 text-card-foreground ring-1 ring-foreground/10`}
+        className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[min(520px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
         role="dialog"
         aria-modal="true"
         aria-labelledby="generateReportTitle"
@@ -743,6 +760,26 @@ export function ReportsPage() {
           </Button>
         </div>
       </div>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={confirmingRegenerate && selected !== null}
+        title="Regenerate this report?"
+        message={
+          <>
+            Regenerate <strong>{selected?.title}</strong>? This calls the LLM again and replaces the
+            current report content with a new version.
+          </>
+        }
+        onConfirm={() => {
+          if (!selected) return;
+          const id = selected.id;
+          setConfirmingRegenerate(false);
+          regenerateMutation.mutate(id);
+        }}
+        onCancel={() => setConfirmingRegenerate(false)}
+      />
 
       {/* Shared destructive-action confirmation (Task 10): the Delete control
           only opens this dialog, and the archive fires from onConfirm. */}

@@ -27,22 +27,22 @@ export function AriaPanelHeader({
   onClose: () => void;
 }) {
   return (
-    <header className="ai-header relative flex items-center gap-3 border-b border-border bg-card bg-none px-4 pt-4 pb-3">
+    <header className="ai-header relative flex min-w-0 items-center gap-2 border-b border-border bg-card bg-none px-3 pt-3 pb-2 sm:gap-3 sm:px-4 sm:pt-4 sm:pb-3">
       <div className="ai-header-stripe absolute inset-y-0 left-0 w-[3px] bg-primary bg-none" aria-hidden="true" />
       <div
-        className="ai-avatar flex size-9 shrink-0 items-center justify-center rounded-full bg-none bg-primary text-sm font-semibold text-primary-foreground font-sans not-italic"
+        className="ai-avatar hidden size-9 shrink-0 sm:flex items-center justify-center rounded-full bg-none bg-primary text-sm font-semibold text-primary-foreground font-sans not-italic"
         aria-hidden="true"
       >
         <span>A</span>
       </div>
       <div className="ai-header-text min-w-0 flex-1">
         <div className="ai-header-title truncate text-lg leading-[26px] font-semibold font-sans not-italic text-card-foreground">Aria</div>
-        <div className="ai-header-sub mt-0.5 flex items-center gap-1.5 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
+        <div className="ai-header-sub mt-0.5 hidden items-center gap-1.5 truncate text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground sm:flex">
           <span className="ai-pulse-dot inline-block size-1.5 rounded-full bg-primary" aria-hidden="true" />
           {loading ? 'Connecting…' : 'Personal Assistant · always on'}
         </div>
       </div>
-      <div className="ai-session-info ml-2 flex items-center gap-1.5">
+      <div className="ai-session-info hidden items-center gap-1.5 sm:flex">
         <code
           className="ai-conversation-id rounded border border-border bg-muted px-2 py-0.5 font-mono text-[11px] tracking-wide text-muted-foreground"
           data-conversation-id={conversationId}
@@ -74,7 +74,7 @@ export function AriaPanelHeader({
       </div>
       <button
         type="button"
-        className="ai-close flex size-7 items-center justify-center rounded-full border border-border bg-muted text-base leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="ai-close flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-base leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         onClick={onOpenMainChat}
         aria-label="Open Aria in the main chat"
         title="Open in main chat"
@@ -83,7 +83,7 @@ export function AriaPanelHeader({
       </button>
       <button
         type="button"
-        className="ai-close flex size-7 items-center justify-center rounded-full border border-border bg-muted text-base leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="ai-close flex size-7 shrink-0 items-center justify-center rounded-full border border-border bg-muted text-base leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         onClick={onClose}
         aria-label="Close Aria"
       >

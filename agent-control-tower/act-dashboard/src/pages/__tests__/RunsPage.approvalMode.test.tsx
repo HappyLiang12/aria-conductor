@@ -176,6 +176,18 @@ describe('RunsPage Start Run approval mode', () => {
   });
 });
 
+describe('RunsPage filter controls', () => {
+  it('caps the filter widths so a long agent name cannot widen them past the viewport', async () => {
+    mockedListRuns.mockResolvedValue([]);
+    ui();
+    const status = await screen.findByLabelText('Status');
+    const agent = screen.getByLabelText('Agent');
+    for (const control of [status, agent]) {
+      expect(control).toHaveClass('w-auto!', 'min-w-[9.5rem]', 'max-w-[14rem]', 'truncate');
+    }
+  });
+});
+
 describe('RunsPage recorded approval mode', () => {
   beforeEach(() => {
     mockedListRuns.mockResolvedValue([]);

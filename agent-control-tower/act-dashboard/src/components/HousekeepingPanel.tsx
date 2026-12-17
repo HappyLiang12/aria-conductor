@@ -16,10 +16,10 @@ import { ChoiceControl } from './ui/choice-control';
 
 /** Default category selection: stuck + approvals are opt-in (destructive-adjacent). */
 const DEFAULT_CHECKED: Record<string, boolean> = {
-  runs: true,
+  runs: false,
   stuck: false,
-  kanban: true,
-  agents: true,
+  kanban: false,
+  agents: false,
   approvals: false,
 };
 

@@ -5,6 +5,7 @@ import {
   createKnowledge,
   batchReviewKnowledge,
   updateKnowledge,
+  retireKnowledge,
   getKnowledgeYaml,
 } from '../api/knowledge';
 import { listAgents } from '../api/agents';
@@ -319,6 +320,7 @@ export function KnowledgePage() {
   // Pending promote awaiting user confirmation — promotion is irreversible for
   // the operator, so it must not fire on a stray click either.
   const [confirmingPromote, setConfirmingPromote] = useState(false);
+  const [confirmingRetire, setConfirmingRetire] = useState(false);
 
   // mutations
   const reviewMut = useMutation({
@@ -348,6 +350,20 @@ export function KnowledgePage() {
     },
     onError: (err) =>
       setToast(apiErrorMessage(err, (err as Error)?.message ?? 'Review failed.')),
+  });
+
+  const retireMut = useMutation({
+    mutationFn: (id: string) => retireKnowledge(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['knowledge'] });
+      setSelectedItemId(null);
+      setConfirmingRetire(false);
+      setToast('Knowledge item retired');
+    },
+    onError: (err) => {
+      setConfirmingRetire(false);
+      setToast(apiErrorMessage(err, 'Retire failed.'));
+    },
   });
 
   const createMut = useMutation({
@@ -424,8 +440,8 @@ export function KnowledgePage() {
   }, [approved, search]);
 
   const selected = useMemo(
-    () => approved.find((i) => i.id === selectedItemId) ?? null,
-    [approved, selectedItemId],
+    () => items.find((i) => i.id === selectedItemId) ?? null,
+    [items, selectedItemId],
   );
 
   const yamlQuery = useQuery({
@@ -490,7 +506,7 @@ export function KnowledgePage() {
     // over it. The finally re-clears (idempotent) so a failure can never leave
     // it stranded open.
     setConfirmingPromote(false);
-    updateKnowledge(target.id, { status: 'PROMOTED' })
+    updateKnowledge(target.id, { status: 'PROMOTED', targetType: target.type })
       .then(() => queryClient.invalidateQueries({ queryKey: ['knowledge'] }))
       .catch((err) => setToast(apiErrorMessage(err, 'Promote failed.')))
       .finally(() => setConfirmingPromote(false));
@@ -655,9 +671,9 @@ export function KnowledgePage() {
             })()}
           </div>
           <p className="mt-2 text-xs text-muted-foreground" data-testid="space-total-semantics">
-            Total counts every item in the space — draft, in review, live and retired
-            (retired items stay listed and openable). Live counts approved items only,
-            the ones that reach agents and query_knowledge.
+            Total counts every item in the space — draft, in review, live and retired.
+            The approved library below lists live items only; retired items stay counted
+            here and stop reaching agents and query_knowledge.
           </p>
         </SectionCard>
       </section>
@@ -684,6 +700,7 @@ export function KnowledgePage() {
                   <input
                     type="checkbox"
                     className="accent-primary"
+                    disabled={visiblePending.length === 0}
                     checked={visiblePending.length > 0 && visiblePending.every((p) => checkedIds.has(p.id))}
                     onChange={toggleAllVisible}
                   />
@@ -907,6 +924,7 @@ export function KnowledgePage() {
                       <Badge variant="outline" className={`${STAGE_BADGE} ${stageClass(selected)}`}>
                         {selected.type}
                       </Badge>
+                      <Badge variant="outline">{selected.status}</Badge>
                       <span>
                         {formatVersion(selected.currentVersion)} · {ownerLabelOf(selected)} · created{' '}
                         {formatDate(selected.createdAt)} · {selected.sensitivity}
@@ -941,9 +959,16 @@ export function KnowledgePage() {
                       </div>
                     )}
                     <div className="actions mt-3 flex flex-wrap gap-2">
-                      <Button variant="outline" onClick={() => setConfirmingPromote(true)}>
-                        ⤴ Promote
-                      </Button>
+                      {selected.status === 'APPROVED' && (
+                        <>
+                          <Button variant="outline" onClick={() => setConfirmingPromote(true)}>
+                            ⤴ Promote
+                          </Button>
+                          <Button variant="outline" onClick={() => setConfirmingRetire(true)}>
+                            🗑 Retire
+                          </Button>
+                        </>
+                      )}
                       <Button
                         variant="outline"
                         onClick={() => navigator.clipboard?.writeText(selected.id)}
@@ -1033,6 +1058,22 @@ export function KnowledgePage() {
         }
         onConfirm={handleConfirmPromote}
         onCancel={() => setConfirmingPromote(false)}
+      />
+
+      <ConfirmDialog
+        open={confirmingRetire && selected !== null}
+        title="Retire this knowledge item?"
+        message={
+          <>
+            Retire <strong>{selected?.name}</strong>? It stops reaching agents and query_knowledge,
+            and leaves the approved library.
+          </>
+        }
+        danger
+        onConfirm={() => {
+          if (selected) retireMut.mutate(selected.id);
+        }}
+        onCancel={() => setConfirmingRetire(false)}
       />
 
       {/* ---------- Submit modal ---------- */}

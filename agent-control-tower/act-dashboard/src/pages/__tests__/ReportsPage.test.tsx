@@ -141,6 +141,11 @@ describe('ReportsPage gated mutations (Task 33)', () => {
     const button = await screen.findByRole('button', { name: /Regenerate/ });
     await waitFor(() => expect(button).not.toBeDisabled());
     await userEvent.click(button);
+    // REP-F3: Regenerate is a mutating LLM call, so it opens the shared
+    // confirmation dialog and only fires from Confirm.
+    const dialog = await screen.findByRole('dialog');
+    expect(mockRegenerateReport).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
   }
 
   async function confirmArchive() {
@@ -477,5 +482,38 @@ describe('ReportsPage archived visibility (Delete soft-archive)', () => {
 
     // Still hidden by default: the toggle is available, unchecked.
     expect(showArchivedToggle()).not.toBeChecked();
+  });
+});
+
+describe('ReportsPage Generate Report dialog', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListReports.mockResolvedValue([REPORT]);
+    mockGetReportHtml.mockResolvedValue('<html><body>brief</body></html>');
+  });
+
+  it('closes on Escape when no generation is pending', async () => {
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ Generate Report' }));
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Generate New Report' })).not.toBeInTheDocument());
+  });
+
+  it('ignores Escape while generation is pending', async () => {
+    mockGenerateReport.mockReturnValue(new Promise(() => {}));
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ Generate Report' }));
+    await userEvent.type(screen.getByLabelText('Title *'), 'New Brief');
+    await userEvent.type(screen.getByLabelText('Topic / Prompt *'), 'Summarise the quarter');
+    await userEvent.click(screen.getByRole('button', { name: '✦ Generate' }));
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.getByRole('dialog', { name: 'Generate New Report' })).toBeInTheDocument();
   });
 });

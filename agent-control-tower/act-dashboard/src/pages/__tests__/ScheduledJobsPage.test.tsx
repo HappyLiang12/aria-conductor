@@ -152,3 +152,76 @@ describe('ScheduledJobsPage token surfaces (Wave 2 C5)', () => {
     expect(screen.getByRole('textbox', { name: 'Title' })).toBeInTheDocument();
   });
 });
+
+// JOB-F5: the preview parser must accept the same day-of-week grammar Spring
+// does (7 is Sunday), so an expression the backend accepts is never previewed
+// as invalid.
+describe('ScheduledJobsPage cron preview (JOB-F5)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListJobs.mockResolvedValue([]);
+  });
+
+  async function previewFor(expression: string) {
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ New Job' }));
+    fireEvent.change(screen.getByLabelText('Schedule Expression'), {
+      target: { value: expression },
+    });
+    return document.querySelectorAll('.cron-preview-item');
+  }
+
+  it('previews day-of-week 7 as Sunday instead of reporting it invalid', async () => {
+    const items = await previewFor('0 9 * * 7');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+  });
+
+  // Spring cron accepts named weekday aliases; the E2E creates a job with
+  // `0 9 * * MON-FRI`, so the preview must accept the same grammar instead of
+  // blocking Create on an expression the backend schedules.
+  it('previews a named day-of-week range (MON-FRI) and keeps Create enabled', async () => {
+    const items = await previewFor('0 9 * * MON-FRI');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
+  it('previews case-insensitive month names and lists', async () => {
+    const items = await previewFor('0 9 1 jan,jun,sep *');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
+  it('still rejects a day-of-week value Spring does not accept (8)', async () => {
+    await previewFor('0 9 * * 8');
+
+    expect(screen.getByText('Invalid expression')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+
+  // Spring accepts 6-field cron with a leading seconds column; the preview
+  // drops seconds and previews the remaining 5 fields instead of blocking it.
+  it('previews a 6-field Spring cron (leading seconds) and keeps Create enabled', async () => {
+    const items = await previewFor('0 0 9 * * *');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
+  it('still rejects field counts other than 5 or 6', async () => {
+    await previewFor('0 0 9 * * * *');
+
+    expect(screen.getByText('Invalid expression')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+});

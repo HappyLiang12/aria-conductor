@@ -162,7 +162,7 @@ describe('AgentCard header anatomy (UI polish)', () => {
     const pillRow = noPickup.parentElement as HTMLElement;
     expect(pillRow.getAttribute('data-slot')).toBe('agent-card-badges');
     expect(pillRow.className).toContain('flex-wrap');
-    expect(screen.getByText('Active').closest('[data-slot="agent-card-badges"]')).toBe(pillRow);
+    expect(screen.getByText('Healthy').closest('[data-slot="agent-card-badges"]')).toBe(pillRow);
   });
 
   it('derives avatar initials from the name, not from the trailing word', () => {
@@ -312,13 +312,15 @@ describe('AgentCard identity facts (L6)', () => {
     expect(seen.getAttribute('title') ?? '').toMatch(/not a (live )?heartbeat/i);
   });
 
-  it('says never probed when the API serves no probe timestamp', () => {
+  it('says Never probed when the API serves no probe timestamp', () => {
     render(<AgentCard agent={{ ...baseAgent, lastProbedAt: null }} {...cardProps} />);
 
-    expect(screen.getByText(/last probed/i)).toHaveTextContent('never probed');
+    // CREW-F18: one clear phrase instead of "last probed never probed".
+    expect(screen.getByText('Never probed')).toBeInTheDocument();
+    expect(screen.queryByText(/last probed never probed/i)).not.toBeInTheDocument();
   });
 
-  it('keeps Active a lifecycle label and dates it in the title', () => {
+  it('keeps Healthy a lifecycle label and dates it in the title', () => {
     render(
       <AgentCard
         agent={{ ...baseAgent, createdAt: '2026-01-02T12:00:00Z' }}
@@ -326,7 +328,7 @@ describe('AgentCard identity facts (L6)', () => {
       />,
     );
 
-    const pill = screen.getByText('Active');
+    const pill = screen.getByText('Healthy');
     const title = pill.closest('[title]')?.getAttribute('title') ?? '';
     expect(title).toMatch(/lifecycle/i);
     expect(title).toContain(formatTimestamp('2026-01-02T12:00:00Z'));
@@ -340,10 +342,10 @@ describe('AgentCard identity facts (L6)', () => {
  * underlying LiveStatus values stay as CSS class hooks.
  */
 describe('AgentCard lifecycle status labels (UX-3)', () => {
-  it('labels a HEALTHY agent "Active" instead of a probed-sounding "Online"', () => {
+  it('labels a HEALTHY agent "Healthy" instead of a probed-sounding "Online"', () => {
     render(<AgentCard agent={baseAgent} {...cardProps} />);
 
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(screen.queryByText('Online')).not.toBeInTheDocument();
   });
 
@@ -388,7 +390,7 @@ describe('AgentCard C identity and honest states (Task 09)', () => {
     expect(role.getAttribute('title')).toBe(longRole);
   });
 
-  it('renders unreported health as Unknown instead of claiming the agent is Active', () => {
+  it('renders unreported health as Unknown instead of claiming the agent is Healthy', () => {
     render(
       <AgentCard
         agent={{ ...baseAgent, healthStatus: undefined as unknown as AgentHealthStatus }}
@@ -397,7 +399,7 @@ describe('AgentCard C identity and honest states (Task 09)', () => {
     );
 
     expect(screen.getByText('Unknown')).toBeInTheDocument();
-    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
   });
 
   it('keeps an unhealthy agent distinct from a retired one', () => {
@@ -453,9 +455,21 @@ describe('AgentCard C identity and honest states (Task 09)', () => {
       />,
     );
 
-    expect(screen.getByText('Active')).toBeInTheDocument();
+    expect(screen.getByText('Healthy')).toBeInTheDocument();
     expect(screen.getByText(/orca/)).toBeInTheDocument();
     expect(screen.getByText('Pickup off')).toBeInTheDocument();
     expect(screen.queryByText(/Active.*orca/)).not.toBeInTheDocument();
+  });
+});
+
+describe('AgentCard selection target (CREW-F18)', () => {
+  it('gives the bulk-retire checkbox a full 44px hit target', () => {
+    render(<AgentCard agent={baseAgent} onSelect={() => {}} />);
+
+    const checkbox = screen.getByLabelText('select Test Agent');
+    const target = checkbox.closest('label') as HTMLElement;
+    expect(target).not.toBeNull();
+    expect(target.className).toContain('min-h-11');
+    expect(target.className).toContain('min-w-11');
   });
 });

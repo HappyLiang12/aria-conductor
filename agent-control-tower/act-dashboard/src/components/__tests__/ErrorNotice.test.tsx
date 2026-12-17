@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ErrorNotice, RunErrorNotice } from '../ErrorNotice';
@@ -58,6 +58,56 @@ describe('ErrorNotice', () => {
     renderNotice({ text: 'The bridge stream ended.' });
 
     expect(screen.getByRole('alert')).toHaveAttribute('data-slot', 'alert');
+  });
+
+  it('offers Retry when the surface can re-run the failed read (CREW-F17)', async () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <ErrorNotice presented={{ text: 'The server could not complete this request.' }} onRetry={onRetry} />
+      </MemoryRouter>,
+    );
+
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Retry and a configure action in one non-overlapping action slot', async () => {
+    const onRetry = vi.fn();
+    render(
+      <MemoryRouter>
+        <ErrorNotice
+          presented={{
+            text: 'The server could not complete this request.',
+            action: { tab: 'llm', label: 'Open Configure → LLM Providers' },
+          }}
+          onRetry={onRetry}
+        />
+      </MemoryRouter>,
+    );
+
+    const alert = screen.getByRole('alert');
+    // Both controls live in ONE action group: two sibling AlertActions are both
+    // absolutely positioned top-right and would cover each other.
+    const slots = alert.querySelectorAll('[data-slot="alert-action"]');
+    expect(slots).toHaveLength(1);
+    const slot = slots[0] as HTMLElement;
+    expect(slot.className).toContain('flex');
+    const retry = within(slot).getByRole('button', { name: 'Retry' });
+    expect(within(slot).getByRole('button', { name: /LLM Providers/ })).toBeInTheDocument();
+    // The wider two-button group reserves a matching right gutter at sm+ only;
+    // below sm the actions flow inline and the gutter is dropped so the copy
+    // keeps the narrow-screen width.
+    expect(alert.className).toContain('sm:has-data-[slot=alert-action]:pr-72');
+    expect(alert.className).not.toMatch(/(?:^|\s)has-data-\[slot=alert-action\]:pr-72/);
+    expect(slot.className).toContain('max-sm:static');
+    expect(slot.className).toContain('max-sm:mt-2');
+    expect(slot.className).toContain('max-sm:justify-start');
+    expect(slot.className).toContain('justify-start');
+    expect(slot.className).toContain('sm:justify-end');
+
+    await userEvent.click(retry);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it('renders no action button when the failure names no fixable surface', () => {

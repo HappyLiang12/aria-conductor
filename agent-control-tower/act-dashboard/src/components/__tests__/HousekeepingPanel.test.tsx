@@ -44,6 +44,13 @@ function ui() {
   );
 }
 
+/** Select the categories a test intends to act on (nothing is pre-selected). */
+function selectCategories(...labels: RegExp[]) {
+  for (const label of labels) {
+    fireEvent.click(screen.getByLabelText(label));
+  }
+}
+
 describe('HousekeepingPanel (H1)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -57,24 +64,31 @@ describe('HousekeepingPanel (H1)', () => {
     exec.mockResolvedValue({ categories: [], executedAt: 't' });
   });
 
-  it('scans on demand and defaults stuck/approvals to unchecked', async () => {
+  it('scans on demand and defaults every category to unchecked', async () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
 
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
-    // default checkbox states: runs/kanban/agents checked, stuck/approvals not
-    const stuck = screen.getByLabelText(/stuck/i) as HTMLInputElement;
-    const approvals = screen.getByLabelText(/approvals/i) as HTMLInputElement;
-    const runs = screen.getByLabelText(/terminal runs/i) as HTMLInputElement;
-    expect(stuck.checked).toBe(false);
-    expect(approvals.checked).toBe(false);
-    expect(runs.checked).toBe(true);
+    // OPS-F1: no destructive category is pre-armed by the scan. The operator
+    // picks what to clean; Execute/Dry-run stay disabled until then.
+    for (const label of [
+      /terminal runs/i,
+      /stuck/i,
+      /finished kanban cards/i,
+      /leftover test agents/i,
+      /approvals/i,
+    ]) {
+      expect((screen.getByLabelText(label) as HTMLInputElement).checked).toBe(false);
+    }
+    expect(screen.getByRole('button', { name: /dry-run preview/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /execute cleanup/i })).toBeDisabled();
   });
 
   it('dry-run shows the plan without executing', async () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i, /finished kanban cards/i, /leftover test agents/i);
 
     fireEvent.click(screen.getByRole('button', { name: /dry-run preview/i }));
     expect(await screen.findByRole('heading', { name: /dry-run preview/i })).toBeInTheDocument();
@@ -90,6 +104,7 @@ describe('HousekeepingPanel (H1)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i, /finished kanban cards/i, /leftover test agents/i);
 
     // sample row renders the human description, not the id
     expect(screen.getByText(/old run · FAILED · 30h/)).toBeInTheDocument();
@@ -123,6 +138,7 @@ describe('HousekeepingPanel (H1)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i);
 
     fireEvent.click(screen.getByRole('button', { name: /execute cleanup/i }));
     fireEvent.click(screen.getByRole('button', { name: /approve|confirm/i }));
@@ -161,6 +177,7 @@ describe('HousekeepingPanel (H1)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i);
 
     fireEvent.click(screen.getByRole('button', { name: /execute cleanup/i }));
     expect(exec).not.toHaveBeenCalled();
@@ -217,6 +234,7 @@ describe('HousekeepingPanel execute refusals (Task 30)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i);
     fireEvent.click(screen.getByRole('button', { name: /execute cleanup/i }));
     const confirm = await screen.findByRole('button', { name: /approve|confirm/i });
     // The mutation settles asynchronously after the confirmation closes;
@@ -320,6 +338,7 @@ describe('HousekeepingPanel C cleanup safeguards (Task 08)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('2')).toBeInTheDocument());
+    selectCategories(/terminal runs/i, /finished kanban cards/i, /leftover test agents/i);
   }
 
   async function openPreview() {
@@ -370,6 +389,7 @@ describe('HousekeepingPanel C cleanup safeguards (Task 08)', () => {
     ui();
     fireEvent.click(screen.getByRole('button', { name: /scan leftovers/i }));
     await waitFor(() => expect(screen.getByText('4')).toBeInTheDocument());
+    selectCategories(/terminal runs/i);
 
     expect(document.body.textContent).toContain(LONG_LEFTOVER_TITLE);
     const dialog = await openPreview();

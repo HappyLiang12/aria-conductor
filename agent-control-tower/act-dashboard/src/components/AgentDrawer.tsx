@@ -279,6 +279,24 @@ function isStoppableRun(run: Run | undefined): boolean {
 /*  AgentDrawer                                                               */
 /* -------------------------------------------------------------------------- */
 
+/** Accepts the object form or the JSON text the agents API may serve. */
+export function parseAgentConfig(raw: unknown): Record<string, unknown> | null {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Not JSON: there is no configuration to show.
+    }
+  }
+  return null;
+}
+
 export function AgentDrawer() {
   const { state, closeAgentDrawer } = useDrawerContext();
   const { open, agentId } = state.agentDrawer;
@@ -619,12 +637,10 @@ export function AgentDrawer() {
       )
     : 0;
 
-  // Agent configuration display (replaces hardcoded mock data)
-  const agentConfig = useMemo(() => {
-    if (!agent?.config) return null;
-    if (typeof agent.config === 'object') return agent.config as Record<string, unknown>;
-    return null;
-  }, [agent?.config]);
+  // Agent configuration display (replaces hardcoded mock data).
+  // CREW-F12: the API can serve `config` as a JSON string (the persisted column
+  // is text), so parse it instead of rendering every value as "—".
+  const agentConfig = useMemo(() => parseAgentConfig(agent?.config), [agent?.config]);
 
   const submitOrder = async () => {
     if (!order.trim() || !agent || !activeRun) return;
@@ -733,6 +749,7 @@ export function AgentDrawer() {
         className={`agent-drawer${open ? ' open' : ''} fixed inset-y-0 left-0 z-[110] flex w-[min(430px,94vw)] flex-col border-r border-border bg-card text-card-foreground shadow-2xl transition-transform`}
         data-slot="sheet-content"
         aria-hidden={!open}
+        inert={!open}
         aria-label="Agent live drawer"
       >
         <header

@@ -131,6 +131,9 @@ export function NotificationBell() {
     }
   };
 
+  const readableText = (text: string): string =>
+    text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (id) => `#${id.slice(0, 8)}`);
+
   const typeEmoji: Record<string, string> = {
     'run.completed': '✅',
     'run.failed': '❌',
@@ -157,15 +160,24 @@ export function NotificationBell() {
     return formatTimestamp(iso);
   };
 
-  // Click-outside close
+  // Click-outside and Escape close (SHELL-F5).
   useEffect(() => {
     const handler = (e: MouseEvent) => {
       if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    if (open) document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    if (open) {
+      document.addEventListener('mousedown', handler);
+      document.addEventListener('keydown', onKey);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handler);
+      document.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   return (
@@ -177,6 +189,8 @@ export function NotificationBell() {
         className="notif-bell-btn relative text-muted-foreground hover:text-foreground"
         onClick={toggleDropdown}
         aria-label={`Notifications${unreadCount > 0 ? ` (${unreadCount} unread)` : ''}`}
+        aria-haspopup="true"
+        aria-expanded={open}
       >
         <Bell className="size-4" strokeWidth={1.75} aria-hidden="true" />
         {unreadCount > 0 && (
@@ -192,7 +206,13 @@ export function NotificationBell() {
       </Button>
 
       {open && (
-        <Card className="notif-dropdown absolute top-full right-0 z-[1000] mt-2 w-[360px] max-h-[480px] gap-0 py-0 ring-foreground/15">
+        <>
+          <div
+            className="fixed inset-0 z-[999] bg-black/20 sm:hidden"
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+          />
+          <Card className="notif-dropdown fixed top-24 right-3 left-3 z-[1000] w-auto max-h-[min(480px,calc(100dvh-7rem))] gap-0 py-0 ring-foreground/15 sm:absolute sm:top-full sm:right-0 sm:left-auto sm:mt-2 sm:w-[360px]">
           <div className="notif-dropdown-header flex items-center justify-between border-b border-border px-4 py-3">
             <span className="notif-dropdown-title text-sm font-semibold text-foreground">
               Notifications
@@ -239,7 +259,7 @@ export function NotificationBell() {
                     {typeEmoji[n.type] || '🔔'}
                   </span>
                   <div className="notif-item-content min-w-0 flex-1">
-                    <div className="notif-item-title text-sm leading-snug text-foreground">{n.title}</div>
+                    <div className="notif-item-title text-sm leading-snug text-foreground">{readableText(n.title)}</div>
                     {n.type === 'run.batch.completed' && (
                       <Button
                         type="button"
@@ -252,7 +272,7 @@ export function NotificationBell() {
                       </Button>
                     )}
                     {n.body && (
-                      <div className="mt-0.5 text-xs text-muted-foreground">{n.body.slice(0, 100)}</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">{readableText(n.body).slice(0, 100)}</div>
                     )}
                     <div className="notif-item-time mt-0.5 text-[0.72rem] text-muted-foreground">
                       {fmtTime(n.createdAt)}
@@ -262,7 +282,8 @@ export function NotificationBell() {
               ))
             )}
           </div>
-        </Card>
+          </Card>
+        </>
       )}
     </div>
   );

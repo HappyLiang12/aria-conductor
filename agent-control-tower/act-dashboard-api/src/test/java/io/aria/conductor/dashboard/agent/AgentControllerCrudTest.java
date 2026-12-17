@@ -98,6 +98,70 @@ class AgentControllerCrudTest extends WebMvcTestBase {
                 .andExpect(status().isBadRequest());
     }
 
+    @Test
+    void createAgent_overlongName_returns400WithoutCallingTheService() throws Exception {
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "a".repeat(101), "agentType", "ADK"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("name: Agent name must be at most 100 characters"));
+
+        verify(agentService, never()).createAgent(any());
+    }
+
+    @Test
+    void createAgent_overlongModel_returns400WithoutCallingTheService() throws Exception {
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK",
+                                "model", "m".repeat(121)))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("model: Model must be at most 120 characters"));
+
+        verify(agentService, never()).createAgent(any());
+    }
+
+    @Test
+    void createAgent_malformedModel_returns400WithoutCallingTheService() throws Exception {
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK",
+                                "model", "invalid model @@@ !!!"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "model: Model must contain only letters, digits, spaces-free symbols . _ : / @ -"));
+
+        verify(agentService, never()).createAgent(any());
+    }
+
+    @Test
+    void createAgent_validModelCharset_isAccepted() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(agentService.createAgent(any())).thenReturn(sampleAgent(id));
+
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK",
+                                "model", "anthropic/claude-3.5-sonnet:beta@1"))))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<CreateAgentRequest> body = ArgumentCaptor.forClass(CreateAgentRequest.class);
+        verify(agentService).createAgent(body.capture());
+        assertThat(body.getValue().getModel()).isEqualTo("anthropic/claude-3.5-sonnet:beta@1");
+    }
+
+    @Test
+    void createAgent_duplicateActiveName_returns409WithTheServiceMessage() throws Exception {
+        when(agentService.createAgent(any()))
+                .thenThrow(new IllegalStateException("An active agent named \"triage-bot\" already exists"));
+
+        mvc.perform(post("/api/v1/agents")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", "triage-bot", "agentType", "ADK"))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("An active agent named \"triage-bot\" already exists"));
+    }
+
     // --------------------------- test-data provenance (V84 / PR1)
 
     @Test

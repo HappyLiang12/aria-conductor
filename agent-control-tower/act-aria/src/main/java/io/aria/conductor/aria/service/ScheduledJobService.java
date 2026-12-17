@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeParseException;
@@ -45,7 +47,15 @@ public class ScheduledJobService {
         entity.setStatus("ACTIVE");
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        entity.setNextFireAt(computeNextFireAt(input.scheduleType(), input.scheduleExpression(), now));
+        Instant nextFireAt = computeNextFireAt(input.scheduleType(), input.scheduleExpression(), now);
+        if (nextFireAt == null) {
+            if ("ONE_SHOT".equalsIgnoreCase(input.scheduleType())) {
+                throw new IllegalArgumentException(
+                        "One-shot schedule must be a valid future ISO-8601 timestamp (e.g. 2027-01-01T09:00:00Z)");
+            }
+            throw new IllegalArgumentException("Invalid cron expression: \"" + input.scheduleExpression() + "\"");
+        }
+        entity.setNextFireAt(nextFireAt);
         ScheduledJobEntity saved = jobRepository.save(entity);
 
         schedulerPort.schedule(toScheduledJob(saved));
@@ -69,8 +79,19 @@ public class ScheduledJobService {
         ScheduledJobEntity entity = jobRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found: " + id));
         Instant now = Instant.now();
+        // Resolve the next fire BEFORE mutating: a resume that cannot schedule
+        // (expired/malformed one-shot, invalid cron) must leave the paused row
+        // untouched -- the refusal is a rollback, not a half-applied ACTIVE status.
+        Instant nextFireAt = computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now);
+        if (nextFireAt == null) {
+            if ("ONE_SHOT".equalsIgnoreCase(entity.getScheduleType())) {
+                throw new IllegalArgumentException(
+                        "One-shot schedule must be a valid future ISO-8601 timestamp (e.g. 2027-01-01T09:00:00Z)");
+            }
+            throw new IllegalArgumentException("Invalid cron expression: \"" + entity.getScheduleExpression() + "\"");
+        }
         entity.setStatus("ACTIVE");
-        entity.setNextFireAt(computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now));
+        entity.setNextFireAt(nextFireAt);
         entity.setUpdatedAt(now);
         ScheduledJobEntity saved = jobRepository.save(entity);
         schedulerPort.resume(id);
@@ -97,9 +118,15 @@ public class ScheduledJobService {
         entity.setUpdatedAt(now);
         // A paused job keeps no next fire; an active one recomputes from the
         // (possibly changed) expression so the listing never shows a stale time.
-        entity.setNextFireAt("ACTIVE".equals(entity.getStatus())
-                ? computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now)
-                : null);
+        if ("ACTIVE".equals(entity.getStatus())) {
+            Instant nextFireAt = computeNextFireAt(entity.getScheduleType(), entity.getScheduleExpression(), now);
+            if (nextFireAt == null) {
+                throw new IllegalArgumentException("Invalid schedule expression: \"" + entity.getScheduleExpression() + "\"");
+            }
+            entity.setNextFireAt(nextFireAt);
+        } else {
+            entity.setNextFireAt(null);
+        }
         ScheduledJobEntity saved = jobRepository.save(entity);
 
         schedulerPort.cancel(id);
@@ -152,12 +179,8 @@ public class ScheduledJobService {
         }
         String trimmed = expression.trim();
         if ("ONE_SHOT".equalsIgnoreCase(scheduleType)) {
-            try {
-                Instant at = Instant.parse(trimmed);
-                return at.isAfter(reference) ? at : null;
-            } catch (DateTimeParseException e) {
-                return null;
-            }
+            Instant at = parseOneShotInstant(trimmed);
+            return at != null && at.isAfter(reference) ? at : null;
         }
         try {
             String cron = trimmed.split("\\s+").length == 5 ? "0 " + trimmed : trimmed;
@@ -165,6 +188,28 @@ public class ScheduledJobService {
             return next == null ? null : next.toInstant();
         } catch (RuntimeException e) {
             return null;
+        }
+    }
+
+    /**
+     * Parses a one-shot instant. ISO-8601 with an offset ({@code Z} or {@code +08:00})
+     * is read as that offset; a zone-less ISO datetime (the form's datetime-local
+     * shape, e.g. {@code 2027-01-01T09:00}) is read as UTC -- the same zone the
+     * recurring cron contract uses. Anything else is malformed and returns null.
+     */
+    public static Instant parseOneShotInstant(String expression) {
+        if (expression == null || expression.isBlank()) {
+            return null;
+        }
+        String trimmed = expression.trim();
+        try {
+            return OffsetDateTime.parse(trimmed).toInstant();
+        } catch (DateTimeParseException ignored) {
+            try {
+                return LocalDateTime.parse(trimmed).toInstant(ZoneOffset.UTC);
+            } catch (DateTimeParseException invalid) {
+                return null;
+            }
         }
     }
 

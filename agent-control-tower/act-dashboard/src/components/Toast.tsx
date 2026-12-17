@@ -30,7 +30,7 @@ interface GroupMeta {
 }
 
 /** Visible summary groups; the rest stay behind an explicit disclosure. */
-const MAX_VISIBLE_GROUPS = 5;
+const MAX_VISIBLE_GROUPS = 3;
 /** Unknown fine-grained notification kinds share one finite summary. */
 const OTHER_NOTIFICATIONS_KEY = 'other::';
 const OTHER_NOTIFICATIONS_TITLE = 'Other notifications';
@@ -180,6 +180,13 @@ export function Toast() {
     setGroups(next);
   }, []);
 
+  const clearAll = useCallback(() => {
+    focusedKeyRef.current = null;
+    groupsRef.current = [];
+    setGroups([]);
+    setExpanded(false);
+  }, []);
+
   /** Apply the latest text that arrived while a group held focus. */
   const applyPending = useCallback((key: string) => {
     const current = groupsRef.current;
@@ -248,7 +255,7 @@ export function Toast() {
     <Card
       key={group.key}
       size="sm"
-      className="toast-item min-w-[300px] shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
+      className="toast-item pointer-events-auto min-w-[300px] max-w-[calc(100vw-2rem)] shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
       data-toast-id={group.key}
       data-toast-group={group.key}
       data-toast-count={group.count}
@@ -300,7 +307,7 @@ export function Toast() {
 
   return (
     <div
-      className="toast-container fixed top-16 right-4 z-[9999] flex flex-col gap-2"
+      className="toast-container pointer-events-none fixed bottom-4 left-4 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-start gap-2 sm:bottom-6 sm:left-6"
       role="status"
       aria-live="polite"
       onFocusCapture={onFocusCapture}
@@ -312,7 +319,10 @@ export function Toast() {
           type="button"
           variant="ghost"
           size="sm"
-          className="toast-more"
+          // The stack is click-through (pointer-events-none); the disclosure is
+          // a top-level control like the cards and Clear all, so it must opt
+          // back in or it can never be clicked.
+          className="toast-more pointer-events-auto"
           aria-expanded={expanded}
           aria-controls={expanded ? moreId : undefined}
           onClick={() => setExpanded((value) => !value)}
@@ -324,6 +334,17 @@ export function Toast() {
         <div id={moreId} className="flex flex-col gap-2">
           {hiddenGroups.map(renderGroup)}
         </div>
+      )}
+      {groups.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="toast-clear-all pointer-events-auto"
+          onClick={clearAll}
+        >
+          Clear all
+        </Button>
       )}
     </div>
   );

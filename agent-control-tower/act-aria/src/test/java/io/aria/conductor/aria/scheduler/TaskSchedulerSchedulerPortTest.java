@@ -6,12 +6,21 @@ import io.aria.conductor.aria.service.ScheduledJobService;
 import io.aria.conductor.common.model.ScheduledJob;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.Trigger;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.support.SimpleTriggerContext;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.TimeZone;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -23,12 +32,15 @@ class TaskSchedulerSchedulerPortTest {
 
     /**
      * Second granularity, so the scheduler really fires inside the test window instead of at the next
-     * minute boundary. A ONE_SHOT is scheduled at the next cron match
-     * ({@code TaskSchedulerSchedulerPort.parseDuration}), and {@code normalizeCron} pads a 5-field
-     * expression to {@code "0 * * * * *} - which is why the previous fixtures spent 0-60 s of real
-     * time waiting for one callback. The 6-field form is passed through unpadded.
+     * minute boundary. {@code normalizeCron} pads a 5-field expression to a 6-field
+     * {@code "0 * * * * *"}, so the 6-field form is passed through unpadded for recurring jobs.
      */
     private static final String EVERY_SECOND = "* * * * * *";
+
+    /** A one-shot instant just far enough ahead to schedule, but inside the latch budget. */
+    private static String oneShotInHalfASecond() {
+        return Instant.now().plusMillis(500).toString();
+    }
 
     /**
      * Ceiling for a callback that is scheduled to land within one second. Not a tolerance for a slow
@@ -41,6 +53,10 @@ class TaskSchedulerSchedulerPortTest {
     private ScheduledJobRepository jobRepository;
     @Mock
     private ScheduledJobService scheduledJobService;
+    @Mock
+    private ThreadPoolTaskScheduler taskScheduler;
+    @Mock
+    private ScheduledFuture<Object> scheduledFuture;
 
     @Test
     void recoverActiveJobs_shouldNotThrow_whenTableDoesNotExist() {
@@ -57,7 +73,8 @@ class TaskSchedulerSchedulerPortTest {
 
         ScheduledJob job = new ScheduledJob();
         job.setId("test-job");
-        job.setScheduleExpression(EVERY_SECOND);
+        // JOB-F3: a ONE_SHOT carries an ISO-8601 instant, not a cron expression.
+        job.setScheduleExpression(oneShotInHalfASecond());
         job.setScheduleType("ONE_SHOT");
 
         CountDownLatch latch = new CountDownLatch(1);
@@ -78,7 +95,7 @@ class TaskSchedulerSchedulerPortTest {
     void recoverActiveJobs_schedulesRecoveredJobs_withCallback() throws Exception {
         ScheduledJobEntity entity = new ScheduledJobEntity();
         entity.setId("rec1");
-        entity.setScheduleExpression(EVERY_SECOND);
+        entity.setScheduleExpression(oneShotInHalfASecond());
         entity.setScheduleType("ONE_SHOT");
         entity.setStatus("ACTIVE");
         when(jobRepository.findByStatus("ACTIVE")).thenReturn(List.of(entity));
@@ -103,11 +120,105 @@ class TaskSchedulerSchedulerPortTest {
         ScheduledJob job = new ScheduledJob();
         job.setId("five-field");
         job.setScheduleExpression("* * * * *");
-        job.setScheduleType("ONE_SHOT");
+        job.setScheduleType("RECURRING");
 
         assertDoesNotThrow(() -> assertEquals("five-field", port.schedule(job)),
                 "a 5-field expression must be padded, not passed to CronExpression unpadded");
         port.cancel("five-field");
+    }
+
+    @Test
+    void schedule_oneShotWithoutACronExpression_schedulesAnInstant() {
+        doReturn(scheduledFuture).when(taskScheduler).schedule(any(Runnable.class), any(Instant.class));
+        TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(
+                jobRepository, scheduledJobService, taskScheduler);
+
+        String future = Instant.now().plusSeconds(3600).toString();
+        ScheduledJob job = new ScheduledJob();
+        job.setId("one-shot-future");
+        job.setScheduleType("ONE_SHOT");
+        job.setScheduleExpression(future);
+
+        assertEquals("one-shot-future", port.schedule(job));
+
+        // JOB-F3: the instant handed to the scheduler is the parsed expression, not
+        // a substituted "now".
+        ArgumentCaptor<Instant> armedAt = ArgumentCaptor.forClass(Instant.class);
+        verify(taskScheduler).schedule(any(Runnable.class), armedAt.capture());
+        assertEquals(Instant.parse(future), armedAt.getValue());
+    }
+
+    @Test
+    void schedule_oneShotWithZoneLessIso_isReadAsUtc() {
+        doReturn(scheduledFuture).when(taskScheduler).schedule(any(Runnable.class), any(Instant.class));
+        TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(
+                jobRepository, scheduledJobService, taskScheduler);
+
+        ScheduledJob job = new ScheduledJob();
+        job.setId("one-shot-local-shape");
+        job.setScheduleType("ONE_SHOT");
+        // datetime-local shape: no offset, read as UTC (the recurring cron contract).
+        job.setScheduleExpression("2030-01-01T09:00");
+
+        assertEquals("one-shot-local-shape", port.schedule(job));
+
+        // The armed instant is explicitly 09:00Z -- the zone-less value is UTC, not
+        // the host's default zone.
+        ArgumentCaptor<Instant> armedAt = ArgumentCaptor.forClass(Instant.class);
+        verify(taskScheduler).schedule(any(Runnable.class), armedAt.capture());
+        assertEquals(Instant.parse("2030-01-01T09:00:00Z"), armedAt.getValue());
+    }
+
+    /**
+     * JOB-F2: an armed recurring trigger must evaluate cron in UTC, exactly like
+     * {@link ScheduledJobService#computeNextFireAt}. On a non-UTC host the implicit
+     * trigger zone is the host default, so without the explicit UTC zone the next
+     * armed fire disagrees with the displayed {@code nextFireAt}.
+     */
+    @Test
+    void schedule_recurringCronIsArmedInUtc_matchingComputeNextFireAt_onANonUtcHost() {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Hong_Kong"));
+            doReturn(scheduledFuture).when(taskScheduler).schedule(any(Runnable.class), any(Trigger.class));
+            TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(
+                    jobRepository, scheduledJobService, taskScheduler);
+
+            ScheduledJob job = new ScheduledJob();
+            job.setId("utc-cron");
+            job.setScheduleType("RECURRING");
+            job.setScheduleExpression("0 9 * * *");
+
+            assertEquals("utc-cron", port.schedule(job));
+
+            ArgumentCaptor<Trigger> trigger = ArgumentCaptor.forClass(Trigger.class);
+            verify(taskScheduler).schedule(any(Runnable.class), trigger.capture());
+            Instant reference = Instant.parse("2026-12-13T00:30:00Z");
+            // Mirror the real scheduler's clock: system default zone (Hong Kong here).
+            // Under the old zone-less CronTrigger, "0 9 * * *" meant 09:00 HKT = 01:00Z.
+            Instant armed = trigger.getValue().nextExecution(
+                    new SimpleTriggerContext(Clock.fixed(reference, ZoneId.systemDefault())));
+
+            assertEquals(Instant.parse("2026-12-13T09:00:00Z"), armed);
+            assertEquals(
+                    ScheduledJobService.computeNextFireAt("RECURRING", "0 9 * * *", reference),
+                    armed);
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    @Test
+    void schedule_oneShotWithMalformedTimestamp_refuses() {
+        TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(jobRepository, scheduledJobService);
+
+        ScheduledJob job = new ScheduledJob();
+        job.setId("one-shot-bad");
+        job.setScheduleType("ONE_SHOT");
+        job.setScheduleExpression("0 9 * * *");
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> port.schedule(job));
+        assertTrue(error.getMessage().contains("Invalid one-shot timestamp"));
     }
 
     /**

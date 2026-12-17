@@ -46,6 +46,18 @@ interface ChatMessage {
 }
 
 // ---------- Helpers ----------
+/** The built-in Aria assistant id (AriaConstants.ARIA_AGENT_ID on the backend). */
+const ARIA_AGENT_ID = '00000000-0000-0000-0000-000000000001';
+
+/**
+ * ARIA-F8: an Aria-assistant run with no conversationId is a deleted-conversation
+ * ghost, not a live thread. Active Aria conversation runs carry the id and every
+ * non-Aria run stays visible regardless.
+ */
+function isDetachedAriaRun(run: Run): boolean {
+  return run.agentId === ARIA_AGENT_ID && !run.conversationId;
+}
+
 const ROLE_AVATAR_MAP: Record<string, string> = {
   coder: 'dev',
   developer: 'dev',
@@ -180,7 +192,7 @@ export default function ChatPage() {
   // Build threads from runs
   const threads: ChatThread[] = useMemo(() => {
     if (!runs) return [];
-    return runs.map((run): ChatThread => {
+    return runs.filter((run) => !isDetachedAriaRun(run)).map((run): ChatThread => {
       const agent = agentMap.get(run.agentId);
       const operatorName = 'Operator';
       const agentName = agent?.name ?? 'Agent unavailable';
@@ -332,11 +344,13 @@ export default function ChatPage() {
 
   return (
     <div className="view-zone" data-view="chat">
-      <div className="chat-page p-4 max-[900px]:p-0">
-        <PageHeader
-          title="Run conversations"
-          description="Operator and agent transcript for each run"
-        />
+      <div className="chat-page p-4 max-[900px]:flex max-[900px]:h-[calc(100dvh-var(--top-stack-h,67px))] max-[900px]:flex-col max-[900px]:p-0">
+        <div className="max-[900px]:px-4 max-[900px]:pt-3">
+          <PageHeader
+            title="Run conversations"
+            description="Operator and agent transcript for each run"
+          />
+        </div>
 
         {/* Wave 2 D2: the pane switch is driven by token breakpoint utilities.
             `group-data-[mobile-pane=…]` mirrors the data attribute the mobile
@@ -344,12 +358,12 @@ export default function ChatPage() {
             overrides stay `!` because `.chat-shell` is unlayered CSS and would
             otherwise outrank the layered utilities at ≤900px. */}
         <div
-          className="chat-shell group/chat grid gap-3.5 max-[900px]:h-auto! max-[900px]:min-h-0! max-[900px]:grid-cols-1! max-[900px]:gap-0!"
+          className="chat-shell group/chat grid min-h-0 flex-1 gap-3.5 max-[900px]:h-auto! max-[900px]:min-h-0! max-[900px]:grid-cols-1! max-[900px]:gap-0!"
           data-testid="chat-shell"
           data-mobile-pane={mobilePane}
         >
           {/* ---------- Thread list ---------- */}
-          <Card className="chat-list-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-[calc(100dvh-190px)] max-[900px]:group-data-[mobile-pane=thread]/chat:hidden">
+          <Card className="chat-list-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-full! max-[900px]:group-data-[mobile-pane=thread]/chat:hidden">
             <CardHeader className="flex-row items-center justify-between gap-2 border-b border-border px-4 py-3">
               <h2 className="text-sm leading-[22px] font-semibold text-card-foreground">Threads</h2>
             </CardHeader>
@@ -404,7 +418,7 @@ export default function ChatPage() {
           </Card>
 
           {/* ---------- Transcript ---------- */}
-          <Card className="chat-thread-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-[calc(100dvh-170px)] max-[900px]:group-data-[mobile-pane=list]/chat:hidden">
+          <Card className="chat-thread-panel min-h-0 min-w-0 gap-0 rounded-lg bg-card max-[900px]:h-full! max-[900px]:group-data-[mobile-pane=list]/chat:hidden">
             <header className="flex flex-wrap items-center gap-2.5 border-b border-border px-3 py-2 tracking-normal normal-case max-[900px]:row-gap-1.5">
               <Button
                 type="button"
@@ -478,7 +492,7 @@ export default function ChatPage() {
                 <StateNotice
                   kind="empty"
                   title="No messages recorded yet"
-                  message="Inject a message below to bootstrap the thread."
+                  message="No transcript is recorded for this run. Inject a message below to start one."
                 />
               )}
               {messages.map((m, idx) => {

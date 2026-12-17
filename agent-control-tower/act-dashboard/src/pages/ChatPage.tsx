@@ -333,7 +333,7 @@ export default function ChatPage() {
   return (
     <div className="view-zone" data-view="chat">
       <div className="chat-page p-4 max-[900px]:flex max-[900px]:h-[calc(100dvh-var(--top-stack-h,67px))] max-[900px]:flex-col max-[900px]:p-0">
-        <div className="max-[900px]:hidden">
+        <div className="max-[900px]:px-4 max-[900px]:pt-3">
           <PageHeader
             title="Run conversations"
             description="Operator and agent transcript for each run"
@@ -346,7 +346,7 @@ export default function ChatPage() {
             overrides stay `!` because `.chat-shell` is unlayered CSS and would
             otherwise outrank the layered utilities at ≤900px. */}
         <div
-          className="chat-shell group/chat grid min-h-0 flex-1 gap-3.5 max-[900px]:h-full! max-[900px]:min-h-0! max-[900px]:grid-cols-1! max-[900px]:gap-0!"
+          className="chat-shell group/chat grid min-h-0 flex-1 gap-3.5 max-[900px]:h-auto! max-[900px]:min-h-0! max-[900px]:grid-cols-1! max-[900px]:gap-0!"
           data-testid="chat-shell"
           data-mobile-pane={mobilePane}
         >

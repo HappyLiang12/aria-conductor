@@ -179,6 +179,27 @@ describe('ScheduledJobsPage cron preview (JOB-F5)', () => {
     expect(items).toHaveLength(3);
   });
 
+  // Spring cron accepts named weekday aliases; the E2E creates a job with
+  // `0 9 * * MON-FRI`, so the preview must accept the same grammar instead of
+  // blocking Create on an expression the backend schedules.
+  it('previews a named day-of-week range (MON-FRI) and keeps Create enabled', async () => {
+    const items = await previewFor('0 9 * * MON-FRI');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
+  it('previews case-insensitive month names and lists', async () => {
+    const items = await previewFor('0 9 1 jan,jun,sep *');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+
   it('still rejects a day-of-week value Spring does not accept (8)', async () => {
     await previewFor('0 9 * * 8');
 

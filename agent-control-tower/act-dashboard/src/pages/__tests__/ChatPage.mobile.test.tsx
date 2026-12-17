@@ -129,12 +129,28 @@ describe('ChatPage run conversations (Task 9)', () => {
     const shell = screen.getByTestId('chat-shell');
     expect(shell).toHaveClass(
       'max-[900px]:grid-cols-1!',
-      'max-[900px]:h-full!',
+      'max-[900px]:h-auto!',
       'max-[900px]:min-h-0!',
       'max-[900px]:gap-0!',
     );
     // Desktop still inherits its two-pane geometry from `.chat-shell`.
     expect(shell).toHaveClass('chat-shell', 'grid', 'gap-3.5');
+  });
+
+  // ARIA-F2 follow-up: the mobile shell flexes under the page heading instead
+  // of hiding the heading and sizing the shell with a fixed viewport sum.
+  it('keeps the Run conversations heading visible on mobile', async () => {
+    renderChat();
+
+    const heading = await screen.findByRole('heading', { name: 'Run conversations' });
+    let hiddenOnMobile = false;
+    for (let el: HTMLElement | null = heading; el; el = el.parentElement) {
+      if (el.classList.contains('max-[900px]:hidden')) hiddenOnMobile = true;
+    }
+    expect(hiddenOnMobile).toBe(false);
+
+    const shell = screen.getByTestId('chat-shell');
+    expect(shell).toHaveClass('flex-1', 'min-h-0', 'max-[900px]:h-auto!');
   });
 
   it('opens thread mode and keeps the draft when going Back', async () => {

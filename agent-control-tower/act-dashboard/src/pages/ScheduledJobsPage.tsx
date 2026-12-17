@@ -20,8 +20,32 @@ import { Select } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import { formatTimestamp } from '../utils/formatTime';
 
+// Spring cron accepts the three-letter month and weekday names as aliases for
+// their numbers (case-insensitive); the preview must accept the same grammar
+// or a job the backend schedules is blocked as invalid here.
+const MONTH_NAMES: Record<string, number> = {
+  JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
+  JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
+};
+const DOW_NAMES: Record<string, number> = {
+  SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6,
+};
+
+/** Resolve one cron atom: a plain number or a named alias from `names`. */
+function parseCronAtom(atom: string, names?: Record<string, number>): number {
+  const named = names?.[atom.toUpperCase()];
+  if (named !== undefined) return named;
+  // Only all-digit atoms are numbers: parseInt('9x') would silently accept junk.
+  return /^\d+$/.test(atom) ? parseInt(atom, 10) : NaN;
+}
+
 /** Parse a single cron field into an array of allowed values. */
-function parseCronField(field: string, min: number, max: number): number[] {
+function parseCronField(
+  field: string,
+  min: number,
+  max: number,
+  names?: Record<string, number>,
+): number[] {
   const values = new Set<number>();
   const parts = field.split(',');
   for (const part of parts) {
@@ -31,15 +55,23 @@ function parseCronField(field: string, min: number, max: number): number[] {
       const [range, stepStr] = part.split('/');
       const step = parseInt(stepStr, 10);
       if (!step || step < 1) continue; // guard against */0 freeze
-      const [start, end] = range === '*' ? [min, max] : range.split('-').map(Number);
+      const [rawStart, rawEnd] = range === '*' ? ['', ''] : range.split('-');
+      const start = range === '*' ? min : parseCronAtom(rawStart, names);
+      const end = range === '*'
+        ? max
+        : rawEnd === undefined ? max : parseCronAtom(rawEnd, names);
       for (let i = isNaN(start) ? min : start; i <= (isNaN(end) ? max : end); i += step) {
         values.add(i);
       }
     } else if (part.includes('-')) {
-      const [start, end] = part.split('-').map(Number);
-      for (let i = start; i <= end; i++) values.add(i);
+      const [rawStart, rawEnd] = part.split('-');
+      const start = parseCronAtom(rawStart, names);
+      const end = parseCronAtom(rawEnd, names);
+      if (!isNaN(start) && !isNaN(end)) {
+        for (let i = start; i <= end; i++) values.add(i);
+      }
     } else {
-      const v = parseInt(part, 10);
+      const v = parseCronAtom(part, names);
       if (!isNaN(v)) values.add(v);
     }
   }
@@ -58,10 +90,10 @@ function getNextCronRuns(expr: string, count = 3): Date[] | null {
     const mins = parseCronField(fields[0], 0, 59);
     const hrs = parseCronField(fields[1], 0, 23);
     const days = parseCronField(fields[2], 1, 31);
-    const months = parseCronField(fields[3], 1, 12);
+    const months = parseCronField(fields[3], 1, 12, MONTH_NAMES);
     // Spring accepts both 0 and 7 for Sunday (0=Sunday); collapse 7 onto 0 so
     // `0 9 * * 7` previews as valid instead of being filtered out as out of range.
-    const dows = [...new Set(parseCronField(fields[4], 0, 7).map((v) => (v === 7 ? 0 : v)))]
+    const dows = [...new Set(parseCronField(fields[4], 0, 7, DOW_NAMES).map((v) => (v === 7 ? 0 : v)))]
       .sort((a, b) => a - b);
 
     const results: Date[] = [];

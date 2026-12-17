@@ -255,6 +255,35 @@ class AgentServiceTest {
         verifyNoInteractions(executionPolicy);
     }
 
+    // ---- CREW-F4: active agent names are unique (trimmed, case-insensitive) ----
+
+    @Test
+    void createAgent_rejectsAnActiveDuplicateNameCaseInsensitivelyAndTrimmed() {
+        when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenReturn(List.of(
+                Agent.builder().id(agentId).name("Triage Bot").healthStatus(HealthStatus.HEALTHY).build()));
+
+        assertThatThrownBy(() -> service.createAgent(CreateAgentRequest.builder()
+                .name("  triage bot  ").agentType(AgentType.ADK).build()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("already exists");
+        verify(agentRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    void createAgent_storesTheTrimmedNameWhenNoActiveDuplicateExists() {
+        when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenReturn(List.of());
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("  triage-bot  ").agentType(AgentType.ADK).build());
+
+        ArgumentCaptor<Agent> saved = ArgumentCaptor.forClass(Agent.class);
+        verify(agentRepository).save(saved.capture());
+        assertThat(saved.getValue().getName()).isEqualTo("triage-bot");
+        assertThat(response.getName()).isEqualTo("triage-bot");
+    }
+
     // ---- Test-data lifecycle (PR1): origin + expiry on the create path ----
 
     @Test

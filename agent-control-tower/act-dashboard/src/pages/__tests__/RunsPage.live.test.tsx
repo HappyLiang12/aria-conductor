@@ -533,6 +533,39 @@ describe('RunsPage C composition (Task 11)', () => {
     expect(within(rowOf('r-run')).queryByRole('button', { name: 'Resume' })).toBeNull();
   });
 
+  it('disables Pause when a fresh RUNNING row is resolved to Orca via its agent runtime', async () => {
+    mockListAgents.mockResolvedValue([
+      { ...agentRecord('a-1', 'Orca Scribe'), adkProvider: 'orca', executionMode: 'HOST' },
+    ] as never);
+    // The create response omits the frozen core/mode; the row must still know
+    // Pause is not supported for Orca and stay disabled instead of 409ing.
+    runsData = [rowRun('r-orca', 'a-1', 'RUNNING')];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+
+    const row = screen.getByTestId('run-row-r-orca') as HTMLElement;
+    const pause = within(row).getByRole('button', { name: 'Pause' });
+    expect(pause).toBeDisabled();
+    expect(pause).toHaveAttribute('title', 'Pause is not supported for Orca runs — use Cancel');
+    fireEvent.click(pause);
+    expect(mockPauseRun).not.toHaveBeenCalled();
+  });
+
+  it('keeps Pause enabled for a non-Orca RUNNING run', async () => {
+    mockListAgents.mockResolvedValue([
+      { ...agentRecord('a-1', 'OpenCode Scribe'), adkProvider: 'opencode', executionMode: 'HOST' },
+    ] as never);
+    runsData = [rowRun('r-oc', 'a-1', 'RUNNING', { coreId: 'opencode', executionMode: 'HOST' })];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+    await waitFor(() => expect(screen.getAllByText('Details')).toHaveLength(1));
+
+    const row = screen.getByTestId('run-row-r-oc') as HTMLElement;
+    const pause = within(row).getByRole('button', { name: 'Pause' });
+    expect(pause).toBeEnabled();
+  });
+
   it('surfaces a refused row action without escaping the run', async () => {
     mockListAgents.mockResolvedValue([agentRecord('a-1', 'Scribe')] as never);
     mockCancelRun.mockRejectedValue({

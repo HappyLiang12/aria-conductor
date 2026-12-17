@@ -123,6 +123,25 @@ describe('RunsPage run traceability (H2)', () => {
     }
   });
 
+  it('opens a row from its own Details button without scrolling or flashing it', async () => {
+    const scrollSpy = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      value: scrollSpy,
+      configurable: true,
+    });
+    try {
+      ui();
+      const row = (await screen.findByTestId('run-row-r-2')) as HTMLElement;
+      fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
+      expect(await screen.findByText('Tokens Used')).toBeInTheDocument();
+      // The row was already in view when clicked: no scroll and no flash ring.
+      expect(scrollSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-row-r-2').className).not.toContain('ring-2');
+    } finally {
+      delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollIntoView;
+    }
+  });
+
   it('reports an unknown ?run= id inline and offers a reset (CREW-F9)', async () => {
     ui(['/runs?run=missing-run']);
 
@@ -130,8 +149,15 @@ describe('RunsPage run traceability (H2)', () => {
     expect(notice).toHaveTextContent(/run not found/i);
     expect(notice).not.toHaveTextContent('missing-run');
 
+    // Narrow the list first: "Show all runs" must also clear the filters, not
+    // just the dead permalink, or the reset would leave a filtered view.
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'FAILED' } });
+    fireEvent.change(screen.getByLabelText('Agent'), { target: { value: 'a-1' } });
+
     fireEvent.click(within(notice).getByRole('button', { name: /show all runs/i }));
     await waitFor(() => expect(screen.queryByTestId('run-not-found')).not.toBeInTheDocument());
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('');
+    expect((screen.getByLabelText('Agent') as HTMLSelectElement).value).toBe('');
     expect(await screen.findByTestId('run-row-r-2')).toBeInTheDocument();
   });
 

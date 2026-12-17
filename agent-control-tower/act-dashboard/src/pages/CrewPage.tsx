@@ -509,6 +509,12 @@ export default function CrewPage() {
   const provisionedModelList = provisionedProviders
     .map((p) => (p.defaultModel ? `${p.id}/${p.defaultModel}` : p.id))
     .join(', ');
+  // The warning must name what actually mismatches: an operator-typed Model is
+  // not a "template default", and a provider-only mismatch is the template's.
+  const typedModel = form.model.trim();
+  const mismatchSubject = typedModel
+    ? `Model ${typedModel}${providerUnprovisioned && effectiveProvider ? ` / template provider ${effectiveProvider}` : ''}`
+    : `Template default ${effectiveModel || 'model'}${effectiveProvider ? ` / ${effectiveProvider}` : ''}`;
 
   const openDialog = useCallback(() => {
     const active = document.activeElement;
@@ -891,9 +897,8 @@ export default function CrewPage() {
                 >
                   <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words wrap-anywhere">
-                    Template default {effectiveModel || 'model'}
-                    {effectiveProvider ? ` / ${effectiveProvider}` : ''} is not among the configured
-                    LLM providers{provisionedModelList ? ` (${provisionedModelList})` : ''}. Set
+                    {mismatchSubject} is not among the configured LLM
+                    providers{provisionedModelList ? ` (${provisionedModelList})` : ''}. Set
                     Model to the active provider's model so the agent reaches a provisioned LLM.
                   </span>
                 </div>

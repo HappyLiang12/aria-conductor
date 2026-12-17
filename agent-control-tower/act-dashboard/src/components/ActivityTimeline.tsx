@@ -48,17 +48,38 @@ function humanizeDetails(details: string): string {
   return clean;
 }
 
+/**
+ * SHELL-F11: the audit writes `action: "COMPLETE"` beside
+ * `details: "Run completed with status: COMPLETED"`. Case and the verb stem
+ * (`complete` / `completed`) differ, yet the status says nothing the action
+ * does not — compare the words after normalizing both.
+ */
+function sameVerb(left: string, right: string): boolean {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const stem = (value: string) => value.replace(/(?:ed|d|s)$/, '').replace(/e$/, '');
+  const a = normalize(left);
+  const b = normalize(right);
+  if (a === '' || b === '') return false;
+  return a === b || stem(a) === stem(b);
+}
+
 function describe(ev: ActivityEvent): string {
   const subject = ev.resourceType
     ? ev.resourceType.charAt(0).toUpperCase() + ev.resourceType.slice(1)
     : 'Event';
   const action = ev.action ? ev.action.replace(/_/g, ' ') : 'updated';
   const detail = ev.details ? humanizeDetails(ev.details) : '';
-  // A status that merely repeats the action ("Run · complete — status COMPLETE")
-  // adds no signal, so it is dropped rather than printed twice.
+  // A status that merely repeats the action ("Run · COMPLETE — status COMPLETED")
+  // adds no signal, so it is dropped rather than printed twice. The last action
+  // word is checked too, so `run_completed` matches a `COMPLETED` status.
+  const actionWords = action.trim().split(/\s+/).filter(Boolean);
+  const lastActionWord = actionWords[actionWords.length - 1] ?? '';
   if (
     detail.startsWith('status ')
-    && action.replace(/\s+/g, '').toLowerCase() === detail.slice('status '.length).toLowerCase()
+    && (
+      sameVerb(action, detail.slice('status '.length))
+      || sameVerb(lastActionWord, detail.slice('status '.length))
+    )
   ) {
     return `${subject} · ${action}`;
   }
@@ -72,6 +93,8 @@ interface ActivityGroup {
   count: number;
   /** Event timestamps in arrival order (newest first). */
   times: string[];
+  /** True when any folded event carries a conversation id (affordance title). */
+  hasConversation: boolean;
 }
 
 /**
@@ -84,12 +107,14 @@ export function groupActivity(events: ActivityEvent[]): ActivityGroup[] {
   for (const ev of events) {
     const message = describe(ev);
     const variant = eventVariant(ev.resourceType, ev.action);
+    const hasConversation = Boolean(ev.conversationId);
     const last = groups[groups.length - 1];
     if (last && last.message === message && last.variant === variant) {
       last.count += 1;
       last.times.push(ev.timestamp);
+      last.hasConversation = last.hasConversation || hasConversation;
     } else {
-      groups.push({ message, variant, count: 1, times: [ev.timestamp] });
+      groups.push({ message, variant, count: 1, times: [ev.timestamp], hasConversation });
     }
   }
   return groups;
@@ -160,6 +185,7 @@ export default function ActivityTimeline() {
                 data-testid="activity-event"
                 data-variant={variant ?? undefined}
                 data-count={group.count > 1 ? group.count : undefined}
+                title={group.hasConversation ? 'Conversation activity' : undefined}
                 className="flex min-w-0 gap-3 border-b border-border/60 py-2 last:border-0"
               >
                 <span

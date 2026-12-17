@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useCallback } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { listRuns, createRun, cancelRun, pauseRun, resumeRun, getRunTrajectory, getRunToolCalls } from '../api/runs';
@@ -116,6 +116,12 @@ export function RunsPage() {
   const [expandedRun, setExpandedRun] = useState<string | null>(linkedRunId);
   // CREW-F9: a permalink briefly highlights the row it scrolled to.
   const [flashRunId, setFlashRunId] = useState<string | null>(null);
+  // CREW-F9: only a run opened from `?run=` (deep link, "Open run", history
+  // navigation) scrolls and flashes. A row's own Details click is already in
+  // view; it writes `?run=` too, so the intent is tracked here, not by URL.
+  const pendingScrollRunRef = useRef<string | null>(null);
+  const toggledFromRowRef = useRef(false);
+  const flashTimerRef = useRef<number | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<PresentedError | null>(null);
   // FULL is confirmation-gated: the control only requests it, and the dialog's
@@ -202,12 +208,25 @@ export function RunsPage() {
   // H2: a permalink opened in a fresh tab (or a link inside the app) expands the
   // run it names. The URL stays the source of truth for what is open.
   useEffect(() => {
-    if (linkedRunId) setExpandedRun(linkedRunId);
+    if (!linkedRunId) {
+      // Collapsing from the row clears `?run=`; drop the row-origin flag too so
+      // the next real permalink still counts as a deep link.
+      toggledFromRowRef.current = false;
+      return;
+    }
+    const fromRow = toggledFromRowRef.current;
+    toggledFromRowRef.current = false;
+    if (!fromRow) pendingScrollRunRef.current = linkedRunId;
+    setExpandedRun(linkedRunId);
   }, [linkedRunId]);
 
   /** Expands/collapses a run and keeps the permalink in step with the panel. */
   const toggleRun = (runId: string) => {
     const next = expandedRun === runId ? null : runId;
+    // Opening from the row itself is not a deep link: the row is already in
+    // view, so the URL sync below must not trigger a scroll or a flash.
+    toggledFromRowRef.current = true;
+    pendingScrollRunRef.current = null;
     setExpandedRun(next);
     const params = new URLSearchParams(searchParams);
     if (next) params.set('run', next);
@@ -277,21 +296,33 @@ export function RunsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedRunId, runs, filterStatus, filterAgent]);
 
-  // CREW-F9: scroll the expanded row into view and flash it so a deep link
+  // CREW-F9: scroll a permalinked row into view and flash it so a deep link
   // (or an "Open run" click) cannot leave the operator hunting off-screen.
+  // A row's Details click is already visible and is skipped via the intent ref.
   useEffect(() => {
-    if (!expandedRun || !runsLoaded) return undefined;
+    if (!expandedRun || !runsLoaded) return;
+    if (pendingScrollRunRef.current !== expandedRun) return;
     const target = document.querySelector(`[data-run-id="${expandedRun}"]`);
-    if (!(target instanceof HTMLElement)) return undefined;
+    if (!(target instanceof HTMLElement)) return;
+    pendingScrollRunRef.current = null;
     target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     setFlashRunId(expandedRun);
-    const timer = window.setTimeout(() => setFlashRunId(null), 1600);
-    return () => window.clearTimeout(timer);
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    flashTimerRef.current = window.setTimeout(() => {
+      flashTimerRef.current = null;
+      setFlashRunId(null);
+    }, 1600);
   }, [expandedRun, runsLoaded, safePage]);
 
-  /** Clears an invalid `?run=` permalink back to the unfiltered list. */
+  useEffect(() => () => {
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+  }, []);
+
+  /** Clears an invalid `?run=` permalink and any active filters back to the full list. */
   const clearLinkedRun = () => {
     setExpandedRun(null);
+    setFilterStatus('');
+    setFilterAgent('');
     const params = new URLSearchParams(searchParams);
     params.delete('run');
     setSearchParams(params, { replace: true });
@@ -511,7 +542,7 @@ export function RunsPage() {
                     <CopyReferenceButton variant="outline" size="xs" reference={runRef(run.id, 'run')} />
                     <Link to={`/runs?run=${encodeURIComponent(run.id)}`} className={buttonVariants({ variant: 'outline', size: 'xs' })}>Open run</Link>
                     <Button variant="outline" size="sm" onClick={() => toggleRun(run.id)}>{expandedRun === run.id ? 'Hide' : 'Details'}</Button>
-                    {run.status === 'RUNNING' && (run.coreId !== 'orca' ? (
+                    {run.status === 'RUNNING' && (runtimeOf(run).coreId !== 'orca' ? (
                       <Button variant="outline" size="sm" onClick={() => pauseMutation.mutate(run.id)}>Pause</Button>
                     ) : (
                       <Button variant="outline" size="sm" disabled title="Pause is not supported for Orca runs — use Cancel">Pause</Button>
@@ -591,7 +622,7 @@ export function RunsPage() {
                           <Button variant="outline" size="sm" onClick={() => toggleRun(run.id)}>
                             {expandedRun === run.id ? 'Hide' : 'Details'}
                           </Button>
-                          {run.status === 'RUNNING' && (run.coreId !== 'orca' ? (
+                          {run.status === 'RUNNING' && (runtimeOf(run).coreId !== 'orca' ? (
                             <Button variant="outline" size="sm" onClick={() => pauseMutation.mutate(run.id)}>
                               Pause
                             </Button>

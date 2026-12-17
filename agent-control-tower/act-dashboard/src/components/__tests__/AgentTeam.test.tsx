@@ -109,6 +109,10 @@ describe('AgentTeam identity (Task 09)', () => {
     ui();
 
     expect(await screen.findByText('Atlas-7')).toBeInTheDocument();
+    // CREW-F18 vocabulary: HEALTHY reads "Healthy" here as on the crew card
+    // and drawer, never the older "Active".
+    expect(screen.getAllByText('Healthy').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
     // A missing model is stated, never rendered as an empty line.
     expect(screen.getByText('qa · no model selected')).toBeInTheDocument();
     expect(screen.getByText('No pickup')).toBeInTheDocument();
@@ -143,7 +147,7 @@ describe('AgentTeam identity (Task 09)', () => {
     ui();
 
     expect(await screen.findByText('Unknown agent')).toBeInTheDocument();
-    // Missing health is its own state, never optimistically "Active".
+    // Missing health is its own state, never optimistically "Healthy"/"Active".
     expect(screen.getAllByText('Unknown')).toHaveLength(1);
     expect(screen.queryByText('abcdef12')).not.toBeInTheDocument();
   });

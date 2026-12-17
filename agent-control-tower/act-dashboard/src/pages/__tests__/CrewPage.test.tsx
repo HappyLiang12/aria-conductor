@@ -428,7 +428,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       agentType: 'ADK',
       role: 'dev',
       model: undefined,
-      provider: 'openai',
+      provider: undefined,
       description: undefined,
       adkProvider: 'opencode',
       executionMode: 'HOST',
@@ -454,11 +454,45 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       agentType: 'ADK',
       role: 'dev',
       model: undefined,
-      provider: 'openai',
+      provider: undefined,
       description: undefined,
       adkProvider: 'opencode',
       executionMode: 'SANDBOX',
     });
+  });
+
+  it('omits provider when the template default is empty so the active provider applies', async () => {
+    const { createAgent, getTemplates } = await import('../../api/agents');
+    (createAgent as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'agent-3' });
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([
+      {
+        id: 't-dev', label: 'Developer Agent', agentType: 'ADK', role: 'dev',
+        model: '', provider: '', adkProvider: 'orca', description: 'dev role',
+      },
+    ]);
+    await openWithGovernedCores();
+    await screen.findByText('OpenCode');
+    // The role option renders only once the template query has resolved.
+    await screen.findByRole('option', { name: 'Developer Agent' });
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText('Name'), 'Template-Dev');
+    await user.click(screen.getByRole('button', { name: 'Hire Agent' }));
+
+    await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(1));
+    expect(createAgent).toHaveBeenCalledWith({
+      name: 'Template-Dev',
+      agentType: 'ADK',
+      role: 'dev',
+      model: undefined,
+      provider: undefined,
+      description: 'dev role',
+      adkProvider: 'opencode',
+      executionMode: 'SANDBOX',
+    });
+    // CREW-F13: no hardcoded provider alias is sent when the template has none.
+    const sent = (createAgent as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(sent.provider).not.toBe('openai');
   });
 });
 

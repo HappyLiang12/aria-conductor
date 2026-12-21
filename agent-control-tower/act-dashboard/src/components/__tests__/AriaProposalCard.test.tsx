@@ -431,7 +431,7 @@ describe('AriaProposalCard', () => {
     expect(listMemoryProposals).toHaveBeenCalledWith('PENDING', 'ent-7');
     // Exactly this entity's facts: not the entity's own row (already the title),
     // not another entity's fact.
-    expect(within(batch).getAllByRole('listitem')).toHaveLength(2);
+    expect(await within(batch).findAllByRole('listitem')).toHaveLength(2);
     expect(within(batch).getByText('preferred_editor')).toBeInTheDocument();
     expect(within(batch).getByText(/vim/)).toBeInTheDocument();
     expect(within(batch).getByText('release_channel')).toBeInTheDocument();

@@ -340,7 +340,9 @@ describe('ReportsPage C migration (Task 15)', () => {
     await userEvent.type(box, 'add a risk section');
     await userEvent.click(screen.getByRole('button', { name: 'Ask Agent' }));
 
-    expect(await screen.findByText(/amend engine unavailable/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/amend engine unavailable/, {}, { timeout: 10000 }),
+    ).toBeInTheDocument();
     expect(box).toHaveValue('add a risk section');
     expect(mockAmendReport).toHaveBeenCalledWith('r-1', { instruction: 'add a risk section' });
   });

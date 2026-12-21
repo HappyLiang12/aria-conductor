@@ -10,6 +10,13 @@ public enum NodeKind {
 
     @JsonCreator
     public static NodeKind from(String value) {
-        return valueOf(value.trim().toUpperCase(Locale.ROOT));
+        String raw = value == null ? "" : value.trim();
+        try {
+            return valueOf(raw.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid node kind '" + raw + "'. Allowed values: "
+                    + String.join(", ", java.util.Arrays.stream(values())
+                            .map(v -> v.name()).toList()));
+        }
     }
 }

@@ -59,6 +59,9 @@ public class OrcaCoreSession implements CoreSession {
     private final String repoUrl;
     private final String baseBranch;
     private final ToolCallRepository toolCallRepository;
+    private final String apiUrl;
+    private final String workflowRunId;
+    private final String nodeRunId;
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Map<String, String> emittedStates = new ConcurrentHashMap<>();
@@ -68,6 +71,15 @@ public class OrcaCoreSession implements CoreSession {
             OrcaProperties properties, OrcaHttpClient.LlmConfig llm, Map<String, String> env,
             String persistentFolder, String repoUrl, String baseBranch,
             ToolCallRepository toolCallRepository) {
+        this(sessionId, runId, client, properties, llm, env, persistentFolder, repoUrl,
+                baseBranch, toolCallRepository, null, null, null);
+    }
+
+    public OrcaCoreSession(String sessionId, UUID runId, OrcaHttpClient client,
+            OrcaProperties properties, OrcaHttpClient.LlmConfig llm, Map<String, String> env,
+            String persistentFolder, String repoUrl, String baseBranch,
+            ToolCallRepository toolCallRepository, String apiUrl,
+            String workflowRunId, String nodeRunId) {
         this.sessionId = sessionId;
         this.runId = runId;
         this.client = client;
@@ -78,6 +90,9 @@ public class OrcaCoreSession implements CoreSession {
         this.repoUrl = repoUrl;
         this.baseBranch = baseBranch;
         this.toolCallRepository = toolCallRepository;
+        this.apiUrl = blankToNull(apiUrl);
+        this.workflowRunId = blankToNull(workflowRunId);
+        this.nodeRunId = blankToNull(nodeRunId);
     }
 
     @Override
@@ -116,7 +131,10 @@ public class OrcaCoreSession implements CoreSession {
                 task == null ? null : task.systemPrompt(),
                 blankToNull(properties.getMcpUrl()),
                 llm,
-                env);
+                env,
+                apiUrl,
+                workflowRunId,
+                nodeRunId);
         OrcaHttpClient.SessionResult current = client.startSession(request);
         ingest(current, events);
 
@@ -421,9 +439,7 @@ public class OrcaCoreSession implements CoreSession {
     @Override
     public CompletionStage<ControlAck> resume(Instant deadline) {
         return CompletableFuture.completedFuture(new ControlAck(ControlState.RUNNING, false));
-    }
-
-    @Override
+    }    @Override
     public CompletionStage<ControlAck> cancel(Instant deadline) {
         cancelled.set(true);
         boolean stopped = false;

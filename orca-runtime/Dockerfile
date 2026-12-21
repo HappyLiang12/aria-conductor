@@ -57,6 +57,9 @@ RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca &&
 COPY server.mjs /app/server.mjs
 RUN chmod 0644 /app/server.mjs && chown orca:orca /app/server.mjs
 
+COPY aria-upload /usr/local/bin/aria-upload
+RUN chmod 0755 /usr/local/bin/aria-upload && chown root:root /usr/local/bin/aria-upload
+
 USER orca
 WORKDIR /app
 

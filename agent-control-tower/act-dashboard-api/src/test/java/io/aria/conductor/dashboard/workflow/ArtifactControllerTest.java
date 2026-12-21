@@ -7,13 +7,17 @@ import io.aria.conductor.execution.artifact.ArtifactKind;
 import io.aria.conductor.execution.artifact.ArtifactNotFoundException;
 import io.aria.conductor.execution.artifact.ArtifactService;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -56,6 +60,60 @@ class ArtifactControllerTest {
                 "run", "node", "n", "NOPE", null, "x", null, null, null)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("kind");
+    }
+
+    @Test
+    void uploadStreamsMultipartFileAndReturnsCreatedSummary() throws Exception {
+        byte[] bytes = ("<h1>report</h1>" + "x".repeat(70_000)).getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile file = new MockMultipartFile("file", "report.html", "text/html", bytes);
+        WorkflowArtifact artifact = WorkflowArtifact.builder()
+                .id("art-1").workflowRunId("run-9").nodeRunId("node-9")
+                .name("report.html").kind("HTML").mimeType("text/html")
+                .sizeBytes((long) bytes.length).build();
+        when(service.registerFileStream(eq("run-9"), eq("node-9"), eq("report.html"),
+                eq(ArtifactKind.HTML), eq("text/html"), any(InputStream.class), isNull()))
+                .thenReturn(artifact);
+
+        var response = controller.upload("run-9", file, "node-9", null, null);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(201);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().artifactId()).isEqualTo("art-1");
+        assertThat(response.getBody().name()).isEqualTo("report.html");
+        assertThat(response.getBody().sizeBytes()).isEqualTo((long) bytes.length);
+        assertThat(response.getBody().mimeType()).isEqualTo("text/html");
+        assertThat(response.getBody().kind()).isEqualTo("HTML");
+        assertThat(response.getBody().downloadUrl())
+                .isEqualTo("/api/v1/artifacts/art-1/content");
+        verify(service).registerFileStream(eq("run-9"), eq("node-9"), eq("report.html"),
+                eq(ArtifactKind.HTML), eq("text/html"), any(InputStream.class), isNull());
+    }
+
+    @Test
+    void uploadSanitizesTheOriginalFilenameAndGuessesMimeTypeFromIt() throws Exception {
+        byte[] bytes = new byte[] {1, 2, 3};
+        MockMultipartFile file = new MockMultipartFile("file", "C:\\fakepath\\shot.PNG",
+                "application/octet-stream", bytes);
+        when(service.registerFileStream(eq("run-1"), isNull(), eq("shot.PNG"),
+                eq(ArtifactKind.IMAGE), eq("image/png"), any(InputStream.class), isNull()))
+                .thenReturn(WorkflowArtifact.builder()
+                        .id("art-2").name("shot.PNG").kind("IMAGE").mimeType("image/png")
+                        .sizeBytes(3L).build());
+
+        var response = controller.upload("run-1", file, null, null, null);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(201);
+        assertThat(response.getBody().mimeType()).isEqualTo("image/png");
+        assertThat(response.getBody().kind()).isEqualTo("IMAGE");
+        verify(service).registerFileStream(eq("run-1"), isNull(), eq("shot.PNG"),
+                eq(ArtifactKind.IMAGE), eq("image/png"), any(InputStream.class), isNull());
+    }
+
+    @Test
+    void uploadRequiresAFile() {
+        assertThatThrownBy(() -> controller.upload("run-1", null, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("file");
     }
 
     @Test

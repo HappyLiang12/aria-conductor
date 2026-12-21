@@ -8,6 +8,8 @@ import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.model.LlmProviderType;
 import io.aria.conductor.common.model.ToolCall;
 import io.aria.conductor.common.model.ToolCallStatus;
+import io.aria.conductor.common.model.WorkflowNodeRun;
+import io.aria.conductor.common.repository.WorkflowNodeRunRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.adk.TaskExecutionException;
 import io.aria.conductor.execution.git.GitTokenSource;
@@ -48,6 +50,7 @@ class OrcaCoreAdapterTest {
 
     private final LlmProviderRepository providers = mock(LlmProviderRepository.class);
     private final ToolCallRepository toolCalls = mock(ToolCallRepository.class);
+    private final WorkflowNodeRunRepository workflowNodeRuns = mock(WorkflowNodeRunRepository.class);
     private final LlmProperties llmProperties = new LlmProperties();
     private final AtomicReference<String> token = new AtomicReference<>();
     private final GitTokenSource tokenSource = token::get;
@@ -69,10 +72,12 @@ class OrcaCoreAdapterTest {
         llmProperties.setModel("fallback-model");
         client = new OrcaHttpClient(properties.getEndpoint(), "", properties.getRequestTimeout(),
                 properties.getHealthTimeout());
-        adapter = new OrcaCoreAdapter(client, properties, providers, llmProperties, tokenSource, toolCalls);
+        adapter = new OrcaCoreAdapter(client, properties, providers, llmProperties, tokenSource,
+                toolCalls, workflowNodeRuns);
         when(providers.findByActiveTrue()).thenReturn(Optional.empty());
         when(toolCalls.findById(any())).thenReturn(Optional.empty());
         when(toolCalls.save(any(ToolCall.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(workflowNodeRuns.findFirstByAgentRunId(any())).thenReturn(Optional.empty());
     }
 
     @Test
@@ -139,6 +144,7 @@ class OrcaCoreAdapterTest {
                 .withRequestBody(matchingJsonPath("$.prompt", equalTo("do the work")))
                 .withRequestBody(matchingJsonPath("$.systemPrompt", equalTo("system rules")))
                 .withRequestBody(matchingJsonPath("$.mcpUrl", equalTo("http://aria-backend:8080/mcp")))
+                .withRequestBody(matchingJsonPath("$.apiUrl", equalTo("http://aria-backend:8080")))
                 .withRequestBody(matchingJsonPath("$.llm.baseUrl", equalTo("https://active.example/v1")))
                 .withRequestBody(matchingJsonPath("$.llm.apiKey", equalTo("sk-active-key-1234567890")))
                 .withRequestBody(matchingJsonPath("$.llm.model", equalTo("active-model")))
@@ -234,6 +240,40 @@ class OrcaCoreAdapterTest {
                 .isInstanceOf(CompletionException.class)
                 .hasCauseInstanceOf(TaskExecutionException.class)
                 .hasMessageContaining("model refused the request");
+    }
+
+    @Test
+    void promptPassesWorkflowContextAndConfiguredApiUrlToTheRuntime() {
+        properties.setApiUrl("https://aria-api.example/");
+        UUID runId = UUID.randomUUID();
+        when(workflowNodeRuns.findFirstByAgentRunId(runId.toString())).thenReturn(Optional.of(
+                WorkflowNodeRun.builder()
+                        .id("node-run-1")
+                        .workflowRunId("wf-run-1")
+                        .nodeId("sandbox_dev")
+                        .kind("AGENT")
+                        .status("RUNNING")
+                        .build()));
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"ok\"}")));
+
+        CoreSession session = adapter.open(handle(runId), spec(runId), new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.apiUrl",
+                                equalTo("https://aria-api.example")))
+                        .withRequestBody(matchingJsonPath("$.workflowRunId",
+                                equalTo("wf-run-1")))
+                        .withRequestBody(matchingJsonPath("$.nodeRunId",
+                                equalTo("node-run-1"))));
     }
 
     private static RuntimeHandle handle(UUID runId) {

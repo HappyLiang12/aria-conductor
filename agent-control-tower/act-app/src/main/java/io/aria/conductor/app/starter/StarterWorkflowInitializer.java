@@ -103,7 +103,7 @@ public class StarterWorkflowInitializer {
                                   1. Clone {{inputs.repo_url}} (base branch {{inputs.branch}}) and create a new feature branch for this task.
                                   2. Implement the requested change: {{inputs.task}}. For UI screenshots against {{inputs.uat_url}}, require('playwright') is already available with preinstalled Chromium via NODE_PATH for instant screenshots; do NOT reinstall Playwright or Chromium.
                                   3. Commit the change, push using the injected GH_TOKEN/GITHUB_TOKEN environment variable, and open a Draft PR with: gh pr create --draft --base {{inputs.branch}}.
-                                  4. Upload updated screenshots and evidence files through the MCP tool upload_workflow_artifact using workflowRunId={{run.id}} and nodeRunId={{nodeRun.id}}.
+                                  4. Upload updated screenshots, patches, reports and evidence files by running aria-upload <file> in the shell (ARIA_API_URL, ARIA_WORKFLOW_RUN_ID and ARIA_NODE_RUN_ID are already set in your environment; aria-upload prints JSON with artifactId and downloadUrl).
                                   5. Address any QA feedback from the previous attempt: {{nodes.qa_verify.output.feedback}}
                                   6. You MUST output the final JSON object as your last text message: {"status":"READY"|"BLOCKED","branch":"...","prUrl":"...","commitSha":"...","summary":"...","blocker":"..."}. Set "status":"BLOCKED" (with blocker details) when clone, push, PR creation, or required environment setup fails.
                                 routes:
@@ -118,6 +118,7 @@ public class StarterWorkflowInitializer {
                                 prompt: |
                                   Independently verify the Draft PR {{nodes.sandbox_dev.output.prUrl}} on branch {{nodes.sandbox_dev.output.branch}} on GitHub.
                                   Use gh pr view and gh pr diff to inspect the actual changes and confirm the requested task is genuinely delivered: {{inputs.task}}.
+                                  Upload any QA verification screenshots, logs or evidence files by running aria-upload <file> in the shell (ARIA_API_URL, ARIA_WORKFLOW_RUN_ID and ARIA_NODE_RUN_ID are already set in your environment).
                                   Return strict JSON only: {"verdict":"PASS"|"FAIL","feedback":"..."}.
                                 routes:
                                   - when: output.verdict == 'PASS'

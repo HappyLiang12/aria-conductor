@@ -16,6 +16,7 @@ import io.aria.conductor.common.model.RunExecutionBinding;
 import io.aria.conductor.common.model.RunStatus;
 import io.aria.conductor.common.port.RunBindingReaderPort;
 import io.aria.conductor.common.port.RunRuntimeControlPort;
+import io.aria.conductor.common.runtime.CoreIds;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.ApplicationEventPublisher;
@@ -333,9 +334,46 @@ public class RunService {
         boolean verified = control != null && control.owns(run.getAgentId(), id);
         if (verified) {
             control.pause(id);
+        } else if (control != null && isOrcaRun(run)) {
+            // B-05: a run in the dispatch window (RUNNING, before its Orca runtime is
+            // registered) has nothing the coordinator can verify a pause on. Marking it
+            // PAUSED here would record a state Orca never reached while the launch keeps
+            // running; refuse honestly and point the operator at cancel instead.
+            throw new IllegalStateException("Run " + id
+                    + " cannot be paused while starting on Orca; cancel the run instead.");
         }
         return toResponse(writeStateConditionally(id, RunStatus.PAUSED, null, "paused",
                 verified ? "pause" : null));
+    }
+
+    /**
+     * True when the run is (or will be) dispatched on the single supported Orca core:
+     * the frozen binding names it, or the agent's selection resolves to it. An absent
+     * binding/agent on a live coordinator-owned run is treated as Orca because it is the
+     * only production core.
+     */
+    private boolean isOrcaRun(Run run) {
+        if (bindingReader != null && run.getId() != null) {
+            try {
+                RunExecutionBinding binding = bindingReader.findByRunId(run.getId()).orElse(null);
+                if (binding != null && binding.getCoreId() != null && !binding.getCoreId().isBlank()) {
+                    return CoreIds.ORCA.equals(CoreIds.canonical(binding.getCoreId()));
+                }
+            } catch (RuntimeException e) {
+                log.debug("Could not read the frozen binding for run {}: {}", run.getId(), e.getMessage());
+            }
+        }
+        if (agentService != null && run.getAgentId() != null) {
+            try {
+                Agent agent = agentService.findAgentOrThrow(run.getAgentId());
+                if (agent != null) {
+                    return CoreIds.ORCA.equals(CoreIds.canonical(agent.getAdkProvider()));
+                }
+            } catch (RuntimeException e) {
+                log.debug("Could not read agent for run {}: {}", run.getId(), e.getMessage());
+            }
+        }
+        return true;
     }
 
     @Transactional

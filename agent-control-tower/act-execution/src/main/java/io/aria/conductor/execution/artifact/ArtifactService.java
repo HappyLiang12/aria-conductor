@@ -6,12 +6,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.UUID;
@@ -112,6 +114,60 @@ public class ArtifactService {
                 .build());
     }
 
+    /**
+     * Streams an uploaded artifact directly to disk under {@code aria.artifacts.dir},
+     * so a large multipart upload never materializes in the heap. Any non-link kind
+     * may be stored this way; the bytes are served from the stored file regardless of
+     * whether the kind is normally inline (HTML/JSON/TEXT) or file-backed.
+     */
+    public WorkflowArtifact registerFileStream(String workflowRunId, String nodeRunId, String name,
+                                               ArtifactKind kind, String mimeType,
+                                               InputStream content, String metadataJson) {
+        requireKind(kind);
+        if (kind.link()) {
+            throw new IllegalArgumentException("artifact kind " + kind
+                    + " is a link kind; use registerLink");
+        }
+        String fileName = safeFileName(name);
+        String id = UUID.randomUUID().toString();
+        String relativeUri = FILES_DIRECTORY + "/" + id + "-" + fileName;
+        Path destination = resolveUnderRoot(relativeUri);
+        try {
+            Files.createDirectories(destination.getParent());
+            if (content == null) {
+                Files.write(destination, new byte[0]);
+            } else {
+                try (InputStream input = content) {
+                    Files.copy(input, destination, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(destination);
+            } catch (IOException ignored) {
+                // best-effort cleanup of the partial upload
+            }
+            throw new ArtifactAccessException("could not store artifact file " + relativeUri, e);
+        }
+        long size;
+        try {
+            size = Files.size(destination);
+        } catch (IOException e) {
+            throw new ArtifactAccessException("could not measure artifact file " + relativeUri, e);
+        }
+        return repository.save(WorkflowArtifact.builder()
+                .id(id)
+                .workflowRunId(workflowRunId)
+                .nodeRunId(nodeRunId)
+                .name(name)
+                .kind(kind.name())
+                .mimeType(mimeType)
+                .storageUri(relativeUri)
+                .sizeBytes(size)
+                .metadataJson(metadataJson)
+                .build());
+    }
+
     public ArtifactContent loadContentRange(String artifactId, String rangeHeader) {
         WorkflowArtifact artifact = repository.findById(artifactId)
                 .orElseThrow(() -> new ArtifactNotFoundException(artifactId));
@@ -136,15 +192,17 @@ public class ArtifactService {
         if (kind.link()) {
             return new Payload(new byte[0], null, 0);
         }
-        if (kind.fileBacked()) {
-            Path path = resolveUnderRoot(artifact.getStorageUri());
+        String storageUri = artifact.getStorageUri();
+        if (kind.fileBacked()
+                || (storageUri != null && !storageUri.startsWith(INLINE_URI_PREFIX))) {
+            Path path = resolveUnderRoot(storageUri);
             if (!Files.isRegularFile(path)) {
-                throw new ArtifactAccessException("artifact file is missing: " + artifact.getStorageUri());
+                throw new ArtifactAccessException("artifact file is missing: " + storageUri);
             }
             try {
                 return new Payload(null, path, Files.size(path));
             } catch (IOException e) {
-                throw new ArtifactAccessException("could not read artifact file " + artifact.getStorageUri(), e);
+                throw new ArtifactAccessException("could not read artifact file " + storageUri, e);
             }
         }
         byte[] bytes = artifact.getInlineContent() == null

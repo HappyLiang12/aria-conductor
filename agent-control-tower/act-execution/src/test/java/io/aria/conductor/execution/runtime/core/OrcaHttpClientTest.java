@@ -52,7 +52,8 @@ class OrcaHttpClientTest {
                 runId, "aria-main", "https://github.com/example/repo.git", "main",
                 "do the work", "system rules", "http://aria-backend:8080/mcp",
                 llm, Map.of("GITHUB_TOKEN", "ghp_http_token_1234567890",
-                        "GH_TOKEN", "ghp_http_token_1234567890"));
+                        "GH_TOKEN", "ghp_http_token_1234567890"),
+                "http://aria-backend:8080", "wf-run-1", "node-run-1");
 
         OrcaHttpClient.SessionResult result = client(wm, "").startSession(request);
 
@@ -67,6 +68,9 @@ class OrcaHttpClientTest {
                 .withRequestBody(matchingJsonPath("$.prompt", equalTo("do the work")))
                 .withRequestBody(matchingJsonPath("$.systemPrompt", equalTo("system rules")))
                 .withRequestBody(matchingJsonPath("$.mcpUrl", equalTo("http://aria-backend:8080/mcp")))
+                .withRequestBody(matchingJsonPath("$.apiUrl", equalTo("http://aria-backend:8080")))
+                .withRequestBody(matchingJsonPath("$.workflowRunId", equalTo("wf-run-1")))
+                .withRequestBody(matchingJsonPath("$.nodeRunId", equalTo("node-run-1")))
                 .withRequestBody(matchingJsonPath("$.llm.baseUrl", equalTo("https://llm.example/v1")))
                 .withRequestBody(matchingJsonPath("$.llm.apiKey", equalTo("sk-http-secret-1234567890")))
                 .withRequestBody(matchingJsonPath("$.llm.model", equalTo("gpt-4o")))

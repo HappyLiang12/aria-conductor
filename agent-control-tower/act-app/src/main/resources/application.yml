@@ -16,6 +16,10 @@ spring:
       server:
         name: aria-conductor
         enabled: ${aria.mcp.enabled:true}
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 205MB
 
 server:
   port: 8080
@@ -95,11 +99,13 @@ aria:
   orca:
     endpoint: ${ARIA_ORCA_ENDPOINT:http://localhost:19478}
     mcp-url: ${ARIA_ORCA_MCP_URL:}
+    api-url: ${ARIA_ORCA_API_URL:}
     bridge-token: ${ORCA_BRIDGE_TOKEN:}
     persistent-folder: ${ARIA_ORCA_PERSISTENT_FOLDER:}
     health-timeout: ${ARIA_ORCA_HEALTH_TIMEOUT:2s}
     health-cache-ttl: ${ARIA_ORCA_HEALTH_CACHE_TTL:10s}
-    request-timeout: ${ARIA_ORCA_REQUEST_TIMEOUT:60s}
+    # 180s covers the runtime's up-to-120s repository checkout plus session start.
+    request-timeout: ${ARIA_ORCA_REQUEST_TIMEOUT:180s}
     poll-interval: ${ARIA_ORCA_POLL_INTERVAL:500ms}
   # Unified tool-approval policy (Phase 1: no human authentication). The MCP
   # tool policy is ApprovalMode (ASK | AUTO | FULL) x risk tier: READ executes

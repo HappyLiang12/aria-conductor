@@ -21,6 +21,13 @@ public class OrcaProperties {
     /** Platform MCP endpoint passed to each runtime session (e.g. http://aria-backend:8080/mcp). */
     private String mcpUrl = "";
 
+    /**
+     * Optional Aria backend base URL used by agents inside the runtime (e.g. for
+     * {@code aria-upload}). When blank, the origin of {@link #mcpUrl} is used; an
+     * absent or unparseable value never guesses a host.
+     */
+    private String apiUrl = "";
+
     /** Optional bearer token protecting the runtime control API. */
     private String bridgeToken = "";
 
@@ -33,8 +40,8 @@ public class OrcaProperties {
     /** Cache window of the serviceHealthy() probe result. */
     private Duration healthCacheTtl = Duration.ofSeconds(10);
 
-    /** Timeout of ordinary control-plane HTTP requests. */
-    private Duration requestTimeout = Duration.ofSeconds(60);
+    /** Timeout of ordinary control-plane HTTP requests (covers a 120s repo checkout). */
+    private Duration requestTimeout = Duration.ofSeconds(180);
 
     /** Delay between session status polls while a turn executes. */
     private Duration pollInterval = Duration.ofMillis(500);
@@ -42,6 +49,6 @@ public class OrcaProperties {
     @Override
     public String toString() {
         return "OrcaProperties[endpoint=" + endpoint + ", mcpUrl=" + mcpUrl
-                + ", bridgeToken=redacted]";
+                + ", apiUrl=" + apiUrl + ", bridgeToken=redacted]";
     }
 }

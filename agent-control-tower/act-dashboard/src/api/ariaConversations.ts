@@ -128,6 +128,21 @@ function responseStatus(error: unknown): number | undefined {
 export const CLEAR_CONVERSATION_TIMEOUT_MS = 20_000;
 
 /**
+ * `PATCH /api/v1/aria/conversations/{id}` — assign an operator title to a conversation.
+ * Through the shared `client` so the request carries `X-Correlation-ID`.
+ */
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+): Promise<ConversationListItem> {
+  const { data } = await client.patch<ConversationListItem>(
+    `/api/v1/aria/conversations/${encodeURIComponent(conversationId)}`,
+    { title },
+  );
+  return data;
+}
+
+/**
  * `DELETE /api/v1/aria/conversations/{id}`: cancel this conversation's runs, then purge its
  * tool calls, trajectories and audit events.
  *

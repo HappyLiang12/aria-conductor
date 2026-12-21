@@ -7,6 +7,7 @@ import {
   deleteConversation,
   getConversationActiveRun,
   getLatestConversation,
+  renameConversation,
 } from '../ariaConversations';
 
 /**
@@ -44,6 +45,25 @@ describe('ariaConversations mutations use the shared client', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('PATCHes a conversation title through the shared client', async () => {
+    const seen = installAdapter(200, {
+      conversationId: 'conv 1',
+      title: 'Renamed',
+      lastMessageAt: null,
+      runCount: 0,
+    });
+
+    await expect(renameConversation('conv 1', 'Renamed')).resolves.toEqual(
+      expect.objectContaining({ title: 'Renamed' }),
+    );
+
+    expect(seen).toHaveLength(1);
+    expect(String(seen[0].method).toLowerCase()).toBe('patch');
+    expect(seen[0].url).toBe('/api/v1/aria/conversations/conv%201');
+    expect(JSON.parse(String(seen[0].data))).toEqual({ title: 'Renamed' });
+    expect(String(seen[0].headers['X-Correlation-ID'])).toMatch(UUID_RE);
   });
 
   it('DELETEs the conversation through the shared client', async () => {

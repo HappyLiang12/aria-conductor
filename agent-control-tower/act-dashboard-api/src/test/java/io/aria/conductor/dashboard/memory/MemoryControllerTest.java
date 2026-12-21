@@ -560,6 +560,95 @@ class MemoryControllerTest {
                 .andExpect(jsonPath("$.id").value(subjectId.toString()));
     }
 
+    // ---------------------------------------------------------------- relations / facts / assertions
+
+    @Test
+    void listsActiveRelationsWithKeywordFilter() throws Exception {
+        UUID from = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        UUID to = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        when(relations.findByStatusOrderByCreatedAtDesc(eq(FactStatus.ACTIVE), any()))
+                .thenReturn(List.of(
+                        MemoryRelation.builder()
+                                .id(UUID.randomUUID())
+                                .fromEntityId(from)
+                                .predicate("WORKS_ON")
+                                .toEntityId(to)
+                                .status(FactStatus.ACTIVE)
+                                .origin(MemoryOrigin.OPERATOR)
+                                .sensitivity(Sensitivity.INTERNAL)
+                                .validFrom(NOW)
+                                .version(1)
+                                .build(),
+                        MemoryRelation.builder()
+                                .id(UUID.randomUUID())
+                                .fromEntityId(from)
+                                .predicate("OWNS")
+                                .toEntityId(to)
+                                .status(FactStatus.ACTIVE)
+                                .origin(MemoryOrigin.OPERATOR)
+                                .sensitivity(Sensitivity.INTERNAL)
+                                .validFrom(NOW)
+                                .version(1)
+                                .build()));
+
+        mvc.perform(get("/api/v1/memory/relations").param("q", "works"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].predicate").value("WORKS_ON"))
+                .andExpect(jsonPath("$[0].fromEntityId").value(from.toString()))
+                .andExpect(jsonPath("$[0].toEntityId").value(to.toString()));
+    }
+
+    @Test
+    void listsFactsAcrossEntitiesWithKeywordFilter() throws Exception {
+        UUID entityId = UUID.randomUUID();
+        UUID otherEntity = UUID.randomUUID();
+        when(query.listFacts(eq(FactStatus.ACTIVE), anyInt()))
+                .thenReturn(List.of(
+                        MemoryFactView.from(fact(entityId)),
+                        MemoryFactView.from(MemoryFact.builder()
+                                .id(UUID.randomUUID())
+                                .entityId(otherEntity)
+                                .factKey("default_branch")
+                                .valueText("main")
+                                .valueType("STRING")
+                                .status(FactStatus.ACTIVE)
+                                .origin(MemoryOrigin.OPERATOR)
+                                .sensitivity(Sensitivity.INTERNAL)
+                                .validFrom(NOW)
+                                .version(1)
+                                .build())));
+
+        mvc.perform(get("/api/v1/memory/facts").param("q", "timezone"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].factKey").value("timezone"))
+                .andExpect(jsonPath("$[0].valueText").value("UTC"));
+    }
+
+    @Test
+    void listsAssertionsNewestFirstWithKeywordFilter() throws Exception {
+        UUID entityId = UUID.randomUUID();
+        when(assertions.findAllByOrderByCreatedAtDesc(any()))
+                .thenReturn(List.of(
+                        MemoryAssertion.builder()
+                                .id(UUID.randomUUID())
+                                .subjectType(MemorySubjectType.ENTITY)
+                                .subjectId(entityId)
+                                .action(MemoryAction.CREATE)
+                                .actorType(MemoryActorType.OPERATOR)
+                                .actorRef("local-operator")
+                                .sourceRef("dashboard")
+                                .createdAt(NOW)
+                                .build()));
+
+        mvc.perform(get("/api/v1/memory/assertions").param("q", "create"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].action").value("CREATE"))
+                .andExpect(jsonPath("$[0].actorRef").value("local-operator"));
+    }
+
     // ---------------------------------------------------------------- recall
 
     @Test

@@ -7,6 +7,8 @@ import {
   updateKnowledge,
   retireKnowledge,
   getKnowledgeYaml,
+  getKnowledgeVersions,
+  updateKnowledgeContent,
 } from '../api/knowledge';
 import { listAgents } from '../api/agents';
 import { apiErrorMessage } from '../api/operatorSession';
@@ -321,6 +323,14 @@ export function KnowledgePage() {
   // the operator, so it must not fire on a stray click either.
   const [confirmingPromote, setConfirmingPromote] = useState(false);
   const [confirmingRetire, setConfirmingRetire] = useState(false);
+  const [editingOpen, setEditingOpen] = useState(false);
+  const [editForm, setEditForm] = useState({
+    description: '',
+    content: '',
+    yamlContent: '',
+  });
+  const [editError, setEditError] = useState<string | null>(null);
+  const [showVersions, setShowVersions] = useState(false);
 
   // mutations
   const reviewMut = useMutation({
@@ -378,6 +388,21 @@ export function KnowledgePage() {
     onError: (err: unknown) => setFormError(apiErrorMessage(err, 'Submission failed.')),
   });
 
+  const editMut = useMutation({
+    mutationFn: (vars: {
+      id: string;
+      payload: { description?: string; content?: string; yamlContent?: string };
+    }) => updateKnowledgeContent(vars.id, vars.payload),
+    onSuccess: (_updated, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['knowledge'] });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-versions', vars.id] });
+      setEditingOpen(false);
+      setEditError(null);
+      setToast('Knowledge updated — submitted for review');
+    },
+    onError: (err: unknown) => setEditError(apiErrorMessage(err, 'Update failed.')),
+  });
+
   // realtime
   useEffect(() => {
     if (lastMessage?.type?.startsWith('knowledge.')) {
@@ -397,6 +422,11 @@ export function KnowledgePage() {
   // owns its own Escape path.
   const reviewDialog = useDialogContainment<HTMLButtonElement>(!!confirmReview, () => setConfirmReview(null));
   const submitDialog = useDialogContainment<HTMLInputElement>(showSubmit, () => setShowSubmit(false));
+  const editDialog = useDialogContainment<HTMLTextAreaElement>(editingOpen, () => setEditingOpen(false));
+
+  useEffect(() => {
+    setShowVersions(false);
+  }, [selectedItemId]);
 
   // derived
   const pending = useMemo(() => items.filter((i) => i.status === 'PENDING'), [items]);
@@ -447,7 +477,13 @@ export function KnowledgePage() {
   const yamlQuery = useQuery({
     queryKey: ['knowledge-yaml', selected?.id],
     queryFn: () => getKnowledgeYaml(selected!.id),
-    enabled: !!selected && selected.type === 'WORKFLOW' && viewMode === 'yaml',
+    enabled: !!selected && selected.type === 'WORKFLOW' && (viewMode === 'yaml' || editingOpen),
+  });
+
+  const versionsQuery = useQuery({
+    queryKey: ['knowledge-versions', selected?.id],
+    queryFn: () => getKnowledgeVersions(selected!.id),
+    enabled: !!selected && showVersions,
   });
 
   // handlers
@@ -510,6 +546,38 @@ export function KnowledgePage() {
       .then(() => queryClient.invalidateQueries({ queryKey: ['knowledge'] }))
       .catch((err) => setToast(apiErrorMessage(err, 'Promote failed.')))
       .finally(() => setConfirmingPromote(false));
+  };
+
+  const openEdit = () => {
+    if (!selected) return;
+    setEditError(null);
+    setEditForm({
+      description: selected.description ?? '',
+      content: selected.latestVersion?.content ?? '',
+      yamlContent: selected.latestVersion?.yamlContent ?? '',
+    });
+    setEditingOpen(true);
+  };
+
+  const submitEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    if (!editForm.description.trim()) {
+      setEditError('Description is required');
+      return;
+    }
+    setEditError(null);
+    const payload: { description?: string; content?: string; yamlContent?: string } = {
+      description: editForm.description,
+    };
+    if (editForm.content !== '' || (selected.latestVersion?.content ?? '') !== '') {
+      payload.content = editForm.content;
+    }
+    const yamlContent = editForm.yamlContent || yamlQuery.data || '';
+    if (selected.type === 'WORKFLOW' && yamlContent !== '') {
+      payload.yamlContent = yamlContent;
+    }
+    editMut.mutate({ id: selected.id, payload });
   };
 
   const spacesCount = ownershipKnown
@@ -969,6 +1037,16 @@ export function KnowledgePage() {
                           </Button>
                         </>
                       )}
+                      <Button variant="outline" onClick={openEdit}>
+                        <span aria-hidden="true">✎</span> Edit
+                      </Button>
+                      <Button
+                        variant="outline"
+                        aria-expanded={showVersions}
+                        onClick={() => setShowVersions((value) => !value)}
+                      >
+                        <span aria-hidden="true">🕘</span> Version History
+                      </Button>
                       <Button
                         variant="outline"
                         onClick={() => navigator.clipboard?.writeText(selected.id)}
@@ -979,6 +1057,62 @@ export function KnowledgePage() {
                         Close
                       </Button>
                     </div>
+                    {showVersions && (
+                      <div
+                        className="mt-3 border-t border-border pt-3"
+                        data-testid="knowledge-versions"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <strong className="text-sm leading-[22px] font-semibold text-foreground">
+                            Version History
+                          </strong>
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => setShowVersions(false)}
+                          >
+                            Close history
+                          </Button>
+                        </div>
+                        {versionsQuery.isLoading && (
+                          <div className="text-xs text-muted-foreground">Loading versions…</div>
+                        )}
+                        {versionsQuery.error && (
+                          <div role="alert" className="text-xs text-destructive">
+                            {apiErrorMessage(versionsQuery.error, 'Failed to load versions.')}
+                          </div>
+                        )}
+                        {!versionsQuery.isLoading && !versionsQuery.error
+                          && (versionsQuery.data?.length ?? 0) === 0 && (
+                            <div className="text-xs text-muted-foreground">
+                              No versions recorded yet.
+                            </div>
+                          )}
+                        <ol className="m-0 grid list-none gap-2 p-0">
+                          {(versionsQuery.data ?? []).map((version) => (
+                            <li
+                              key={version.id ?? version.version}
+                              className="rounded-md border border-border bg-card p-2 text-xs leading-[18px] text-card-foreground"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-semibold">
+                                  {formatVersion(version.version)}
+                                </span>
+                                <Badge variant="outline">{version.status}</Badge>
+                                <span className="ml-auto text-muted-foreground">
+                                  {formatDate(version.createdAt)}
+                                </span>
+                              </div>
+                              {(version.yamlContent || version.content) && (
+                                <pre className="mt-1.5 max-h-24 overflow-auto rounded bg-muted/50 p-2 text-[11px] whitespace-pre-wrap">
+                                  {version.yamlContent || version.content}
+                                </pre>
+                              )}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
@@ -986,6 +1120,88 @@ export function KnowledgePage() {
           </SectionCard>
         </section>
       </div>
+
+      {/* ---------- Edit modal ---------- */}
+      {editingOpen && selected && (
+        <div
+          className="modal-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setEditingOpen(false)}
+        >
+          <div
+            ref={editDialog.dialogRef}
+            tabIndex={-1}
+            className="modal-dialog w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-[10px] border border-border bg-card p-5 text-card-foreground ring-1 ring-foreground/10"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit Knowledge"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg leading-[26px] font-semibold text-foreground">
+              Edit {selected.name}
+            </h3>
+            <p className="mt-1 mb-3 text-xs leading-[18px] text-muted-foreground">
+              Saving creates a new revision and returns the item to Pending review.
+            </p>
+            <form onSubmit={submitEdit} className="grid gap-3">
+              <Field id="knowledge-edit-description" label="Description">
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    ref={editDialog.initialFocusRef}
+                    value={editForm.description}
+                    onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                    rows={2}
+                    className="min-h-16 resize-y rounded-sm border-input bg-transparent text-sm"
+                  />
+                )}
+              </Field>
+              <Field id="knowledge-edit-content" label="Content">
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    value={editForm.content}
+                    onChange={(e) => setEditForm({ ...editForm, content: e.target.value })}
+                    rows={6}
+                    placeholder="Body, code, instructions…"
+                    className="min-h-28 resize-y rounded-sm border-input bg-transparent font-mono text-sm"
+                  />
+                )}
+              </Field>
+              {selected.type === 'WORKFLOW' && (
+                <Field id="knowledge-edit-yaml" label="YAML content">
+                  {(props) => (
+                    <Textarea
+                      {...props}
+                      value={editForm.yamlContent || yamlQuery.data || ''}
+                      onChange={(e) => setEditForm({ ...editForm, yamlContent: e.target.value })}
+                      rows={6}
+                      placeholder="steps: …"
+                      className="min-h-28 resize-y rounded-sm border-input bg-transparent font-mono text-sm"
+                    />
+                  )}
+                </Field>
+              )}
+              {editError && (
+                <div role="alert" className="text-sm leading-[22px] text-destructive">
+                  {editError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={editMut.isPending}>
+                  {editMut.isPending ? 'Saving…' : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ---------- Review confirm dialog ---------- */}
       {confirmReview && (

@@ -43,6 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -63,12 +64,15 @@ class AriaConversationControllerTest {
     private final ApprovalRepository approvalRepository = mock(ApprovalRepository.class);
     private final io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts =
             mock(io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository.class);
+    private final io.aria.conductor.aria.persistence.AriaConversationTitleRepository conversationTitles =
+            mock(io.aria.conductor.aria.persistence.AriaConversationTitleRepository.class);
 
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new AriaConversationController(
                 runRepository, conversationRunRepository, trajectoryRepository, auditEventRepository,
-                toolCallRepository, ariaService, runService, approvalRepository, liveTranscripts))
+                toolCallRepository, ariaService, runService, approvalRepository, liveTranscripts,
+                conversationTitles))
                 .setControllerAdvice(new GlobalExceptionHandler(new MockEnvironment()))
                 .build();
     }
@@ -663,6 +667,7 @@ class AriaConversationControllerTest {
         // this conversation (the end-to-end effect is pinned on the real repositories in
         // ConversationClearContractTest and ConversationClearWriterWindowTest).
         verify(conversationRunRepository).detachByConversationId("conv-1");
+        verify(conversationTitles).deleteByConversationId("conv-1");
     }
 
     @Test
@@ -812,6 +817,64 @@ class AriaConversationControllerTest {
         verify(runRepository, org.mockito.Mockito.times(2)).findConversationAggregates(pageable.capture());
         assertThat(pageable.getAllValues().get(0).getPageSize()).isEqualTo(100);
         assertThat(pageable.getAllValues().get(1).getPageSize()).isEqualTo(1);
+    }
+
+    @Test
+    void list_prefersAnOperatorAssignedTitleOverTheFirstPromptSeed() throws Exception {
+        Instant now = Instant.parse("2026-11-22T10:00:00Z");
+        when(runRepository.findConversationAggregates(any(Pageable.class)))
+                .thenReturn(List.of(aggregate("conv-renamed", now, 1L)));
+        when(runRepository.findByConversationIdInOrderByCreatedAtAsc(List.of("conv-renamed")))
+                .thenReturn(List.of(runWithSeed("conv-renamed", "original prompt", now)));
+        when(conversationTitles.findByConversationIdIn(List.of("conv-renamed")))
+                .thenReturn(List.of(new io.aria.conductor.aria.persistence.AriaConversationTitleEntity(
+                        "conv-renamed", "Renamed by operator", now)));
+
+        mockMvc.perform(get("/api/v1/aria/conversations"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].conversationId").value("conv-renamed"))
+                .andExpect(jsonPath("$[0].title").value("Renamed by operator"));
+    }
+
+    @Test
+    void rename_updatesTheStoredTitleAndReturnsTheSwitcherRow() throws Exception {
+        Instant now = Instant.parse("2026-11-22T10:00:00Z");
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("conv-1"))
+                .thenReturn(List.of(runWithSeed("conv-1", "first prompt", now)));
+
+        mockMvc.perform(patch("/api/v1/aria/conversations/conv-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"  Deploy release  \"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.conversationId").value("conv-1"))
+                .andExpect(jsonPath("$.title").value("Deploy release"))
+                .andExpect(jsonPath("$.runCount").value(1));
+
+        ArgumentCaptor<io.aria.conductor.aria.persistence.AriaConversationTitleEntity> saved =
+                ArgumentCaptor.forClass(io.aria.conductor.aria.persistence.AriaConversationTitleEntity.class);
+        verify(conversationTitles).save(saved.capture());
+        assertThat(saved.getValue().getConversationId()).isEqualTo("conv-1");
+        assertThat(saved.getValue().getTitle()).isEqualTo("Deploy release");
+    }
+
+    @Test
+    void rename_rejectsABlankTitleWith400() throws Exception {
+        mockMvc.perform(patch("/api/v1/aria/conversations/conv-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+        verify(conversationTitles, never()).save(any());
+    }
+
+    @Test
+    void rename_returns404ForAnUnknownConversation() throws Exception {
+        when(runRepository.findByConversationIdOrderByCreatedAtAsc("ghost")).thenReturn(List.of());
+        when(liveTranscripts.findByConversationIdOrderByCreatedAtAsc("ghost")).thenReturn(List.of());
+
+        mockMvc.perform(patch("/api/v1/aria/conversations/ghost")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Nope\"}"))
+                .andExpect(status().isNotFound());
     }
 
     private RunRepository.ConversationAggregate aggregate(String conversationId, Instant lastMessageAt, long runCount) {

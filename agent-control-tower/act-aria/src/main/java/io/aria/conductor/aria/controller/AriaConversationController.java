@@ -51,7 +51,9 @@ public class AriaConversationController {
     private final ApprovalRepository approvalRepository;
     /** Issue #166: the live turns that have no run to replay them. */
     private final io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts;
+    private final io.aria.conductor.aria.persistence.AriaConversationTitleRepository conversationTitles;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public AriaConversationController(RunRepository runRepository,
                                        ConversationRunRepository conversationRunRepository,
                                        SessionTrajectoryRepository trajectoryRepository,
@@ -60,7 +62,8 @@ public class AriaConversationController {
                                        AriaService ariaService,
                                        io.aria.conductor.agent.service.RunService runService,
                                        ApprovalRepository approvalRepository,
-                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts) {
+                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts,
+                                       io.aria.conductor.aria.persistence.AriaConversationTitleRepository conversationTitles) {
         this.runRepository = runRepository;
         this.conversationRunRepository = conversationRunRepository;
         this.trajectoryRepository = trajectoryRepository;
@@ -70,6 +73,21 @@ public class AriaConversationController {
         this.runService = runService;
         this.approvalRepository = approvalRepository;
         this.liveTranscripts = liveTranscripts;
+        this.conversationTitles = conversationTitles;
+    }
+
+    /** Backwards-compatible constructor for tests that do not exercise conversation rename. */
+    public AriaConversationController(RunRepository runRepository,
+                                       ConversationRunRepository conversationRunRepository,
+                                       SessionTrajectoryRepository trajectoryRepository,
+                                       AuditEventRepository auditEventRepository,
+                                       ToolCallRepository toolCallRepository,
+                                       AriaService ariaService,
+                                       io.aria.conductor.agent.service.RunService runService,
+                                       ApprovalRepository approvalRepository,
+                                       io.aria.conductor.aria.persistence.AriaLiveTranscriptRepository liveTranscripts) {
+        this(runRepository, conversationRunRepository, trajectoryRepository, auditEventRepository,
+                toolCallRepository, ariaService, runService, approvalRepository, liveTranscripts, null);
     }
 
     /**
@@ -160,16 +178,81 @@ public class AriaConversationController {
                 firstSeeds.putIfAbsent(run.getConversationId(), seed);
             }
         }
+        Map<String, String> assignedTitles = new HashMap<>();
+        if (conversationTitles != null) {
+            List<io.aria.conductor.aria.persistence.AriaConversationTitleEntity> rows =
+                    conversationTitles.findByConversationIdIn(conversationIds);
+            if (rows != null) {
+                for (io.aria.conductor.aria.persistence.AriaConversationTitleEntity row : rows) {
+                    if (row != null && row.getConversationId() != null
+                            && row.getTitle() != null && !row.getTitle().isBlank()) {
+                        assignedTitles.put(row.getConversationId(), row.getTitle());
+                    }
+                }
+            }
+        }
 
         List<ConversationListItem> items = aggregates.stream()
                 .map(aggregate -> ConversationListItem.builder()
                         .conversationId(aggregate.getConversationId())
-                        .title(titleOf(firstSeeds.get(aggregate.getConversationId())))
+                        .title(assignedTitles.getOrDefault(aggregate.getConversationId(),
+                                titleOf(firstSeeds.get(aggregate.getConversationId()))))
                         .lastMessageAt(aggregate.getLastMessageAt())
                         .runCount(aggregate.getRunCount())
                         .build())
                 .toList();
         return ResponseEntity.ok(items);
+    }
+
+    /** Inline rename body for PATCH /conversations/{id}. */
+    public record RenameConversationRequest(String title) {}
+
+    /**
+     * Assign an operator title to a conversation. The conversation must exist either as
+     * runs or as a live transcript; the stored title overrides the first-prompt title in
+     * {@link #listConversations(int)} and survives until the conversation is cleared.
+     */
+    @PatchMapping("/{conversationId}")
+    @Transactional
+    public ResponseEntity<ConversationListItem> renameConversation(
+            @PathVariable String conversationId,
+            @RequestBody(required = false) RenameConversationRequest request) {
+        String title = request == null || request.title() == null ? "" : request.title().trim();
+        if (title.isEmpty()) {
+            throw new IllegalArgumentException("title is required");
+        }
+        if (title.length() > 120) {
+            throw new IllegalArgumentException("title must be at most 120 characters");
+        }
+        List<Run> runs = runRepository.findByConversationIdOrderByCreatedAtAsc(conversationId);
+        boolean hasLiveTurns = runs.isEmpty() && liveTranscripts != null
+                && !safeRows(liveTranscripts.findByConversationIdOrderByCreatedAtAsc(conversationId)).isEmpty();
+        if (runs.isEmpty() && !hasLiveTurns) {
+            return ResponseEntity.notFound().build();
+        }
+        if (conversationTitles == null) {
+            throw new IllegalStateException("conversation titles are unavailable");
+        }
+        Instant now = Instant.now();
+        io.aria.conductor.aria.persistence.AriaConversationTitleEntity row =
+                conversationTitles.findById(conversationId)
+                        .orElseGet(() -> new io.aria.conductor.aria.persistence.AriaConversationTitleEntity(
+                                conversationId, title, now));
+        row.setTitle(title);
+        row.setUpdatedAt(now);
+        conversationTitles.save(row);
+
+        Run latest = runs.isEmpty() ? null : runs.get(runs.size() - 1);
+        return ResponseEntity.ok(ConversationListItem.builder()
+                .conversationId(conversationId)
+                .title(title)
+                .lastMessageAt(latest != null ? latest.getCreatedAt() : null)
+                .runCount(runs.size())
+                .build());
+    }
+
+    private static <T> List<T> safeRows(List<T> rows) {
+        return rows == null ? List.of() : rows;
     }
 
     static String titleOf(String promptSeed) {
@@ -426,6 +509,9 @@ public class AriaConversationController {
         trajectoryRepository.deleteByRunIdIn(runIds);
         auditEventRepository.deleteByConversationId(conversationId);
         liveTranscripts.deleteByConversationId(conversationId);
+        if (conversationTitles != null) {
+            conversationTitles.deleteByConversationId(conversationId);
+        }
 
         // The conversation itself: a set-based UPDATE (never a load-and-save, which
         // would flush a status read before the verified cancels committed). Keyed to

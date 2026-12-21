@@ -39,6 +39,50 @@ class AriaChatAttachmentValidatorTest {
     }
 
     @Test
+    void textMarkdownJsonYamlCsvAndLogAttachmentsDecodeAndSummarize() {
+        AriaChatAttachmentValidator.Result result = AriaChatAttachmentValidator.validate(List.of(
+                attachment("text/markdown", "notes.md", bytes(2 * KB)),
+                attachment("application/json", "data.json", bytes(KB)),
+                attachment("application/yaml", "config.yaml", bytes(KB)),
+                attachment("text/csv", "rows.csv", bytes(KB)),
+                attachment("text/plain", "run.log", bytes(KB))));
+
+        assertThat(result.rejection()).isNull();
+        assertThat(result.validated().parts()).hasSize(5);
+        assertThat(result.validated().parts().get(0).mimeType()).isEqualTo("text/markdown");
+        assertThat(result.validated().summary())
+                .startsWith("[attached files: notes.md (text/markdown, 2 KB)")
+                .contains("run.log (text/plain, 1 KB)");
+    }
+
+    @Test
+    void textFileWithBlankMimeIsAcceptedByExtension() {
+        AriaChatAttachmentValidator.Result result = AriaChatAttachmentValidator.validate(List.of(
+                attachment(null, "notes.md", bytes(KB))));
+
+        assertThat(result.rejection()).isNull();
+        assertThat(result.validated().parts()).hasSize(1);
+        assertThat(result.validated().parts().get(0).mimeType()).isEqualTo("text/markdown");
+    }
+
+    @Test
+    void aTextFileOverOneMebibyteIs413() {
+        assertRejected(List.of(attachment("text/plain", "big.log", bytes(1024 * KB + 1))),
+                HttpStatus.PAYLOAD_TOO_LARGE);
+    }
+
+    @Test
+    void anImageAndATextFileSummarizeAsAttachedFiles() {
+        AriaChatAttachmentValidator.Result result = AriaChatAttachmentValidator.validate(List.of(
+                attachment("image/png", "shot.png", bytes(KB)),
+                attachment("text/markdown", "notes.md", bytes(KB))));
+
+        assertThat(result.rejection()).isNull();
+        assertThat(result.validated().summary())
+                .isEqualTo("[attached files: shot.png (image/png, 1 KB), notes.md (text/markdown, 1 KB)]");
+    }
+
+    @Test
     void anUnsupportedMimeIs415() {
         assertRejected(List.of(attachment("application/pdf", "doc.pdf", bytes(10))),
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE);

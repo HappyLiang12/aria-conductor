@@ -9,6 +9,7 @@ import {
   getConversationTimeline,
   getLatestConversation,
   listConversations,
+  renameConversation,
   type ConversationActiveRun,
   type ConversationListItem,
   type TimelineEntry,
@@ -938,6 +939,23 @@ export default function MainChatPage() {
     setPendingDelete(id);
   }, [busy]);
 
+  const handleRename = useCallback(async (id: string, title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    try {
+      const updated = await renameConversation(id, trimmed);
+      setConversations((rows) =>
+        rows.map((row) =>
+          row.conversationId === id ? { ...row, title: updated?.title ?? trimmed } : row,
+        ),
+      );
+      setListError(null);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
+  }, []);
+
   const confirmDelete = useCallback(async () => {
     const id = pendingDelete;
     setPendingDelete(null);
@@ -1032,6 +1050,7 @@ export default function MainChatPage() {
           onNew={startNewChat}
           onSelect={openConversation}
           onDelete={handleDelete}
+          onRename={handleRename}
         />
       )}
 

@@ -16,6 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -66,8 +67,31 @@ class WorkflowDefinitionControllerTest {
                 .containsExactly("bad");
         assertThat(controller.publish("id-1").getBody()).isSameAs(definition);
         assertThat(controller.archive("id-1").getBody()).isSameAs(definition);
-        assertThat(controller.delete("id-1").getStatusCode().value()).isEqualTo(204);
-        verify(service).deleteDraft("id-1");
+        assertThat(controller.delete("id-1", false).getStatusCode().value()).isEqualTo(204);
+        verify(service).delete("id-1", false);
+        assertThat(controller.delete("id-1", true).getStatusCode().value()).isEqualTo(204);
+        verify(service).delete("id-1", true);
+    }
+
+    @Test
+    void deleteMapsAnActiveRunConflictTo409ThroughTheScopedAdvice() throws Exception {
+        doThrow(new IllegalStateException(
+                "workflow definition id-1 has 1 active run(s) (RUNNING); cancel or finish them before deleting"))
+                .when(service).delete("id-1", false);
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(new WorkflowDefinitionController(service))
+                .setControllerAdvice(new GlobalExceptionHandler(new MockEnvironment()),
+                        new WorkflowExceptionHandler())
+                .build();
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/workflows/definitions/id-1"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("CONFLICT"))
+                .andExpect(jsonPath("$.message", containsString("active run")));
+
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .delete("/api/v1/workflows/definitions/id-1").param("force", "true"))
+                .andExpect(status().isNoContent());
     }
 
     /**

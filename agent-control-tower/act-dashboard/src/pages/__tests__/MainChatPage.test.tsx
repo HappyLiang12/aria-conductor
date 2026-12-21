@@ -18,6 +18,7 @@ vi.mock('../../api/ariaConversations', () => ({
   getConversationTimeline: vi.fn(),
   getConversationActiveRun: vi.fn(),
   deleteConversation: vi.fn(),
+  renameConversation: vi.fn(),
 }));
 vi.mock('../../api/runs', () => ({
   cancelRun: vi.fn().mockResolvedValue({}),
@@ -71,6 +72,7 @@ import {
   getConversationTimeline,
   getLatestConversation,
   listConversations,
+  renameConversation,
 } from '../../api/ariaConversations';
 import { cancelRun, getRunProgress } from '../../api/runs';
 
@@ -80,6 +82,7 @@ const mockLatest = getLatestConversation as unknown as ReturnType<typeof vi.fn>;
 const mockTimeline = getConversationTimeline as unknown as ReturnType<typeof vi.fn>;
 const mockActiveRun = getConversationActiveRun as unknown as ReturnType<typeof vi.fn>;
 const mockDelete = deleteConversation as unknown as ReturnType<typeof vi.fn>;
+const mockRename = renameConversation as unknown as ReturnType<typeof vi.fn>;
 const mockCancel = cancelRun as unknown as ReturnType<typeof vi.fn>;
 const mockProgress = getRunProgress as unknown as ReturnType<typeof vi.fn>;
 
@@ -330,6 +333,25 @@ describe('MainChatPage', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('cancel refused');
+  });
+
+  it('renames a conversation inline from the switcher', async () => {
+    mockRename.mockResolvedValue({
+      conversationId: 'conv-1',
+      title: 'Renamed crew',
+      lastMessageAt: '2026-11-20T10:00:00Z',
+      runCount: 2,
+    });
+    renderPage();
+    await screen.findByRole('button', { name: 'Deploy the crew' });
+
+    fireEvent.click(screen.getByRole('button', { name: /Rename conversation Deploy the crew/i }));
+    const input = await screen.findByLabelText('Rename conversation Deploy the crew');
+    fireEvent.change(input, { target: { value: 'Renamed crew' } });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+
+    await waitFor(() => expect(mockRename).toHaveBeenCalledWith('conv-1', 'Renamed crew'));
+    expect(await screen.findByRole('button', { name: 'Renamed crew' })).toBeInTheDocument();
   });
 
   it('deletes a conversation only after confirmation and then starts a new chat', async () => {

@@ -58,8 +58,9 @@ public class WorkflowDefinitionController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable String id) {
-        service.deleteDraft(id);
+    public ResponseEntity<Void> delete(@PathVariable String id,
+                                       @RequestParam(defaultValue = "false") boolean force) {
+        service.delete(id, force);
         return ResponseEntity.noContent().build();
     }
 

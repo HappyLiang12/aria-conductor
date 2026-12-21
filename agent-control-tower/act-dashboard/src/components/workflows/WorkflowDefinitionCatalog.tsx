@@ -1,4 +1,4 @@
-import { Eye, Pencil, Play, Workflow } from 'lucide-react';
+import { Eye, Pencil, Play, Trash2, Workflow } from 'lucide-react';
 import type {
   WorkflowCategory,
   WorkflowDefinition,
@@ -23,6 +23,7 @@ export interface WorkflowDefinitionCatalogProps {
   onNew: () => void;
   onEdit: (definition: WorkflowDefinition) => void;
   onRun: (definition: WorkflowDefinition) => void;
+  onDelete?: (definition: WorkflowDefinition) => void;
 }
 
 const CATEGORIES: Array<WorkflowCategory | 'ALL'> = ['ALL', 'PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
@@ -45,6 +46,7 @@ export function WorkflowDefinitionCatalog({
   onNew,
   onEdit,
   onRun,
+  onDelete,
 }: WorkflowDefinitionCatalogProps) {
   return (
     <div className="flex flex-col gap-3">
@@ -146,6 +148,18 @@ export function WorkflowDefinitionCatalog({
                   <Button type="button" size="sm" variant="outline" onClick={() => onEdit(definition)}>
                     <Eye aria-hidden="true" />
                     Inspect YAML
+                  </Button>
+                )}
+                {onDelete && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive"
+                    onClick={() => onDelete(definition)}
+                  >
+                    <Trash2 aria-hidden="true" />
+                    Delete
                   </Button>
                 )}
               </div>

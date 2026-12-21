@@ -8,6 +8,7 @@ import io.aria.conductor.memory.model.MemoryEntity;
 import io.aria.conductor.memory.model.MemoryFact;
 import io.aria.conductor.memory.repository.MemoryEntityRepository;
 import io.aria.conductor.memory.repository.MemoryFactRepository;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -136,6 +137,22 @@ public class MemoryQueryService {
     public List<MemoryFactView> factHistory(UUID entityId) {
         UUID id = requireId(entityId);
         return safe(facts.findByEntityIdOrderByValidFromDesc(id))
+                .stream()
+                .filter(Objects::nonNull)
+                .map(MemoryFactView::from)
+                .toList();
+    }
+
+    /**
+     * One bounded page of facts in one lifecycle status, newest first, for the
+     * operator's memory explorer. Defaults to ACTIVE; the caller resolves
+     * operator authority before asking, because a PENDING row is review material.
+     */
+    @Transactional(readOnly = true)
+    public List<MemoryFactView> listFacts(FactStatus status, int limit) {
+        FactStatus target = status == null ? FactStatus.ACTIVE : status;
+        int pageSize = limit <= 0 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
+        return safe(facts.findByStatusOrderByCreatedAtDesc(target, PageRequest.of(0, pageSize)))
                 .stream()
                 .filter(Objects::nonNull)
                 .map(MemoryFactView::from)

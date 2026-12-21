@@ -3,17 +3,22 @@ package io.aria.conductor.execution.workflow.engine;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.WorkflowDefinition;
+import io.aria.conductor.common.model.WorkflowRun;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
+import io.aria.conductor.common.repository.WorkflowRunRepository;
 import io.aria.conductor.execution.workflow.dsl.WorkflowParseException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Lifecycle of declarative workflow definitions. A slug is versioned: every draft is
@@ -23,16 +28,29 @@ import java.util.Locale;
 @Service
 public class WorkflowDefinitionService {
 
+    private static final Set<String> ACTIVE_RUN_STATUSES = Set.of("RUNNING", "WAITING_DECISION");
+
     private final WorkflowDefinitionRepository repository;
     private final WorkflowYamlParser parser;
     private final ObjectMapper mapper;
+    private final WorkflowRunRepository runRepository;
 
+    @Autowired
     public WorkflowDefinitionService(WorkflowDefinitionRepository repository,
                                      WorkflowYamlParser parser,
-                                     ObjectMapper mapper) {
+                                     ObjectMapper mapper,
+                                     WorkflowRunRepository runRepository) {
         this.repository = repository;
         this.parser = parser;
         this.mapper = mapper;
+        this.runRepository = runRepository;
+    }
+
+    /** Backwards-compatible constructor for callers that never delete published revisions. */
+    public WorkflowDefinitionService(WorkflowDefinitionRepository repository,
+                                     WorkflowYamlParser parser,
+                                     ObjectMapper mapper) {
+        this(repository, parser, mapper, null);
     }
 
     @Transactional
@@ -83,6 +101,36 @@ public class WorkflowDefinitionService {
     @Transactional
     public void deleteDraft(String id) {
         WorkflowDefinition definition = requireDraft(id);
+        repository.delete(definition);
+    }
+
+    /**
+     * Safe lifecycle delete. Runs always block deletion while active; an ARCHIVED revision
+     * deletes without force when no active run remains, and an ACTIVE revision requires
+     * {@code force=true} (archiving first is the safer path). Historical runs survive because
+     * they carry their own slug/version snapshot.
+     */
+    @Transactional
+    public void delete(String id, boolean force) {
+        WorkflowDefinition definition = getById(id);
+        if (runRepository != null) {
+            List<WorkflowRun> runs = runRepository.findByDefinitionIdOrderByCreatedAtDesc(id);
+            List<WorkflowRun> active = runs == null ? List.of() : runs.stream()
+                    .filter(run -> run != null && ACTIVE_RUN_STATUSES.contains(run.getStatus()))
+                    .toList();
+            if (!active.isEmpty()) {
+                String statuses = active.stream()
+                        .map(WorkflowRun::getStatus)
+                        .collect(Collectors.joining(", "));
+                throw new IllegalStateException("workflow definition " + id + " has "
+                        + active.size() + " active run(s) (" + statuses
+                        + "); cancel or finish them before deleting");
+            }
+        }
+        if (definition.getStatus() == WorkflowDefinition.Status.ACTIVE && !force) {
+            throw new IllegalStateException("workflow definition " + id
+                    + " is ACTIVE; archive it first or pass force=true to delete it");
+        }
         repository.delete(definition);
     }
 

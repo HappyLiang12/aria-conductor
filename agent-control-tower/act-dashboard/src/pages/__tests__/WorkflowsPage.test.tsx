@@ -37,6 +37,7 @@ const mockListDefinitions = api.listDefinitions as Mock;
 const mockGetDefinition = api.getDefinition as Mock;
 const mockCreateDefinition = api.createDefinition as Mock;
 const mockUpdateDefinition = api.updateDefinition as Mock;
+const mockDeleteDefinition = api.deleteDefinition as Mock;
 const mockValidateYaml = api.validateYaml as Mock;
 const mockPublishDefinition = api.publishDefinition as Mock;
 const mockArchiveDefinition = api.archiveDefinition as Mock;
@@ -244,6 +245,7 @@ describe('WorkflowsPage', () => {
     mockValidateYaml.mockResolvedValue({ valid: true, errors: [] });
     mockCreateDefinition.mockResolvedValue(DRAFT_DEF);
     mockUpdateDefinition.mockResolvedValue(DRAFT_DEF);
+    mockDeleteDefinition.mockResolvedValue(undefined);
     mockPublishDefinition.mockResolvedValue({ ...DRAFT_DEF, status: 'ACTIVE' });
     mockArchiveDefinition.mockResolvedValue({ ...ACTIVE_DEF, status: 'ARCHIVED' });
     mockStartRun.mockResolvedValue({ ...RUN, status: 'RUNNING', completedAt: null });
@@ -313,6 +315,59 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockArchiveDefinition).toHaveBeenCalledWith('def-draft'));
     expect(mockArchiveDefinition).toHaveBeenCalledTimes(1);
     expect(mockArchiveDefinition).not.toHaveBeenCalledWith('def-active');
+  });
+
+  it('deletes an ACTIVE definition only after confirmation and passes force=true', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+    const card = screen.getByTestId('definition-card-def-active');
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete this workflow?' });
+    expect(mockDeleteDefinition).not.toHaveBeenCalled();
+
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(mockDeleteDefinition).not.toHaveBeenCalled();
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Delete' }));
+    const confirmAgain = await screen.findByRole('dialog', { name: 'Delete this workflow?' });
+    await userEvent.click(within(confirmAgain).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(mockDeleteDefinition).toHaveBeenCalledWith('def-active', true));
+  });
+
+  it('deletes an ARCHIVED definition without force', async () => {
+    mockListDefinitions.mockResolvedValue([{ ...ACTIVE_DEF, id: 'def-arch', status: 'ARCHIVED' }]);
+    renderPage();
+    await screen.findByText('Quote to Order');
+    const card = screen.getByTestId('definition-card-def-arch');
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete this workflow?' });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(mockDeleteDefinition).toHaveBeenCalledWith('def-arch', false));
+  });
+
+  it('surfaces the 409 active-run refusal from the backend', async () => {
+    mockDeleteDefinition.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          error: 'CONFLICT',
+          message: 'workflow definition def-active has 1 active run(s) (RUNNING); cancel or finish them before deleting',
+        },
+      },
+    });
+    renderPage();
+    await screen.findByText('Quote to Order');
+    const card = screen.getByTestId('definition-card-def-active');
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Delete' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete this workflow?' });
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/active run\(s\) \(RUNNING\)/);
   });
 
   it('clips page-level horizontal overflow when a run inspector is open', async () => {

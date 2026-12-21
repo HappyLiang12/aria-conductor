@@ -2,7 +2,9 @@ package io.aria.conductor.execution.workflow.engine;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.WorkflowDefinition;
+import io.aria.conductor.common.model.WorkflowRun;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
+import io.aria.conductor.common.repository.WorkflowRunRepository;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,6 +26,7 @@ import static org.mockito.Mockito.when;
 class WorkflowDefinitionServiceTest {
 
     private WorkflowDefinitionRepository repository;
+    private WorkflowRunRepository runRepository;
     private WorkflowDefinitionService service;
     private final Map<String, WorkflowDefinition> stored = new LinkedHashMap<>();
 
@@ -70,8 +73,11 @@ class WorkflowDefinitionServiceTest {
             stored.remove(definition.getId());
             return null;
         }).when(repository).delete(any());
+        runRepository = mock(WorkflowRunRepository.class);
+        when(runRepository.findByDefinitionIdOrderByCreatedAtDesc(anyString()))
+                .thenReturn(List.of());
         service = new WorkflowDefinitionService(repository, new WorkflowYamlParser(),
-                new ObjectMapper());
+                new ObjectMapper(), runRepository);
     }
 
     @Test
@@ -156,6 +162,57 @@ class WorkflowDefinitionServiceTest {
                 WorkflowDefinition.Category.CUSTOM, yaml("tmp2"), null);
         service.deleteDraft(draft.getId());
         assertThat(stored).doesNotContainKey(draft.getId());
+    }
+
+    @Test
+    void deleteAllowsArchivedWithoutForceAndActiveOnlyWithForce() {
+        WorkflowDefinition active = service.createDraft("safe", "Safe", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("safe"), null);
+        service.publish(active.getId());
+
+        assertThatThrownBy(() -> service.delete(active.getId(), false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("ACTIVE")
+                .hasMessageContaining("force=true");
+
+        service.delete(active.getId(), true);
+        assertThat(stored).doesNotContainKey(active.getId());
+
+        WorkflowDefinition archived = service.createDraft("safe2", "Safe2", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("safe2"), null);
+        service.archive(archived.getId());
+        service.delete(archived.getId(), false);
+        assertThat(stored).doesNotContainKey(archived.getId());
+    }
+
+    @Test
+    void deleteRefusesWhileActiveRunsExistEvenWithForce() {
+        WorkflowDefinition active = service.createDraft("busy", "Busy", null,
+                WorkflowDefinition.Category.CUSTOM, yaml("busy"), null);
+        service.publish(active.getId());
+        when(runRepository.findByDefinitionIdOrderByCreatedAtDesc(active.getId()))
+                .thenReturn(List.of(
+                        WorkflowRun.builder().id("run-1").definitionId(active.getId()).status("RUNNING").build()));
+        service.archive(active.getId());
+
+        assertThatThrownBy(() -> service.delete(active.getId(), true))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("active run")
+                .hasMessageContaining("RUNNING");
+        assertThat(stored).containsKey(active.getId());
+
+        when(runRepository.findByDefinitionIdOrderByCreatedAtDesc(active.getId()))
+                .thenReturn(List.of(
+                        WorkflowRun.builder().id("run-1").definitionId(active.getId()).status("WAITING_DECISION").build()));
+        assertThatThrownBy(() -> service.delete(active.getId(), false))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("WAITING_DECISION");
+
+        when(runRepository.findByDefinitionIdOrderByCreatedAtDesc(active.getId()))
+                .thenReturn(List.of(
+                        WorkflowRun.builder().id("run-1").definitionId(active.getId()).status("COMPLETED").build()));
+        service.delete(active.getId(), false);
+        assertThat(stored).doesNotContainKey(active.getId());
     }
 
     @Test

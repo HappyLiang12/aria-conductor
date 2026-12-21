@@ -4,8 +4,11 @@ import { GraduationCap } from 'lucide-react';
 import {
   createMemoryEntity,
   getMemoryEntity,
+  listMemoryAssertions,
   listMemoryEntities,
+  listMemoryFacts,
   listMemoryProposals,
+  listMemoryRelations,
   patchMemoryEntity,
   retireMemoryFact,
   decideMemoryProposal,
@@ -210,6 +213,16 @@ const EMPTY_FORM: CreateMemoryEntityRequest = {
   sensitivity: 'INTERNAL',
 };
 
+type MemorySection = 'entities' | 'relations' | 'facts' | 'assertions' | 'lessons';
+
+const MEMORY_SECTIONS: Array<{ value: MemorySection; label: string }> = [
+  { value: 'entities', label: 'Entities' },
+  { value: 'relations', label: 'Relations' },
+  { value: 'facts', label: 'Facts' },
+  { value: 'assertions', label: 'Assertions' },
+  { value: 'lessons', label: 'Lessons Learned' },
+];
+
 // ---------- aria-modal containment (hand-rolled create dialog) ---------- //
 
 const FOCUSABLE_SELECTOR = [
@@ -327,6 +340,9 @@ export function MemoryPage() {
   const [entityStatus, setEntityStatus] = useState<MemoryEntityStatus>('ACTIVE');
   const [proposalStatus, setProposalStatus] = useState<MemoryFactStatus>('PENDING');
   const [lessonFilter, setLessonFilter] = useState<LessonFilter>('ALL');
+  const [section, setSection] = useState<MemorySection>('entities');
+  const [search, setSearch] = useState('');
+  const searchTerm = search.trim();
   // The selected id AND the review status it was opened with. Deriving the status
   // from the current tab's list meant a tab change dropped `status=PENDING`, the
   // detail re-read fail-closed and the open panel said "Failed to load this
@@ -347,12 +363,36 @@ export function MemoryPage() {
   } | null>(null);
 
   const entitiesQuery = useQuery({
-    queryKey: ['memory-entities', entityStatus],
-    queryFn: () => listMemoryEntities({ status: entityStatus }),
+    queryKey: ['memory-entities', entityStatus, searchTerm],
+    queryFn: () => listMemoryEntities({
+      status: entityStatus,
+      ...(searchTerm ? { q: searchTerm } : {}),
+    }),
   });
   const proposalsQuery = useQuery({
     queryKey: ['memory-proposals', proposalStatus],
     queryFn: () => listMemoryProposals(proposalStatus),
+  });
+  const relationsQuery = useQuery({
+    queryKey: ['memory-relations', searchTerm],
+    queryFn: () => listMemoryRelations({
+      status: 'ACTIVE',
+      ...(searchTerm ? { q: searchTerm } : {}),
+    }),
+    enabled: section === 'relations',
+  });
+  const factsQuery = useQuery({
+    queryKey: ['memory-facts', searchTerm],
+    queryFn: () => listMemoryFacts({
+      status: 'ACTIVE',
+      ...(searchTerm ? { q: searchTerm } : {}),
+    }),
+    enabled: section === 'facts',
+  });
+  const assertionsQuery = useQuery({
+    queryKey: ['memory-assertions', searchTerm],
+    queryFn: () => listMemoryAssertions(searchTerm ? { q: searchTerm } : {}),
+    enabled: section === 'assertions',
   });
 
   const lessonStatusParam =
@@ -374,21 +414,38 @@ export function MemoryPage() {
     [agents],
   );
 
+  const entities = useMemo(() => entitiesQuery.data ?? [], [entitiesQuery.data]);
+  const proposals = useMemo(() => proposalsQuery.data ?? [], [proposalsQuery.data]);
+  const relations = useMemo(() => relationsQuery.data ?? [], [relationsQuery.data]);
+  const facts = useMemo(() => factsQuery.data ?? [], [factsQuery.data]);
+  const assertions = useMemo(() => assertionsQuery.data ?? [], [assertionsQuery.data]);
+  const entityNameById = useMemo(
+    () => new Map(entities.map((entity) => [
+      entity.id,
+      entity.displayName?.trim() || entity.canonicalKey,
+    ])),
+    [entities],
+  );
+  const entityLabel = (id: string) => entityNameById.get(id) ?? id;
+  // PROMOTED has no stored status: it is the VERIFIED lessons linked into memory.
+  const lessons = useMemo(() => {
+    const rows = lessonsQuery.data ?? [];
+    const needle = searchTerm.toLowerCase();
+    const searched = needle
+      ? rows.filter((row) =>
+          [row.ruleSummary, row.domain, row.userDecision, row.userComment ?? '']
+            .some((value) => value.toLowerCase().includes(needle)))
+      : rows;
+    return lessonFilter === 'PROMOTED'
+      ? searched.filter((row) => row.memoryFactId !== null)
+      : searched;
+  }, [lessonsQuery.data, lessonFilter, searchTerm]);
+
   const displayCanonicalKey = (key: string): string => {
     const agentId = agentIdOfCanonicalKey(key);
     if (!agentId) return key;
     return agentNameById.get(agentId) ?? 'Agent';
   };
-
-  const entities = useMemo(() => entitiesQuery.data ?? [], [entitiesQuery.data]);
-  const proposals = useMemo(() => proposalsQuery.data ?? [], [proposalsQuery.data]);
-  // PROMOTED has no stored status: it is the VERIFIED lessons linked into memory.
-  const lessons = useMemo(() => {
-    const rows = lessonsQuery.data ?? [];
-    return lessonFilter === 'PROMOTED'
-      ? rows.filter((row) => row.memoryFactId !== null)
-      : rows;
-  }, [lessonsQuery.data, lessonFilter]);
 
   // A PENDING row is review material: it opens through the operator review read,
   // which asks for `status=PENDING` explicitly. An ACTIVE row keeps the
@@ -571,6 +628,33 @@ export function MemoryPage() {
         />
       )}
 
+      <div className="rounded-lg border border-border bg-card p-3">
+        <Field id="memory-search" label="Search memory">
+          {(props) => (
+            <Input
+              {...props}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search entities, relations, facts, assertions…"
+              className="max-w-md"
+            />
+          )}
+        </Field>
+      </div>
+
+      <Tabs
+        value={section}
+        onValueChange={(next) => setSection(String(next) as MemorySection)}
+      >
+        <TabsList aria-label="Memory sections" className="max-w-full overflow-x-auto">
+          {MEMORY_SECTIONS.map((entry) => (
+            <TabsTrigger key={entry.value} value={entry.value} className={TAB_CLASS}>
+              {entry.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+
+        <TabsContent value="entities" className="grid gap-4">
       {/* ---------- Entities ---------- */}
       <SectionCard
         title="Entities"
@@ -787,7 +871,178 @@ export function MemoryPage() {
           </TabsContent>
         </Tabs>
       </SectionCard>
+        </TabsContent>
 
+        <TabsContent value="relations">
+          <SectionCard
+            title="Relations"
+            count={relationsQuery.error ? '/ unavailable' : `/ ${relations.length} active`}
+          >
+            {relationsQuery.isLoading && (
+              <StateNotice kind="loading" title="Loading relations…" />
+            )}
+            {relationsQuery.error && (
+              <ErrorNotice
+                presented={presentError(relationsQuery.error, 'Failed to load memory relations.')}
+              />
+            )}
+            {!relationsQuery.isLoading && !relationsQuery.error && relations.length === 0 && (
+              <StateNotice
+                kind="empty"
+                title={searchTerm ? 'No relations match your search' : 'No memory relations yet'}
+              />
+            )}
+            {relations.length > 0 && (
+              <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+                <table className="data-table w-full border-collapse text-sm" aria-label="Memory relations">
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>From</th>
+                      <th className={TH_CLASS}>Predicate</th>
+                      <th className={TH_CLASS}>To</th>
+                      <th className={TH_CLASS}>Status</th>
+                      <th className={TH_CLASS}>Origin</th>
+                      <th className={TH_CLASS}>Sensitivity</th>
+                      <th className={TH_CLASS}>Confidence</th>
+                      <th className={TH_CLASS}>Valid from</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {relations.map((row) => (
+                      <tr key={row.id}>
+                        <td className={TD_CLASS}>{entityLabel(row.fromEntityId)}</td>
+                        <td className={`${TD_CLASS} font-mono text-xs`}>{row.predicate}</td>
+                        <td className={TD_CLASS}>{entityLabel(row.toEntityId)}</td>
+                        <td className={TD_CLASS}>
+                          <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                        </td>
+                        <td className={TD_CLASS}>{row.origin ?? '—'}</td>
+                        <td className={TD_CLASS}>{row.sensitivity ?? '—'}</td>
+                        <td className={TD_CLASS}>{row.confidence ?? '—'}</td>
+                        <td className={TD_CLASS}>{formatTimestamp(row.validFrom)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="facts">
+          <SectionCard
+            title="Facts"
+            count={factsQuery.error ? '/ unavailable' : `/ ${facts.length} active`}
+          >
+            {factsQuery.isLoading && <StateNotice kind="loading" title="Loading facts…" />}
+            {factsQuery.error && (
+              <ErrorNotice
+                presented={presentError(factsQuery.error, 'Failed to load memory facts.')}
+              />
+            )}
+            {!factsQuery.isLoading && !factsQuery.error && facts.length === 0 && (
+              <StateNotice
+                kind="empty"
+                title={searchTerm ? 'No facts match your search' : 'No memory facts yet'}
+              />
+            )}
+            {facts.length > 0 && (
+              <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+                <table className="data-table w-full border-collapse text-sm" aria-label="Memory facts">
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>Entity</th>
+                      <th className={TH_CLASS}>Fact key</th>
+                      <th className={TH_CLASS}>Value</th>
+                      <th className={TH_CLASS}>Status</th>
+                      <th className={TH_CLASS}>Sensitivity</th>
+                      <th className={TH_CLASS}>Origin</th>
+                      <th className={TH_CLASS}>Valid from</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {facts.map((row) => (
+                      <tr key={row.id}>
+                        <td className={TD_CLASS}>{entityLabel(row.entityId)}</td>
+                        <td className={`${TD_CLASS} font-mono text-xs text-muted-foreground`}>
+                          {row.factKey}
+                        </td>
+                        <td className={TD_CLASS}>{row.valueText}</td>
+                        <td className={TD_CLASS}>
+                          <span className={statusPill(row.status)}>{row.status ?? 'UNKNOWN'}</span>
+                        </td>
+                        <td className={TD_CLASS}>{row.sensitivity ?? '—'}</td>
+                        <td className={TD_CLASS}>{row.origin ?? '—'}</td>
+                        <td className={TD_CLASS}>{formatTimestamp(row.validFrom)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="assertions">
+          <SectionCard
+            title="Assertions"
+            count={assertionsQuery.error ? '/ unavailable' : `/ ${assertions.length}`}
+            meta="Append-only audit timeline, newest first"
+          >
+            {assertionsQuery.isLoading && (
+              <StateNotice kind="loading" title="Loading assertions…" />
+            )}
+            {assertionsQuery.error && (
+              <ErrorNotice
+                presented={presentError(assertionsQuery.error, 'Failed to load memory assertions.')}
+              />
+            )}
+            {!assertionsQuery.isLoading && !assertionsQuery.error && assertions.length === 0 && (
+              <StateNotice
+                kind="empty"
+                title={searchTerm ? 'No assertions match your search' : 'No memory assertions yet'}
+              />
+            )}
+            {assertions.length > 0 && (
+              <div className="table-wrapper overflow-x-auto rounded-md border border-border">
+                <table className="data-table w-full border-collapse text-sm" aria-label="Memory assertions">
+                  <thead>
+                    <tr>
+                      <th className={TH_CLASS}>Time</th>
+                      <th className={TH_CLASS}>Subject</th>
+                      <th className={TH_CLASS}>Action</th>
+                      <th className={TH_CLASS}>Actor</th>
+                      <th className={TH_CLASS}>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {assertions.map((row) => (
+                      <tr key={row.id}>
+                        <td className={TD_CLASS}>{formatTimestamp(row.createdAt)}</td>
+                        <td className={TD_CLASS}>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {row.subjectType}
+                          </span>{' '}
+                          {row.subjectType === 'ENTITY'
+                            ? entityLabel(row.subjectId)
+                            : row.subjectId}
+                        </td>
+                        <td className={TD_CLASS}>{row.action}</td>
+                        <td className={TD_CLASS}>
+                          {row.actorType ?? '—'}
+                          {row.actorRef ? ` · ${row.actorRef}` : ''}
+                        </td>
+                        <td className={TD_CLASS}>{row.sourceRef ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </SectionCard>
+        </TabsContent>
+
+        <TabsContent value="lessons">
       {/* ---------- Lessons Learned ---------- */}
       {/* The compounding loop's operator surface: a decided gate becomes a
           CANDIDATE rule; verifying it promotes the rule into governed memory. */}
@@ -900,6 +1155,8 @@ export function MemoryPage() {
           </TabsContent>
         </Tabs>
       </SectionCard>
+        </TabsContent>
+      </Tabs>
 
       {/* ---------- Entity detail ---------- */}
       {selectedEntityId && (

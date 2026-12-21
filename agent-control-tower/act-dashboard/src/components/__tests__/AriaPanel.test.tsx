@@ -25,14 +25,37 @@ vi.mock('../ariaAttachments', () => ({
   ALLOWED_MIME: ['image/jpeg', 'image/png', 'image/webp'],
   MAX_ATTACHMENTS: 5,
   MAX_IMAGE_BYTES: 4 * 1024 * 1024,
+  MAX_TEXT_BYTES: 1024 * 1024,
   MAX_TOTAL_BYTES: 10 * 1024 * 1024,
+  mimeForFile: (file: File) =>
+    file.type.startsWith('image/')
+      ? file.type
+      : /\.(txt|md|json|yaml|yml|csv|log)$/i.test(file.name) ? 'text/plain' : null,
   rejectionFor: () => null,
   prepareImage: vi.fn(async (file: File) => ({
     id: 'img-1', filename: file.name, mimeType: file.type, dataBase64: 'AAEC',
     width: 640, height: 480, previewUrl: 'blob:img-1', bytes: 3,
   })),
-  toPayload: (images: Array<{ mimeType: string; filename: string; dataBase64: string; width: number; height: number }>) =>
-    images.map(({ mimeType, filename, dataBase64, width, height }) => ({ mimeType, filename, dataBase64, width, height })),
+  prepareAttachment: vi.fn(async (file: File) => {
+    if (file.type.startsWith('image/')) {
+      return {
+        id: 'img-1', filename: file.name, mimeType: file.type, dataBase64: 'AAEC',
+        width: 640, height: 480, previewUrl: 'blob:img-1', bytes: 3,
+      };
+    }
+    const mime = file.name.endsWith('.md') ? 'text/markdown' : 'text/plain';
+    return {
+      id: 'txt-1', filename: file.name, mimeType: mime, dataBase64: 'VGV4dA==',
+      previewUrl: 'blob:txt-1', bytes: 4, kind: 'text', textPreview: 'first line of text',
+    };
+  }),
+  toPayload: (images: Array<{
+    mimeType: string; filename: string; dataBase64: string; width?: number; height?: number;
+  }>) => images.map(({ mimeType, filename, dataBase64, width, height }) => ({
+    mimeType, filename, dataBase64,
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  })),
 }));
 
 // The panel subscribes to /topic/events for the first time (spec A3). The
@@ -82,6 +105,7 @@ vi.mock('../../api/ariaConversations', () => ({
   getLatestConversation: vi.fn(),
   getConversationTimeline: vi.fn(),
   deleteConversation: vi.fn(),
+  renameConversation: vi.fn(),
 }));
 vi.mock('../../api/runs', () => ({ cancelRun: vi.fn(), getRun: vi.fn() }));
 vi.mock('../../api/skills', () => ({ listSkills: vi.fn() }));
@@ -197,7 +221,7 @@ async function openPanel() {
 function lastOptions(call: number) {
   return mockStream.mock.calls[call][5] as {
     skillId?: string;
-    attachments?: Array<{ filename: string }>;
+    attachments?: Array<{ filename: string; mimeType?: string }>;
   } | undefined;
 }
 
@@ -2819,6 +2843,30 @@ describe('AriaPanel Clear refusal (T48 Item 1)', () => {
 });
 
 describe('AriaPanel image attachments', () => {
+  it('sends a text file with the turn, shows a preview chip, and renders the bubble chip', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const input = await openPanel();
+    fireEvent.change(input, { target: { value: 'summarize this' } });
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
+    await user.upload(fileInput as HTMLInputElement, new File(['first line of text'], 'notes.md', { type: 'text/markdown' }));
+    expect(await screen.findByText('notes.md')).toBeInTheDocument();
+    expect(screen.getByText('first line of text')).toBeInTheDocument();
+    expect(document.querySelector('.ai-attachment-file-badge')).toHaveTextContent('MD');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    await waitFor(() => {
+      expect(lastOptions(0)?.attachments).toEqual([
+        expect.objectContaining({ filename: 'notes.md', mimeType: 'text/markdown' }),
+      ]);
+    });
+    // The optimistic user bubble renders the text attachment as a chip, not an image.
+    expect(await screen.findByText('notes.md')).toBeInTheDocument();
+    expect(document.querySelector('.ai-msg-attachment-preview')).toHaveTextContent('first line of text');
+  });
+
   it('sends picked images with the turn and shows a thumbnail in the bubble', async () => {
     const user = userEvent.setup();
     renderPanel();
@@ -3015,7 +3063,7 @@ describe('AriaPanel token surface', () => {
     const surface = dialog.querySelector('[data-slot="card"]');
     expect(surface).not.toBeNull();
     expect(within(dialog).getByRole('group', { name: 'Suggested prompts' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: 'Attach images' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Attach files' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Send message' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Close Aria' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Copy conversation ID' })).toBeInTheDocument();
@@ -3103,7 +3151,7 @@ describe('AriaPanel token surface', () => {
     expect(ta).toHaveClass('text-sm', 'leading-[22px]', 'min-h-10');
     // Target sizes: the composer field is the 40px large control and the icon
     // control keeps a 32px desktop target (the global coarse rule raises it).
-    expect(screen.getByRole('button', { name: 'Attach images' })).toHaveClass('size-8');
+    expect(screen.getByRole('button', { name: 'Attach files' })).toHaveClass('size-8');
     expect(document.querySelector('.ai-header-title')).toHaveClass('text-lg', 'leading-[26px]');
   });
 });

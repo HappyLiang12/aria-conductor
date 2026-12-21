@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { KnowledgePage, formatVersion } from '../KnowledgePage';
@@ -11,6 +11,8 @@ vi.mock('../../api/knowledge', () => ({
   batchReviewKnowledge: vi.fn(),
   updateKnowledge: vi.fn(),
   getKnowledgeYaml: vi.fn(),
+  getKnowledgeVersions: vi.fn(),
+  updateKnowledgeContent: vi.fn(),
 }));
 vi.mock('../../api/agents', () => ({
   listAgents: vi.fn().mockResolvedValue([]),
@@ -32,6 +34,8 @@ import {
   batchReviewKnowledge,
   createKnowledge,
   getKnowledgeYaml,
+  getKnowledgeVersions,
+  updateKnowledgeContent,
 } from '../../api/knowledge';
 import { listAgents } from '../../api/agents';
 import { getVaultStatus } from '../../api/vault';
@@ -69,6 +73,8 @@ beforeEach(() => {
   vi.mocked(batchReviewKnowledge).mockResolvedValue(
     [mkItem()].map((r) => ({ status: 'fulfilled' as const, value: r })),
   );
+  vi.mocked(getKnowledgeVersions).mockResolvedValue([]);
+  vi.mocked(updateKnowledgeContent).mockResolvedValue(mkItem());
 });
 
 describe('KnowledgePage token surfaces (Wave 2 C1)', () => {
@@ -1009,5 +1015,126 @@ describe('KnowledgePage space totals (L4)', () => {
       /total counts every item/i,
     );
     expect(screen.getByTestId('space-total-semantics')).toHaveTextContent(/retired/i);
+  });
+});
+
+describe('KnowledgePage edit modal and version history (F-01)', () => {
+  function mockApproved() {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({
+        id: 'k-live',
+        name: 'Live Playbook',
+        status: 'APPROVED',
+        description: 'Original description',
+        latestVersion: {
+          id: 'v-1',
+          version: '1',
+          status: 'APPROVED',
+          content: 'Original body',
+          createdAt: '2026-12-01T09:00:00Z',
+          approvedAt: '2026-12-01T10:00:00Z',
+        },
+      }),
+    ]);
+  }
+
+  it('edits description and content through PUT updateKnowledgeContent', async () => {
+    mockApproved();
+    const user = userEvent.setup();
+    ui();
+    fireEvent.click(await screen.findByText('Live Playbook'));
+    await user.click(await screen.findByRole('button', { name: /Edit/ }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Knowledge' });
+    const description = within(dialog).getByLabelText('Description');
+    const content = within(dialog).getByLabelText('Content');
+    expect(description).toHaveValue('Original description');
+    expect(content).toHaveValue('Original body');
+
+    fireEvent.change(description, { target: { value: 'Updated description' } });
+    fireEvent.change(content, { target: { value: 'Updated body' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() =>
+      expect(updateKnowledgeContent).toHaveBeenCalledWith('k-live', {
+        description: 'Updated description',
+        content: 'Updated body',
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Edit Knowledge' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('cancels the edit dialog without calling updateKnowledgeContent', async () => {
+    mockApproved();
+    ui();
+    fireEvent.click(await screen.findByText('Live Playbook'));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Edit Knowledge' })).not.toBeInTheDocument();
+    expect(updateKnowledgeContent).not.toHaveBeenCalled();
+  });
+
+  it('loads and renders version history from GET /versions', async () => {
+    mockApproved();
+    vi.mocked(getKnowledgeVersions).mockResolvedValue([
+      {
+        id: 'v-2',
+        knowledgeItemId: 'k-live',
+        version: '1.1',
+        status: 'PENDING',
+        content: 'Newest body',
+        createdAt: '2026-12-02T09:00:00Z',
+        approvedAt: null,
+      },
+      {
+        id: 'v-1',
+        knowledgeItemId: 'k-live',
+        version: '1.0',
+        status: 'APPROVED',
+        content: 'First body',
+        createdAt: '2026-12-01T09:00:00Z',
+        approvedAt: '2026-12-01T10:00:00Z',
+      },
+    ]);
+    ui();
+    fireEvent.click(await screen.findByText('Live Playbook'));
+    fireEvent.click(await screen.findByRole('button', { name: /Version History/ }));
+
+    expect(await screen.findByTestId('knowledge-versions')).toBeInTheDocument();
+    expect(getKnowledgeVersions).toHaveBeenCalledWith('k-live');
+    expect(await screen.findByText('v1.1')).toBeInTheDocument();
+    expect(screen.getByText('v1.0')).toBeInTheDocument();
+    expect(screen.getByText('Newest body')).toBeInTheDocument();
+    expect(screen.getByText('First body')).toBeInTheDocument();
+  });
+
+  it('renders a workflow YAML field in the edit dialog and sends yamlContent', async () => {
+    vi.mocked(listKnowledge).mockResolvedValue([
+      mkItem({
+        id: 'k-flow',
+        name: 'Flow Playbook',
+        status: 'APPROVED',
+        type: 'WORKFLOW',
+        description: 'Flow desc',
+      }),
+    ]);
+    vi.mocked(getKnowledgeYaml).mockResolvedValue('steps:\n  - name: first');
+    ui();
+    fireEvent.click(await screen.findByText('Flow Playbook'));
+    fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Knowledge' });
+    const yaml = await within(dialog).findByLabelText('YAML content');
+    await waitFor(() => expect(yaml).toHaveValue('steps:\n  - name: first'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() =>
+      expect(updateKnowledgeContent).toHaveBeenCalledWith('k-flow', {
+        description: 'Flow desc',
+        yamlContent: 'steps:\n  - name: first',
+      }),
+    );
   });
 });

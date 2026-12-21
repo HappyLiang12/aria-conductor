@@ -95,23 +95,43 @@ export function AriaComposer({
     >
       {pendingImages.length > 0 && (
         <div className="ai-compose-attachments flex flex-wrap gap-1.5">
-          {pendingImages.map((image) => (
-            <span
-              key={image.id}
-              className="ai-attachment-chip inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-xs leading-[18px] text-muted-foreground"
-            >
-              <img src={image.previewUrl} alt={image.filename} className="ai-attachment-thumb size-8 rounded object-cover" />
-              <span className="ai-attachment-name max-w-24 truncate">{image.filename}</span>
-              <button
-                type="button"
-                className="text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                onClick={() => onRemoveImage(image.id)}
-                aria-label={`Remove ${image.filename}`}
+          {pendingImages.map((image) => {
+            const isImage = image.mimeType.startsWith('image/');
+            return (
+              <span
+                key={image.id}
+                className="ai-attachment-chip inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-1 text-xs leading-[18px] text-muted-foreground"
+                title={image.textPreview || image.filename}
               >
-                ✕
-              </button>
-            </span>
-          ))}
+                {isImage ? (
+                  <img src={image.previewUrl} alt={image.filename} className="ai-attachment-thumb size-8 rounded object-cover" />
+                ) : (
+                  <span
+                    className="ai-attachment-thumb ai-attachment-file-badge flex size-8 items-center justify-center rounded bg-background font-mono text-[10px] font-semibold text-muted-foreground"
+                    aria-hidden="true"
+                  >
+                    {(image.filename.split('.').pop() ?? 'txt').slice(0, 4).toUpperCase()}
+                  </span>
+                )}
+                <span className="flex min-w-0 flex-col">
+                  <span className="ai-attachment-name max-w-40 truncate">{image.filename}</span>
+                  {!isImage && image.textPreview && (
+                    <span className="ai-attachment-preview max-w-40 truncate text-[11px] text-muted-foreground">
+                      {image.textPreview}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  onClick={() => onRemoveImage(image.id)}
+                  aria-label={`Remove ${image.filename}`}
+                >
+                  ✕
+                </button>
+              </span>
+            );
+          })}
         </div>
       )}
       {attachmentError && (
@@ -120,7 +140,7 @@ export function AriaComposer({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp"
+        accept="image/jpeg,image/png,image/webp,.txt,.md,.json,.yaml,.yml,.csv,.log,text/plain,text/markdown,application/json,application/yaml,text/csv"
         multiple
         className="ai-attach-input hidden"
         data-testid="aria-attachment-input"
@@ -179,8 +199,8 @@ export function AriaComposer({
           className="ai-attach-btn inline-flex size-8 items-center justify-center rounded-lg border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
           onClick={() => fileInputRef.current?.click()}
           disabled={busy || gated || clearing || loading}
-          aria-label="Attach images"
-          title="Attach images (JPEG, PNG or WebP; up to 5, 4 MB each)"
+          aria-label="Attach files"
+          title="Attach images or text files (JPEG, PNG, WebP, .txt, .md, .json, .yaml, .yml, .csv, .log; up to 5)"
         >
           <span aria-hidden="true">📎</span>
         </button>

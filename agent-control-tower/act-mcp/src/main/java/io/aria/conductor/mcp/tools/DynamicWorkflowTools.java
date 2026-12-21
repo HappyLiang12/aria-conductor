@@ -60,7 +60,7 @@ public class DynamicWorkflowTools implements McpTool {
     public static final String DESC_LIST_WORKFLOW_ARTIFACTS =
             "List the artifacts a workflow run produced: id, name, kind, mimeType and storage uri.";
     public static final String DESC_UPLOAD_WORKFLOW_ARTIFACT =
-            "Upload a workflow artifact directly to the artifact bus: supply contentBase64 for binary content (screenshots, clips, files) or contentText for inline HTML/JSON/TEXT. workflowRunId, name and one content field are required; nodeRunId is optional. Returns artifactId, name, sizeBytes and downloadUrl.";
+            "Upload a small workflow artifact through MCP: supply contentBase64 for small binary content (a few KB) or contentText for inline HTML/JSON/TEXT. For binary or large files (screenshots, patches, reports, up to 200 MB), run `aria-upload <file>` in the shell instead: it posts multipart/form-data directly to the artifact bus without base64 overhead. workflowRunId, name and one content field are required; nodeRunId is optional. Returns artifactId, name, sizeBytes and downloadUrl.";
     public static final String DESC_LIST_REMOTE_MCP_SERVERS =
             "List registered remote MCP servers: id, name, endpointUrl, transport, enabled and healthStatus. Auth secrets are never returned.";
     public static final String DESC_LIST_LESSONS_LEARNED =

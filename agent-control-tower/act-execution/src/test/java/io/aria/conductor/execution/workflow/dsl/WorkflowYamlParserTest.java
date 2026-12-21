@@ -55,7 +55,8 @@ class WorkflowYamlParserTest {
     void rejectsUnknownTopLevelField() {
         assertThatThrownBy(() -> parser.parse(YamlFixtures.fullWorkflow() + "retry_policy: aggressive\n"))
                 .isInstanceOf(WorkflowParseException.class)
-                .hasMessageContaining("retry_policy");
+                .hasMessageContaining("retry_policy")
+                .hasMessageNotContaining("io.aria.conductor");
     }
 
     @Test
@@ -114,7 +115,46 @@ class WorkflowYamlParserTest {
 
         assertThatThrownBy(() -> parser.parse(yaml))
                 .isInstanceOf(WorkflowParseException.class)
-                .hasMessageContaining("invalid workflow YAML");
+                .hasMessageContaining("invalid workflow YAML")
+                .hasMessageContaining("Invalid node kind 'SHELL'")
+                .hasMessageContaining("Allowed values: AGENT, TOOL, GATE, REPORT, PARALLEL, SUBWORKFLOW")
+                .hasMessageNotContaining("io.aria.conductor");
+    }
+
+    @Test
+    void rejectsUnknownCategoryAndGateModeWithAllowedSimpleNames() {
+        String badCategory = """
+                slug: cat
+                name: Cat
+                category: BOGUS
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                """;
+        assertThatThrownBy(() -> parser.parse(badCategory))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("Invalid workflow category 'BOGUS'")
+                .hasMessageContaining("Allowed values: PA, FACTORY, DEV, HOMELAB, CUSTOM")
+                .hasMessageNotContaining("io.aria.conductor");
+
+        String badGateMode = """
+                slug: gate
+                name: Gate
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: GATE
+                    gate:
+                      mode: BOGUS
+                """;
+        assertThatThrownBy(() -> parser.parse(badGateMode))
+                .isInstanceOf(WorkflowParseException.class)
+                .hasMessageContaining("Invalid gate mode 'BOGUS'")
+                .hasMessageContaining("Allowed values: APPROVE_REJECT, SELECT_OPTION, INPUT_FORM")
+                .hasMessageNotContaining("io.aria.conductor");
     }
 
     @Test

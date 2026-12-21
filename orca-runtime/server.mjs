@@ -19,6 +19,33 @@ const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
 const ASKPASS_PATH = path.join(os.tmpdir(), 'aria-orca-git-askpass.sh');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const TURN_TIMEOUT_MS = parsePositiveMillis(process.env.ORCA_TURN_TIMEOUT_MS, 300000);
+
+function parsePositiveMillis(raw, fallback) {
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+function deriveApiUrl(mcpUrl, apiUrl) {
+  if (typeof apiUrl === 'string' && apiUrl.trim() !== '') {
+    return stripTrailingSlashes(apiUrl.trim());
+  }
+  if (typeof mcpUrl === 'string' && mcpUrl.trim() !== '') {
+    try {
+      const parsed = new URL(mcpUrl.trim());
+      if (parsed.protocol && parsed.host) return parsed.origin;
+    } catch {
+      // an unparseable mcpUrl yields no API URL; never guess a host
+    }
+  }
+  return null;
+}
+
+function stripTrailingSlashes(value) {
+  let result = value;
+  while (result.endsWith('/')) result = result.slice(0, -1);
+  return result;
+}
 
 fs.mkdirSync(WORKSPACES_ROOT, { recursive: true });
 fs.mkdirSync(RUNS_ROOT, { recursive: true });
@@ -346,7 +373,7 @@ function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt) {
   return modelId;
 }
 
-function buildAgentEnv(providedEnv, secrets) {
+function buildAgentEnv(providedEnv, secrets, uploadContext) {
   const env = baseEnv();
   const source = providedEnv && typeof providedEnv === 'object' ? providedEnv : {};
   const token = typeof source.GITHUB_TOKEN === 'string' && source.GITHUB_TOKEN.trim()
@@ -358,6 +385,11 @@ function buildAgentEnv(providedEnv, secrets) {
     env.GIT_ASKPASS = ASKPASS_PATH;
     env.GIT_TERMINAL_PROMPT = '0';
     secrets.push(token);
+  }
+  if (uploadContext) {
+    if (uploadContext.apiUrl) env.ARIA_API_URL = uploadContext.apiUrl;
+    if (uploadContext.workflowRunId) env.ARIA_WORKFLOW_RUN_ID = uploadContext.workflowRunId;
+    if (uploadContext.nodeRunId) env.ARIA_NODE_RUN_ID = uploadContext.nodeRunId;
   }
   return env;
 }
@@ -596,6 +628,10 @@ function finalizeSession(session, state, code, signal, stderrText) {
   if (session.finished) return;
   session.finished = true;
   session.child = null;
+  if (session.turnTimer) {
+    clearTimeout(session.turnTimer);
+    session.turnTimer = null;
+  }
   session.updatedAt = new Date().toISOString();
   if (session.cancelled) {
     session.status = 'CANCELLED';
@@ -610,10 +646,13 @@ function finalizeSession(session, state, code, signal, stderrText) {
   const stderrDetail = redactSecrets((stderrText || '').trim(), state.secrets || []).trim();
   const combined = [errorText, stderrDetail].filter(Boolean).join('\n');
   if ((state.errors && state.errors.length > 0)
+    || session.timedOut
     || (code === 0 && !session.outputText && (stderrText || '').trim().length > 0)) {
     session.status = 'FAILED';
     session.errorMessage = redactSecrets(
-      combined || stderrDetail || 'opencode failed with no output',
+      combined || stderrDetail || (session.timedOut
+        ? `turn exceeded ${TURN_TIMEOUT_MS}ms without completing`
+        : 'opencode failed with no output'),
       state.secrets || [],
     ).slice(0, 2000);
     logSessionFinish(session);
@@ -655,6 +694,11 @@ async function handleStartSession(req, res) {
   const baseBranch = typeof body.baseBranch === 'string' ? body.baseBranch : null;
   const mcpUrl = typeof body.mcpUrl === 'string' ? body.mcpUrl : null;
   const llm = body.llm && typeof body.llm === 'object' && !Array.isArray(body.llm) ? body.llm : null;
+  const apiUrl = deriveApiUrl(mcpUrl, typeof body.apiUrl === 'string' ? body.apiUrl : null);
+  const workflowRunId = typeof body.workflowRunId === 'string' && body.workflowRunId.trim() !== ''
+    ? body.workflowRunId.trim() : null;
+  const nodeRunId = typeof body.nodeRunId === 'string' && body.nodeRunId.trim() !== ''
+    ? body.nodeRunId.trim() : null;
 
   const existing = sessions.get(runId);
   if (existing && existing.status === 'RUNNING' && !existing.finished) {
@@ -677,6 +721,8 @@ async function handleStartSession(req, res) {
     persistent,
     persistentFolder: persistent ? persistentFolder : null,
     child: null,
+    turnTimer: null,
+    timedOut: false,
     cancelled: false,
     finished: false,
     startedAt: new Date().toISOString(),
@@ -685,7 +731,7 @@ async function handleStartSession(req, res) {
   sessions.set(runId, session);
   logSessionStart(session);
 
-  const agentEnv = buildAgentEnv(body.env, state.secrets);
+  const agentEnv = buildAgentEnv(body.env, state.secrets, { apiUrl, workflowRunId, nodeRunId });
   try {
     await ensureRepository(workspace, repoUrl, baseBranch, agentEnv, state.secrets);
   } catch (error) {
@@ -737,6 +783,17 @@ async function handleStartSession(req, res) {
   }
   session.child = child;
   const stderrLines = [];
+
+  if (TURN_TIMEOUT_MS > 0) {
+    session.turnTimer = setTimeout(() => {
+      if (session.finished || session.cancelled) return;
+      session.timedOut = true;
+      state.errors.push(`turn exceeded ${TURN_TIMEOUT_MS}ms without completing`);
+      console.warn(`[session] timeout runId=${runId} after ${TURN_TIMEOUT_MS}ms`);
+      killSessionChild(session);
+    }, TURN_TIMEOUT_MS);
+    session.turnTimer.unref?.();
+  }
 
   if (child.stdout) {
     const reader = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -803,6 +860,10 @@ async function handleRequest(req, res) {
         session.status = 'CANCELLED';
         session.finished = true;
         session.updatedAt = new Date().toISOString();
+        if (session.turnTimer) {
+          clearTimeout(session.turnTimer);
+          session.turnTimer = null;
+        }
         killSessionChild(session);
       }
       sendJson(res, 200, { stopped: true });
@@ -822,6 +883,10 @@ async function handleRequest(req, res) {
       if (session) {
         session.cancelled = true;
         session.finished = true;
+        if (session.turnTimer) {
+          clearTimeout(session.turnTimer);
+          session.turnTimer = null;
+        }
         killSessionChild(session);
         sessions.delete(runId);
       }

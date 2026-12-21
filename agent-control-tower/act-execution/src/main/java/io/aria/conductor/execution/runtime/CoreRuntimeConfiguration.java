@@ -210,9 +210,10 @@ public class CoreRuntimeConfiguration {
     public OrcaCoreAdapter orcaCoreAdapter(OrcaHttpClient orcaHttpClient,
             OrcaProperties orcaProperties, LlmProviderRepository llmProviders,
             LlmProperties llmProperties, GitTokenSource gitTokenSource,
-            ToolCallRepository toolCallRepository) {
+            ToolCallRepository toolCallRepository,
+            io.aria.conductor.common.repository.WorkflowNodeRunRepository workflowNodeRuns) {
         return new OrcaCoreAdapter(orcaHttpClient, orcaProperties, llmProviders,
-                llmProperties, gitTokenSource, toolCallRepository);
+                llmProperties, gitTokenSource, toolCallRepository, workflowNodeRuns);
     }
 
     @Bean

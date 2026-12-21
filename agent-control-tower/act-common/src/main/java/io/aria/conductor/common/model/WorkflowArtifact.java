@@ -44,7 +44,7 @@ public class WorkflowArtifact {
     @Column(name = "storage_uri", nullable = false, columnDefinition = "TEXT")
     private String storageUri;
 
-    @Column(name = "inline_content", columnDefinition = "TEXT")
+    @Column(name = "inline_content", columnDefinition = "MEDIUMTEXT")
     private String inlineContent;
 
     @Column(name = "size_bytes")

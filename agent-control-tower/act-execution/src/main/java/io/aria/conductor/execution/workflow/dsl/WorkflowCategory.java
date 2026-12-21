@@ -10,6 +10,14 @@ public enum WorkflowCategory {
 
     @JsonCreator
     public static WorkflowCategory from(String value) {
-        return valueOf(value.trim().toUpperCase(Locale.ROOT));
+        String raw = value == null ? "" : value.trim();
+        try {
+            return valueOf(raw.toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Invalid workflow category '" + raw
+                    + "'. Allowed values: "
+                    + String.join(", ", java.util.Arrays.stream(values())
+                            .map(v -> v.name()).toList()));
+        }
     }
 }

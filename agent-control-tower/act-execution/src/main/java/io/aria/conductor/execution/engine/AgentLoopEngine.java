@@ -367,6 +367,9 @@ public class AgentLoopEngine {
                                 .map(RunRuntimeRegistry.ControlRequest::failureReason)
                                 .orElse("the run-owned core did not verify the pause"));
             }
+        } else if (coordinator != null && isOrcaAgent(ctx.getAgent())) {
+            throw new IllegalStateException("Run " + runId
+                    + " cannot be paused while starting on Orca; cancel the run instead.");
         }
         updateRunStatusDirect(runId, RunStatus.PAUSED);
         sessionStateManager.updateSessionStatus(runId, SessionStatus.PAUSED);
@@ -405,6 +408,12 @@ public class AgentLoopEngine {
         updateRunStatusDirect(runId, RunStatus.RUNNING);
         sessionStateManager.updateSessionStatus(runId, SessionStatus.ACTIVE);
         log.info("Run resumed: runId={}", runId);
+    }
+
+    /** The single supported production core is Orca; unknown selections default to it. */
+    private static boolean isOrcaAgent(@Nullable Agent agent) {
+        return agent != null && io.aria.conductor.common.runtime.CoreIds.ORCA.equals(
+                io.aria.conductor.common.runtime.CoreIds.canonical(agent.getAdkProvider()));
     }
 
     /** The run coordinator of the cutover wiring, or null when none is deployed (legacy paths). */

@@ -51,7 +51,7 @@ public class OrcaHttpClient implements AutoCloseable {
         }
         this.baseUrl = normalized;
         this.bridgeToken = bridgeToken == null ? "" : bridgeToken.trim();
-        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(60) : requestTimeout;
+        this.requestTimeout = requestTimeout == null ? Duration.ofSeconds(180) : requestTimeout;
         this.healthTimeout = healthTimeout == null ? Duration.ofSeconds(2) : healthTimeout;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(CONNECT_TIMEOUT)
@@ -60,7 +60,7 @@ public class OrcaHttpClient implements AutoCloseable {
     }
 
     public OrcaHttpClient(String baseUrl) {
-        this(baseUrl, "", Duration.ofSeconds(60), Duration.ofSeconds(2));
+        this(baseUrl, "", Duration.ofSeconds(180), Duration.ofSeconds(2));
     }
 
     public String baseUrl() {
@@ -135,6 +135,9 @@ public class OrcaHttpClient implements AutoCloseable {
         putIfPresent(body, "prompt", request.prompt());
         putIfPresent(body, "systemPrompt", request.systemPrompt());
         putIfPresent(body, "mcpUrl", request.mcpUrl());
+        putIfPresent(body, "apiUrl", request.apiUrl());
+        putIfPresent(body, "workflowRunId", request.workflowRunId());
+        putIfPresent(body, "nodeRunId", request.nodeRunId());
         if (request.llm() != null) {
             ObjectNode llm = body.putObject("llm");
             putIfPresent(llm, "baseUrl", request.llm().baseUrl());
@@ -392,16 +395,26 @@ public class OrcaHttpClient implements AutoCloseable {
 
     public record SessionRequest(String runId, String persistentFolder, String repoUrl,
             String baseBranch, String prompt, String systemPrompt, String mcpUrl,
-            LlmConfig llm, Map<String, String> env) {
+            LlmConfig llm, Map<String, String> env, String apiUrl,
+            String workflowRunId, String nodeRunId) {
 
         public SessionRequest {
             env = env == null ? Map.of() : Map.copyOf(env);
         }
 
+        public SessionRequest(String runId, String persistentFolder, String repoUrl,
+                String baseBranch, String prompt, String systemPrompt, String mcpUrl,
+                LlmConfig llm, Map<String, String> env) {
+            this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
+                    llm, env, null, null, null);
+        }
+
         @Override
         public String toString() {
             return "SessionRequest[runId=" + runId + ", persistentFolder=" + persistentFolder
-                    + ", mcpUrl=" + mcpUrl + ", llm=" + llm + ", env=redacted]";
+                    + ", mcpUrl=" + mcpUrl + ", apiUrl=" + apiUrl
+                    + ", workflowRunId=" + workflowRunId + ", nodeRunId=" + nodeRunId
+                    + ", llm=" + llm + ", env=redacted]";
         }
     }
 

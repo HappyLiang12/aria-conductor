@@ -3,6 +3,8 @@ package io.aria.conductor.execution.runtime.core;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.LlmProvider;
+import io.aria.conductor.common.model.WorkflowNodeRun;
+import io.aria.conductor.common.repository.WorkflowNodeRunRepository;
 import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.git.GitTokenSource;
@@ -20,10 +22,12 @@ import io.aria.conductor.execution.runtime.SecretBundle;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.net.URI;
 import java.time.Clock;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -49,6 +53,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
     private final LlmProperties llmProperties;
     private final GitTokenSource gitTokenSource;
     private final ToolCallRepository toolCallRepository;
+    private final WorkflowNodeRunRepository workflowNodeRuns;
     private final Clock clock;
     private final AtomicReference<HealthCache> healthCache = new AtomicReference<>();
 
@@ -56,18 +61,35 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             LlmProviderRepository llmProviders, LlmProperties llmProperties,
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository) {
         this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
-                Clock.systemUTC());
+                null, Clock.systemUTC());
     }
 
     public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
             LlmProviderRepository llmProviders, LlmProperties llmProperties,
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository, Clock clock) {
+        this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
+                null, clock);
+    }
+
+    public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
+            LlmProviderRepository llmProviders, LlmProperties llmProperties,
+            GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
+            WorkflowNodeRunRepository workflowNodeRuns) {
+        this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
+                workflowNodeRuns, Clock.systemUTC());
+    }
+
+    public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
+            LlmProviderRepository llmProviders, LlmProperties llmProperties,
+            GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
+            WorkflowNodeRunRepository workflowNodeRuns, Clock clock) {
         this.client = Objects.requireNonNull(client, "client");
         this.properties = properties == null ? new OrcaProperties() : properties;
         this.llmProviders = llmProviders;
         this.llmProperties = llmProperties == null ? new LlmProperties() : llmProperties;
         this.gitTokenSource = gitTokenSource;
         this.toolCallRepository = toolCallRepository;
+        this.workflowNodeRuns = workflowNodeRuns;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
@@ -122,8 +144,68 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         String baseBranch = spec.settings() == null ? null
                 : blankToNull(spec.settings().workspaceBaseRef());
         String sessionId = "orca-" + handle.runId();
+        WorkflowContext workflow = resolveWorkflowContext(handle.runId());
         return new OrcaCoreSession(sessionId, handle.runId(), client, properties, llm, env,
-                persistentFolder, null, baseBranch, toolCallRepository);
+                persistentFolder, null, baseBranch, toolCallRepository,
+                resolveApiUrl(), workflow.workflowRunId(), workflow.nodeRunId());
+    }
+
+    private WorkflowContext resolveWorkflowContext(UUID runId) {
+        if (workflowNodeRuns == null || runId == null) {
+            return WorkflowContext.NONE;
+        }
+        try {
+            WorkflowNodeRun nodeRun = workflowNodeRuns.findFirstByAgentRunId(runId.toString())
+                    .orElse(null);
+            if (nodeRun == null) {
+                return WorkflowContext.NONE;
+            }
+            return new WorkflowContext(blankToNull(nodeRun.getWorkflowRunId()),
+                    blankToNull(nodeRun.getId()));
+        } catch (RuntimeException e) {
+            log.debug("Could not resolve the workflow context for run {}: {}", runId, e.getMessage());
+            return WorkflowContext.NONE;
+        }
+    }
+
+    /**
+     * The Aria backend base URL for tools inside the runtime. Configured
+     * {@code aria.orca.api-url} wins; otherwise the origin of {@code aria.orca.mcp-url}
+     * is used. A blank/unparseable configuration resolves to null instead of guessing
+     * a host.
+     */
+    private String resolveApiUrl() {
+        String configured = blankToNull(properties.getApiUrl());
+        if (configured != null) {
+            return stripTrailingSlashes(configured);
+        }
+        String mcpUrl = blankToNull(properties.getMcpUrl());
+        if (mcpUrl == null) {
+            return null;
+        }
+        try {
+            URI uri = URI.create(mcpUrl);
+            String scheme = uri.getScheme();
+            String authority = uri.getRawAuthority();
+            if (scheme != null && !scheme.isBlank() && authority != null && !authority.isBlank()) {
+                return stripTrailingSlashes(scheme + "://" + authority);
+            }
+        } catch (IllegalArgumentException e) {
+            log.debug("Could not derive an API URL from mcpUrl: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private static String stripTrailingSlashes(String value) {
+        String result = value;
+        while (result.endsWith("/")) {
+            result = result.substring(0, result.length() - 1);
+        }
+        return result;
+    }
+
+    private record WorkflowContext(String workflowRunId, String nodeRunId) {
+        static final WorkflowContext NONE = new WorkflowContext(null, null);
     }
 
     private String persistentFolderFor(ExecutionSpec spec) {

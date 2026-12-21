@@ -729,7 +729,24 @@ class RunServiceTest {
     }
 
     @Test
-    void pauseRun_ofARunNoRuntimeOwns_keepsTheRecordedTransition() {
+    void pauseRun_ofAnUnownedOrcaRun_isRefusedWhileStarting() {
+        UUID agentId = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        when(runRepository.findById(id)).thenReturn(Optional.of(TestDataBuilder.aRun()
+                .withId(id).withAgentId(agentId).withStatus(RunStatus.RUNNING).build()));
+        when(runtimeControlProvider.getIfAvailable()).thenReturn(runtimeControl);
+        when(runtimeControl.owns(agentId, id)).thenReturn(false);
+
+        assertThatThrownBy(() -> service.pauseRun(id))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Run " + id + " cannot be paused while starting on Orca;"
+                        + " cancel the run instead.");
+        verify(runtimeControl, never()).pause(any());
+        verify(runRepository, never()).updateStatusIfCurrentIn(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void pauseRun_ofAnUnownedNonOrcaRun_keepsTheRecordedTransition() {
         UUID agentId = UUID.randomUUID();
         UUID id = UUID.randomUUID();
         when(runRepository.findById(id)).thenReturn(Optional.of(TestDataBuilder.aRun()
@@ -737,6 +754,9 @@ class RunServiceTest {
         stubConditionalStatusUpdate();
         when(runtimeControlProvider.getIfAvailable()).thenReturn(runtimeControl);
         when(runtimeControl.owns(agentId, id)).thenReturn(false);
+        when(bindingReader.findByRunId(id)).thenReturn(Optional.of(RunExecutionBinding.builder()
+                .runId(id).agentId(agentId).coreId("legacy-core").executionMode(ExecutionMode.HOST)
+                .build()));
 
         RunResponse response = service.pauseRun(id);
 

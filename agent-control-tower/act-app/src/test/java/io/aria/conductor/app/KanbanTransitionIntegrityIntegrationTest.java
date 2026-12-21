@@ -70,14 +70,11 @@ import static org.mockito.Mockito.doAnswer;
  * {@code AgentLoopInjectionIntegrationTest} / {@code OpenCodeTaskExecutionIntegrationTest}
  * and the object-level recording doubles of {@code CoreBindingPersistIntegrationTest}),
  * so this seam is test-local and documented here. Because the held attempt never
- * registers a run-owned runtime, the park's pause takes
- * {@code RunService.pauseRun}'s documented "no runtime owns it -> plain recorded
- * transition" branch deterministically. The verified pause of a coordinated run
- * with an open session is covered by {@code RunServiceTest} and
- * {@code CoordinatedRunRuntimeControlTest} in the unit lanes and end to end by
- * the Playwright kanban spec ({@code act-dashboard/e2e/kanban-board.spec.ts},
- * which waits for the recorded {@code RUNNING/BACKEND_SUSPEND} runtime state
- * before parking).
+ * registers a run-owned runtime, a pause during the hold is refused with the
+ * starting-on-Orca conflict (B-05) instead of persisting PAUSED. The verified
+ * pause of a coordinated run with an open session is covered by
+ * {@code RunServiceTest} and {@code CoordinatedRunRuntimeControlTest} in the
+ * unit lanes.
  *
  * <p>Runs in the Failsafe lane (the class name ends in IntegrationTest, which
  * Surefire excludes).
@@ -113,8 +110,8 @@ class KanbanTransitionIntegrityIntegrationTest {
      * Hold every coordinated attempt the class dispatches at the coordinator's
      * {@code execute} boundary: the engine thread blocks there (the attempt
      * would open the runtime and create the sandbox inside it) while the run
-     * stays {@code RUNNING}, and no runtime is registered, so the park's pause
-     * deterministically takes the recorded-transition branch.
+     * stays {@code RUNNING}, and no runtime is registered, so a pause is refused
+     * as starting-on-Orca.
      */
     @BeforeEach
     void holdRunExecution() {
@@ -154,7 +151,7 @@ class KanbanTransitionIntegrityIntegrationTest {
     }
 
     @Test
-    void parkedCardIsNotDraggedBackByRunIterations() {
+    void parkingAStartingOrcaRunIsRefusedAndNeverPersistsPaused() {
         KanbanItem card = kanbanService.create(CreateKanbanItemRequest.builder().title("park me").build());
         KanbanItem running = kanbanTransitionService.transition(card.getId(), TransitionRequest.builder()
                 .status(KanbanStatus.IN_PROGRESS).build());
@@ -162,24 +159,25 @@ class KanbanTransitionIntegrityIntegrationTest {
         UUID runId = UUID.fromString(running.getLinkedRunId());
         awaitRunning(runId);
 
-        KanbanItem parked = kanbanTransitionService.transition(card.getId(), TransitionRequest.builder()
-                .status(KanbanStatus.TODO).build());
+        // B-05: the run is RUNNING while its Orca launch is still in flight, so the
+        // coordinator has no verified session to pause. Parking must be refused (409)
+        // instead of recording PAUSED while Orca keeps running.
+        assertThatThrownBy(() -> kanbanTransitionService.transition(card.getId(),
+                TransitionRequest.builder().status(KanbanStatus.TODO).build()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Run " + runId
+                        + " cannot be paused while starting on Orca; cancel the run instead.");
 
-        assertThat(parked.getStatus()).isEqualTo(KanbanStatus.TODO);
+        KanbanItem unchanged = kanbanService.get(card.getId());
+        assertThat(unchanged.getStatus()).isEqualTo(KanbanStatus.IN_PROGRESS);
+        assertThat(unchanged.getLinkedRunId()).isEqualTo(runId.toString());
+        assertThat(runRepository.findById(runId).orElseThrow().getStatus()).isEqualTo(RunStatus.RUNNING);
 
-        // The chain the parking gesture has to break: RunKanbanAutoCreator
-        // resolves cards by linkedRunId and drags a TODO card whose link still
-        // points at the iterating run back to IN_PROGRESS. The mirror runs on the
-        // kanban mirror executor, so the card has to stay parked for a window
-        // rather than merely at the instant after publishing.
+        // Iterations must not drag the still-live card anywhere either.
         eventPublisher.publishEvent(new RunIterationEvent(this, runId,
                 UUID.fromString(running.getLinkedAgentId()), 1, 5));
-
-        await().during(Duration.ofSeconds(3)).until(() ->
-                kanbanService.get(card.getId()).getStatus() == KanbanStatus.TODO);
-        assertThat(parked.getLinkedRunId()).isNull();
-        // A parked card must not leave its run burning behind it.
-        assertThat(runRepository.findById(runId).orElseThrow().getStatus()).isEqualTo(RunStatus.PAUSED);
+        await().during(Duration.ofSeconds(1)).until(() ->
+                kanbanService.get(card.getId()).getStatus() == KanbanStatus.IN_PROGRESS);
     }
 
     @Test

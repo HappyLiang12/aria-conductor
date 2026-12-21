@@ -1332,6 +1332,10 @@ RunExecutionBindingRepository bindings,
     private static CoreSession requireOpenSession(RunRuntimeRegistry.RunRuntime runtime, String action) {
         CoreSession session = runtime.session();
         if (session == null || runtime.handle() == null) {
+            if ("pause".equals(action)) {
+                throw new IllegalStateException("Run " + runtime.spec().runId()
+                        + " cannot be paused while starting on Orca; cancel the run instead.");
+            }
             throw new IllegalStateException("Run " + runtime.spec().runId()
                     + " is owned by its run coordinator but its run-owned core session is not open"
                     + " yet; there is nothing to " + action + " -- cancel the run instead, which"

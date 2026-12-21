@@ -201,6 +201,40 @@ class MigrationIntegrationTest extends BaseH2IntegrationTest {
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
     }
 
+    /**
+     * V91 widens {@code workflow_artifacts.inline_content} from TEXT to MEDIUMTEXT so
+     * large inline HTML reports survive persistence; the widening is nullable and
+     * re-appliable like V75.
+     */
+    @Test
+    void v91_widensWorkflowArtifactInlineContentToMediumtext() {
+        List<java.util.Map<String, Object>> columns = jdbcTemplate.queryForList(
+                "SELECT data_type, is_nullable, character_maximum_length FROM information_schema.columns"
+                        + " WHERE table_name = 'WORKFLOW_ARTIFACTS' AND column_name = 'INLINE_CONTENT'");
+        assertThat(columns).as("workflow_artifacts.inline_content exists").hasSize(1);
+        assertThat(columns.get(0).get("IS_NULLABLE"))
+                .as("the widening keeps the nullable contract")
+                .isEqualTo("YES");
+        assertThat(((Number) columns.get(0).get("CHARACTER_MAXIMUM_LENGTH")).longValue())
+                .as("inline_content is at least MEDIUMTEXT wide")
+                .isGreaterThanOrEqualTo(16_777_215L);
+
+        // Re-applying the same MODIFY COLUMN is a no-op on H2 MODE=MySQL, just as on MariaDB.
+        jdbcTemplate.execute("ALTER TABLE workflow_artifacts MODIFY COLUMN inline_content MEDIUMTEXT");
+        jdbcTemplate.execute("ALTER TABLE workflow_artifacts MODIFY COLUMN inline_content MEDIUMTEXT");
+
+        String largeHtml = "<!doctype html>" + "z".repeat(80_000) + "<p>TAIL</p>";
+        String artifactId = UUID.randomUUID().toString();
+        jdbcTemplate.update("INSERT INTO workflow_artifacts (id, workflow_run_id, node_run_id, name, "
+                        + "kind, mime_type, storage_uri, inline_content, size_bytes, created_at) "
+                        + "VALUES (?, 'wf-v91', NULL, 'large.html', 'HTML', 'text/html', ?, ?, ?, "
+                        + "CURRENT_TIMESTAMP)",
+                artifactId, "inline:" + artifactId, largeHtml, (long) largeHtml.length());
+        String loaded = jdbcTemplate.queryForObject(
+                "SELECT inline_content FROM workflow_artifacts WHERE id = ?", String.class, artifactId);
+        assertThat(loaded).isEqualTo(largeHtml);
+    }
+
     private UUID insertAsk(UUID runId, String askType, String source) {
         UUID id = UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO approvals (id, run_id, status, requested_at, "

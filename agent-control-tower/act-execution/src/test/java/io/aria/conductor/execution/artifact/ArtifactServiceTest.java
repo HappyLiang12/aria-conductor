@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -111,6 +113,57 @@ class ArtifactServiceTest {
                 ArtifactKind.FILE, "text/plain", new byte[] {1}, null))
                 .isInstanceOf(ArtifactAccessException.class)
                 .hasMessageContaining("path segments");
+    }
+
+    @Test
+    void streamsAnUploadedFileToDiskEvenWhenItsKindIsNormallyInline() throws Exception {
+        byte[] html = ("<h1>report</h1>" + "x".repeat(70_000)).getBytes(StandardCharsets.UTF_8);
+        InputStream stream = new ByteArrayInputStream(html);
+
+        WorkflowArtifact artifact = service.registerFileStream("run-1", "node-1", "report.html",
+                ArtifactKind.HTML, "text/html", stream, null);
+
+        Path written = root.resolve(artifact.getStorageUri());
+        assertThat(Files.exists(written)).isTrue();
+        assertThat(written.normalize().startsWith(root.normalize())).isTrue();
+        assertThat(artifact.getKind()).isEqualTo("HTML");
+        assertThat(artifact.getSizeBytes()).isEqualTo((long) html.length);
+
+        stubSaved(artifact);
+        ArtifactContent content = service.loadContentRange(artifact.getId(), null);
+        assertThat(content.status()).isEqualTo(200);
+        assertThat(content.contentType()).isEqualTo("text/html");
+        assertThat(content.body()).isEqualTo(html);
+    }
+
+    @Test
+    void registerFileStreamRejectsLinkKindsAndPathSegmentNames() {
+        assertThatThrownBy(() -> service.registerFileStream(null, null, "link.txt",
+                ArtifactKind.LINK, "text/plain", new ByteArrayInputStream(new byte[] {1}), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("LINK");
+        assertThatThrownBy(() -> service.registerFileStream(null, null, "../evil.txt",
+                ArtifactKind.FILE, "text/plain", new ByteArrayInputStream(new byte[] {1}), null))
+                .isInstanceOf(ArtifactAccessException.class)
+                .hasMessageContaining("path segments");
+    }
+
+    @Test
+    void storesAndLoadsAnInlineHtmlDocumentLargerThan64KiB() {
+        byte[] html = ("<!doctype html>" + "x".repeat(80_000)
+                + "<!--TAIL-->").getBytes(StandardCharsets.UTF_8);
+        String text = new String(html, StandardCharsets.UTF_8);
+
+        WorkflowArtifact artifact = service.registerInline("run-1", "node-1", "big.html",
+                ArtifactKind.HTML, "text/html", text, null);
+        assertThat(artifact.getSizeBytes()).isEqualTo((long) html.length);
+        assertThat(artifact.getInlineContent()).isEqualTo(text);
+
+        stubSaved(artifact);
+        ArtifactContent content = service.loadContentRange(artifact.getId(), null);
+        assertThat(content.status()).isEqualTo(200);
+        assertThat(content.body()).isEqualTo(html);
+        assertThat(new String(content.body(), StandardCharsets.UTF_8)).endsWith("<!--TAIL-->");
     }
 
     @Test

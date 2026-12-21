@@ -1,0 +1,13 @@
+-- V91: widen workflow artifact inline content to MEDIUMTEXT for direct uploads.
+--
+-- V90 declared workflow_artifacts.inline_content as TEXT (65,535 bytes on MariaDB).
+-- An HTML report or inline text artifact over that boundary cannot be stored: the
+-- insert fails or truncates. MEDIUMTEXT (16,777,215 bytes) is the target on MariaDB
+-- and the closest type both databases accept: H2 MODE=MySQL maps TEXT and MEDIUMTEXT
+-- alike to CHARACTER VARYING(1000000000), so the widened column holds large reports
+-- there as well.
+--
+-- MODIFY COLUMN is re-appliable: widening an already-MEDIUMTEXT column is a no-op on
+-- both databases, so a Flyway repair after a half-run migration cannot block the next
+-- startup (the V75 precedent). The column stays nullable as V90 declared it.
+ALTER TABLE workflow_artifacts MODIFY COLUMN inline_content MEDIUMTEXT;

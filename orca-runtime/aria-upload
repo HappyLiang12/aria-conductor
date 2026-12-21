@@ -1,0 +1,158 @@
+#!/bin/sh
+# aria-upload: direct multipart upload to the Aria artifact bus.
+# Streams the file from disk to POST ${ARIA_API_URL}/api/v1/workflows/runs/${runId}/artifacts
+# and prints the JSON response ({artifactId, name, sizeBytes, downloadUrl}) on stdout.
+set -eu
+
+usage() {
+  cat <<'EOF'
+Usage: aria-upload <file-path> [options]
+
+Upload a file directly to the Aria workflow artifact bus using multipart/form-data.
+Prints the JSON response on success; exits non-zero with a clear error on failure.
+
+Options:
+  --name <name>          Artifact name (default: the file's basename)
+  --mime-type <mime>     MIME type (default: server-detected from the file)
+  --node-run-id <id>     Workflow node run id (default: $ARIA_NODE_RUN_ID)
+  --run-id <id>          Workflow run id (default: $ARIA_WORKFLOW_RUN_ID)
+  --api-url <url>        Aria API base URL (default: $ARIA_API_URL)
+  -h, --help             Show this help
+
+Environment defaults:
+  ARIA_API_URL            Aria backend base URL, e.g. http://aria-backend:8080
+  ARIA_WORKFLOW_RUN_ID    Current workflow run id
+  ARIA_NODE_RUN_ID        Current workflow node run id
+
+Examples:
+  aria-upload screenshot.png
+  aria-upload report.html --name qa-report.html --mime-type text/html
+EOF
+}
+
+fail() {
+  echo "aria-upload: $*" >&2
+  exit 1
+}
+
+FILE=""
+NAME=""
+MIME=""
+RUN_ID="${ARIA_WORKFLOW_RUN_ID:-}"
+NODE_RUN_ID="${ARIA_NODE_RUN_ID:-}"
+API_URL="${ARIA_API_URL:-}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --name)
+      [ $# -ge 2 ] || fail "--name requires a value"
+      NAME="$2"
+      shift 2
+      ;;
+    --name=*)
+      NAME="${1#*=}"
+      shift
+      ;;
+    --mime-type)
+      [ $# -ge 2 ] || fail "--mime-type requires a value"
+      MIME="$2"
+      shift 2
+      ;;
+    --mime-type=*)
+      MIME="${1#*=}"
+      shift
+      ;;
+    --node-run-id)
+      [ $# -ge 2 ] || fail "--node-run-id requires a value"
+      NODE_RUN_ID="$2"
+      shift 2
+      ;;
+    --node-run-id=*)
+      NODE_RUN_ID="${1#*=}"
+      shift
+      ;;
+    --run-id)
+      [ $# -ge 2 ] || fail "--run-id requires a value"
+      RUN_ID="$2"
+      shift 2
+      ;;
+    --run-id=*)
+      RUN_ID="${1#*=}"
+      shift
+      ;;
+    --api-url)
+      [ $# -ge 2 ] || fail "--api-url requires a value"
+      API_URL="$2"
+      shift 2
+      ;;
+    --api-url=*)
+      API_URL="${1#*=}"
+      shift
+      ;;
+    --)
+      shift
+      if [ $# -gt 0 ] && [ -z "$FILE" ]; then
+        FILE="$1"
+        shift
+      fi
+      [ $# -eq 0 ] || fail "unexpected extra argument: $1"
+      ;;
+    -*)
+      fail "unknown option: $1 (try --help)"
+      ;;
+    *)
+      if [ -z "$FILE" ]; then
+        FILE="$1"
+      else
+        fail "unexpected extra argument: $1 (try --help)"
+      fi
+      shift
+      ;;
+  esac
+done
+
+[ -n "$FILE" ] || fail "file path is required (usage: aria-upload <file-path> [options])"
+[ -f "$FILE" ] || fail "file not found: $FILE"
+[ -r "$FILE" ] || fail "file is not readable: $FILE"
+[ -n "$RUN_ID" ] || fail "run id is required (set ARIA_WORKFLOW_RUN_ID or pass --run-id <id>)"
+[ -n "$API_URL" ] || fail "API URL is required (set ARIA_API_URL or pass --api-url <url>)"
+command -v curl >/dev/null 2>&1 || fail "curl is required but was not found on PATH"
+
+while [ "${API_URL%/}" != "$API_URL" ]; do
+  API_URL="${API_URL%/}"
+done
+[ -n "$API_URL" ] || fail "API URL is empty after removing trailing slashes"
+
+URL="${API_URL}/api/v1/workflows/runs/${RUN_ID}/artifacts"
+BODY_TMP="$(mktemp "${TMPDIR:-/tmp}/aria-upload.XXXXXX")" || fail "could not create a temporary response file"
+trap 'rm -f "$BODY_TMP"' EXIT HUP INT TERM
+
+set -- -sS -o "$BODY_TMP" -w '%{http_code}' -X POST "$URL" -F "file=@${FILE}"
+if [ -n "$NAME" ]; then
+  set -- "$@" --form-string "name=${NAME}"
+fi
+if [ -n "$MIME" ]; then
+  set -- "$@" --form-string "mimeType=${MIME}"
+fi
+if [ -n "$NODE_RUN_ID" ]; then
+  set -- "$@" --form-string "nodeRunId=${NODE_RUN_ID}"
+fi
+
+if ! HTTP_CODE="$(curl "$@")"; then
+  fail "upload failed: could not reach ${URL}"
+fi
+
+case "$HTTP_CODE" in
+  2[0-9][0-9])
+    cat "$BODY_TMP"
+    printf '\n'
+    ;;
+  *)
+    DETAIL="$(cat "$BODY_TMP" 2>/dev/null || true)"
+    fail "upload failed (HTTP ${HTTP_CODE})${DETAIL:+: ${DETAIL}}"
+    ;;
+esac

@@ -72,6 +72,34 @@ class ApprovalQueryServiceTest {
      * reviewed tier is the only classification there is.
      */
     @Test
+    void exposesStructuredGateContextAsAResponseObject() {
+        Approval gate = anApproval()
+                .toolName("workflow:sdd-homelab-uat:merge_gate")
+                .riskTier("PUSH")
+                .gateContextJson("{\"title\":\"Merge Draft PR\",\"riskTier\":\"PUSH\","
+                        + "\"links\":[{\"label\":\"Draft PR\",\"url\":\"https://example.test/pr/1\"}]}")
+                .build();
+        when(approvalRepository.findByStatus(ApprovalStatus.PENDING)).thenReturn(List.of(gate));
+
+        List<ApprovalController.ApprovalDetail> details = service.list(ApprovalStatus.PENDING);
+
+        assertThat(details).singleElement().satisfies(detail -> {
+            assertThat(detail.riskTier()).isEqualTo("PUSH");
+            assertThat(detail.gateContext())
+                    .containsEntry("title", "Merge Draft PR")
+                    .containsEntry("riskTier", "PUSH")
+                    .containsKey("links");
+        });
+    }
+
+    private static io.aria.conductor.common.model.Approval.ApprovalBuilder anApproval() {
+        return io.aria.conductor.common.model.Approval.builder()
+                .id(java.util.UUID.randomUUID())
+                .runId(java.util.UUID.randomUUID())
+                .status(ApprovalStatus.PENDING);
+    }
+
+    @Test
     void listFallsBackToTheStoredTierForATrulyUnknownLiveOnlyName() {
         Approval liveWrite = ask("start_agent_run", "WRITE_LOCAL");
         when(approvalRepository.findByStatus(ApprovalStatus.PENDING)).thenReturn(List.of(liveWrite));

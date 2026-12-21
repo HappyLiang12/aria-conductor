@@ -90,6 +90,10 @@ public class Approval {
     @Column(name = "context_markdown", columnDefinition = "TEXT")
     private String contextMarkdown;
 
+    /** Structured decision-gate context (title, risk tier, links, metrics, effects) (V92). */
+    @Column(name = "gate_context_json", columnDefinition = "MEDIUMTEXT")
+    private String gateContextJson;
+
     @Column(name = "knowledge_item_id", columnDefinition = "UUID")
     private UUID knowledgeItemId;
 

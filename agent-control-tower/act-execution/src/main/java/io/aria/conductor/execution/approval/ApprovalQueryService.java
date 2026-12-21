@@ -1,5 +1,7 @@
 package io.aria.conductor.execution.approval;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.ToolCall;
@@ -31,6 +33,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ApprovalQueryService {
+
+    private static final ObjectMapper GATE_CONTEXT_MAPPER = new ObjectMapper();
 
     private final ApprovalRepository approvalRepository;
     private final ToolCallRepository toolCallRepository;
@@ -114,6 +118,21 @@ public class ApprovalQueryService {
                 a.getAskType() != null ? a.getAskType().name() : null,
                 a.getSource() == null ? null : a.getSource().name(),
                 a.getContextMd(), a.getOptionsJson(), a.getAnswer(), toolPolicy,
-                a.getArtifactIdsJson(), a.getContextMarkdown());
+                a.getArtifactIdsJson(), a.getContextMarkdown(),
+                parseGateContext(a.getGateContextJson()));
+    }
+
+    /** Parses the V92 structured gate context into the JSON object the API returns. */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> parseGateContext(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Object value = GATE_CONTEXT_MAPPER.readValue(json, Object.class);
+            return value instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+        } catch (JsonProcessingException e) {
+            return null;
+        }
     }
 }

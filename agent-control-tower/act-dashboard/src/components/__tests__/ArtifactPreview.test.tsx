@@ -103,4 +103,23 @@ describe('ArtifactPreview', () => {
     render(<ArtifactPreview artifact={artifact({ kind: 'TEXT', name: 'notes.txt' })} />);
     expect(screen.getByTestId('artifact-content-art-1')).toHaveTextContent('No inline content');
   });
+
+  it('expands sandboxed HTML to full height and opens a fullscreen preview', async () => {
+    const html = '<html><body><h1>QA Verdict</h1><p>PASS</p></body></html>';
+    render(<ArtifactPreview artifact={artifact({ kind: 'REPORT', name: 'qa.html', inlineContent: html })} />);
+
+    const frame = screen.getByTestId('artifact-frame-art-1');
+    expect(frame.className).not.toContain('h-[460px]');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Expand full height' }));
+    expect(screen.getByTestId('artifact-frame-art-1').className).toContain('h-[460px]');
+    expect(screen.getByRole('button', { name: 'Collapse preview' })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    expect(screen.getByTestId('artifact-fullscreen-art-1')).toBeInTheDocument();
+    expect(screen.getByTestId('artifact-fullscreen-frame-art-1')).toHaveAttribute('srcdoc', html);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Exit fullscreen' }));
+    expect(screen.queryByTestId('artifact-fullscreen-art-1')).not.toBeInTheDocument();
+  });
 });

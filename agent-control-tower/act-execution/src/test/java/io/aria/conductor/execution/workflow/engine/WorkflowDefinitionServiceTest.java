@@ -167,6 +167,8 @@ class WorkflowDefinitionServiceTest {
         service.publish(pa.getId());
 
         assertThat(service.listAll("PA", "ACTIVE")).hasSize(1);
+        assertThat(service.listAll(null, "ALL")).hasSize(2);
+        assertThat(service.listAll(null, "all")).hasSize(2);
         assertThat(service.listAll(null, null)).hasSize(2);
         assertThatThrownBy(() -> service.listAll("NOPE", null))
                 .isInstanceOf(IllegalArgumentException.class);

@@ -362,7 +362,8 @@ export function formatDuration(durationMs: number | null): string {
   if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) return '—';
   if (durationMs < 1000) return `${Math.round(durationMs)}ms`;
   const seconds = durationMs / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const roundedTenths = Math.round(seconds * 10) / 10;
+  if (roundedTenths < 60) return `${roundedTenths.toFixed(1)}s`;
   const totalSeconds = Math.round(seconds);
   if (totalSeconds >= 86400) {
     const days = Math.floor(totalSeconds / 86400);

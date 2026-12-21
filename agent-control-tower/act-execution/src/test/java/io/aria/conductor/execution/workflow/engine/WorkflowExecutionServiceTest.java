@@ -314,6 +314,7 @@ class WorkflowExecutionServiceTest {
         Approval approval = approvals.get(UUID.fromString(gateRun.getApprovalId()));
         assertThat(approval.getContextMarkdown()).contains("Ada");
         assertThat(approval.getArtifactIdsJson()).isNotNull();
+        assertThat(approval.getGateContextJson()).isNull();
         assertThat(eventTypes(run.getId())).contains("GATE_OPENED");
 
         approval.setStatus(ApprovalStatus.APPROVED);
@@ -326,6 +327,72 @@ class WorkflowExecutionServiceTest {
         assertThat(gateRun.getOutputJson()).contains("\"decision\":\"APPROVED\"")
                 .contains("looks good");
         assertThat(eventTypes(run.getId())).contains("GATE_DECIDED", "WORKFLOW_COMPLETED");
+    }
+
+    @Test
+    void structuredGatePersistsInterpolatedContextAndRiskTier() {
+        seedDefinition("def-structured-gate", "structured-gate", """
+                slug: structured-gate
+                name: Structured Gate
+                category: DEV
+                entry: produce
+                inputs:
+                  - name: customer
+                    type: STRING
+                    required: true
+                nodes:
+                  - id: produce
+                    kind: TOOL
+                    tool: get_time
+                    next: review
+                  - id: review
+                    kind: GATE
+                    title: Review gate
+                    prompt: "Legacy prompt for {{inputs.customer}}"
+                    gate:
+                      mode: APPROVE_REJECT
+                      title: "Merge {{inputs.customer}}"
+                      risk_tier: push
+                      summary_markdown: "Summary for {{nodes.produce.output.branch}}"
+                      links:
+                        - label: PR
+                          url: "{{nodes.produce.output.prUrl}}"
+                      metrics:
+                        - label: Branch
+                          value: "{{nodes.produce.output.branch}}"
+                      approve_label: Merge it
+                      reject_label: Send back
+                      approve_effect: "Done."
+                      reject_effect: "Retry."
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any()))
+                .thenReturn("{\"branch\":\"feat/x\",\"prUrl\":\"https://github.test/pr/1\"}");
+
+        WorkflowRun run = service.startRun("def-structured-gate", Map.of("customer", "Ada"),
+                "USER", "t");
+
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_WAITING_DECISION);
+        WorkflowNodeRun gateRun = service.nodeRuns(run.getId()).stream()
+                .filter(nodeRun -> "review".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        Approval approval = approvals.get(UUID.fromString(gateRun.getApprovalId()));
+        assertThat(approval.getRiskTier()).isEqualTo("PUSH");
+        assertThat(approval.getGateContextJson())
+                .isNotBlank()
+                .contains("\"title\":\"Merge Ada\"")
+                .contains("\"riskTier\":\"PUSH\"")
+                .contains("\"summaryMarkdown\":\"Summary for feat/x\"")
+                .contains("\"label\":\"PR\"")
+                .contains("\"url\":\"https://github.test/pr/1\"")
+                .contains("\"label\":\"Branch\"")
+                .contains("\"value\":\"feat/x\"")
+                .contains("\"approveLabel\":\"Merge it\"")
+                .contains("\"rejectLabel\":\"Send back\"")
+                .contains("\"approveEffect\":\"Done.\"")
+                .contains("\"rejectEffect\":\"Retry.\"");
     }
 
     @Test

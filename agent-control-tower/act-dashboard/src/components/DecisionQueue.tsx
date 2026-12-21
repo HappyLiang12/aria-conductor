@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
+import { ExternalLink } from 'lucide-react';
 import type { DecisionRow } from '../hooks/useDecisionQueue';
 import type { QueryPhase } from '../utils/queryState';
 import type { PresentedError } from '../api/errorPresentation';
 import type { WorkflowArtifact } from '../api/dynamicWorkflows';
+import type { GateContext } from '../types';
 import { getArtifact } from '../api/artifacts';
 import { ErrorNotice } from './ErrorNotice';
 import { ArtifactPreview } from './ArtifactPreview';
@@ -64,8 +66,82 @@ function expiryLabel(iso: string | null): string | null {
 
 type RiskBadgeVariant = 'destructive' | 'secondary' | 'outline';
 
-function riskOf(row: DecisionRow): { label: string; variant: RiskBadgeVariant } {
-  switch (row.riskTier) {
+interface GateContextView {
+  title: string | null;
+  riskTier: string | null;
+  summaryMarkdown: string | null;
+  links: Array<{ label: string; url: string }>;
+  metrics: Array<{ label: string; value: string }>;
+  approveLabel: string;
+  rejectLabel: string;
+  approveEffect: string | null;
+  rejectEffect: string | null;
+}
+
+function contextText(source: Record<string, unknown>, ...keys: string[]): string | null {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+/** Accepts the camelCase backend shape and snake_case aliases from older payloads. */
+function normalizeGateContext(raw: GateContext | null | undefined): GateContextView | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  const links = Array.isArray(source.links)
+    ? source.links.flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const entry = item as Record<string, unknown>;
+      const label = contextText(entry, 'label') ?? '';
+      const url = contextText(entry, 'url', 'href') ?? '';
+      if (!label && !url) return [];
+      return [{ label: label || url, url }];
+    })
+    : [];
+  const metrics = Array.isArray(source.metrics)
+    ? source.metrics.flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const entry = item as Record<string, unknown>;
+      const label = contextText(entry, 'label') ?? '';
+      const value = contextText(entry, 'value') ?? '';
+      if (!label && !value) return [];
+      return [{ label, value }];
+    })
+    : [];
+  const title = contextText(source, 'title');
+  const riskTier = contextText(source, 'riskTier', 'risk_tier');
+  const summaryMarkdown = contextText(source, 'summaryMarkdown', 'summary_markdown');
+  const approveLabel = contextText(source, 'approveLabel', 'approve_label');
+  const rejectLabel = contextText(source, 'rejectLabel', 'reject_label');
+  const approveEffect = contextText(source, 'approveEffect', 'approve_effect');
+  const rejectEffect = contextText(source, 'rejectEffect', 'reject_effect');
+  if (
+    !title && !riskTier && !summaryMarkdown && links.length === 0 && metrics.length === 0
+    && !approveLabel && !rejectLabel && !approveEffect && !rejectEffect
+  ) {
+    return null;
+  }
+  return {
+    title,
+    riskTier,
+    summaryMarkdown,
+    links,
+    metrics,
+    approveLabel: approveLabel ?? 'Approve',
+    rejectLabel: rejectLabel ?? 'Reject',
+    approveEffect,
+    rejectEffect,
+  };
+}
+
+function riskOf(
+  row: DecisionRow,
+  gateRiskTier?: string | null,
+): { label: string; variant: RiskBadgeVariant } {
+  const tier = row.riskTier ?? gateRiskTier ?? null;
+  switch (tier) {
     case 'DESTRUCTIVE':
       return { label: 'Dangerous', variant: 'destructive' };
     case 'PUSH':
@@ -76,7 +152,7 @@ function riskOf(row: DecisionRow): { label: string; variant: RiskBadgeVariant } 
       return { label: 'Read', variant: 'outline' };
     default:
       // An unrecognised tier is shown verbatim, never as a reassuring label.
-      if (row.riskTier) return { label: row.riskTier, variant: 'outline' };
+      if (tier) return { label: tier, variant: 'outline' };
       if (row.approvalType === 'SPEC_REVIEW') return { label: 'Spec review', variant: 'secondary' };
       if (row.source === 'CLARIFICATION') return { label: 'Question', variant: 'secondary' };
       return { label: 'Approval', variant: 'outline' };
@@ -157,7 +233,8 @@ function workflowToolTitle(toolName: string | null): string | null {
  * The row heading. A joined card's title wins; a workflow gate with no card
  * derives a human title from its own content, never "Untitled decision".
  */
-function rowTitle(row: DecisionRow): string {
+function rowTitle(row: DecisionRow, gate: GateContextView | null): string {
+  if (gate?.title) return gate.title;
   const cardTitle = row.title?.trim();
   if (cardTitle && cardTitle !== 'Untitled decision') return cardTitle;
   if (!isWorkflowGate(row)) return cardTitle || 'Untitled decision';
@@ -241,19 +318,25 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
   const [answerOpen, setAnswerOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
-  const [noteOpen, setNoteOpen] = useState(false);
   const [note, setNote] = useState('');
   const taskless = row.taskId === null;
   const clarification = taskless && row.source === 'CLARIFICATION';
+  const gate = useMemo(() => normalizeGateContext(row.gateContext), [row.gateContext]);
   // A workflow gate is self-contained (context + artifacts + its own options);
   // it is not a card-less legacy ask, so it never shows the "details
   // unavailable" fallback and derives its title from its own copy.
-  const rich = isWorkflowGate(row);
+  const rich = isWorkflowGate(row) || Boolean(gate);
   const contextMarkdown = row.contextMarkdown?.trim() ? row.contextMarkdown : null;
+  const summaryMarkdown = gate?.summaryMarkdown ?? contextMarkdown;
   // A native permission ask is decided once, never as a multi-option SELECT;
   // its `optionsJson` stays with the Approve/Deny surfaces.
   const selectOptions = row.isPermission ? [] : parseSelectOptions(row.optionsJson);
-  const risk = riskOf(row);
+  const risk = riskOf(row, gate?.riskTier);
+  const approveLabel = gate?.approveLabel || 'Approve';
+  const rejectLabel = gate?.rejectLabel || 'Reject';
+  const workflowRunLink = rich && row.runId
+    ? `/workflows?runId=${encodeURIComponent(row.runId)}`
+    : null;
   const expiry = expiryLabel(row.expiresAt);
   const artifactIds = useMemo(
     () => parseArtifactIds(row.artifactIdsJson),
@@ -288,7 +371,7 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
         <CardContent className="space-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <strong className="min-w-0 text-sm leading-[22px] font-semibold break-words text-card-foreground">
-              {rowTitle(row)}
+              {rowTitle(row, gate)}
             </strong>
             <Badge variant={risk.variant}>{risk.label}</Badge>
             {row.toolName && !rich && (
@@ -297,16 +380,58 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
           </div>
           {/* The full gate copy replaces the one-line reason when present; the
               short reason would only repeat its first line. */}
-          {!contextMarkdown && (
+          {!summaryMarkdown && (
             <p className="line-clamp-2 text-[12px] leading-[18px] break-words text-muted-foreground">{reasonText(row)}</p>
           )}
-          {contextMarkdown && (
+          {summaryMarkdown && (
             <div
               className="max-h-72 overflow-y-auto rounded-md border border-border bg-muted/20 p-2.5"
               data-testid={`decision-context-${row.id}`}
             >
-              <MarkdownViewer content={contextMarkdown} />
+              <MarkdownViewer content={summaryMarkdown} />
             </div>
+          )}
+          {gate && gate.links.length > 0 && (
+            <div className="flex flex-wrap gap-2" data-testid={`decision-links-${row.id}`}>
+              {gate.links.map((link, index) => (
+                link.url ? (
+                  <a
+                    key={`${index}-${link.url}`}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border px-2.5 text-[13px] leading-5 font-medium text-foreground hover:bg-muted"
+                  >
+                    <ExternalLink aria-hidden="true" className="size-4" />
+                    {link.label}
+                  </a>
+                ) : (
+                  <span
+                    key={`${index}-${link.label}`}
+                    className="inline-flex h-8 items-center rounded-sm border border-border px-2.5 text-[13px] leading-5 text-muted-foreground"
+                  >
+                    {link.label}
+                  </span>
+                )
+              ))}
+            </div>
+          )}
+          {gate && gate.metrics.length > 0 && (
+            <dl className="m-0 flex flex-wrap gap-2" data-testid={`decision-metrics-${row.id}`}>
+              {gate.metrics.map((metric, index) => (
+                <div
+                  key={`${index}-${metric.label}`}
+                  className="flex min-w-0 flex-col rounded-md border border-border bg-muted/20 px-2.5 py-1"
+                >
+                  <dt className="text-[11px] leading-4 font-medium tracking-wide text-muted-foreground uppercase">
+                    {metric.label}
+                  </dt>
+                  <dd className="m-0 text-xs leading-[18px] break-words text-card-foreground">
+                    {metric.value || '—'}
+                  </dd>
+                </div>
+              ))}
+            </dl>
           )}
           <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] leading-[18px] text-muted-foreground">
             <span>{waited(row.requestedAt)}</span>
@@ -314,6 +439,15 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
             {slotNote && <span className="text-warning">{slotNote}</span>}
             {taskless && !clarification && !rich && (
               <span className="text-warning">Task details unavailable — decide here.</span>
+            )}
+            {workflowRunLink && (
+              <a
+                href={workflowRunLink}
+                className="inline-flex items-center gap-1 text-link underline underline-offset-2"
+                data-testid={`decision-run-link-${row.id}`}
+              >
+                Open workflow run
+              </a>
             )}
           </div>
           {selectOptions.length > 0 && (
@@ -368,6 +502,23 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
           {artifactIds.length > 0 && (
             <DecisionArtifacts artifactIds={artifactIds} />
           )}
+          {gate && (gate.approveEffect || gate.rejectEffect) && (
+            <div
+              className="flex flex-col gap-1 rounded-md border border-border bg-muted/20 p-2.5 text-xs leading-[18px] text-muted-foreground"
+              data-testid={`decision-effects-${row.id}`}
+            >
+              {gate.approveEffect && (
+                <p className="m-0 break-words">
+                  <span className="font-medium text-card-foreground">{approveLabel}:</span> {gate.approveEffect}
+                </p>
+              )}
+              {gate.rejectEffect && (
+                <p className="m-0 break-words">
+                  <span className="font-medium text-card-foreground">{rejectLabel}:</span> {gate.rejectEffect}
+                </p>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-2">
             {!taskless && (
               <Button type="button" variant="outline" size="sm" busy={busy} onClick={() => onActivate(row)}>
@@ -377,37 +528,25 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
             {taskless && !clarification && (
               <>
                 <div className="w-full">
-                  {noteOpen ? (
-                    <Field label="Note (optional)">
-                      {(control) => (
-                        <Textarea
-                          {...control}
-                          className="min-h-0"
-                          value={note}
-                          rows={2}
-                          disabled={busy}
-                          placeholder="Context for the run (sent with the decision)…"
-                          onChange={(event) => setNote(event.target.value)}
-                        />
-                      )}
-                    </Field>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      aria-expanded={false}
-                      onClick={() => setNoteOpen(true)}
-                    >
-                      Add a note
-                    </Button>
-                  )}
+                  <Field label="Note (optional)">
+                    {(control) => (
+                      <Textarea
+                        {...control}
+                        className="min-h-0"
+                        value={note}
+                        rows={2}
+                        disabled={busy}
+                        placeholder="Context for the run (sent with the decision)…"
+                        onChange={(event) => setNote(event.target.value)}
+                      />
+                    )}
+                  </Field>
                 </div>
                 <Button type="button" size="sm" busy={busy} onClick={() => submitDecision(true)}>
-                  Approve
+                  {approveLabel}
                 </Button>
                 <Button type="button" variant="destructive" size="sm" busy={busy} onClick={() => submitDecision(false)}>
-                  Deny
+                  {rejectLabel}
                 </Button>
               </>
             )}

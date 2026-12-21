@@ -110,7 +110,25 @@ public class ApprovalController {
             // V90 workflow decision-gate payload: artifact references and the rendered
             // markdown context an operator sees on the workflow approval card.
             String artifactIdsJson,
-            String contextMarkdown) {
+            String contextMarkdown,
+            // V92 structured decision-gate context (title, risk tier, links, metrics,
+            // action labels and effects); null for legacy gates and non-gate asks.
+            Map<String, Object> gateContext) {
+
+        /** Pre-V92 shape, kept so existing positional callers compile unchanged. */
+        public ApprovalDetail(UUID id, UUID runId, UUID toolCallId, ApprovalStatus status,
+                              String reason, Instant requestedAt, Instant decidedAt,
+                              Instant expiresAt, String approvalType, String content,
+                              String contentKind, UUID knowledgeItemId, String toolName,
+                              String arguments, String riskTier, String kanbanItemId,
+                              String askType, String source, String contextMd,
+                              String optionsJson, String answer, String toolPolicy,
+                              String artifactIdsJson, String contextMarkdown) {
+            this(id, runId, toolCallId, status, reason, requestedAt, decidedAt, expiresAt,
+                    approvalType, content, contentKind, knowledgeItemId, toolName, arguments,
+                    riskTier, kanbanItemId, askType, source, contextMd, optionsJson, answer,
+                    toolPolicy, artifactIdsJson, contextMarkdown, null);
+        }
 
         /** Pre-V90 shape, kept so existing positional callers compile unchanged. */
         public ApprovalDetail(UUID id, UUID runId, UUID toolCallId, ApprovalStatus status,
@@ -123,7 +141,7 @@ public class ApprovalController {
             this(id, runId, toolCallId, status, reason, requestedAt, decidedAt, expiresAt,
                     approvalType, content, contentKind, knowledgeItemId, toolName, arguments,
                     riskTier, kanbanItemId, askType, source, contextMd, optionsJson, answer,
-                    toolPolicy, null, null);
+                    toolPolicy, null, null, null);
         }
     }
 
@@ -232,7 +250,8 @@ public class ApprovalController {
                 a.getAskType() != null ? a.getAskType().name() : null,
                 a.getSource() == null ? null : a.getSource().name(),
                 a.getContextMd(), a.getOptionsJson(), a.getAnswer(), toolPolicy,
-                a.getArtifactIdsJson(), a.getContextMarkdown());
+                a.getArtifactIdsJson(), a.getContextMarkdown(),
+                ApprovalQueryService.parseGateContext(a.getGateContextJson()));
     }
 
     /**

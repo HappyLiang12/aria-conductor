@@ -35,6 +35,8 @@ import io.aria.conductor.execution.artifact.ArtifactService;
 import io.aria.conductor.execution.mcp.ToolInvocationPort;
 import io.aria.conductor.execution.repository.ApprovalRepository;
 import io.aria.conductor.execution.workflow.dsl.BranchSpec;
+import io.aria.conductor.execution.workflow.dsl.GateLink;
+import io.aria.conductor.execution.workflow.dsl.GateMetric;
 import io.aria.conductor.execution.workflow.dsl.GateMode;
 import io.aria.conductor.execution.workflow.dsl.GateSpec;
 import io.aria.conductor.execution.workflow.dsl.InputParamSpec;
@@ -621,6 +623,8 @@ public class WorkflowExecutionService {
                 .contextMarkdown(markdown)
                 .optionsJson(optionsJson)
                 .artifactIdsJson(write(artifactIds))
+                .riskTier(gateRiskTier(gate))
+                .gateContextJson(writeGateContext(gate, node, context))
                 .requestedAt(Instant.now())
                 .build();
         approval = approvalRepository.save(approval);
@@ -1242,6 +1246,116 @@ public class WorkflowExecutionService {
                 .filter(agent -> agent.getHealthStatus() != HealthStatus.RETIRED)
                 .findFirst()
                 .orElse(null);
+    }
+
+    private static String gateRiskTier(GateSpec gate) {
+        if (gate == null || gate.riskTier() == null || gate.riskTier().isBlank()) {
+            return null;
+        }
+        return gate.riskTier().trim().toUpperCase(Locale.ROOT);
+    }
+
+    /**
+     * Renders the optional structured decision-card fields into one JSON object. A
+     * gate that declares none of them keeps the legacy markdown-only card (null).
+     */
+    private String writeGateContext(GateSpec gate, NodeSpec node, Map<String, Object> context) {
+        if (gate == null) {
+            return null;
+        }
+        boolean hasLinks = gate.links() != null && !gate.links().isEmpty();
+        boolean hasMetrics = gate.metrics() != null && !gate.metrics().isEmpty();
+        boolean structured = !blank(gate.title())
+                || !blank(gate.riskTier())
+                || !blank(gate.summaryMarkdown())
+                || hasLinks
+                || hasMetrics
+                || !blank(gate.approveLabel())
+                || !blank(gate.rejectLabel())
+                || !blank(gate.approveEffect())
+                || !blank(gate.rejectEffect());
+        if (!structured) {
+            return null;
+        }
+        Map<String, Object> gateContext = new LinkedHashMap<>();
+        String title = !blank(gate.title())
+                ? interpolator.interpolate(gate.title(), context)
+                : (!blank(node.title()) ? interpolator.interpolate(node.title(), context) : null);
+        if (!blank(title)) {
+            gateContext.put("title", title.trim());
+        }
+        String riskTier = gateRiskTier(gate);
+        if (riskTier != null) {
+            gateContext.put("riskTier", riskTier);
+        }
+        if (!blank(gate.summaryMarkdown())) {
+            gateContext.put("summaryMarkdown",
+                    interpolator.interpolate(gate.summaryMarkdown(), context));
+        }
+        if (hasLinks) {
+            List<Map<String, Object>> links = new ArrayList<>();
+            for (GateLink link : gate.links()) {
+                if (link == null) {
+                    continue;
+                }
+                String label = interpolateGateValue(link.label(), context);
+                String url = interpolateGateValue(link.url(), context);
+                if (blank(label) && blank(url)) {
+                    continue;
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("label", blank(label) ? url : label);
+                item.put("url", url == null ? "" : url.trim());
+                links.add(item);
+            }
+            if (!links.isEmpty()) {
+                gateContext.put("links", links);
+            }
+        }
+        if (hasMetrics) {
+            List<Map<String, Object>> metrics = new ArrayList<>();
+            for (GateMetric metric : gate.metrics()) {
+                if (metric == null) {
+                    continue;
+                }
+                String label = interpolateGateValue(metric.label(), context);
+                String value = interpolateGateValue(metric.value(), context);
+                if (blank(label) && blank(value)) {
+                    continue;
+                }
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("label", label == null ? "" : label);
+                item.put("value", value == null ? "" : value);
+                metrics.add(item);
+            }
+            if (!metrics.isEmpty()) {
+                gateContext.put("metrics", metrics);
+            }
+        }
+        String approveLabel = interpolateGateValue(gate.approveLabel(), context);
+        String rejectLabel = interpolateGateValue(gate.rejectLabel(), context);
+        gateContext.put("approveLabel", blank(approveLabel) ? "Approve" : approveLabel);
+        gateContext.put("rejectLabel", blank(rejectLabel) ? "Reject" : rejectLabel);
+        String approveEffect = interpolateGateValue(gate.approveEffect(), context);
+        if (!blank(approveEffect)) {
+            gateContext.put("approveEffect", approveEffect);
+        }
+        String rejectEffect = interpolateGateValue(gate.rejectEffect(), context);
+        if (!blank(rejectEffect)) {
+            gateContext.put("rejectEffect", rejectEffect);
+        }
+        return write(gateContext);
+    }
+
+    private String interpolateGateValue(String template, Map<String, Object> context) {
+        if (blank(template)) {
+            return null;
+        }
+        return interpolator.interpolate(template, context);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
     }
 
     // ------------------------------------------------------------------ helpers

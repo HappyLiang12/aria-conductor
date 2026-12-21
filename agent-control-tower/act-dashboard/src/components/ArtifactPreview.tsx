@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Code2, Download, ExternalLink, Eye } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Code2, Download, ExternalLink, Eye, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from 'cn';
 import { artifactContentUrl } from '../api/artifacts';
 import type { WorkflowArtifact } from '../api/dynamicWorkflows';
@@ -41,11 +42,16 @@ function prettyContent(inlineContent: string | null, kind: string): string {
  */
 export function ArtifactPreview({ artifact, className, mediaClassName }: ArtifactPreviewProps) {
   const [showSource, setShowSource] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const kind = (artifact.kind || 'TEXT').toUpperCase();
   const contentUrl = artifactContentUrl(artifact.id);
   const size = formatSize(artifact.sizeBytes);
   const isSandboxed = kind === 'HTML' || kind === 'REPORT';
   const isTextual = kind === 'JSON' || kind === 'TEXT' || kind === 'FILE';
+  const frameSource = artifact.inlineContent
+    ? { srcDoc: artifact.inlineContent }
+    : { src: contentUrl };
 
   return (
     <figure
@@ -87,7 +93,10 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
         <div className="flex flex-col gap-2">
           {showSource ? (
             <pre
-              className="m-0 max-h-64 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-words text-muted-foreground"
+              className={cn(
+                'm-0 overflow-auto rounded-sm border border-border bg-muted/30 p-2 font-mono text-xs leading-[18px] whitespace-pre-wrap break-words text-muted-foreground',
+                expanded ? 'max-h-[460px]' : 'max-h-64',
+              )}
               data-testid={`artifact-source-${artifact.id}`}
             >
               {artifact.inlineContent ?? 'Source is not stored inline; open the artifact content to read it.'}
@@ -96,10 +105,12 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
             <iframe
               sandbox="allow-scripts"
               title={artifact.name}
-              {...(artifact.inlineContent
-                ? { srcDoc: artifact.inlineContent }
-                : { src: contentUrl })}
-              className={cn('min-h-64 w-full rounded-sm border border-border bg-white', mediaClassName)}
+              {...frameSource}
+              className={cn(
+                'w-full rounded-sm border border-border bg-white',
+                expanded ? 'h-[460px]' : 'min-h-64',
+                mediaClassName,
+              )}
               data-testid={`artifact-frame-${artifact.id}`}
             />
           )}
@@ -113,6 +124,29 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
               {showSource ? <Eye aria-hidden="true" /> : <Code2 aria-hidden="true" />}
               {showSource ? 'Preview' : 'View source'}
             </Button>
+            {!showSource && (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  aria-pressed={expanded}
+                  onClick={() => setExpanded((current) => !current)}
+                >
+                  {expanded ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+                  {expanded ? 'Collapse preview' : 'Expand full height'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setFullscreen(true)}
+                >
+                  <Maximize2 aria-hidden="true" />
+                  Fullscreen
+                </Button>
+              </>
+            )}
             <a
               href={contentUrl}
               target="_blank"
@@ -123,6 +157,38 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
               Open in new tab
             </a>
           </div>
+          {fullscreen && typeof document !== 'undefined' && createPortal(
+            <div
+              className="fixed inset-0 z-[120] flex flex-col gap-2 bg-background/95 p-4 backdrop-blur-sm"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${artifact.name} fullscreen preview`}
+              data-testid={`artifact-fullscreen-${artifact.id}`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate text-sm font-medium text-card-foreground">
+                  {artifact.name}
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setFullscreen(false)}
+                >
+                  <Minimize2 aria-hidden="true" />
+                  Exit fullscreen
+                </Button>
+              </div>
+              <iframe
+                sandbox="allow-scripts"
+                title={artifact.name}
+                {...frameSource}
+                className="min-h-0 w-full flex-1 rounded-sm border border-border bg-white"
+                data-testid={`artifact-fullscreen-frame-${artifact.id}`}
+              />
+            </div>,
+            document.body,
+          )}
         </div>
       )}
 

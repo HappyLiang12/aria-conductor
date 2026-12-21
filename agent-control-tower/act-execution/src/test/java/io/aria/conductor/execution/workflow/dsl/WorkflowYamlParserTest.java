@@ -168,6 +168,67 @@ class WorkflowYamlParserTest {
     }
 
     @Test
+    void parsesStructuredDecisionGateFields() {
+        String yaml = """
+                slug: structured-gate
+                name: Structured Gate
+                category: DEV
+                entry: review
+                nodes:
+                  - id: review
+                    kind: GATE
+                    title: Review node
+                    gate:
+                      mode: APPROVE_REJECT
+                      title: "Merge Draft PR"
+                      risk_tier: PUSH
+                      summary_markdown: |
+                        **Branch:** feat/x
+
+                        QA verdict: PASS
+                      links:
+                        - label: Draft PR
+                          url: "https://example.test/pr/1"
+                        - label: QA report
+                          url: "/api/v1/artifacts/art-1/content"
+                      metrics:
+                        - label: Branch
+                          value: feat/x
+                        - label: Commit
+                          value: abc1234
+                      approve_label: "Approve & merge"
+                      reject_label: "Request changes"
+                      approve_effect: "Marks the workflow COMPLETED."
+                      reject_effect: "Re-dispatches dev."
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                      - when: decision == 'REJECTED'
+                        goto: review
+                        max_attempts: 2
+                """;
+
+        GateSpec gate = node(parser.parseAndValidate(yaml), "review").gate();
+
+        assertThat(gate.mode()).isEqualTo(GateMode.APPROVE_REJECT);
+        assertThat(gate.title()).isEqualTo("Merge Draft PR");
+        assertThat(gate.riskTier()).isEqualTo("PUSH");
+        assertThat(gate.summaryMarkdown()).contains("Branch", "QA verdict: PASS");
+        assertThat(gate.links()).extracting(GateLink::label)
+                .containsExactly("Draft PR", "QA report");
+        assertThat(gate.links()).extracting(GateLink::url)
+                .containsExactly("https://example.test/pr/1", "/api/v1/artifacts/art-1/content");
+        assertThat(gate.metrics()).extracting(GateMetric::label)
+                .containsExactly("Branch", "Commit");
+        assertThat(gate.metrics()).extracting(GateMetric::value)
+                .containsExactly("feat/x", "abc1234");
+        assertThat(gate.approveLabel()).isEqualTo("Approve & merge");
+        assertThat(gate.rejectLabel()).isEqualTo("Request changes");
+        assertThat(gate.approveEffect()).isEqualTo("Marks the workflow COMPLETED.");
+        assertThat(gate.rejectEffect()).isEqualTo("Re-dispatches dev.");
+    }
+
+    @Test
     void parseAndValidateSurfacesValidatorErrors() {
         String yaml = """
                 slug: dangling

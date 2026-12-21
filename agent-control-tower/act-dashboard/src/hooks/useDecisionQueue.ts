@@ -6,7 +6,7 @@ import { listKanbanItems } from '../api/kanban';
 import { nativePermissionOf } from '../components/NativePermissionAsk';
 import { mergeStableOrder } from '../utils/stableOrder';
 import { queryPhase, type QueryPhase } from '../utils/queryState';
-import type { KanbanItem } from '../types';
+import type { GateContext, KanbanItem } from '../types';
 
 export interface DecisionRow {
   id: string;
@@ -36,6 +36,23 @@ export interface DecisionRow {
    * content, so the row derives its title from it instead of "Untitled decision".
    */
   contextMarkdown?: string | null;
+  /** V92 structured decision-gate context; null for legacy gates. */
+  gateContext?: GateContext | null;
+}
+
+function parseGateContext(value: GateContext | string | null | undefined): GateContext | null {
+  if (!value) return null;
+  if (typeof value === 'string') {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as GateContext)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return value;
 }
 
 const SUMMARY_MAX = 160;
@@ -177,6 +194,7 @@ export function useDecisionQueue(options: { locked: boolean }): {
         // Workflow gates carry the operator-facing context in `contextMarkdown`
         // (or its legacy `contextMd` mirror); either is the card's real content.
         contextMarkdown: approval.contextMarkdown ?? approval.contextMd ?? null,
+        gateContext: parseGateContext(approval.gateContext),
       };
     })
     // Dangerous first, then pushes, then the rest; oldest first inside a tier so

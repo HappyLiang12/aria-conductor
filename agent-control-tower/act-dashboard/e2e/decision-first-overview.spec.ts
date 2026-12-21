@@ -223,7 +223,7 @@ test.describe('decision-first overview', () => {
     await expect(orphanRow).toContainText('Untitled decision');
     await expect(orphanRow).not.toContainText('run-orph');
     await expect(orphanRow.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
-    await expect(orphanRow.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
+    await expect(orphanRow.getByRole('button', { name: 'Reject', exact: true })).toBeVisible();
 
     // A native permission ask shows its risk and tool, and is decided by review.
     const permissionRow = page.getByTestId('decision-row-a-perm');

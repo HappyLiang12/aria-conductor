@@ -150,7 +150,7 @@ describe('DecisionQueue', () => {
     expect(screen.getByText(/unavailable — answer here/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
     expect(onDecide).toHaveBeenCalledWith(decideRow, true);
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
     expect(onDecide).toHaveBeenCalledWith(decideRow, false);
 
     await userEvent.click(screen.getByRole('button', { name: 'Answer' }));
@@ -408,11 +408,10 @@ describe('DecisionQueue workflow gates (W3-B)', () => {
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument();
   });
 
-  it('sends an optional operator note with Approve and Deny', async () => {
+  it('sends an optional operator note with Approve and Reject', async () => {
     const onDecide = vi.fn();
     renderQueue({ rows: [gate()], count: 1, onDecide });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Add a note' }));
     await userEvent.type(screen.getByLabelText('Note (optional)'), 'Looks good, ship it');
     await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
@@ -425,8 +424,105 @@ describe('DecisionQueue workflow gates (W3-B)', () => {
     const plain = gate({ id: 'gate-2', approvalId: 'gate-2', contextMarkdown: null });
     renderQueue({ rows: [plain], count: 1, onDecide });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reject' }));
 
     expect(onDecide).toHaveBeenCalledWith(plain, false);
+  });
+});
+
+describe('DecisionQueue structured gate context (V92)', () => {
+  const structuredGate = (over: Partial<DecisionRow> = {}): DecisionRow => ({
+    ...row,
+    id: 'gate-structured',
+    approvalId: 'gate-structured',
+    taskId: null,
+    state: 'UNKNOWN',
+    source: 'LEGACY_GATE',
+    toolName: 'workflow:sdd-homelab-uat:merge_gate',
+    title: 'Untitled decision',
+    contextMarkdown: '# Legacy fallback heading\n\nLegacy body',
+    gateContext: {
+      title: 'Merge Draft PR: Add retry',
+      riskTier: 'PUSH',
+      summaryMarkdown: '**Draft PR** ready for merge.\n\nQA verdict: PASS',
+      links: [
+        { label: 'Draft PR', url: 'https://github.test/pr/1' },
+        { label: 'QA report', url: '/api/v1/artifacts/art-1/content' },
+      ],
+      metrics: [
+        { label: 'Branch', value: 'feat/retry' },
+        { label: 'Commit', value: 'abc1234' },
+      ],
+      approveLabel: 'Approve & merge',
+      rejectLabel: 'Request changes',
+      approveEffect: 'Marks the workflow COMPLETED and keeps the Draft PR ready for manual merge.',
+      rejectEffect: 'Re-dispatches sandbox_dev for another revision attempt.',
+    },
+    ...over,
+  });
+
+  it('renders the clean title, risk badge, summary, links, metrics and effects', () => {
+    renderQueue({ rows: [structuredGate()], count: 1 });
+
+    const rowEl = screen.getByTestId('decision-row-gate-structured');
+    expect(rowEl.querySelector('strong')).toHaveTextContent('Merge Draft PR: Add retry');
+    expect(screen.getByText('Writes')).toBeInTheDocument();
+    expect(screen.getByTestId('decision-context-gate-structured')).toHaveTextContent(
+      'Draft PR ready for merge.',
+    );
+    expect(screen.queryByText('Legacy body')).not.toBeInTheDocument();
+
+    const links = screen.getByTestId('decision-links-gate-structured');
+    const draftLink = screen.getAllByRole('link', { name: 'Draft PR' })[0];
+    expect(draftLink).toHaveAttribute('href', 'https://github.test/pr/1');
+    expect(draftLink).toHaveAttribute('target', '_blank');
+    expect(draftLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(links).toContainElement(draftLink);
+
+    const metrics = screen.getByTestId('decision-metrics-gate-structured');
+    expect(metrics).toHaveTextContent('Branch');
+    expect(metrics).toHaveTextContent('feat/retry');
+    expect(metrics).toHaveTextContent('Commit');
+    expect(metrics).toHaveTextContent('abc1234');
+
+    const effects = screen.getByTestId('decision-effects-gate-structured');
+    expect(effects).toHaveTextContent('Marks the workflow COMPLETED');
+    expect(effects).toHaveTextContent('Re-dispatches sandbox_dev');
+
+    expect(screen.getByTestId('decision-run-link-gate-structured')).toHaveAttribute(
+      'href',
+      '/workflows?runId=run-1',
+    );
+  });
+
+  it('uses the configured action labels and sends them through decide', async () => {
+    const onDecide = vi.fn();
+    renderQueue({ rows: [structuredGate()], count: 1, onDecide });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Approve & merge' }));
+    expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate-structured' }), true);
+    await userEvent.click(screen.getByRole('button', { name: 'Request changes' }));
+    expect(onDecide).toHaveBeenCalledWith(expect.objectContaining({ id: 'gate-structured' }), false);
+  });
+
+  it('accepts snake_case gate context aliases', () => {
+    renderQueue({
+      rows: [structuredGate({
+        gateContext: {
+          title: 'Snake gate',
+          risk_tier: 'HIGH',
+          summary_markdown: 'Summary body',
+          approve_label: 'Go',
+          reject_label: 'Stop',
+        },
+      })],
+      count: 1,
+    });
+
+    expect(screen.getByText('Snake gate')).toBeInTheDocument();
+    expect(screen.getByText('HIGH')).toBeInTheDocument();
+    expect(screen.getByText('Summary body')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Go' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
   });
 });

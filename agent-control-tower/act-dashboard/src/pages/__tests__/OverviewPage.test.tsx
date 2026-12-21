@@ -308,8 +308,8 @@ describe('OverviewPage decision-first layout', () => {
     expect(rowA).toHaveAttribute('aria-busy', 'true');
     expect(rowB).not.toHaveAttribute('aria-busy');
 
-    fireEvent.click(within(rowB).getByRole('button', { name: 'Deny' }));
-    await waitFor(() => expect(within(rowB).getByRole('button', { name: 'Deny' })).not.toBeDisabled());
+    fireEvent.click(within(rowB).getByRole('button', { name: 'Reject' }));
+    await waitFor(() => expect(within(rowB).getByRole('button', { name: 'Reject' })).not.toBeDisabled());
 
     // B settling must not clear A's in-flight state and re-open its buttons.
     expect(within(rowA).getByRole('button', { name: 'Approve' })).toBeDisabled();

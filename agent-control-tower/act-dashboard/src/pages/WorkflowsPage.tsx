@@ -64,7 +64,11 @@ export function WorkflowsPage() {
   const [definitionStatus, setDefinitionStatus] = useState<WorkflowDefinitionStatus | 'ALL'>('ALL');
   const [runStatus, setRunStatus] = useState<WorkflowRunStatus | 'ALL'>('ALL');
 
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const runId = new URLSearchParams(window.location.search).get('runId');
+    return runId && runId.trim() ? runId.trim() : null;
+  });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   const [editorOpen, setEditorOpen] = useState(false);

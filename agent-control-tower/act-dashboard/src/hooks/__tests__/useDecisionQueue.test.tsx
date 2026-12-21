@@ -256,4 +256,27 @@ describe('useDecisionQueue', () => {
       artifactIdsJson: '["art-1"]',
     });
   });
+
+  it('carries the structured gate context into the row', async () => {
+    vi.mocked(getSummary).mockResolvedValue(summary({ pendingDecisions: 1 }) as never);
+    const gateContext = {
+      title: 'Merge Draft PR',
+      riskTier: 'PUSH',
+      summaryMarkdown: 'Ready to merge',
+      approveLabel: 'Approve & merge',
+      rejectLabel: 'Request changes',
+    };
+    vi.mocked(listApprovals).mockResolvedValue([
+      approval({
+        toolName: 'workflow:sdd-homelab-uat:merge_gate',
+        contextMarkdown: 'Legacy context',
+        gateContext,
+      }),
+    ] as never);
+    vi.mocked(listKanbanItems).mockResolvedValue([] as never);
+
+    const { result } = renderHook(() => useDecisionQueue({ locked: false }), { wrapper });
+    await waitFor(() => expect(result.current.phase).toBe('success'));
+    expect(result.current.rows[0].gateContext).toEqual(gateContext);
+  });
 });

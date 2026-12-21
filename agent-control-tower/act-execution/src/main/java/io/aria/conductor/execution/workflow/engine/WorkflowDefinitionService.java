@@ -217,8 +217,12 @@ public class WorkflowDefinitionService {
         if (value == null || value.isBlank()) {
             return null;
         }
+        String trimmed = value.trim();
+        if ("ALL".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
         try {
-            return WorkflowDefinition.Status.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            return WorkflowDefinition.Status.valueOf(trimmed.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("unknown workflow status: " + value);
         }

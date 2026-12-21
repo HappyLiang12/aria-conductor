@@ -47,7 +47,15 @@ body {
 }
 
 /* ---------- Global shell layout ---------- */
-.top-stack { position: sticky; top: 0; z-index: 50; }
+/* Opaque sticky header above card content; overlays (artifact fullscreen,
+   dialogs, drawers) paint above it with a higher z-index. */
+.top-stack {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background-color: hsl(var(--background));
+  isolation: isolate;
+}
 .content { padding: 0; min-width: 0; }
 .view-zone { display: block; }
 /* Scheduled Jobs is the one route still using the page shell metrics. */

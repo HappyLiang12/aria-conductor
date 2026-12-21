@@ -112,6 +112,38 @@ export interface Run {
   approvalMode?: ApprovalMode | null;
 }
 
+export interface GateLink {
+  label: string;
+  url: string;
+}
+
+export interface GateMetric {
+  label: string;
+  value: string;
+}
+
+/**
+ * V92 structured decision-gate card payload. The backend returns camelCase keys;
+ * snake_case aliases are tolerated by the queue normalizer for older payloads.
+ */
+export interface GateContext {
+  title?: string | null;
+  riskTier?: string | null;
+  risk_tier?: string | null;
+  summaryMarkdown?: string | null;
+  summary_markdown?: string | null;
+  links?: GateLink[] | null;
+  metrics?: GateMetric[] | null;
+  approveLabel?: string | null;
+  approve_label?: string | null;
+  rejectLabel?: string | null;
+  reject_label?: string | null;
+  approveEffect?: string | null;
+  approve_effect?: string | null;
+  rejectEffect?: string | null;
+  reject_effect?: string | null;
+}
+
 export interface Approval {
   id: string;
   runId: string;
@@ -162,6 +194,11 @@ export interface Approval {
    */
   artifactIdsJson?: string | null;
   contextMarkdown?: string | null;
+  /**
+   * V92 structured decision-gate card payload (title, risk tier, summary, links,
+   * metrics, action labels and effects), absent on legacy gates and non-gate asks.
+   */
+  gateContext?: GateContext | string | null;
 }
 
 export interface WorkspaceDiff {

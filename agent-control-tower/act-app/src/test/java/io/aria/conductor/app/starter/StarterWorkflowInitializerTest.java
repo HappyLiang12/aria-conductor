@@ -141,10 +141,50 @@ class StarterWorkflowInitializerTest {
                 });
         assertThat(spec.nodes()).filteredOn(node -> "merge_gate".equals(node.id()))
                 .singleElement()
-                .satisfies(node -> assertThat(node.prompt())
-                        .contains("{{nodes.sandbox_dev.output.prUrl}}")
-                        .contains("{{nodes.qa_report.output.name}}")
-                        .contains("Decision Queue"));
+                .satisfies(node -> {
+                    assertThat(node.prompt())
+                            .contains("{{nodes.sandbox_dev.output.prUrl}}")
+                            .contains("{{nodes.qa_report.output.name}}")
+                            .contains("Decision Queue")
+                            .doesNotContain("{{nodes.qa_report.output.artifactId}}");
+                    assertThat(node.gate().title()).isEqualTo("Merge Draft PR: {{inputs.task}}");
+                    assertThat(node.gate().riskTier()).isEqualTo("PUSH");
+                    assertThat(node.gate().summaryMarkdown())
+                            .contains("{{nodes.sandbox_dev.output.summary}}")
+                            .contains("{{nodes.qa_verify.output.verdict}}")
+                            .doesNotContain("{{nodes.qa_report.output.artifactId}}");
+                    assertThat(node.gate().links())
+                            .extracting(link -> link.label())
+                            .containsExactly("Draft PR", "QA report");
+                    assertThat(node.gate().links().get(0).url())
+                            .isEqualTo("{{nodes.sandbox_dev.output.prUrl}}");
+                    assertThat(node.gate().metrics())
+                            .extracting(metric -> metric.label())
+                            .containsExactly("Branch", "Commit", "QA verdict");
+                    assertThat(node.gate().approveLabel()).isEqualTo("Approve & merge");
+                    assertThat(node.gate().rejectLabel()).isEqualTo("Request changes");
+                    assertThat(node.gate().approveEffect()).contains("COMPLETED");
+                    assertThat(node.gate().rejectEffect()).contains("sandbox_dev");
+                });
+        assertThat(spec.nodes()).filteredOn(node -> "human_preview".equals(node.id()))
+                .isEmpty();
+        assertThat(StarterWorkflowInitializer.STARTERS).filteredOn(starter ->
+                        "factory-3d-print".equals(starter.slug()))
+                .singleElement()
+                .satisfies(starter -> {
+                    NodeSpec preview = parser.parseAndValidate(starter.yaml()).nodes().stream()
+                            .filter(node -> "human_preview".equals(node.id()))
+                            .findFirst().orElseThrow();
+                    assertThat(preview.gate().title()).isEqualTo("Approve model for dispatch");
+                    assertThat(preview.gate().riskTier()).isEqualTo("MEDIUM");
+                    assertThat(preview.gate().summaryMarkdown())
+                            .contains("{{nodes.vlm_geometry_audit.output.verdict}}");
+                    assertThat(preview.gate().metrics()).hasSize(1);
+                    assertThat(preview.gate().approveLabel()).isEqualTo("Approve dispatch");
+                    assertThat(preview.gate().rejectLabel()).isEqualTo("Reject");
+                    assertThat(preview.gate().approveEffect()).contains("dispatch");
+                    assertThat(preview.gate().rejectEffect()).contains("not dispatched");
+                });
         assertThat(spec.nodes()).filteredOn(node -> "escalate_gate".equals(node.id()))
                 .singleElement()
                 .satisfies(node -> {

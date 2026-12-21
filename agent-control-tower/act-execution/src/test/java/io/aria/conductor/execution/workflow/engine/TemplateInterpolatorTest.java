@@ -55,6 +55,57 @@ class TemplateInterpolatorTest {
         assertThat(result).containsEntry("flag", true);
     }
 
+    @Test
+    void resolvesDotPathsInsideTextWrappedJson() {
+        Map<String, Object> wrapped = new LinkedHashMap<>();
+        wrapped.put("text", "{\"part\":\"bracket\",\"material\":\"PLA\"}");
+        Map<String, Object> context = Map.of(
+                "nodes", Map.of("spec_intake", Map.of("output", wrapped)));
+
+        assertThat(interpolator.interpolate("{{nodes.spec_intake.output.part}}", context))
+                .isEqualTo("bracket");
+        assertThat(interpolator.interpolate("{{nodes.spec_intake.output.material}}", context))
+                .isEqualTo("PLA");
+    }
+
+    @Test
+    void resolvesDotPathsInsidePlainJsonStringOutput() {
+        Map<String, Object> context = Map.of(
+                "nodes", Map.of("spec_intake", Map.of(
+                        "output", "{\"part\":\"bracket\",\"material\":\"PLA\"}")));
+
+        assertThat(interpolator.interpolate("{{nodes.spec_intake.output.part}}", context))
+                .isEqualTo("bracket");
+    }
+
+    @Test
+    void exactOutputUnwrapsTextWrappedJsonWithoutDuplicatedTextField() {
+        Map<String, Object> wrapped = new LinkedHashMap<>();
+        wrapped.put("text", "{\"foo\":\"bar\"}");
+        Map<String, Object> context = Map.of("nodes", Map.of("n", Map.of("output", wrapped)));
+
+        assertThat(interpolator.interpolate("{{nodes.n.output}}", context))
+                .isEqualTo("{\"foo\":\"bar\"}")
+                .doesNotContain("\\\"")
+                .doesNotContain("\"text\"");
+
+        Map<String, Object> merged = new LinkedHashMap<>();
+        merged.put("text", "{\"foo\":\"bar\"}");
+        merged.put("foo", "bar");
+        Map<String, Object> mergedContext = Map.of("nodes", Map.of("n", Map.of("output", merged)));
+        assertThat(interpolator.interpolate("{{nodes.n.output}}", mergedContext))
+                .isEqualTo("{\"foo\":\"bar\"}");
+    }
+
+    @Test
+    void exactOutputUnwrapsPlainTextWrapper() {
+        Map<String, Object> wrapped = Map.of("text", "plain agent answer");
+        Map<String, Object> context = Map.of("nodes", Map.of("n", Map.of("output", wrapped)));
+
+        assertThat(interpolator.interpolate("{{nodes.n.output}}", context))
+                .isEqualTo("plain agent answer");
+    }
+
     @SuppressWarnings("unchecked")
     private static Map<String, Object> context() {
         Map<String, Object> output = new LinkedHashMap<>();

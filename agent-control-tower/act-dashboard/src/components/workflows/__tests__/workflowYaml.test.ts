@@ -8,6 +8,9 @@ describe('formatDuration', () => {
 
   it('formats minutes and seconds without a dangling 60s', () => {
     expect(formatDuration(60000)).toBe('1m 0s');
+    // 59.95s rounds to a full minute instead of rendering "60.0s".
+    expect(formatDuration(59950)).toBe('1m 0s');
+    expect(formatDuration(59000)).toBe('59.0s');
     expect(formatDuration(90000)).toBe('1m 30s');
     expect(formatDuration(3599000)).toBe('59m 59s');
     // A rounded 60 minutes carries into the hours tier (WF-F3).

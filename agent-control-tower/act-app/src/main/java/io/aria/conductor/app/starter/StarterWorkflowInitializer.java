@@ -144,9 +144,35 @@ public class StarterWorkflowInitializer {
                               - id: merge_gate
                                 kind: GATE
                                 title: Merge gate
-                                prompt: "Review the Draft PR {{nodes.sandbox_dev.output.prUrl}} for {{inputs.task}}. QA report: {{nodes.qa_report.output.name}} (artifact {{nodes.qa_report.output.artifactId}}). Uploaded screenshot artifacts are available in the Decision Queue. Approve to accept the change or reject it."
+                                prompt: "Review the Draft PR {{nodes.sandbox_dev.output.prUrl}} for {{inputs.task}}. QA report: {{nodes.qa_report.output.name}}. Uploaded screenshot artifacts are available in the Decision Queue. Approve to accept the change or reject it."
                                 gate:
                                   mode: APPROVE_REJECT
+                                  title: "Merge Draft PR: {{inputs.task}}"
+                                  risk_tier: PUSH
+                                  summary_markdown: |
+                                    **Draft PR:** [{{nodes.sandbox_dev.output.branch}}]({{nodes.sandbox_dev.output.prUrl}})
+
+                                    {{nodes.sandbox_dev.output.summary}}
+
+                                    **QA verdict:** {{nodes.qa_verify.output.verdict}}
+
+                                    **QA feedback:** {{nodes.qa_verify.output.feedback}}
+                                  links:
+                                    - label: Draft PR
+                                      url: "{{nodes.sandbox_dev.output.prUrl}}"
+                                    - label: QA report
+                                      url: "/api/v1/artifacts/{{nodes.qa_report.output.artifactId}}/content"
+                                  metrics:
+                                    - label: Branch
+                                      value: "{{nodes.sandbox_dev.output.branch}}"
+                                    - label: Commit
+                                      value: "{{nodes.sandbox_dev.output.commitSha}}"
+                                    - label: QA verdict
+                                      value: "{{nodes.qa_verify.output.verdict}}"
+                                  approve_label: "Approve & merge"
+                                  reject_label: "Request changes"
+                                  approve_effect: "Marks the workflow COMPLETED and keeps the Draft PR ready for manual merge."
+                                  reject_effect: "Re-dispatches sandbox_dev for another revision attempt."
                                 routes:
                                   - when: decision == 'APPROVED'
                                     goto: END
@@ -160,6 +186,19 @@ public class StarterWorkflowInitializer {
                                 prompt: "Development is blocked or QA retries are exhausted for {{inputs.task}}. Open the run to review the DEV status and blocker, the Draft PR (if any), and the latest QA feedback. Approve to accept this outcome and close the run; reject to record a rejection. Either decision ends the run."
                                 gate:
                                   mode: APPROVE_REJECT
+                                  title: "Blocked or QA retries exhausted"
+                                  risk_tier: HIGH
+                                  summary_markdown: |
+                                    Development is blocked or QA retries are exhausted for **{{inputs.task}}**.
+
+                                    Open the run to review the DEV status and blocker, the Draft PR (if any), and the latest QA feedback. Either decision ends the run.
+                                  metrics:
+                                    - label: Task
+                                      value: "{{inputs.task}}"
+                                  approve_label: "Accept outcome"
+                                  reject_label: "Reject"
+                                  approve_effect: "Accepts this outcome and closes the run."
+                                  reject_effect: "Records a rejection and closes the run."
                                 routes:
                                   - when: decision == 'APPROVED'
                                     goto: END
@@ -200,6 +239,19 @@ public class StarterWorkflowInitializer {
                                 prompt: "Preview the audited model before dispatch."
                                 gate:
                                   mode: APPROVE_REJECT
+                                  title: "Approve model for dispatch"
+                                  risk_tier: MEDIUM
+                                  summary_markdown: |
+                                    The geometry audit finished with verdict **{{nodes.vlm_geometry_audit.output.verdict}}**.
+
+                                    Preview the audited model before dispatch. Approve to send it to dispatch, or reject to stop the run.
+                                  metrics:
+                                    - label: Geometry verdict
+                                      value: "{{nodes.vlm_geometry_audit.output.verdict}}"
+                                  approve_label: "Approve dispatch"
+                                  reject_label: "Reject"
+                                  approve_effect: "Sends the model to dispatch and records the summary."
+                                  reject_effect: "Stops the workflow; the model is not dispatched."
                                 routes:
                                   - when: decision == 'APPROVED'
                                     goto: dispatch_summary

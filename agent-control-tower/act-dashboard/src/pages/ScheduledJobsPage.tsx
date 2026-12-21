@@ -1,9 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  listJobs, createJob, updateJob, deleteJob, pauseJob, resumeJob,
-} from '../api/ariaJobs';
-import type { ScheduledJob, CreateScheduledJobRequest, JobCategory, JobStatus } from '../types';
+import { listJobs, createJob, updateJob, deleteJob, pauseJob, resumeJob } from '../api/ariaJobs';
+import { listDefinitions } from '../api/dynamicWorkflows';
+import type { ScheduledJob, CreateScheduledJobRequest, JobCategory, JobStatus, JobTargetType } from '../types';
 import { apiErrorMessage } from '../api/operatorSession';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { FilterBar } from '../components/layout/FilterBar';
@@ -78,9 +77,20 @@ function parseCronField(
   return [...values].filter((value) => value >= min && value <= max).sort((a, b) => a - b);
 }
 
-/** Compute the next N fire times from a 5-field or Spring 6-field cron expression. */
+// Cron macros accepted by the backend map onto their canonical 5-field schedule
+// so the preview agrees with the server-side normalization.
+const CRON_MACROS: Record<string, string> = {
+  '@hourly': '0 * * * *',
+  '@daily': '0 0 * * *',
+  '@midnight': '0 0 * * *',
+  '@weekly': '0 0 * * 0',
+  '@monthly': '0 0 1 * *',
+};
+
+/** Compute the next N fire times from a cron macro, 5-field, or Spring 6-field cron expression. */
 function getNextCronRuns(expr: string, count = 3): Date[] | null {
-  const rawFields = expr.trim().split(/\s+/);
+  const expanded = CRON_MACROS[expr.trim().toLowerCase()] ?? expr.trim();
+  const rawFields = expanded.split(/\s+/);
   // Spring cron accepts a leading seconds column (6 fields). The preview
   // resolves to the minute, so drop the seconds column and preview the
   // remaining 5; any other field count stays invalid.
@@ -183,13 +193,24 @@ export function ScheduledJobsPage() {
   const [form, setForm] = useState<CreateScheduledJobRequest>({
     scheduleType: 'RECURRING', category: 'REMINDER', title: '',
     scheduleExpression: '', notificationTitle: '', notificationBody: '',
+    targetType: 'NOTIFICATION', workflowSlug: '', workflowInputsJson: '',
   });
   const [cronPreview, setCronPreview] = useState<Date[] | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  const { data: workflowDefs = [] } = useQuery({
+    queryKey: ['workflow-definitions', 'ACTIVE'],
+    queryFn: () => listDefinitions(undefined, 'ACTIVE'),
+    enabled: modalOpen && form.targetType === 'WORKFLOW',
+  });
+
   const openCreateModal = () => {
     setEditingJob(null);
-    setForm({ scheduleType: 'RECURRING', category: 'REMINDER', title: '', scheduleExpression: '', notificationTitle: '', notificationBody: '' });
+    setForm({
+      scheduleType: 'RECURRING', category: 'REMINDER', title: '', scheduleExpression: '',
+      notificationTitle: '', notificationBody: '',
+      targetType: 'NOTIFICATION', workflowSlug: '', workflowInputsJson: '',
+    });
     setCronPreview(null);
     setFormError(null);
     setModalOpen(true);
@@ -204,6 +225,9 @@ export function ScheduledJobsPage() {
       scheduleExpression: job.scheduleExpression,
       notificationTitle: job.notificationTitle,
       notificationBody: job.notificationBody ?? '',
+      targetType: job.targetType ?? 'NOTIFICATION',
+      workflowSlug: job.workflowSlug ?? '',
+      workflowInputsJson: job.workflowInputsJson ?? '',
     });
     if (job.scheduleType === 'RECURRING') {
       setCronPreview(getNextCronRuns(job.scheduleExpression));
@@ -255,21 +279,54 @@ export function ScheduledJobsPage() {
   const scheduleError = form.scheduleExpression.trim() === ''
     ? null
     : form.scheduleType === 'RECURRING'
-      ? (cronPreview === null ? 'Enter a valid 5-field cron (min hour day month weekday) or 6-field Spring cron (sec min hour day month weekday).' : null)
+      ? (cronPreview === null ? 'Enter a valid 5-field cron (min hour day month weekday), 6-field Spring cron, or @daily/@hourly/@weekly/@monthly/@midnight.' : null)
       : (oneShotDate === null || Number.isNaN(oneShotDate.getTime())
           ? 'Enter a valid ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z.'
           : oneShotDate.getTime() <= Date.now() ? 'One-shot time must be in the future.' : null);
+
+  const workflowSlugError = form.targetType === 'WORKFLOW' && !form.workflowSlug?.trim()
+    ? 'Select an active workflow.' : null;
+  const workflowInputsError = (() => {
+    if (form.targetType !== 'WORKFLOW') return null;
+    const raw = (form.workflowInputsJson ?? '').trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return 'Workflow inputs must be a JSON object.';
+      }
+    } catch {
+      return 'Workflow inputs must be valid JSON.';
+    }
+    return null;
+  })();
 
   const handleSubmit = () => {
     if (scheduleError) {
       setFormError(scheduleError);
       return;
     }
+    if (workflowSlugError) {
+      setFormError(workflowSlugError);
+      return;
+    }
+    if (workflowInputsError) {
+      setFormError(workflowInputsError);
+      return;
+    }
     setFormError(null);
+    const targetType: JobTargetType = form.targetType ?? 'NOTIFICATION';
+    const payload: CreateScheduledJobRequest = {
+      ...form,
+      targetType,
+      workflowSlug: targetType === 'WORKFLOW' ? form.workflowSlug?.trim() : null,
+      workflowInputsJson: targetType === 'WORKFLOW' && form.workflowInputsJson?.trim()
+        ? form.workflowInputsJson.trim() : null,
+    };
     if (editingJob) {
-      updateMut.mutate({ id: editingJob.id, data: form });
+      updateMut.mutate({ id: editingJob.id, data: payload });
     } else {
-      createMut.mutate(form);
+      createMut.mutate(payload);
     }
   };
 
@@ -348,6 +405,13 @@ export function ScheduledJobsPage() {
               <div className="job-card-cron rounded-md bg-muted px-2.5 py-1 font-mono text-xs text-foreground">
                 {job.scheduleExpression}
               </div>
+              <div className="job-card-target flex items-center gap-2">
+                <Badge variant="outline" className="job-target-badge border-border bg-muted text-muted-foreground">
+                  {job.targetType === 'WORKFLOW'
+                    ? `Workflow: ${job.workflowSlug ?? '—'}`
+                    : 'Notification'}
+                </Badge>
+              </div>
               <div className="job-card-meta flex justify-between text-[11px] text-muted-foreground">
                 <span>Next: {formatTimestamp(job.nextFireAt)}</span>
                 <span>Last: {formatTimestamp(job.lastFiredAt)}</span>
@@ -423,6 +487,55 @@ export function ScheduledJobsPage() {
                   </Select>
                 )}
               </Field>
+              <Field id="job-target-type" label="Target Type">
+                {(control) => (
+                  <Select {...control} className={DIALOG_CONTROL_CLASS}
+                    value={form.targetType ?? 'NOTIFICATION'}
+                    onChange={e => updateForm('targetType', e.target.value as JobTargetType)}
+                  >
+                    <option value="NOTIFICATION">Notification</option>
+                    <option value="WORKFLOW">Workflow</option>
+                  </Select>
+                )}
+              </Field>
+              {form.targetType === 'WORKFLOW' && (
+                <>
+                  <Field
+                    id="job-workflow-slug"
+                    label="Workflow"
+                    error={workflowSlugError ?? undefined}
+                    description="Only ACTIVE workflow definitions can be triggered."
+                  >
+                    {(control) => (
+                      <Select {...control} className={DIALOG_CONTROL_CLASS}
+                        value={form.workflowSlug ?? ''}
+                        onChange={e => updateForm('workflowSlug', e.target.value)}
+                      >
+                        <option value="">Select a workflow…</option>
+                        {workflowDefs.map(def => (
+                          <option key={def.id} value={def.slug}>{def.name} ({def.slug})</option>
+                        ))}
+                        {form.workflowSlug && !workflowDefs.some(def => def.slug === form.workflowSlug) && (
+                          <option value={form.workflowSlug}>{form.workflowSlug}</option>
+                        )}
+                      </Select>
+                    )}
+                  </Field>
+                  <Field
+                    id="job-workflow-inputs"
+                    label="Workflow Inputs (JSON)"
+                    error={workflowInputsError ?? undefined}
+                    description="Optional JSON object passed as the workflow run inputs."
+                  >
+                    {(control) => (
+                      <Textarea {...control} rows={3} className={DIALOG_CONTROL_CLASS}
+                        value={form.workflowInputsJson ?? ''}
+                        onChange={e => updateForm('workflowInputsJson', e.target.value)}
+                        placeholder='{"key": "value"}' />
+                    )}
+                  </Field>
+                </>
+              )}
               <fieldset className="m-0 flex flex-wrap gap-4 border-0 p-0">
                 <legend className="mb-1 text-[13px] leading-5 font-medium text-foreground">Schedule Type</legend>
                 <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
@@ -443,14 +556,14 @@ export function ScheduledJobsPage() {
                 label="Schedule Expression"
                 error={scheduleError ?? undefined}
                 description={form.scheduleType === 'RECURRING'
-                  ? 'cron: min hour day month weekday (UTC), or 6-field with leading seconds'
+                  ? 'cron: min hour day month weekday (UTC), 6-field with leading seconds, or @daily/@hourly/@weekly/@monthly/@midnight'
                   : 'ISO-8601 timestamp, e.g. 2027-01-01T09:00:00Z'}
               >
                 {(control) => (
                   <Input {...control} required className={DIALOG_CONTROL_CLASS}
                     value={form.scheduleExpression}
                     onChange={e => updateForm('scheduleExpression', e.target.value)}
-                    placeholder={form.scheduleType === 'ONE_SHOT' ? '2027-01-01T09:00:00Z' : '0 9 * * *'} />
+                    placeholder={form.scheduleType === 'ONE_SHOT' ? '2027-01-01T09:00:00Z' : '0 9 * * * or @daily'} />
                 )}
               </Field>
               {/* Cron Preview */}
@@ -491,7 +604,9 @@ export function ScheduledJobsPage() {
             <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
               <Button variant="outline" size="sm" type="button" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button size="sm" type="submit"
-                disabled={createMut.isPending || updateMut.isPending || Boolean(scheduleError)}>
+                disabled={createMut.isPending || updateMut.isPending
+                  || Boolean(scheduleError) || Boolean(workflowSlugError)
+                  || Boolean(workflowInputsError)}>
                 {createMut.isPending || updateMut.isPending ? 'Saving…' : editingJob ? 'Update' : 'Create'}
               </Button>
             </div>

@@ -14,10 +14,17 @@ vi.mock('../../api/ariaJobs', () => ({
   resumeJob: vi.fn(),
 }));
 
-import { listJobs, deleteJob } from '../../api/ariaJobs';
+vi.mock('../../api/dynamicWorkflows', () => ({
+  listDefinitions: vi.fn(),
+}));
+
+import { listJobs, createJob, deleteJob } from '../../api/ariaJobs';
+import { listDefinitions } from '../../api/dynamicWorkflows';
 
 const mockListJobs = listJobs as Mock;
+const mockCreateJob = createJob as Mock;
 const mockDeleteJob = deleteJob as Mock;
+const mockListDefinitions = listDefinitions as Mock;
 
 const JOB: ScheduledJob = {
   id: 'job-1',
@@ -223,5 +230,94 @@ describe('ScheduledJobsPage cron preview (JOB-F5)', () => {
 
     expect(screen.getByText('Invalid expression')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+
+  it('previews a cron macro (@daily) and keeps Create enabled', async () => {
+    const items = await previewFor('@daily');
+
+    expect(screen.queryByText('Invalid expression')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a valid 5-field cron/)).not.toBeInTheDocument();
+    expect(items).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Create' })).not.toBeDisabled();
+  });
+});
+
+describe('ScheduledJobsPage workflow target (W3)', () => {
+  const ACTIVE_WORKFLOW = {
+    id: 'def-1',
+    slug: 'nightly-report',
+    version: 1,
+    status: 'ACTIVE' as const,
+    name: 'Nightly Report',
+    description: null,
+    category: 'CUSTOM' as const,
+    inputsSchemaJson: null,
+    definitionYaml: '',
+    createdBy: 'USER' as const,
+    createdAt: '2026-09-01T09:00:00Z',
+    updatedAt: '2026-09-01T09:00:00Z',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListJobs.mockResolvedValue([]);
+    mockListDefinitions.mockResolvedValue([ACTIVE_WORKFLOW]);
+  });
+
+  it('renders a target badge for notification and workflow jobs', async () => {
+    mockListJobs.mockResolvedValue([
+      JOB,
+      { ...JOB, id: 'job-wf', title: 'Nightly workflow', targetType: 'WORKFLOW', workflowSlug: 'nightly-report' },
+    ]);
+    ui();
+
+    expect(await screen.findByText('Notification')).toBeInTheDocument();
+    expect(screen.getByText('Workflow: nightly-report')).toBeInTheDocument();
+  });
+
+  it('shows workflow selector and JSON inputs validation, then submits the workflow target', async () => {
+    mockCreateJob.mockResolvedValue({
+      ...JOB,
+      id: 'job-new',
+      targetType: 'WORKFLOW',
+      workflowSlug: 'nightly-report',
+    });
+    ui();
+    await userEvent.click(await screen.findByRole('button', { name: '+ New Job' }));
+
+    fireEvent.change(screen.getByLabelText('Target Type'), { target: { value: 'WORKFLOW' } });
+    const workflowSelect = screen.getByLabelText('Workflow');
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Nightly Report \(nightly-report\)/ })).toBeInTheDocument(),
+    );
+    expect(mockListDefinitions).toHaveBeenCalledWith(undefined, 'ACTIVE');
+
+    fireEvent.change(screen.getByLabelText('Workflow Inputs (JSON)'), { target: { value: '{bad' } });
+    expect(screen.getByText('Workflow inputs must be valid JSON.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText('Workflow Inputs (JSON)'), {
+      target: { value: '{"env":"prod"}' },
+    });
+    expect(screen.queryByText('Workflow inputs must be valid JSON.')).not.toBeInTheDocument();
+
+    fireEvent.change(workflowSelect, { target: { value: 'nightly-report' } });
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Nightly workflow' } });
+    fireEvent.change(screen.getByLabelText('Schedule Expression'), { target: { value: '@daily' } });
+    fireEvent.change(screen.getByLabelText('Notification Title'), {
+      target: { value: 'Workflow started' },
+    });
+
+    const createButton = screen.getByRole('button', { name: 'Create' });
+    expect(createButton).not.toBeDisabled();
+    await userEvent.click(createButton);
+
+    await waitFor(() => expect(mockCreateJob).toHaveBeenCalledTimes(1));
+    expect(mockCreateJob.mock.calls[0][0]).toMatchObject({
+      targetType: 'WORKFLOW',
+      workflowSlug: 'nightly-report',
+      workflowInputsJson: '{"env":"prod"}',
+      scheduleExpression: '@daily',
+    });
   });
 });

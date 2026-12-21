@@ -10,6 +10,9 @@ import java.util.Map;
  * <p>{@code args} is the interpolated argument document a TOOL or SUBWORKFLOW node
  * receives (and the variable bag a REPORT node renders with). Values may contain
  * {@code {{inputs.*}}} / {@code {{nodes.<id>.output.*}}} placeholders.
+ *
+ * <p>{@code mcp_servers} is an optional allowlist for an AGENT node: only the named
+ * enabled registered remote MCP servers are forwarded into the agent runtime.
  */
 public record NodeSpec(
         String id,
@@ -24,13 +27,23 @@ public record NodeSpec(
         ParallelSpec parallel,
         String next,
         List<RouteSpec> routes,
-        Map<String, Object> args) {
+        Map<String, Object> args,
+        List<String> mcpServers) {
 
     /** Pre-args constructor kept so existing positional callers and tests compile unchanged. */
     public NodeSpec(String id, NodeKind kind, String title, String agent, String prompt,
                     String tool, String report, GateSpec gate, String subworkflow,
                     ParallelSpec parallel, String next, List<RouteSpec> routes) {
         this(id, kind, title, agent, prompt, tool, report, gate, subworkflow, parallel, next,
-                routes, null);
+                routes, null, null);
+    }
+
+    /** Pre-mcp_servers constructor kept so existing positional callers and tests compile unchanged. */
+    public NodeSpec(String id, NodeKind kind, String title, String agent, String prompt,
+                    String tool, String report, GateSpec gate, String subworkflow,
+                    ParallelSpec parallel, String next, List<RouteSpec> routes,
+                    Map<String, Object> args) {
+        this(id, kind, title, agent, prompt, tool, report, gate, subworkflow, parallel, next,
+                routes, args, null);
     }
 }

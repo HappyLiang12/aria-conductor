@@ -9,6 +9,7 @@ import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.git.GitTokenSource;
 import io.aria.conductor.execution.llm.LlmProperties;
+import io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolver;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.runtime.ControlStrategy;
 import io.aria.conductor.execution.runtime.CoreAdapter;
@@ -54,6 +55,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
     private final GitTokenSource gitTokenSource;
     private final ToolCallRepository toolCallRepository;
     private final WorkflowNodeRunRepository workflowNodeRuns;
+    private final RemoteMcpForwardingResolver remoteMcpResolver;
     private final Clock clock;
     private final AtomicReference<HealthCache> healthCache = new AtomicReference<>();
 
@@ -61,14 +63,14 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             LlmProviderRepository llmProviders, LlmProperties llmProperties,
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository) {
         this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
-                null, Clock.systemUTC());
+                null, Clock.systemUTC(), null);
     }
 
     public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
             LlmProviderRepository llmProviders, LlmProperties llmProperties,
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository, Clock clock) {
         this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
-                null, clock);
+                null, clock, null);
     }
 
     public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
@@ -76,13 +78,22 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
             WorkflowNodeRunRepository workflowNodeRuns) {
         this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
-                workflowNodeRuns, Clock.systemUTC());
+                workflowNodeRuns, Clock.systemUTC(), null);
     }
 
     public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
             LlmProviderRepository llmProviders, LlmProperties llmProperties,
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
             WorkflowNodeRunRepository workflowNodeRuns, Clock clock) {
+        this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
+                workflowNodeRuns, clock, null);
+    }
+
+    public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
+            LlmProviderRepository llmProviders, LlmProperties llmProperties,
+            GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
+            WorkflowNodeRunRepository workflowNodeRuns, Clock clock,
+            RemoteMcpForwardingResolver remoteMcpResolver) {
         this.client = Objects.requireNonNull(client, "client");
         this.properties = properties == null ? new OrcaProperties() : properties;
         this.llmProviders = llmProviders;
@@ -90,6 +101,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         this.gitTokenSource = gitTokenSource;
         this.toolCallRepository = toolCallRepository;
         this.workflowNodeRuns = workflowNodeRuns;
+        this.remoteMcpResolver = remoteMcpResolver;
         this.clock = clock == null ? Clock.systemUTC() : clock;
     }
 
@@ -145,9 +157,12 @@ public final class OrcaCoreAdapter implements CoreAdapter {
                 : blankToNull(spec.settings().workspaceBaseRef());
         String sessionId = "orca-" + handle.runId();
         WorkflowContext workflow = resolveWorkflowContext(handle.runId());
+        List<OrcaHttpClient.RemoteMcpServerConfig> remoteMcpServers = remoteMcpResolver == null
+                ? List.of() : remoteMcpResolver.resolveForRun(handle.runId(), spec.agentId());
         return new OrcaCoreSession(sessionId, handle.runId(), client, properties, llm, env,
                 persistentFolder, null, baseBranch, toolCallRepository,
-                resolveApiUrl(), workflow.workflowRunId(), workflow.nodeRunId());
+                resolveApiUrl(), workflow.workflowRunId(), workflow.nodeRunId(),
+                remoteMcpServers);
     }
 
     private WorkflowContext resolveWorkflowContext(UUID runId) {

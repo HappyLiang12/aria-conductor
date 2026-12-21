@@ -138,6 +138,30 @@ public class OrcaHttpClient implements AutoCloseable {
         putIfPresent(body, "apiUrl", request.apiUrl());
         putIfPresent(body, "workflowRunId", request.workflowRunId());
         putIfPresent(body, "nodeRunId", request.nodeRunId());
+        if (request.remoteMcpServers() != null && !request.remoteMcpServers().isEmpty()) {
+            var servers = body.putArray("remoteMcpServers");
+            for (RemoteMcpServerConfig server : request.remoteMcpServers()) {
+                if (server == null || server.name() == null || server.name().isBlank()
+                        || server.url() == null || server.url().isBlank()) {
+                    continue;
+                }
+                ObjectNode item = servers.addObject();
+                item.put("name", server.name().trim());
+                item.put("url", server.url().trim());
+                if (!server.headers().isEmpty()) {
+                    ObjectNode headers = item.putObject("headers");
+                    for (Map.Entry<String, String> header : server.headers().entrySet()) {
+                        if (header.getKey() != null && !header.getKey().isBlank()
+                                && header.getValue() != null && !header.getValue().isBlank()) {
+                            headers.put(header.getKey(), header.getValue());
+                        }
+                    }
+                }
+            }
+            if (servers.isEmpty()) {
+                body.remove("remoteMcpServers");
+            }
+        }
         if (request.llm() != null) {
             ObjectNode llm = body.putObject("llm");
             putIfPresent(llm, "baseUrl", request.llm().baseUrl());
@@ -393,20 +417,42 @@ public class OrcaHttpClient implements AutoCloseable {
         }
     }
 
+    public record RemoteMcpServerConfig(String name, String url, Map<String, String> headers) {
+
+        public RemoteMcpServerConfig {
+            headers = headers == null ? Map.of() : Map.copyOf(headers);
+        }
+
+        @Override
+        public String toString() {
+            return "RemoteMcpServerConfig[name=" + name + ", url=" + url + ", headers=redacted]";
+        }
+    }
+
     public record SessionRequest(String runId, String persistentFolder, String repoUrl,
             String baseBranch, String prompt, String systemPrompt, String mcpUrl,
             LlmConfig llm, Map<String, String> env, String apiUrl,
-            String workflowRunId, String nodeRunId) {
+            String workflowRunId, String nodeRunId,
+            List<RemoteMcpServerConfig> remoteMcpServers) {
 
         public SessionRequest {
             env = env == null ? Map.of() : Map.copyOf(env);
+            remoteMcpServers = remoteMcpServers == null ? List.of() : List.copyOf(remoteMcpServers);
         }
 
         public SessionRequest(String runId, String persistentFolder, String repoUrl,
                 String baseBranch, String prompt, String systemPrompt, String mcpUrl,
                 LlmConfig llm, Map<String, String> env) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, null, null, null);
+                    llm, env, null, null, null, List.of());
+        }
+
+        public SessionRequest(String runId, String persistentFolder, String repoUrl,
+                String baseBranch, String prompt, String systemPrompt, String mcpUrl,
+                LlmConfig llm, Map<String, String> env, String apiUrl,
+                String workflowRunId, String nodeRunId) {
+            this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
+                    llm, env, apiUrl, workflowRunId, nodeRunId, List.of());
         }
 
         @Override
@@ -414,6 +460,7 @@ public class OrcaHttpClient implements AutoCloseable {
             return "SessionRequest[runId=" + runId + ", persistentFolder=" + persistentFolder
                     + ", mcpUrl=" + mcpUrl + ", apiUrl=" + apiUrl
                     + ", workflowRunId=" + workflowRunId + ", nodeRunId=" + nodeRunId
+                    + ", remoteMcpServers=" + remoteMcpServers.size()
                     + ", llm=" + llm + ", env=redacted]";
         }
     }

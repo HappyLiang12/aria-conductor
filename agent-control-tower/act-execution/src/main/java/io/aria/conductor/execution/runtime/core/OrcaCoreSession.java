@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -62,6 +63,7 @@ public class OrcaCoreSession implements CoreSession {
     private final String apiUrl;
     private final String workflowRunId;
     private final String nodeRunId;
+    private final List<OrcaHttpClient.RemoteMcpServerConfig> remoteMcpServers;
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Map<String, String> emittedStates = new ConcurrentHashMap<>();
@@ -72,7 +74,7 @@ public class OrcaCoreSession implements CoreSession {
             String persistentFolder, String repoUrl, String baseBranch,
             ToolCallRepository toolCallRepository) {
         this(sessionId, runId, client, properties, llm, env, persistentFolder, repoUrl,
-                baseBranch, toolCallRepository, null, null, null);
+                baseBranch, toolCallRepository, null, null, null, List.of());
     }
 
     public OrcaCoreSession(String sessionId, UUID runId, OrcaHttpClient client,
@@ -80,6 +82,16 @@ public class OrcaCoreSession implements CoreSession {
             String persistentFolder, String repoUrl, String baseBranch,
             ToolCallRepository toolCallRepository, String apiUrl,
             String workflowRunId, String nodeRunId) {
+        this(sessionId, runId, client, properties, llm, env, persistentFolder, repoUrl,
+                baseBranch, toolCallRepository, apiUrl, workflowRunId, nodeRunId, List.of());
+    }
+
+    public OrcaCoreSession(String sessionId, UUID runId, OrcaHttpClient client,
+            OrcaProperties properties, OrcaHttpClient.LlmConfig llm, Map<String, String> env,
+            String persistentFolder, String repoUrl, String baseBranch,
+            ToolCallRepository toolCallRepository, String apiUrl,
+            String workflowRunId, String nodeRunId,
+            List<OrcaHttpClient.RemoteMcpServerConfig> remoteMcpServers) {
         this.sessionId = sessionId;
         this.runId = runId;
         this.client = client;
@@ -93,6 +105,7 @@ public class OrcaCoreSession implements CoreSession {
         this.apiUrl = blankToNull(apiUrl);
         this.workflowRunId = blankToNull(workflowRunId);
         this.nodeRunId = blankToNull(nodeRunId);
+        this.remoteMcpServers = remoteMcpServers == null ? List.of() : List.copyOf(remoteMcpServers);
     }
 
     @Override
@@ -134,7 +147,8 @@ public class OrcaCoreSession implements CoreSession {
                 env,
                 apiUrl,
                 workflowRunId,
-                nodeRunId);
+                nodeRunId,
+                remoteMcpServers);
         OrcaHttpClient.SessionResult current = client.startSession(request);
         ingest(current, events);
 

@@ -43,6 +43,27 @@ class WorkflowYamlParserTest {
     }
 
     @Test
+    void parsesAgentMcpServersAllowlist() {
+        String yaml = """
+                slug: mcp-agent
+                name: MCP Agent
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    mcp_servers:
+                      - tools
+                      - homelab
+                """;
+
+        WorkflowSpec spec = parser.parseAndValidate(yaml);
+
+        assertThat(spec.nodes().get(0).mcpServers()).containsExactly("tools", "homelab");
+    }
+
+    @Test
     void parsesCamelCaseAliasesForBoundedRoutes() {
         WorkflowSpec spec = parser.parse(YamlFixtures.cycleWithCamelCaseAliases());
 

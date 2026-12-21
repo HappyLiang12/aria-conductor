@@ -17,6 +17,7 @@ vi.mock('../../api/ariaConversations', () => ({
   getConversationTimeline: vi.fn(),
   getConversationActiveRun: vi.fn(),
   deleteConversation: vi.fn(),
+  renameConversation: vi.fn(),
 }));
 vi.mock('../../api/runs', () => ({
   cancelRun: vi.fn().mockResolvedValue({}),

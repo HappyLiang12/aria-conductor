@@ -20,11 +20,16 @@ import type { Approval } from '../types';
 
 export type ToolActivity = { name: string; status: 'running' | 'ok' | 'error'; startedAt: number; durationMs?: number; args?: string; result?: string; toolCallId?: string };
 /**
- * An image the operator attached to a chat turn. `previewUrl` is a client-side
- * object URL for the optimistic bubble's thumbnail; it is never persisted or
- * logged, and the turn it belongs to is what the server actually carries.
+ * A file the operator attached to a chat turn. `previewUrl` is a client-side
+ * object URL for the optimistic bubble's thumbnail (or text preview); it is never
+ * persisted or logged, and the turn it belongs to is what the server actually carries.
  */
-export type AriaMessageAttachment = { filename: string; mimeType: string; previewUrl: string };
+export type AriaMessageAttachment = {
+  filename: string;
+  mimeType: string;
+  previewUrl: string;
+  textPreview?: string;
+};
 export type PanelItem =
   | { kind: 'user'; id: string; content: string; timestamp: string; attachments?: AriaMessageAttachment[] }
   | { kind: 'assistant'; id: string; content: string; timestamp: string; error?: boolean; retryText?: string; noRetry?: boolean }
@@ -145,7 +150,7 @@ const QUEUED_ID = 'queued';
  * carried images (`AriaChatAttachmentValidator`), which the live bubble the
  * panel dispatched never had.
  */
-const ATTACHMENT_SUMMARY = /\n\n\[attached images: [^\]]*\]$/;
+const ATTACHMENT_SUMMARY = /\n\n\[attached (?:images|files): [^\]]*\]$/;
 
 /** The persisted seed appends a summary line the live bubble never had. */
 function withoutAttachmentSummary(content: string): string {

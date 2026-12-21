@@ -193,6 +193,47 @@ export interface ListMemoryEntitiesParams {
   limit?: number;
 }
 
+/** `GET /api/v1/memory/relations?status=&q=&limit=` — newest relations in one status. */
+export async function listMemoryRelations(
+  params: { status?: MemoryFactStatus; q?: string; limit?: number } = {},
+): Promise<MemoryRelationView[]> {
+  const query: Record<string, string | number> = {};
+  if (params.status) query.status = params.status;
+  if (params.q && params.q.trim()) query.q = params.q.trim();
+  if (params.limit !== undefined) query.limit = params.limit;
+  const { data } = await client.get<MemoryRelationView[]>('/api/v1/memory/relations', {
+    params: query,
+  });
+  return data;
+}
+
+/** `GET /api/v1/memory/facts?status=&q=&limit=` — newest facts in one status. */
+export async function listMemoryFacts(
+  params: { status?: MemoryFactStatus; q?: string; limit?: number } = {},
+): Promise<MemoryFactView[]> {
+  const query: Record<string, string | number> = {};
+  if (params.status) query.status = params.status;
+  if (params.q && params.q.trim()) query.q = params.q.trim();
+  if (params.limit !== undefined) query.limit = params.limit;
+  const { data } = await client.get<MemoryFactView[]>('/api/v1/memory/facts', {
+    params: query,
+  });
+  return data;
+}
+
+/** `GET /api/v1/memory/assertions?q=&limit=` — newest global audit rows. */
+export async function listMemoryAssertions(
+  params: { q?: string; limit?: number } = {},
+): Promise<MemoryAssertionView[]> {
+  const query: Record<string, string | number> = {};
+  if (params.q && params.q.trim()) query.q = params.q.trim();
+  if (params.limit !== undefined) query.limit = params.limit;
+  const { data } = await client.get<MemoryAssertionView[]>('/api/v1/memory/assertions', {
+    params: query,
+  });
+  return data;
+}
+
 /** `GET /entities` (status is a query param). */
 export async function listMemoryEntities(
   params: ListMemoryEntitiesParams = {},

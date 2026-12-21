@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Pageable;
 
 import java.time.Instant;
 import java.util.List;
@@ -23,6 +24,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -119,6 +122,19 @@ class MemoryQueryServiceTest {
         List<MemoryEntityView> page = query.listEntities(null, EntityStatus.ACTIVE, 0);
 
         assertThat(page).extracting(MemoryEntityView::canonicalKey).containsExactly("active-one");
+    }
+
+    @Test
+    void listFactsPagesByStatusAndDefaultsToActive() {
+        UUID entityId = UUID.randomUUID();
+        MemoryFact active = fact(entityId, "timezone", FactStatus.ACTIVE);
+        when(facts.findByStatusOrderByCreatedAtDesc(eq(FactStatus.ACTIVE), any(Pageable.class)))
+                .thenReturn(List.of(active));
+
+        List<MemoryFactView> page = query.listFacts(null, 10);
+
+        assertThat(page).extracting(MemoryFactView::factKey).containsExactly("timezone");
+        verify(facts).findByStatusOrderByCreatedAtDesc(eq(FactStatus.ACTIVE), any(Pageable.class));
     }
 
     @Test

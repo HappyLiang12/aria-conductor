@@ -25,6 +25,7 @@ function definition(over: Partial<WorkflowDefinition> = {}): WorkflowDefinition 
 
 function renderCatalog(overrides: {
   definitions?: WorkflowDefinition[];
+  onDelete?: (definition: WorkflowDefinition) => void;
 } = {}) {
   const props = {
     definitions: overrides.definitions ?? [],
@@ -37,6 +38,7 @@ function renderCatalog(overrides: {
     onNew: vi.fn(),
     onEdit: vi.fn(),
     onRun: vi.fn(),
+    ...(overrides.onDelete ? { onDelete: overrides.onDelete } : {}),
   };
   render(<WorkflowDefinitionCatalog {...props} />);
   return props;
@@ -66,5 +68,14 @@ describe('WorkflowDefinitionCatalog — ACTIVE definitions', () => {
     expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Inspect YAML' })).not.toBeInTheDocument();
     expect(props.onEdit).not.toHaveBeenCalled();
+  });
+
+  it('offers a Delete action that reports the definition to the caller', async () => {
+    const active = definition();
+    const onDelete = vi.fn();
+    renderCatalog({ definitions: [active], onDelete });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).toHaveBeenCalledWith(active);
   });
 });

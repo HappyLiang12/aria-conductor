@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.dashboard.memory.dto.AddFactRequest;
 import io.aria.conductor.dashboard.memory.dto.CreateEntityRequest;
 import io.aria.conductor.dashboard.memory.dto.DecideProposalRequest;
+import io.aria.conductor.dashboard.memory.dto.MemoryAssertionView;
 import io.aria.conductor.dashboard.memory.dto.MemoryEntityDetail;
 import io.aria.conductor.dashboard.memory.dto.MemoryManifestView;
 import io.aria.conductor.dashboard.memory.dto.MemoryRecallPreview;
@@ -38,6 +39,7 @@ import io.aria.conductor.memory.service.MemoryProposalService;
 import io.aria.conductor.memory.service.MemoryQueryService;
 import io.aria.conductor.memory.service.MemoryRecallService;
 import io.aria.conductor.memory.service.MemoryValidationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -257,6 +259,81 @@ public class MemoryController {
         return MemoryEntityView.from(changed);
     }
 
+    // ---------------------------------------------------------------- relations & facts & assertions
+
+    /**
+     * Operator memory explorer: relations in one lifecycle status (ACTIVE by default),
+     * newest first, keyword-filtered over the predicate and endpoint ids.
+     */
+    @GetMapping("/relations")
+    public List<MemoryRelationView> listRelations(@RequestParam(required = false) FactStatus status,
+                                                  @RequestParam(required = false) String q,
+                                                  @RequestParam(required = false) Integer limit) {
+        int pageSize = pageSize(limit);
+        boolean hasQuery = q != null && !q.isBlank();
+        FactStatus target = status == null ? FactStatus.ACTIVE : status;
+        List<MemoryRelation> rows = safe(relations.findByStatusOrderByCreatedAtDesc(
+                target, PageRequest.of(0, hasQuery ? MAX_LIST_LIMIT : pageSize)));
+        String needle = hasQuery ? q.trim().toLowerCase(Locale.ROOT) : null;
+        return rows.stream()
+                .filter(row -> row != null)
+                .filter(row -> !hasQuery || contains(row.getPredicate(), needle)
+                        || contains(idString(row.getFromEntityId()), needle)
+                        || contains(idString(row.getToEntityId()), needle))
+                .limit(pageSize)
+                .map(MemoryMapper::relationView)
+                .toList();
+    }
+
+    /**
+     * Operator memory explorer: facts in one lifecycle status (ACTIVE by default),
+     * newest first, keyword-filtered over the key, value and entity id.
+     */
+    @GetMapping("/facts")
+    public List<MemoryFactView> listFacts(@RequestParam(required = false) FactStatus status,
+                                          @RequestParam(required = false) String q,
+                                          @RequestParam(required = false) Integer limit) {
+        int pageSize = pageSize(limit);
+        boolean hasQuery = q != null && !q.isBlank();
+        FactStatus target = status == null ? FactStatus.ACTIVE : status;
+        List<MemoryFactView> rows = query.listFacts(target,
+                hasQuery ? MAX_LIST_LIMIT : pageSize);
+        String needle = hasQuery ? q.trim().toLowerCase(Locale.ROOT) : null;
+        return rows.stream()
+                .filter(row -> row != null)
+                .filter(row -> !hasQuery || contains(row.factKey(), needle)
+                        || contains(row.valueText(), needle)
+                        || contains(row.entityId(), needle))
+                .limit(pageSize)
+                .toList();
+    }
+
+    /**
+     * Operator memory explorer: the global append-only audit timeline, newest first,
+     * keyword-filtered over subject/action/actor/source fields.
+     */
+    @GetMapping("/assertions")
+    public List<MemoryAssertionView> listAssertions(@RequestParam(required = false) String q,
+                                                    @RequestParam(required = false) Integer limit) {
+        int pageSize = pageSize(limit);
+        boolean hasQuery = q != null && !q.isBlank();
+        List<MemoryAssertion> rows = safe(assertions.findAllByOrderByCreatedAtDesc(
+                PageRequest.of(0, hasQuery ? MAX_LIST_LIMIT : pageSize)));
+        String needle = hasQuery ? q.trim().toLowerCase(Locale.ROOT) : null;
+        return rows.stream()
+                .filter(row -> row != null)
+                .filter(row -> !hasQuery
+                        || contains(name(row.getSubjectType()), needle)
+                        || contains(idString(row.getSubjectId()), needle)
+                        || contains(name(row.getAction()), needle)
+                        || contains(name(row.getActorType()), needle)
+                        || contains(row.getActorRef(), needle)
+                        || contains(row.getSourceRef(), needle))
+                .limit(pageSize)
+                .map(MemoryMapper::assertionView)
+                .toList();
+    }
+
     // ---------------------------------------------------------------- facts
 
     @PostMapping("/entities/{id}/facts")
@@ -360,7 +437,15 @@ public class MemoryController {
     }
 
     private static boolean contains(String value, String needle) {
-        return value != null && value.toLowerCase(Locale.ROOT).contains(needle);
+        return value != null && needle != null && value.toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private static String idString(Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    private static String name(Enum<?> value) {
+        return value == null ? null : value.name();
     }
 
     private static <T> List<T> safe(List<T> rows) {

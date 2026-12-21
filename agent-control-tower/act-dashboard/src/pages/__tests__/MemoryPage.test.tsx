@@ -101,9 +101,12 @@ function detail(over: Partial<MemoryEntityDetail> = {}): MemoryEntityDetail {
 
 /** Routes GETs by exact path; entity/proposal lists answer per `status` param. */
 function routeGets(options: {
-  entities?: (status: string | undefined) => unknown;
+  entities?: (status: string | undefined, q?: string) => unknown;
   proposals?: (status: string | undefined) => unknown;
   lessons?: (status: string | undefined) => unknown;
+  relations?: (q?: string) => unknown;
+  facts?: (q?: string) => unknown;
+  assertions?: (q?: string) => unknown;
   detail?: unknown;
   agents?: unknown;
   vault?: unknown;
@@ -128,10 +131,21 @@ function routeGets(options: {
       });
     }
     if (url === '/api/v1/memory/entities') {
-      return ok(options.entities ? options.entities(config?.params?.status) : []);
+      return ok(options.entities
+        ? options.entities(config?.params?.status, config?.params?.q)
+        : []);
     }
     if (url === '/api/v1/memory/proposals') {
       return ok(options.proposals ? options.proposals(config?.params?.status) : []);
+    }
+    if (url === '/api/v1/memory/relations') {
+      return ok(options.relations ? options.relations(config?.params?.q) : []);
+    }
+    if (url === '/api/v1/memory/facts') {
+      return ok(options.facts ? options.facts(config?.params?.q) : []);
+    }
+    if (url === '/api/v1/memory/assertions') {
+      return ok(options.assertions ? options.assertions(config?.params?.q) : []);
     }
     if (url.startsWith('/api/v1/memory/entities/')) {
       const configured = options.detail;
@@ -1050,9 +1064,14 @@ function lesson(over: Partial<DecisionLesson> = {}): DecisionLesson {
 }
 
 describe('MemoryPage — Lessons Learned', () => {
+  async function openLessons() {
+    fireEvent.click(await screen.findByRole('tab', { name: 'Lessons Learned' }));
+  }
+
   it('lists lessons with domain, rule, decision, comment, hit count and timestamps', async () => {
     routeGets({ lessons: () => [lesson()] });
     ui();
+    await openLessons();
 
     expect(
       await screen.findByText('Require a PO number before quoting'),
@@ -1083,6 +1102,7 @@ describe('MemoryPage — Lessons Learned', () => {
           : [],
     });
     ui();
+    await openLessons();
 
     fireEvent.click(await screen.findByRole('tab', { name: 'Verified lessons' }));
     expect(await screen.findByText('Unlinked rule')).toBeInTheDocument();
@@ -1113,6 +1133,7 @@ describe('MemoryPage — Lessons Learned', () => {
       } as never);
     });
     ui();
+    await openLessons();
 
     await screen.findByText('Require a PO number before quoting');
     const lessonReads = get.mock.calls.filter(([url]) => url === '/api/v1/lessons').length;
@@ -1143,6 +1164,7 @@ describe('MemoryPage — Lessons Learned', () => {
     routeGets({ lessons: () => [lesson()] });
     post.mockResolvedValue({ data: lesson({ status: 'DISMISSED' }) } as never);
     ui();
+    await openLessons();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
 
@@ -1157,6 +1179,7 @@ describe('MemoryPage — Lessons Learned', () => {
       lessons: () => [lesson({ status: 'VERIFIED', memoryFactId: 'fact-1' })],
     });
     ui();
+    await openLessons();
 
     expect(
       await screen.findByText('Require a PO number before quoting'),
@@ -1165,5 +1188,138 @@ describe('MemoryPage — Lessons Learned', () => {
     expect(within(card).getByText('Verified')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Verify & Promote' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// F-02: full memory explorer tabs + keyword search.
+// ---------------------------------------------------------------------------
+describe('MemoryPage — explorer tabs and keyword search (F-02)', () => {
+  function relation(over: Record<string, unknown> = {}) {
+    return {
+      id: 'r1',
+      fromEntityId: 'e1',
+      predicate: 'WORKS_ON',
+      toEntityId: 'e2',
+      status: 'ACTIVE',
+      origin: 'OPERATOR',
+      sensitivity: 'INTERNAL',
+      confidence: 0.9,
+      validFrom: '2026-12-01T09:00:00Z',
+      validTo: null,
+      ...over,
+    };
+  }
+
+  it('exposes the five explorer tabs', async () => {
+    routeGets({});
+    ui();
+
+    for (const label of ['Entities', 'Relations', 'Facts', 'Assertions', 'Lessons Learned']) {
+      expect(await screen.findByRole('tab', { name: label })).toBeInTheDocument();
+    }
+  });
+
+  it('lists active relations with entity names on the Relations tab', async () => {
+    routeGets({
+      entities: () => [
+        entity({ id: 'e1', displayName: 'Happy' }),
+        entity({ id: 'e2', canonicalKey: 'project:aria', displayName: 'Aria Project' }),
+      ],
+      relations: () => [relation()],
+    });
+    ui();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Relations' }));
+
+    expect(await screen.findByText('WORKS_ON')).toBeInTheDocument();
+    expect(await screen.findByText('Happy')).toBeInTheDocument();
+    expect(screen.getByText('Aria Project')).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('/api/v1/memory/relations', {
+      params: { status: 'ACTIVE' },
+    });
+  });
+
+  it('lists global facts with entity labels on the Facts tab', async () => {
+    routeGets({
+      entities: () => [entity({ id: 'e1', displayName: 'Happy' })],
+      facts: () => [fact({ entityId: 'e1', factKey: 'timezone', valueText: 'UTC' })],
+    });
+    ui();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Facts' }));
+
+    expect(await screen.findByText('timezone')).toBeInTheDocument();
+    expect(screen.getByText('UTC')).toBeInTheDocument();
+    expect(screen.getAllByText('Happy').length).toBeGreaterThan(0);
+    expect(get).toHaveBeenCalledWith('/api/v1/memory/facts', {
+      params: { status: 'ACTIVE' },
+    });
+  });
+
+  it('lists the global audit timeline on the Assertions tab', async () => {
+    routeGets({
+      assertions: () => [
+        {
+          id: 'a1',
+          subjectType: 'ENTITY',
+          subjectId: 'e1',
+          action: 'CREATE',
+          actorType: 'OPERATOR',
+          actorRef: 'local-operator',
+          sourceRef: 'dashboard',
+          beforeJson: null,
+          afterJson: null,
+          createdAt: '2026-12-01T09:00:00Z',
+        },
+      ],
+    });
+    ui();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Assertions' }));
+
+    expect(await screen.findByText('CREATE')).toBeInTheDocument();
+    expect(screen.getByText(/local-operator/)).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('/api/v1/memory/assertions', { params: {} });
+  });
+
+  it('passes the keyword search to the entity API and shows matching rows', async () => {
+    routeGets({
+      entities: (_status, q) =>
+        q === 'happy' ? [entity({ displayName: 'Happy' })] : [
+          entity({ id: 'e2', displayName: 'Other' }),
+        ],
+    });
+    ui();
+    await screen.findByText('Other');
+
+    fireEvent.change(screen.getByLabelText('Search memory'), { target: { value: 'happy' } });
+
+    expect(await screen.findByText('Happy')).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith('/api/v1/memory/entities', {
+      params: { status: 'ACTIVE', q: 'happy' },
+    });
+  });
+
+  it('passes the keyword search to relations, facts and assertions APIs', async () => {
+    routeGets({});
+    ui();
+    fireEvent.change(screen.getByLabelText('Search memory'), { target: { value: 'urgent' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Relations' }));
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/v1/memory/relations', {
+        params: { status: 'ACTIVE', q: 'urgent' },
+      }),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Facts' }));
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/v1/memory/facts', {
+        params: { status: 'ACTIVE', q: 'urgent' },
+      }),
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'Assertions' }));
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/v1/memory/assertions', {
+        params: { q: 'urgent' },
+      }),
+    );
   });
 });

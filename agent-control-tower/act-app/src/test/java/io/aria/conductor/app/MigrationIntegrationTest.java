@@ -191,14 +191,20 @@ class MigrationIntegrationTest extends BaseH2IntegrationTest {
                 .as("(slug, version) must be unique")
                 .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
 
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbcTemplate.update(
-                        "INSERT INTO workflow_runs (id, definition_id, definition_slug, definition_version, "
-                                + "title, status, triggered_by, created_at, updated_at) "
-                                + "VALUES (?, ?, 'probe', 1, 'Orphan', 'PENDING', 'USER', "
-                                + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-                        UUID.randomUUID().toString(), UUID.randomUUID().toString()))
-                .as("workflow_runs.definition_id must reference workflow_definitions")
-                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        // V95 drops fk_wf_runs_def so a safe definition delete keeps historical runs:
+        // runs carry their own slug/version snapshot, and the active-run guard lives in
+        // the service rather than in a schema constraint.
+        String orphanDefinitionId = UUID.randomUUID().toString();
+        String orphanRunId = UUID.randomUUID().toString();
+        jdbcTemplate.update("INSERT INTO workflow_runs (id, definition_id, definition_slug, definition_version, "
+                        + "title, status, triggered_by, created_at, updated_at) "
+                        + "VALUES (?, ?, 'probe', 1, 'Orphan', 'PENDING', 'USER', "
+                        + "CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+                orphanRunId, orphanDefinitionId);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM workflow_runs WHERE id = ?", Integer.class, orphanRunId))
+                .as("a historical run survives without its definition row (V95)")
+                .isEqualTo(1);
     }
 
     /**

@@ -218,6 +218,15 @@ export interface KnowledgeItem {
   status: KnowledgeStatus;
   sensitivity: string;
   createdAt: string;
+  latestVersion?: {
+    id?: string;
+    version?: string;
+    status?: string;
+    content: string | null;
+    yamlContent?: string | null;
+    createdAt?: string;
+    approvedAt?: string | null;
+  } | null;
 }
 
 export interface ToolCall {
@@ -251,6 +260,7 @@ export interface KnowledgeVersion {
   version: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
   content: string | null;
+  yamlContent?: string | null;
   createdAt: string;
   approvedAt: string | null;
 }

@@ -51,18 +51,35 @@ export function AriaMessage({
           className={`ai-msg-bubble max-w-[88%] min-w-0 rounded-2xl border px-3 py-2 text-sm leading-[22px] break-words text-card-foreground ${item.kind === 'assistant' && item.error ? 'ai-msg-bubble-error border-destructive/45 bg-destructive/10' : 'border-border bg-none bg-muted'}`}
         >
           {item.kind === 'user' && item.attachments && item.attachments.length > 0 && (
-            // The turn's images, drawn from the client's own object URLs: nothing
+            // The turn's files, drawn from the client's own object URLs: nothing
             // about the bytes is ever persisted or restored, so a re-read
             // transcript shows text only.
             <div className="ai-msg-attachments mb-2 flex flex-wrap gap-1.5">
-              {item.attachments.map((attachment) => (
-                <img
-                  key={attachment.previewUrl}
-                  src={attachment.previewUrl}
-                  alt={attachment.filename}
-                  className="ai-msg-attachment-thumb size-16 rounded-md border border-border object-cover"
-                />
-              ))}
+              {item.attachments.map((attachment) =>
+                attachment.mimeType.startsWith('image/') ? (
+                  <img
+                    key={attachment.previewUrl}
+                    src={attachment.previewUrl}
+                    alt={attachment.filename}
+                    className="ai-msg-attachment-thumb size-16 rounded-md border border-border object-cover"
+                  />
+                ) : (
+                  <span
+                    key={`${attachment.filename}-${attachment.previewUrl}`}
+                    className="ai-msg-attachment-file inline-flex max-w-56 flex-col rounded-md border border-border bg-background px-2 py-1 text-xs leading-[18px] text-card-foreground"
+                    title={attachment.textPreview || attachment.filename}
+                  >
+                    <span className="ai-attachment-name truncate font-medium">
+                      {attachment.filename}
+                    </span>
+                    {attachment.textPreview && (
+                      <span className="ai-msg-attachment-preview truncate text-[11px] text-muted-foreground">
+                        {attachment.textPreview}
+                      </span>
+                    )}
+                  </span>
+                ),
+              )}
             </div>
           )}
           {item.kind === 'assistant' && item.error === true && remedy !== null && (

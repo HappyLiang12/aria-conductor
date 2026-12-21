@@ -1,30 +1,80 @@
 import type { AriaAttachmentPayload } from '../api/aria';
 
 export const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
+export const ALLOWED_TEXT_EXTENSIONS = ['.txt', '.md', '.json', '.yaml', '.yml', '.csv', '.log'];
 export const MAX_ATTACHMENTS = 5;
 export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const MAX_TEXT_BYTES = 1024 * 1024;
 export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 const DOWNSCALE_EDGE = 2048;
 const DOWNSCALE_BYTES = 1.5 * 1024 * 1024;
+
+const TEXT_MIME_BY_EXTENSION: Record<string, string> = {
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.yaml': 'application/yaml',
+  '.yml': 'application/yaml',
+  '.csv': 'text/csv',
+  '.log': 'text/plain',
+};
+
+const TEXT_MIME_TYPES = new Set(Object.values(TEXT_MIME_BY_EXTENSION));
 
 export interface PendingImage {
   id: string;
   filename: string;
   mimeType: string;
   dataBase64: string;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
   previewUrl: string;
   bytes: number;
+  kind?: 'image' | 'text';
+  textPreview?: string;
+}
+
+export function extensionOf(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  return dot < 0 ? '' : filename.slice(dot).toLowerCase();
+}
+
+export function isImageMime(mimeType: string): boolean {
+  return ALLOWED_MIME.includes(mimeType.toLowerCase());
+}
+
+export function isTextAttachment(file: File): boolean {
+  return ALLOWED_TEXT_EXTENSIONS.includes(extensionOf(file.name));
+}
+
+export function isTextMime(mimeType: string): boolean {
+  return TEXT_MIME_TYPES.has(mimeType.toLowerCase());
+}
+
+/** The canonical MIME sent to the backend for a supported file, or null when unsupported. */
+export function mimeForFile(file: File): string | null {
+  const declared = (file.type || '').toLowerCase();
+  if (isImageMime(declared)) return declared;
+  if (isTextAttachment(file)) {
+    return TEXT_MIME_BY_EXTENSION[extensionOf(file.name)] ?? 'text/plain';
+  }
+  if (isTextMime(declared)) return declared;
+  return null;
 }
 
 export function rejectionFor(files: File[]): string | null {
-  if (files.length > MAX_ATTACHMENTS) return `At most ${MAX_ATTACHMENTS} images per turn.`;
+  if (files.length > MAX_ATTACHMENTS) return `At most ${MAX_ATTACHMENTS} attachments per turn.`;
   for (const file of files) {
-    if (!ALLOWED_MIME.includes(file.type)) {
-      return 'Phase 1 supports images only (JPEG, PNG, WebP).';
+    const declared = (file.type || '').toLowerCase();
+    if (isImageMime(declared)) {
+      if (file.size > MAX_IMAGE_BYTES) return 'Each image must be at most 4 MB.';
+      continue;
     }
-    if (file.size > MAX_IMAGE_BYTES) return 'Each image must be at most 4 MB.';
+    if (isTextAttachment(file)) {
+      if (file.size > MAX_TEXT_BYTES) return 'Each text file must be at most 1 MB.';
+      continue;
+    }
+    return 'Attachments must be images (JPEG, PNG, WebP) or text files (.txt, .md, .json, .yaml, .yml, .csv, .log).';
   }
   return null;
 }
@@ -36,8 +86,17 @@ function readBase64(blob: Blob): Promise<string> {
       const value = String(reader.result ?? '');
       resolve(value.slice(value.indexOf(',') + 1));
     };
-    reader.onerror = () => reject(reader.error ?? new Error('image read failed'));
+    reader.onerror = () => reject(reader.error ?? new Error('attachment read failed'));
     reader.readAsDataURL(blob);
+  });
+}
+
+function readText(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('text read failed'));
+    reader.readAsText(blob);
   });
 }
 
@@ -94,7 +153,32 @@ export async function prepareImage(file: File): Promise<PendingImage> {
     height,
     previewUrl: URL.createObjectURL(blob),
     bytes: blob.size,
+    kind: 'image',
   };
+}
+
+export async function prepareTextFile(file: File): Promise<PendingImage> {
+  const mimeType = TEXT_MIME_BY_EXTENSION[extensionOf(file.name)]
+    ?? ((file.type || '').toLowerCase() || 'text/plain');
+  const text = await readText(file);
+  const textPreview = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return {
+    id: crypto.randomUUID(),
+    filename: file.name,
+    mimeType,
+    dataBase64: await readBase64(file),
+    previewUrl: URL.createObjectURL(file),
+    bytes: file.size,
+    kind: 'text',
+    textPreview,
+  };
+}
+
+export async function prepareAttachment(file: File): Promise<PendingImage> {
+  const declared = (file.type || '').toLowerCase();
+  if (isImageMime(declared)) return prepareImage(file);
+  if (isTextAttachment(file)) return prepareTextFile(file);
+  throw new Error('Unsupported attachment');
 }
 
 export function toPayload(images: PendingImage[]): AriaAttachmentPayload[] {
@@ -102,7 +186,7 @@ export function toPayload(images: PendingImage[]): AriaAttachmentPayload[] {
     mimeType: image.mimeType,
     filename: image.filename,
     dataBase64: image.dataBase64,
-    width: image.width,
-    height: image.height,
+    ...(image.width !== undefined ? { width: image.width } : {}),
+    ...(image.height !== undefined ? { height: image.height } : {}),
   }));
 }

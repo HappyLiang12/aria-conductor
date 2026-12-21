@@ -5,6 +5,7 @@ import {
   archiveDefinition,
   cancelRun,
   createDefinition,
+  deleteDefinition,
   getDefinition,
   getRunDetail,
   listDefinitions,
@@ -29,6 +30,7 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { SectionCard } from '../components/layout/SectionCard';
 import { EmptyState } from '../components/layout/EmptyState';
 import { Button } from '../components/ui/button';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { WorkflowDefinitionCatalog } from '../components/workflows/WorkflowDefinitionCatalog';
 import {
   WorkflowDefinitionEditor,
@@ -74,6 +76,7 @@ export function WorkflowsPage() {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingDefinition, setEditingDefinition] = useState<WorkflowDefinition | null>(null);
   const [runTarget, setRunTarget] = useState<WorkflowDefinition | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WorkflowDefinition | null>(null);
 
   const definitionsQuery = useQuery({
     queryKey: queryKeys.workflowDefinitions(category, definitionStatus),
@@ -146,6 +149,18 @@ export function WorkflowsPage() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: (definition: WorkflowDefinition) =>
+      deleteDefinition(definition.id, definition.status === 'ACTIVE'),
+    onSuccess: () => {
+      setDeleteTarget(null);
+      invalidateDefinitions();
+    },
+    onError: () => {
+      setDeleteTarget(null);
+    },
+  });
+
   const startMutation = useMutation({
     mutationFn: ({ definition, inputs, title }: {
       definition: WorkflowDefinition;
@@ -212,6 +227,7 @@ export function WorkflowsPage() {
   const actionError = errorMessage(resumeMutation.error)
     ?? errorMessage(replayMutation.error)
     ?? errorMessage(cancelMutation.error);
+  const deleteError = errorMessage(deleteMutation.error);
 
   return (
     <PageFrame className="overflow-x-clip">
@@ -232,6 +248,14 @@ export function WorkflowsPage() {
           count={definitionsQuery.data?.length}
           meta="Filter by category and lifecycle status"
         >
+          {deleteError && (
+            <div
+              role="alert"
+              className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-[18px] text-destructive"
+            >
+              {deleteError}
+            </div>
+          )}
           <WorkflowDefinitionCatalog
             definitions={definitionsQuery.data ?? []}
             phase={queryPhase(definitionsQuery)}
@@ -243,6 +267,10 @@ export function WorkflowsPage() {
             onNew={openNewEditor}
             onEdit={openEditor}
             onRun={setRunTarget}
+            onDelete={(definition) => {
+              deleteMutation.reset();
+              setDeleteTarget(definition);
+            }}
           />
         </SectionCard>
 
@@ -344,6 +372,26 @@ export function WorkflowsPage() {
         onStart={(inputs, title) => {
           if (runTarget) startMutation.mutate({ definition: runTarget, inputs, title });
         }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete this workflow?"
+        danger
+        confirmLabel="Delete"
+        message={
+          <>
+            Delete <strong>{deleteTarget?.name}</strong> ({deleteTarget?.slug}@
+            {deleteTarget?.version})?{' '}
+            {deleteTarget?.status === 'ACTIVE'
+              ? 'This published revision will be deleted with force; runs still in flight block deletion.'
+              : 'Archived revisions with no active runs can be deleted; historical runs keep their snapshot.'}
+          </>
+        }
+        onConfirm={() => {
+          if (deleteTarget) deleteMutation.mutate(deleteTarget);
+        }}
+        onCancel={() => setDeleteTarget(null)}
       />
     </PageFrame>
   );

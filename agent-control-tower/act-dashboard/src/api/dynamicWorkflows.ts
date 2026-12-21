@@ -206,8 +206,8 @@ export async function updateDefinition(
   return data;
 }
 
-export async function deleteDefinition(id: string): Promise<void> {
-  await client.delete(`${DEFINITIONS}/${id}`);
+export async function deleteDefinition(id: string, force = false): Promise<void> {
+  await client.delete(`${DEFINITIONS}/${id}`, force ? { params: { force: true } } : undefined);
 }
 
 export async function validateYaml(yaml: string): Promise<WorkflowValidationResult> {

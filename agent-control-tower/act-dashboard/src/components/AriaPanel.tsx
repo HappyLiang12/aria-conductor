@@ -25,8 +25,10 @@ import { AriaThread } from './aria/AriaThread';
 import {
   MAX_ATTACHMENTS,
   MAX_IMAGE_BYTES,
+  MAX_TEXT_BYTES,
   MAX_TOTAL_BYTES,
-  prepareImage,
+  mimeForFile,
+  prepareAttachment,
   rejectionFor,
   toPayload,
   type PendingImage,
@@ -1070,6 +1072,7 @@ export function AriaPanel() {
         filename: image.filename,
         mimeType: image.mimeType,
         previewUrl: image.previewUrl,
+        ...(image.textPreview ? { textPreview: image.textPreview } : {}),
       }));
       dispatch({
         type: 'userSent',
@@ -1262,13 +1265,13 @@ export function AriaPanel() {
       return;
     }
     if (pendingImagesRef.current.length + list.length > MAX_ATTACHMENTS) {
-      setAttachmentError(`At most ${MAX_ATTACHMENTS} images per turn.`);
+      setAttachmentError(`At most ${MAX_ATTACHMENTS} attachments per turn.`);
       return;
     }
 
     // `allSettled`, not `all`: a batch where one file fails must not leak the
     // preview URLs the others already created.
-    const outcomes = await Promise.allSettled(list.map((file) => prepareImage(file)));
+    const outcomes = await Promise.allSettled(list.map((file) => prepareAttachment(file)));
     const prepared = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? [outcome.value] : []));
     prepared.forEach((image) => previewUrlsRef.current.add(image.previewUrl));
     const discardPrepared = () => {
@@ -1279,7 +1282,7 @@ export function AriaPanel() {
     };
     if (prepared.length !== list.length) {
       discardPrepared();
-      setAttachmentError('That image could not be read. Try another file.');
+      setAttachmentError('That attachment could not be read. Try another file.');
       return;
     }
 
@@ -1287,12 +1290,23 @@ export function AriaPanel() {
     const waiting = pendingImagesRef.current;
     if (waiting.length + prepared.length > MAX_ATTACHMENTS) {
       discardPrepared();
-      setAttachmentError(`At most ${MAX_ATTACHMENTS} images per turn.`);
+      setAttachmentError(`At most ${MAX_ATTACHMENTS} attachments per turn.`);
       return;
     }
-    if (prepared.some((image) => image.bytes > MAX_IMAGE_BYTES)) {
+    const tooBigImage = prepared.find(
+      (item) => item.mimeType.startsWith('image/') && item.bytes > MAX_IMAGE_BYTES,
+    );
+    if (tooBigImage) {
       discardPrepared();
       setAttachmentError('Each image must be at most 4 MB.');
+      return;
+    }
+    const tooBigText = prepared.find(
+      (item) => !item.mimeType.startsWith('image/') && item.bytes > MAX_TEXT_BYTES,
+    );
+    if (tooBigText) {
+      discardPrepared();
+      setAttachmentError('Each text file must be at most 1 MB.');
       return;
     }
     const totalBytes = waiting.reduce((sum, image) => sum + image.bytes, 0)
@@ -1609,10 +1623,12 @@ export function AriaPanel() {
               }}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
-                const pasted = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+                const pasted = Array.from(event.clipboardData.files).filter(
+                  (file) => mimeForFile(file) !== null,
+                );
                 if (pasted.length > 0) {
-                  // An image on the clipboard is an attachment, not text: keep
-                  // the composer's text as it is and let the chip report it.
+                  // An image or text file on the clipboard is an attachment, not
+                  // text: keep the composer's text as it is and let the chip report it.
                   event.preventDefault();
                   void addFiles(pasted);
                 }

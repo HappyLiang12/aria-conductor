@@ -130,7 +130,7 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
     }
 
     private String normalizeCron(String expression) {
-        return expression.trim().split("\\s+").length == 5 ? "0 " + expression : expression;
+        return ScheduledJobService.normalizeCronExpression(expression);
     }
 
     private void fireCallback(ScheduledJob job) {

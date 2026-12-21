@@ -335,7 +335,47 @@ function registerFolder(workspace, agentEnv) {
   });
 }
 
-function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt) {
+function normalizeRemoteMcpServerList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const servers = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    const url = typeof entry.url === 'string' ? entry.url.trim() : '';
+    if (!name || name.length > 120 || !url) continue;
+    try {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.host) continue;
+    } catch {
+      continue;
+    }
+    const headers = {};
+    if (entry.headers && typeof entry.headers === 'object' && !Array.isArray(entry.headers)) {
+      for (const [key, value] of Object.entries(entry.headers)) {
+        const headerName = typeof key === 'string' ? key.trim() : '';
+        if (headerName && typeof value === 'string' && value.length > 0) {
+          headers[headerName] = value;
+        }
+      }
+    }
+    servers.push({ name, url, headers });
+  }
+  return servers;
+}
+
+function nextRemoteMcpKey(baseName, usedKeys) {
+  const base = String(baseName || '').trim().replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120) || 'remote';
+  let candidate = base;
+  let index = 2;
+  while (candidate.toLowerCase() === 'aria' || usedKeys.has(candidate)) {
+    candidate = `${base}-${index}`;
+    index += 1;
+  }
+  usedKeys.add(candidate);
+  return candidate;
+}
+
+function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers) {
   const config = { $schema: 'https://opencode.ai/config.json' };
   const modelId = llm && typeof llm.model === 'string' && llm.model.trim()
     ? llm.model.trim() : null;
@@ -359,6 +399,19 @@ function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt) {
     config.mcp = {
       aria: { type: 'remote', url: mcpUrl.trim(), enabled: true },
     };
+  }
+  const remoteServers = normalizeRemoteMcpServerList(remoteMcpServers);
+  if (remoteServers.length > 0) {
+    if (!config.mcp || typeof config.mcp !== 'object' || Array.isArray(config.mcp)) {
+      config.mcp = {};
+    }
+    const usedKeys = new Set(Object.keys(config.mcp));
+    for (const server of remoteServers) {
+      const key = nextRemoteMcpKey(server.name, usedKeys);
+      const entry = { type: 'remote', url: server.url, enabled: true };
+      if (Object.keys(server.headers).length > 0) entry.headers = server.headers;
+      config.mcp[key] = entry;
+    }
   }
   if (typeof systemPrompt === 'string' && systemPrompt.trim() !== '') {
     const instructionsFile = '.aria-system-prompt.md';
@@ -709,6 +762,10 @@ async function handleStartSession(req, res) {
   const { workspace, persistent } = workspaceFor(runId, persistentFolder);
   const state = createTurnState();
   if (llm && typeof llm.apiKey === 'string') state.secrets.push(llm.apiKey);
+  const remoteMcpServers = normalizeRemoteMcpServerList(body.remoteMcpServers);
+  for (const server of remoteMcpServers) {
+    for (const value of Object.values(server.headers)) state.secrets.push(value);
+  }
 
   const session = {
     runId,
@@ -753,7 +810,7 @@ async function handleStartSession(req, res) {
 
   let modelId = null;
   try {
-    modelId = writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt);
+    modelId = writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
   } catch (error) {
     session.status = 'FAILED';
     session.finished = true;

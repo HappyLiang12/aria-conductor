@@ -19,6 +19,7 @@ public class WorkflowValidator {
     public static final String END = "END";
 
     private static final Pattern TOOL_REFERENCE = Pattern.compile("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$");
+    private static final Pattern MCP_SERVER_REFERENCE = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
 
     public void validate(WorkflowSpec spec) {
         if (spec == null) {
@@ -87,6 +88,14 @@ public class WorkflowValidator {
 
         if (!blank(node.next()) && !END.equals(node.next()) && !byId.containsKey(node.next())) {
             errors.add("node '" + id + "' next target '" + node.next() + "' is not defined");
+        }
+
+        List<String> mcpServers = node.mcpServers() == null ? List.of() : node.mcpServers();
+        for (String server : mcpServers) {
+            if (blank(server) || !MCP_SERVER_REFERENCE.matcher(server.trim()).matches()) {
+                errors.add("node '" + id + "' mcp_servers entry '" + server
+                        + "' must be a registered remote MCP server name or id");
+            }
         }
 
         List<RouteSpec> routes = node.routes() == null ? List.of() : node.routes();

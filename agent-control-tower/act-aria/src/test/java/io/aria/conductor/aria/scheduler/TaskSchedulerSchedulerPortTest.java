@@ -209,6 +209,28 @@ class TaskSchedulerSchedulerPortTest {
     }
 
     @Test
+    void schedule_acceptsCronMacro() {
+        doReturn(scheduledFuture).when(taskScheduler).schedule(any(Runnable.class), any(Trigger.class));
+        TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(
+                jobRepository, scheduledJobService, taskScheduler);
+
+        ScheduledJob job = new ScheduledJob();
+        job.setId("macro-daily");
+        job.setScheduleExpression("@daily");
+        job.setScheduleType("RECURRING");
+
+        assertEquals("macro-daily", port.schedule(job));
+
+        ArgumentCaptor<Trigger> trigger = ArgumentCaptor.forClass(Trigger.class);
+        verify(taskScheduler).schedule(any(Runnable.class), trigger.capture());
+        Instant reference = Instant.parse("2026-12-13T00:30:00Z");
+        Instant armed = trigger.getValue().nextExecution(
+                new SimpleTriggerContext(Clock.fixed(reference, ZoneId.of("UTC"))));
+        assertEquals(Instant.parse("2026-12-14T00:00:00Z"), armed);
+        port.cancel("macro-daily");
+    }
+
+    @Test
     void schedule_oneShotWithMalformedTimestamp_refuses() {
         TaskSchedulerSchedulerPort port = new TaskSchedulerSchedulerPort(jobRepository, scheduledJobService);
 

@@ -506,6 +506,8 @@ export type JobCategory = 'REMINDER' | 'MONITOR' | 'BRIEF';
 
 export type JobStatus = 'ACTIVE' | 'PAUSED' | 'COMPLETED';
 
+export type JobTargetType = 'NOTIFICATION' | 'WORKFLOW';
+
 export interface ScheduledJob {
   id: string;
   scheduleType: ScheduleType;
@@ -514,6 +516,9 @@ export interface ScheduledJob {
   scheduleExpression: string;
   notificationTitle: string;
   notificationBody: string | null;
+  targetType?: JobTargetType;
+  workflowSlug?: string | null;
+  workflowInputsJson?: string | null;
   nextFireAt: string | null;
   lastFiredAt: string | null;
   status: JobStatus;
@@ -528,6 +533,9 @@ export interface CreateScheduledJobRequest {
   scheduleExpression: string;
   notificationTitle: string;
   notificationBody?: string;
+  targetType?: JobTargetType;
+  workflowSlug?: string | null;
+  workflowInputsJson?: string | null;
 }
 
 // === LLM Provider ===

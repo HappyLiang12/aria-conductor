@@ -82,6 +82,37 @@ class OrcaHttpClientTest {
     }
 
     @Test
+    void startSessionSendsRemoteMcpServersAndRedactsHeadersInToString(WireMockRuntimeInfo wm) {
+        String runId = "run-http-mcp";
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        OrcaHttpClient.RemoteMcpServerConfig secured = new OrcaHttpClient.RemoteMcpServerConfig(
+                "tools", "https://tools.example/mcp",
+                Map.of("Authorization", "Bearer remote-secret-123456"));
+        OrcaHttpClient.RemoteMcpServerConfig plain = new OrcaHttpClient.RemoteMcpServerConfig(
+                "homelab", "https://homelab.example/mcp", null);
+        OrcaHttpClient.RemoteMcpServerConfig blank = new OrcaHttpClient.RemoteMcpServerConfig(
+                " ", "https://skip.example/mcp", null);
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                runId, null, null, null, "hi", null, "http://aria/mcp", null, Map.of(),
+                null, null, null, List.of(secured, plain, blank));
+
+        client(wm, "").startSession(request);
+
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                .withRequestBody(matchingJsonPath("$.remoteMcpServers[0].name", equalTo("tools")))
+                .withRequestBody(matchingJsonPath("$.remoteMcpServers[0].url",
+                        equalTo("https://tools.example/mcp")))
+                .withRequestBody(matchingJsonPath("$.remoteMcpServers[0].headers.Authorization",
+                        equalTo("Bearer remote-secret-123456")))
+                .withRequestBody(matchingJsonPath("$.remoteMcpServers[1].name", equalTo("homelab")))
+                .withRequestBody(notMatching("(?s).*skip\\.example.*")));
+        assertThat(request.toString()).doesNotContain("remote-secret-123456");
+        assertThat(secured.toString()).doesNotContain("remote-secret-123456");
+    }
+
+    @Test
     void getSessionParsesToolCallsAndTokenUsage(WireMockRuntimeInfo wm) {
         String runId = "run-http-2";
         stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()

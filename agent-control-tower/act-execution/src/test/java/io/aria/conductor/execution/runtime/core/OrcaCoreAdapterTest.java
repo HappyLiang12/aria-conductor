@@ -14,6 +14,7 @@ import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.adk.TaskExecutionException;
 import io.aria.conductor.execution.git.GitTokenSource;
 import io.aria.conductor.execution.llm.LlmProperties;
+import io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolver;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.runtime.CoreEvent;
 import io.aria.conductor.execution.runtime.CoreResult;
@@ -274,6 +275,37 @@ class OrcaCoreAdapterTest {
                                 equalTo("wf-run-1")))
                         .withRequestBody(matchingJsonPath("$.nodeRunId",
                                 equalTo("node-run-1"))));
+    }
+
+    @Test
+    void forwardsResolvedRemoteMcpServersToTheRuntime() {
+        RemoteMcpForwardingResolver resolver = mock(RemoteMcpForwardingResolver.class);
+        UUID runId = UUID.randomUUID();
+        when(resolver.resolveForRun(any(), any())).thenReturn(List.of(
+                new OrcaHttpClient.RemoteMcpServerConfig("tools", "https://tools.example/mcp",
+                        Map.of("Authorization", "Bearer adp-secret-123456"))));
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"ok\"}")));
+        OrcaCoreAdapter withResolver = new OrcaCoreAdapter(client, properties, providers,
+                llmProperties, tokenSource, toolCalls, workflowNodeRuns,
+                java.time.Clock.systemUTC(), resolver);
+
+        CoreSession session = withResolver.open(handle(runId), spec(runId),
+                new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.remoteMcpServers[0].name",
+                                equalTo("tools")))
+                        .withRequestBody(matchingJsonPath("$.remoteMcpServers[0].headers.Authorization",
+                                equalTo("Bearer adp-secret-123456"))));
     }
 
     private static RuntimeHandle handle(UUID runId) {

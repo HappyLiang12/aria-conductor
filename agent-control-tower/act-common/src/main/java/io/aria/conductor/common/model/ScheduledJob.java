@@ -20,6 +20,9 @@ public class ScheduledJob {
     private String status;
     private String notificationTitle;
     private String notificationBody;
+    private String targetType;
+    private String workflowSlug;
+    private String workflowInputsJson;
     private Instant createdAt;
     private Instant updatedAt;
     private transient Consumer<String> onFireCallback;
@@ -48,6 +51,12 @@ public class ScheduledJob {
     public void setNotificationTitle(String notificationTitle) { this.notificationTitle = notificationTitle; }
     public String getNotificationBody() { return notificationBody; }
     public void setNotificationBody(String notificationBody) { this.notificationBody = notificationBody; }
+    public String getTargetType() { return targetType; }
+    public void setTargetType(String targetType) { this.targetType = targetType; }
+    public String getWorkflowSlug() { return workflowSlug; }
+    public void setWorkflowSlug(String workflowSlug) { this.workflowSlug = workflowSlug; }
+    public String getWorkflowInputsJson() { return workflowInputsJson; }
+    public void setWorkflowInputsJson(String workflowInputsJson) { this.workflowInputsJson = workflowInputsJson; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

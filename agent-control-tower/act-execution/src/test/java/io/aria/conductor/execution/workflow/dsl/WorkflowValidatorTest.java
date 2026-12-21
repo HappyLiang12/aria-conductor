@@ -145,6 +145,15 @@ class WorkflowValidatorTest {
     }
 
     @Test
+    void rejectsInvalidMcpServerEntry() {
+        NodeSpec node = new NodeSpec("a", NodeKind.AGENT, null, "worker", "do it", null, null,
+                null, null, null, "END", null, null, List.of("bad server!"));
+        assertThatThrownBy(() -> validator.validate(spec("a", node)))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("mcp_servers");
+    }
+
+    @Test
     void reportsEveryProblemInOneException() {
         WorkflowSpec spec = spec("missing-entry", agentNode("a", "nowhere"), agentNode("b", "nowhere"));
 

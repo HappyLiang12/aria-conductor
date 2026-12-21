@@ -211,9 +211,11 @@ public class CoreRuntimeConfiguration {
             OrcaProperties orcaProperties, LlmProviderRepository llmProviders,
             LlmProperties llmProperties, GitTokenSource gitTokenSource,
             ToolCallRepository toolCallRepository,
-            io.aria.conductor.common.repository.WorkflowNodeRunRepository workflowNodeRuns) {
+            io.aria.conductor.common.repository.WorkflowNodeRunRepository workflowNodeRuns,
+            io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolver remoteMcpResolver) {
         return new OrcaCoreAdapter(orcaHttpClient, orcaProperties, llmProviders,
-                llmProperties, gitTokenSource, toolCallRepository, workflowNodeRuns);
+                llmProperties, gitTokenSource, toolCallRepository, workflowNodeRuns,
+                Clock.systemUTC(), remoteMcpResolver);
     }
 
     @Bean

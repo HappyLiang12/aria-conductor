@@ -41,6 +41,15 @@ public class ScheduledJobEntity {
     @Column(name = "notification_body", columnDefinition = "TEXT")
     private String notificationBody;
 
+    @Column(name = "target_type", nullable = false, length = 32)
+    private String targetType = "NOTIFICATION";
+
+    @Column(name = "workflow_slug", length = 128)
+    private String workflowSlug;
+
+    @Column(name = "workflow_inputs_json", columnDefinition = "MEDIUMTEXT")
+    private String workflowInputsJson;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -71,6 +80,12 @@ public class ScheduledJobEntity {
     public void setNotificationTitle(String notificationTitle) { this.notificationTitle = notificationTitle; }
     public String getNotificationBody() { return notificationBody; }
     public void setNotificationBody(String notificationBody) { this.notificationBody = notificationBody; }
+    public String getTargetType() { return targetType; }
+    public void setTargetType(String targetType) { this.targetType = targetType; }
+    public String getWorkflowSlug() { return workflowSlug; }
+    public void setWorkflowSlug(String workflowSlug) { this.workflowSlug = workflowSlug; }
+    public String getWorkflowInputsJson() { return workflowInputsJson; }
+    public void setWorkflowInputsJson(String workflowInputsJson) { this.workflowInputsJson = workflowInputsJson; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

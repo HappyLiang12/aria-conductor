@@ -1,5 +1,5 @@
 # act-execution shard fragment 2 of 4 - a surefire includes file (one FQCN per line).
-# cost=6.12s  classes=55
+# cost=6.12s  classes=58
 # measured at 6370549 on Happy-Mac (MacBook Pro 14, Apple M5 Pro) (Apple M5 Pro 6P+12E (18 logical), 64GB unified)
 # by mvn clean test -Dspring.profiles.active=h2 (one process, idle box); regenerate with `node scripts/lane-plan.mjs gen`.
 
@@ -41,6 +41,7 @@ io.aria.conductor.execution.llm.LlmClientRetryDecoratorTest
 io.aria.conductor.execution.mcp.McpPropertiesTest
 io.aria.conductor.execution.mcp.RunMcpWiringTest
 io.aria.conductor.execution.mcp.registry.RemoteMcpClientTest
+io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolverTest
 io.aria.conductor.execution.mcp.registry.RemoteMcpServerServiceTest
 io.aria.conductor.execution.mcp.registry.RemoteMcpToolGatewayTest
 io.aria.conductor.execution.repository.ApprovalDecisionRepositoryTest
@@ -49,6 +50,8 @@ io.aria.conductor.execution.runtime.CoreTaskTest
 io.aria.conductor.execution.runtime.RunAdmissionBootstrapTest
 io.aria.conductor.execution.runtime.RunAdmissionPropertiesTest
 io.aria.conductor.execution.runtime.RunInputCoordinatorLiveParkTest
+io.aria.conductor.execution.runtime.core.OrcaCoreAdapterTest
+io.aria.conductor.execution.runtime.core.OrcaHttpClientTest
 io.aria.conductor.execution.tool.WorkspaceManagerTest
 io.aria.conductor.execution.workflow.dsl.WorkflowValidatorTest
 io.aria.conductor.execution.workflow.dsl.WorkflowYamlParserTest

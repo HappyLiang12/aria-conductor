@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   ChevronRight,
@@ -12,13 +12,25 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { getAgent } from '../api/agents';
+import { getAgent, updateAgent } from '../api/agents';
 import { listRuns, getRunProgress, pauseRun, resumeRun, cancelRun, injectRunMessage } from '../api/runs';
+import { listProviders } from '../api/llmProviders';
+import { getOrcaCapabilities } from '../api/orcaRuntime';
+import { presentError } from '../api/errorPresentation';
 import { RuntimeBadge } from './RuntimeBadge';
-import { RunErrorNotice } from './ErrorNotice';
+import { ErrorNotice, RunErrorNotice } from './ErrorNotice';
+import {
+  EMPTY_ORCA_ROUTING,
+  OrcaRoutingFields,
+  normalizeOrcaEffort,
+  normalizeWorktreeMode,
+  type OrcaRoutingValue,
+} from './OrcaRoutingFields';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
+import { Field } from './ui/field';
+import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { StatusBadge } from './StatusBadge';
 import { StateNotice } from './StateNotice';
@@ -31,7 +43,7 @@ import { displayAgentRole } from '../utils/agentRole';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { sanitizeTechnicalText } from '../utils/reference';
-import type { Agent, AgentHealthStatus, Run } from '../types';
+import type { Agent, AgentHealthStatus, CreateAgentRequest, Run } from '../types';
 
 /* -------------------------------------------------------------------------- */
 /*  Types & helpers                                                           */
@@ -312,6 +324,10 @@ export function AgentDrawer() {
   // or swap in a newer one while the dialog is open, so Confirm must resolve the
   // pinned id — never `activeRun`, which by then may name a different run.
   const [stopTarget, setStopTarget] = useState<{ runId: string; label: string } | null>(null);
+  const [editingRouting, setEditingRouting] = useState(false);
+  const [routing, setRouting] = useState<OrcaRoutingValue>(EMPTY_ORCA_ROUTING);
+  const [editModel, setEditModel] = useState('');
+  const [routingError, setRoutingError] = useState<unknown | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   // S11: client-side dedupe for pump watermark resets. Seq counters restart per
   // run, so the key must include the runId; clear when the drawer re-opens or
@@ -424,6 +440,36 @@ export function AgentDrawer() {
     queryFn: () => listRuns(),
     enabled: open && Boolean(agentId),
     refetchInterval: open ? 8000 : false,
+  });
+
+  const { data: orcaCapabilities } = useQuery({
+    queryKey: ['orca-capabilities'],
+    queryFn: () => getOrcaCapabilities(false),
+    enabled: open && editingRouting,
+    retry: false,
+  });
+
+  const { data: llmProviders } = useQuery({
+    queryKey: ['llm-providers'],
+    queryFn: listProviders,
+    enabled: open && editingRouting,
+    retry: false,
+  });
+
+  useEffect(() => {
+    setEditingRouting(false);
+    setRoutingError(null);
+  }, [open, agentId]);
+
+  const saveRoutingMutation = useMutation({
+    mutationFn: (req: Partial<CreateAgentRequest>) => updateAgent(agentId as string, req),
+    onSuccess: (updated: Agent) => {
+      queryClient.setQueryData(['agents', 'detail', agentId], updated);
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+      setRoutingError(null);
+      setEditingRouting(false);
+    },
+    onError: (err: unknown) => setRoutingError(err),
   });
 
   const agent = agentQuery.data;
@@ -641,6 +687,34 @@ export function AgentDrawer() {
   // CREW-F12: the API can serve `config` as a JSON string (the persisted column
   // is text), so parse it instead of rendering every value as "—".
   const agentConfig = useMemo(() => parseAgentConfig(agent?.config), [agent?.config]);
+
+  const openRoutingEditor = () => {
+    if (!agent) return;
+    setRouting({
+      orcaAgentId: agent.orcaAgentId ?? '',
+      orcaModelId: agent.orcaModelId ?? '',
+      orcaEffort: normalizeOrcaEffort(agent.orcaEffort),
+      worktreeMode: normalizeWorktreeMode(agent.worktreeMode),
+      worktreeSelector: agent.worktreeSelector ?? '',
+    });
+    setEditModel(agent.model ?? '');
+    setRoutingError(null);
+    setEditingRouting(true);
+  };
+
+  const saveRouting = () => {
+    if (!agentId) return;
+    setRoutingError(null);
+    const selector = routing.worktreeMode === 'EPHEMERAL' ? '' : routing.worktreeSelector.trim();
+    saveRoutingMutation.mutate({
+      model: editModel.trim(),
+      orcaAgentId: routing.orcaAgentId.trim(),
+      orcaModelId: routing.orcaModelId.trim(),
+      orcaEffort: routing.orcaEffort,
+      worktreeMode: routing.worktreeMode,
+      worktreeSelector: selector,
+    });
+  };
 
   const submitOrder = async () => {
     if (!order.trim() || !agent || !activeRun) return;
@@ -967,6 +1041,104 @@ export function AgentDrawer() {
                   </div>
                 </div>
               </div>
+
+              {/* Orca routing (create/edit) */}
+              <div className="section-h flex items-center gap-2 text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
+                Orca Routing
+                <span className="flex-1" />
+                {!editingRouting && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={openRoutingEditor}
+                  >
+                    Edit routing
+                  </Button>
+                )}
+              </div>
+              {editingRouting ? (
+                <div className="mb-3 flex flex-col gap-3" data-testid="agent-orca-edit-form">
+                  <OrcaRoutingFields
+                    idPrefix={`edit-agent-${agent.id}`}
+                    value={routing}
+                    onChange={setRouting}
+                    capabilities={orcaCapabilities}
+                    llmProviders={llmProviders ?? []}
+                    model={editModel}
+                    onModelChange={setEditModel}
+                  />
+                  <Field id={`edit-agent-model-${agent.id}`} label="Model (optional)">
+                    {(control) => (
+                      <Input
+                        {...control}
+                        value={editModel}
+                        maxLength={120}
+                        placeholder="e.g. gpt-4o-mini"
+                        onChange={(e) => setEditModel(e.target.value)}
+                      />
+                    )}
+                  </Field>
+                  {routingError != null && (
+                    <ErrorNotice
+                      presented={presentError(routingError, 'The agent routing could not be saved.')}
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      busy={saveRoutingMutation.isPending}
+                      onClick={saveRouting}
+                    >
+                      Save routing
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={saveRoutingMutation.isPending}
+                      onClick={() => {
+                        setEditingRouting(false);
+                        setRoutingError(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="mb-3 grid grid-cols-2 gap-1.5"
+                  data-testid="agent-orca-routing-summary"
+                >
+                  <div className="rounded-md border border-border bg-muted/20 p-2 text-xs leading-[18px]">
+                    <div className="text-muted-foreground">Orca CLI</div>
+                    <div className="min-w-0 break-all font-mono text-foreground">
+                      {agent.orcaAgentId || 'Default'}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/20 p-2 text-xs leading-[18px]">
+                    <div className="text-muted-foreground">Orca model</div>
+                    <div className="min-w-0 break-all font-mono text-foreground">
+                      {agent.orcaModelId || 'Default'}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/20 p-2 text-xs leading-[18px]">
+                    <div className="text-muted-foreground">Effort</div>
+                    <div className="min-w-0 break-all font-mono text-foreground">
+                      {normalizeOrcaEffort(agent.orcaEffort) || 'Default'}
+                    </div>
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/20 p-2 text-xs leading-[18px]">
+                    <div className="text-muted-foreground">Worktree policy</div>
+                    <div className="min-w-0 break-all font-mono text-foreground">
+                      {normalizeWorktreeMode(agent.worktreeMode)}
+                      {agent.worktreeSelector ? ` · ${agent.worktreeSelector}` : ''}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Assigned Skills */}
               <div className="section-h text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">

@@ -22,6 +22,7 @@ import { Textarea } from '../components/ui/textarea';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { ApprovalModeBadge } from '../components/approval/ApprovalModeBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { Badge } from '../components/ui/badge';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
 import { runRef, sanitizeTechnicalText } from '../utils/reference';
@@ -77,6 +78,46 @@ const DEGRADED_LABELS: Record<string, string> = {
 function reportedTokenCount(run: { totalTokensUsed: number | null; usageState?: string }): number | null {
   if (run.usageState === 'NOT_REPORTED' || run.usageState === 'NEVER_OBSERVED') return null;
   return run.totalTokensUsed;
+}
+
+/** Token label for an Orca-managed run whose runtime reported no usable usage. */
+const ORCA_MANAGED_TOKEN_LABEL = '— (Orca managed)';
+
+function isOrcaManagedRun(run: { orcaSessionId?: string | null; coreId?: string | null }): boolean {
+  return Boolean(run.orcaSessionId) || (run.coreId ?? '').toLowerCase() === 'orca';
+}
+
+/** Non-null when an Orca-managed run has no reported measurement; never a fake 0. */
+function orcaManagedTokenLabel(run: {
+  totalTokensUsed: number | null;
+  usageState?: string;
+  orcaSessionId?: string | null;
+  coreId?: string | null;
+}): string | null {
+  if (!isOrcaManagedRun(run)) return null;
+  const reported = reportedTokenCount(run);
+  if (reported === null || (reported === 0 && run.usageState !== 'REPORTED')) {
+    return ORCA_MANAGED_TOKEN_LABEL;
+  }
+  return null;
+}
+
+function runTokenCell(run: {
+  totalTokensUsed: number | null;
+  usageState?: string;
+  orcaSessionId?: string | null;
+  coreId?: string | null;
+}): string {
+  return orcaManagedTokenLabel(run) ?? tokenUsageCell(reportedTokenCount(run));
+}
+
+function runTokenText(run: {
+  totalTokensUsed: number | null;
+  usageState?: string;
+  orcaSessionId?: string | null;
+  coreId?: string | null;
+}): string {
+  return orcaManagedTokenLabel(run) ?? tokenUsageText(reportedTokenCount(run));
 }
 
 /** Human label for a section id or degraded/dropped code; never an empty string. */
@@ -538,6 +579,18 @@ export function RunsPage() {
                     <StatusBadge status={run.status} />
                     <span className="text-xs text-muted-foreground" title={run.createdAt}>{formatTimestamp(run.createdAt)} · {getDuration(run)}</span>
                   </div>
+                  {run.orcaSessionId && (
+                    <div className="mt-1.5">
+                      <Badge
+                        variant="outline"
+                        data-testid={`orca-session-badge-${run.id}`}
+                        title={`Orca session ${run.orcaSessionId}`}
+                        className="max-w-full truncate border-primary/30 bg-primary/10 font-mono text-[11px] text-primary"
+                      >
+                        Orca · {run.orcaSessionId}
+                      </Badge>
+                    </div>
+                  )}
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <CopyReferenceButton variant="outline" size="xs" reference={runRef(run.id, 'run')} />
                     <Link to={`/runs?run=${encodeURIComponent(run.id)}`} className={buttonVariants({ variant: 'outline', size: 'xs' })}>Open run</Link>
@@ -595,11 +648,22 @@ export function RunsPage() {
                       data-testid={`run-row-${run.id}`}
                       className={`${expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}${flashRunId === run.id ? ' ring-2 ring-primary ring-inset' : ''}`}
                     >
-                      <td className={`${TD_CLASS} max-w-0 truncate font-medium text-foreground`} title={agentNameOf(run.agentId)}>{agentNameOf(run.agentId)}</td>
+                      <td className={`${TD_CLASS} max-w-0 truncate font-medium text-foreground`} title={agentNameOf(run.agentId)}>
+                        <span className="block truncate">{agentNameOf(run.agentId)}</span>
+                        {run.orcaSessionId && (
+                          <span
+                            data-testid={`orca-session-badge-${run.id}`}
+                            title={`Orca session ${run.orcaSessionId}`}
+                            className="mt-1 inline-block max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] leading-[16px] text-primary"
+                          >
+                            Orca · {run.orcaSessionId}
+                          </span>
+                        )}
+                      </td>
                       <td className={TD_CLASS}><RuntimeBadge core={runtimeOf(run).coreId} mode={runtimeOf(run).executionMode} /></td>
                       <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{run.iterationCount}</td>
-                      <td className={`${TD_CLASS} tabular-nums text-foreground`}>{tokenUsageCell(reportedTokenCount(run))}</td>
+                      <td className={`${TD_CLASS} tabular-nums text-foreground`}>{runTokenCell(run)}</td>
                       <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
@@ -670,7 +734,7 @@ export function RunsPage() {
   );
 }
 
-function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode' | 'approvalMode' | 'promptSeed'>; agentName: string }) {
+function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run, 'status' | 'totalTokensUsed' | 'usageState' | 'errorMessage' | 'errorSurface' | 'errorCode' | 'approvalMode' | 'promptSeed' | 'orcaSessionId' | 'coreId'>; agentName: string }) {
   // S3: live while RUNNING (5s), stops at terminal status.
   const live = run.status === 'RUNNING';
   const [trajCollapsed, setTrajCollapsed] = useState(false);
@@ -733,8 +797,20 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Tokens Used</span>
-              <strong className="font-medium text-foreground">{tokenUsageText(reportedTokenCount(run))}</strong>
+              <strong className="font-medium text-foreground">{runTokenText(run)}</strong>
             </div>
+            {run.orcaSessionId && (
+              <div className="detail-info-item flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Orca Session</span>
+                <strong
+                  className="min-w-0 truncate font-mono font-medium text-foreground"
+                  title={run.orcaSessionId}
+                  data-testid={`orca-session-detail-${runId}`}
+                >
+                  {run.orcaSessionId}
+                </strong>
+              </div>
+            )}
             {run.errorMessage && (
               <div className="detail-info-item error-detail block space-y-1">
                 <span className="text-muted-foreground">Error</span>
@@ -780,9 +856,10 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                     <span className="turn-role font-semibold uppercase">{turn.role}</span>
                     <span className="turn-number tabular-nums">#{turn.turnNumber}</span>
                     <span className="turn-tokens ml-auto tabular-nums">
-                      {reportedTokenCount(run) === null
-                        ? 'tokens not reported'
-                        : `${turn.inputTokens + turn.outputTokens} tokens`}
+                      {orcaManagedTokenLabel(run)
+                        ?? (reportedTokenCount(run) === null
+                          ? 'tokens not reported'
+                          : `${turn.inputTokens + turn.outputTokens} tokens`)}
                     </span>
                   </div>
                   <div className="turn-content mt-1 break-words text-foreground">{turn.content.slice(0, 200)}{turn.content.length > 200 ? '...' : ''}</div>

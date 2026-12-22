@@ -23,6 +23,12 @@ export type ExecutionMode = 'HOST' | 'SANDBOX' | 'REMOTE';
 /** How a Host run obtains its working directory (worktree default, Direct explicit). */
 export type WorkspaceMode = 'WORKTREE' | 'DIRECT';
 
+/** Orca-native reasoning effort forwarded to the runtime. */
+export type OrcaEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Orca worktree reuse policy. */
+export type WorktreeMode = 'EPHEMERAL' | 'PERSISTENT' | 'EXISTING';
+
 // === Approval mode (dashboard approval modes) ===
 /**
  * How much approval authority a dashboard run or kanban card grants.
@@ -55,6 +61,16 @@ export interface Agent {
   workspaceMode?: WorkspaceMode;
   workspacePath?: string;
   workspaceBaseRef?: string;
+  /** Orca-native routing: selected Orca agent id (null keeps the default). */
+  orcaAgentId?: string | null;
+  /** Orca-native routing: model id forwarded to the Orca runtime. */
+  orcaModelId?: string | null;
+  /** Orca-native routing: reasoning effort (low/medium/high/xhigh/max). */
+  orcaEffort?: OrcaEffort | string | null;
+  /** Worktree reuse policy: EPHEMERAL (default), PERSISTENT or EXISTING. */
+  worktreeMode?: WorktreeMode | string | null;
+  /** Optional worktree selector forwarded to the Orca runtime. */
+  worktreeSelector?: string | null;
   config?: Record<string, unknown>;
   healthStatus: AgentHealthStatus;
   createdAt: string;
@@ -105,6 +121,8 @@ export interface Run {
   coreId?: string | null;
   /** The frozen execution mode alongside the frozen core; nullability matches coreId. */
   executionMode?: string | null;
+  /** The Orca runtime session backing this run, when the runtime reported one. */
+  orcaSessionId?: string | null;
   /**
    * The approval authority the run was dispatched with. Absent/null on older
    * backends and legacy rows, which the backend reads as `ASK`.
@@ -289,6 +307,12 @@ export interface CreateAgentRequest {
   workspacePath?: string;
   /** Optional base ref; only meaningful for a worktree. */
   workspaceBaseRef?: string;
+  /** Orca-native routing selection. */
+  orcaAgentId?: string;
+  orcaModelId?: string;
+  orcaEffort?: OrcaEffort | '';
+  worktreeMode?: WorktreeMode;
+  worktreeSelector?: string;
   config?: Record<string, unknown>;
 }
 

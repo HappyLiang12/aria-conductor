@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Eraser, Sparkles, TriangleAlert } from 'lucide-react';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
+import { getOrcaCapabilities } from '../api/orcaRuntime';
+import { OrcaRoutingFields, type OrcaRoutingValue } from '../components/OrcaRoutingFields';
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
 import { listProviders } from '../api/llmProviders';
@@ -70,6 +72,7 @@ interface AddAgentForm {
   workspaceMode: WorkspaceMode;
   workspacePath: string;
   workspaceBaseRef: string;
+  orca: OrcaRoutingValue;
 }
 
 const EMPTY_FORM: AddAgentForm = {
@@ -85,6 +88,13 @@ const EMPTY_FORM: AddAgentForm = {
   workspaceMode: 'WORKTREE',
   workspacePath: '',
   workspaceBaseRef: '',
+  orca: {
+    orcaAgentId: '',
+    orcaModelId: '',
+    orcaEffort: '',
+    worktreeMode: 'EPHEMERAL',
+    worktreeSelector: '',
+  },
 };
 
 const EXECUTION_MODE_LABELS: Record<ExecutionMode, string> = {
@@ -229,6 +239,16 @@ export default function CrewPage() {
   const { data: adkProviders, isLoading: coreInventoryLoading } = useQuery({
     queryKey: ['adk-providers'],
     queryFn: listAdkProviders,
+  });
+
+  // Orca discovery: agents/models/worktrees feed the routing controls. Absent
+  // capabilities (runtime unreachable) leave the selectors on their defaults
+  // and custom input fallback instead of blocking agent creation.
+  const { data: orcaCapabilities } = useQuery({
+    queryKey: ['orca-capabilities'],
+    queryFn: () => getOrcaCapabilities(false),
+    enabled: dialogOpen,
+    retry: false,
   });
 
   // The live provider inventory is the only core list: no built-in fallback,
@@ -630,6 +650,20 @@ export default function CrewPage() {
         body.workspaceBaseRef = trimmedWorkspaceBaseRef;
       }
     }
+    // Orca-native routing: omitted when left on defaults so existing payloads
+    // stay byte-identical for callers that never touch these selectors.
+    const orcaAgentId = form.orca.orcaAgentId.trim();
+    const orcaModelId = form.orca.orcaModelId.trim();
+    const worktreeSelector = form.orca.worktreeSelector.trim();
+    if (orcaAgentId !== '') body.orcaAgentId = orcaAgentId;
+    if (orcaModelId !== '') body.orcaModelId = orcaModelId;
+    if (form.orca.orcaEffort !== '') body.orcaEffort = form.orca.orcaEffort;
+    if (form.orca.worktreeMode !== 'EPHEMERAL' || worktreeSelector !== '') {
+      body.worktreeMode = form.orca.worktreeMode;
+      if (form.orca.worktreeMode !== 'EPHEMERAL' && worktreeSelector !== '') {
+        body.worktreeSelector = worktreeSelector;
+      }
+    }
     createMutation.mutate(body);
   };
 
@@ -907,6 +941,16 @@ export default function CrewPage() {
                   </span>
                 </div>
               )}
+
+              <OrcaRoutingFields
+                idPrefix="add-agent"
+                value={form.orca}
+                onChange={(orca) => setForm((prev) => ({ ...prev, orca }))}
+                capabilities={orcaCapabilities}
+                llmProviders={provisionedProviders}
+                model={form.model}
+                onModelChange={(model) => setForm((prev) => ({ ...prev, model }))}
+              />
 
               <Field id="add-agent-core" label="Agent core">
                 {(control) => (

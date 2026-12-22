@@ -101,18 +101,75 @@ class OrcaRuntimeControllerTest extends WebMvcTestBase {
     }
 
     @Test
-    void unreachableRuntimeReturns503WithOperatorReadableMessage() throws Exception {
+    void unreachableRuntimeDegradesCapabilitiesTo200() throws Exception {
         when(client.getCapabilities(anyBoolean())).thenThrow(new TaskExecutionException(
                 TaskExecutionException.Cause.PROVIDER_ERROR,
                 "Orca runtime is unreachable at http://localhost:19478 (GET /capabilities: ConnectException)"));
 
         mvc.perform(get("/api/v1/runtime/orca/capabilities"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.runtimeState").value("unavailable"))
+                .andExpect(jsonPath("$.error").value(
+                        "Orca runtime is unreachable at http://localhost:19478"
+                                + " (GET /capabilities: ConnectException)"))
+                .andExpect(jsonPath("$.agents").isArray())
+                .andExpect(jsonPath("$.agents").isEmpty())
+                .andExpect(jsonPath("$.modelsByAgent").isMap())
+                .andExpect(jsonPath("$.modelsByAgent").isEmpty())
+                .andExpect(jsonPath("$.worktrees").isArray())
+                .andExpect(jsonPath("$.worktrees").isEmpty())
+                .andExpect(jsonPath("$.pairedDeviceCount").value(0));
+    }
+
+    @Test
+    void unreachableRuntimeDegradesMonitorTo200() throws Exception {
+        when(client.getMonitor()).thenThrow(new TaskExecutionException(
+                TaskExecutionException.Cause.PROVIDER_ERROR,
+                "Orca runtime is unreachable at http://localhost:19478 (GET /monitor: ConnectException)"));
+
+        mvc.perform(get("/api/v1/runtime/orca/monitor"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.runtimeState").value("unavailable"))
+                .andExpect(jsonPath("$.error").value(
+                        "Orca runtime is unreachable at http://localhost:19478"
+                                + " (GET /monitor: ConnectException)"))
+                .andExpect(jsonPath("$.worktrees").isArray())
+                .andExpect(jsonPath("$.worktrees").isEmpty())
+                .andExpect(jsonPath("$.agents").isArray())
+                .andExpect(jsonPath("$.agents").isEmpty())
+                .andExpect(jsonPath("$.workers").isArray())
+                .andExpect(jsonPath("$.workers").isEmpty())
+                .andExpect(jsonPath("$.memory").doesNotExist());
+    }
+
+    @Test
+    void timedOutRuntimeDegradesAndRedactsTheErrorMessage() throws Exception {
+        when(client.getMonitor()).thenThrow(new TaskExecutionException(
+                TaskExecutionException.Cause.TIMEOUT,
+                "Orca runtime GET /monitor timed out using token ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"));
+
+        mvc.perform(get("/api/v1/runtime/orca/monitor"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ok").value(false))
+                .andExpect(jsonPath("$.runtimeState").value("unavailable"))
+                .andExpect(jsonPath("$.error").value(
+                        "Orca runtime GET /monitor timed out using token [REDACTED]"));
+    }
+
+    @Test
+    void pairStillReturns503WhenRuntimeIsUnreachable() throws Exception {
+        when(client.createPairing(anyString(), anyBoolean())).thenThrow(new TaskExecutionException(
+                TaskExecutionException.Cause.PROVIDER_ERROR,
+                "Orca runtime is unreachable at http://localhost:19478 (POST /pair: ConnectException)"));
+
+        mvc.perform(post("/api/v1/runtime/orca/pair")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"address\":\"100.122.154.65\"}"))
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.status").value(503))
-                .andExpect(jsonPath("$.code").value("ORCA_RUNTIME_UNAVAILABLE"))
-                .andExpect(jsonPath("$.message").value(
-                        "Orca runtime is unreachable at http://localhost:19478"
-                                + " (GET /capabilities: ConnectException)"));
+                .andExpect(jsonPath("$.code").value("ORCA_RUNTIME_UNAVAILABLE"));
     }
 
     @Test

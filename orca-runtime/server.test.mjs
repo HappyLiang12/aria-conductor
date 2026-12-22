@@ -63,13 +63,16 @@ function main() {
   if (args[0] === 'agent' && args[1] === 'models') {
     const agent = valueAfter('--agent');
     if (!agent) {
-      print({ modelsByAgent: { opencode: [{ id: 'oc-model-1' }] } });
+      if (FLAGS.FAKE_GLOBAL_MODELS === 'present') {
+        print({ ok: true, result: { modelsByAgent: { opencode: [{ id: 'oc-model-1' }], qoder: [] } } });
+      }
+      print({ ok: true, result: { modelsByAgent: { opencode: [], qoder: [] } } });
     }
     if (agent === 'qoder') {
       if (FLAGS.FAKE_QODER_MODELS === 'fail') fail('models boom');
-      print({ agent: 'qoder', models: [{ id: 'qoder-efficient' }] });
+      print({ ok: true, result: { agent: 'qoder', origin: 'probe', models: [{ id: 'qoder-efficient' }] } });
     }
-    print({ agent, models: [{ id: agent + '-model' }] });
+    print({ ok: true, result: { agent, origin: 'probe', models: [{ id: 'oc-model-1' }] } });
   }
   if (args[0] === 'worktree' && args[1] === 'list') {
     if (FLAGS.FAKE_WORKTREE_LIST === 'fail') fail('worktree list boom');
@@ -99,7 +102,7 @@ function main() {
     print({ ok: true });
   }
   if (args[0] === 'worktree' && args[1] === 'ps') {
-    print({ processes: [{ id: 'proc-1' }] });
+    print({ ok: true, result: { worktrees: [{ id: 'proc-1' }] } });
   }
   if (args[0] === 'agent' && args[1] === 'list') {
     if (FLAGS.FAKE_MONITOR === 'partial') {
@@ -111,9 +114,9 @@ function main() {
       const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
       const count = nextCount('agent-list-count');
       const status = count >= completeAfter ? 'completed' : 'running';
-      print({ agents: [{ id: sessionId, agentId: FLAGS.FAKE_AGENT_ID || 'opencode', status }] });
+      print({ ok: true, result: { agents: [{ id: sessionId, agentId: FLAGS.FAKE_AGENT_ID || 'opencode', status }] } });
     }
-    print({ agents: [] });
+    print({ ok: true, result: { agents: [] } });
   }
   if (args[0] === 'agent' && args[1] === 'show') {
     fail('not found');
@@ -145,10 +148,22 @@ function main() {
       process.stdout.write('not-json\\n');
       process.exit(0);
     }
-    print({ workers: [] });
+    print({ ok: true, result: { workers: [] } });
   }
   if (args[0] === 'diagnostics' && args[1] === 'memory') {
-    print({ usedBytes: 1234 });
+    print({
+      ok: true,
+      result: {
+        app: {
+          main: { cpu: 0, memory: 0 },
+          renderer: { cpu: 0, memory: 0 },
+          other: { cpu: 0, memory: 83206144 },
+          cpu: 0,
+          memory: 83206144,
+          history: [],
+        },
+      },
+    });
   }
   fail('unhandled fake orca-ide command: ' + args.join(' '));
 }
@@ -392,18 +407,32 @@ test('GET /capabilities returns discovery data, redacts device secrets and cache
   }
 
   const modelsCalls = () => runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'models');
-  assert.equal(modelsCalls().length, 2);
+  assert.equal(modelsCalls().length, 3);
+  assert.deepEqual(modelsCalls()[0], ['agent', 'models', '--json']);
+  assert.deepEqual(modelsCalls()[1], ['agent', 'models', '--agent', 'opencode', '--json']);
+  assert.deepEqual(modelsCalls()[2], ['agent', 'models', '--agent', 'qoder', '--json']);
 
   const second = await runtime.request('GET', '/capabilities');
   assert.equal(second.status, 200);
   assert.equal(second.json.cachedAt, first.json.cachedAt);
-  assert.equal(modelsCalls().length, 2);
+  assert.equal(modelsCalls().length, 3);
 
   await delay(20);
   const refreshed = await runtime.request('GET', '/capabilities?refresh=true');
   assert.equal(refreshed.status, 200);
-  assert.equal(modelsCalls().length, 4);
+  assert.equal(modelsCalls().length, 6);
   assert.ok(Date.parse(refreshed.json.cachedAt) >= Date.parse(first.json.cachedAt));
+});
+
+test('GET /capabilities keeps combined models and only queries missing agents', async (t) => {
+  const runtime = await startRuntime(t, { env: { FAKE_GLOBAL_MODELS: 'present' } });
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.json.modelsByAgent.opencode, [{ id: 'oc-model-1' }]);
+  assert.deepEqual(response.json.modelsByAgent.qoder, [{ id: 'qoder-efficient' }]);
+  const modelsCalls = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'models');
+  assert.equal(modelsCalls.length, 2);
+  assert.deepEqual(modelsCalls[1], ['agent', 'models', '--agent', 'qoder', '--json']);
 });
 
 test('GET /capabilities degrades when status fails', async (t) => {
@@ -487,20 +516,29 @@ test('GET /monitor aggregates subcommands with graceful degradation', async (t) 
   const healthy = await runtime.request('GET', '/monitor');
   assert.equal(healthy.status, 200);
   assert.equal(healthy.json.ok, true);
-  assert.deepEqual(healthy.json.worktrees, { processes: [{ id: 'proc-1' }] });
+  assert.deepEqual(healthy.json.worktrees, { worktrees: [{ id: 'proc-1' }] });
   assert.deepEqual(healthy.json.agents, { agents: [] });
   assert.deepEqual(healthy.json.workers, { workers: [] });
-  assert.deepEqual(healthy.json.memory, { usedBytes: 1234 });
+  assert.deepEqual(healthy.json.memory, {
+    app: {
+      main: { cpu: 0, memory: 0 },
+      renderer: { cpu: 0, memory: 0 },
+      other: { cpu: 0, memory: 83206144 },
+      cpu: 0,
+      memory: 83206144,
+      history: [],
+    },
+  });
   assert.equal(typeof healthy.json.checkedAt, 'string');
 
   const partialRuntime = await startRuntime(t, { env: { FAKE_MONITOR: 'partial' } });
   const partial = await partialRuntime.request('GET', '/monitor');
   assert.equal(partial.status, 200);
   assert.equal(partial.json.ok, true);
-  assert.deepEqual(partial.json.worktrees, { processes: [{ id: 'proc-1' }] });
+  assert.deepEqual(partial.json.worktrees, { worktrees: [{ id: 'proc-1' }] });
   assert.deepEqual(partial.json.agents, { error: 'orca-ide exited with code 1' });
   assert.deepEqual(partial.json.workers, { error: 'orca-ide returned invalid JSON' });
-  assert.deepEqual(partial.json.memory, { usedBytes: 1234 });
+  assert.equal(partial.json.memory.app.memory, 83206144);
   const logs = partialRuntime.logs();
   assert.equal(`${logs.stdout}\n${logs.stderr}`.includes('MONITOR_STDERR_SECRET'), false);
   assert.equal(partial.text.includes('MONITOR_STDERR_SECRET'), false);

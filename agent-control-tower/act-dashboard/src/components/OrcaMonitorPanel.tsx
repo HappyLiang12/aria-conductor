@@ -70,6 +70,66 @@ function formatValue(value: unknown): string {
   }
 }
 
+function nonNegativeNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function formatMegabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  const rounded = mb >= 100 ? Math.round(mb) : Math.round(mb * 10) / 10;
+  return `${rounded} MB`;
+}
+
+function formatPercent(value: number | null): string {
+  if (value === null) return '—';
+  return `${Math.round(value * 10) / 10}%`;
+}
+
+interface MemorySummary {
+  totalBytes: number | null;
+  cpu: number | null;
+  mainBytes: number | null;
+  rendererBytes: number | null;
+  otherBytes: number | null;
+}
+
+function memorySummary(value: unknown): MemorySummary | null {
+  if (!isRecord(value)) return null;
+  const app = isRecord(value.app) ? value.app : null;
+  const scope = app ?? value;
+  const structured = Boolean(app)
+    || isRecord(value.main)
+    || isRecord(value.renderer)
+    || isRecord(value.other)
+    || 'cpu' in scope
+    || 'memory' in scope;
+  if (!structured) return null;
+  const partMemory = (key: 'main' | 'renderer' | 'other'): number | null => {
+    const nested = isRecord(scope[key]) ? scope[key] : (isRecord(value[key]) ? value[key] : null);
+    return (nested ? nonNegativeNumber(nested.memory) : null)
+      ?? nonNegativeNumber(value[`${key}Bytes`]);
+  };
+  const summary: MemorySummary = {
+    totalBytes: nonNegativeNumber(scope.memory)
+      ?? nonNegativeNumber(value.totalBytes)
+      ?? nonNegativeNumber(value.usedBytes),
+    cpu: nonNegativeNumber(scope.cpu) ?? nonNegativeNumber(value.cpu),
+    mainBytes: partMemory('main'),
+    rendererBytes: partMemory('renderer'),
+    otherBytes: partMemory('other'),
+  };
+  if (
+    summary.totalBytes === null
+    && summary.cpu === null
+    && summary.mainBytes === null
+    && summary.rendererBytes === null
+    && summary.otherBytes === null
+  ) {
+    return null;
+  }
+  return summary;
+}
+
 function ListSection({
   title,
   testId,
@@ -136,8 +196,17 @@ function ListSection({
 function MemorySection({ value }: { value: unknown }) {
   const error = sectionError(value);
   const list = error ? null : extractList(value, ['items', 'entries']);
-  const entries = !error && !list && isRecord(value)
+  const summary = !error && !list ? memorySummary(value) : null;
+  const entries = !error && !list && !summary && isRecord(value)
     ? Object.entries(value).filter(([key]) => key !== 'error')
+    : [];
+  const memoryRows: Array<[string, number]> = summary
+    ? ([
+        ['Total', summary.totalBytes],
+        ['Main', summary.mainBytes],
+        ['Renderer', summary.rendererBytes],
+        ['Other', summary.otherBytes],
+      ] as Array<[string, number | null]>).filter((row): row is [string, number] => row[1] !== null)
     : [];
 
   return (
@@ -148,6 +217,11 @@ function MemorySection({ value }: { value: unknown }) {
         </h3>
         {!error && list && (
           <Badge variant="outline" className="ml-auto tabular-nums">{list.length}</Badge>
+        )}
+        {!error && summary && (
+          <Badge variant="outline" className="ml-auto tabular-nums">
+            CPU {formatPercent(summary.cpu)}
+          </Badge>
         )}
       </div>
       {error ? (
@@ -163,6 +237,19 @@ function MemorySection({ value }: { value: unknown }) {
               </li>
             ))}
           </ul>
+        )
+      ) : summary ? (
+        memoryRows.length > 0 ? (
+          <dl data-testid="orca-monitor-memory-summary" className="m-0 mt-1.5 grid gap-1">
+            {memoryRows.map(([label, bytes]) => (
+              <div key={label} className="flex min-w-0 items-baseline justify-between gap-2 text-xs leading-[18px]">
+                <dt className="min-w-0 truncate text-muted-foreground">{label}</dt>
+                <dd className="m-0 font-mono tabular-nums text-foreground">{formatMegabytes(bytes)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="mt-1 text-xs leading-[18px] text-muted-foreground">No memory diagnostics reported.</p>
         )
       ) : entries.length > 0 ? (
         <dl className="m-0 mt-1.5 grid gap-1">

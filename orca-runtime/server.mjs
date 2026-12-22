@@ -496,9 +496,22 @@ function isPlainObjectMap(value) {
   return entries.every(([key, item]) => !metaKeys.has(key) && (Array.isArray(item) || asObject(item)));
 }
 
-function normalizeModelsByAgent(data) {
-  const obj = asObject(data);
-  if (!obj) {
+function envelopeCandidates(data) {
+  const found = [];
+  const visit = (node, depth) => {
+    const obj = asObject(node);
+    if (!obj || depth > 3 || found.includes(obj)) return;
+    found.push(obj);
+    for (const key of ['result', 'data', 'response']) {
+      if (asObject(obj[key])) visit(obj[key], depth + 1);
+    }
+  };
+  visit(data, 0);
+  return found;
+}
+
+function normalizeModelsByAgent(data, fallbackAgentId = null) {
+  if (!asObject(data)) {
     if (!Array.isArray(data)) return {};
     const mapped = {};
     for (const item of data) {
@@ -510,20 +523,33 @@ function normalizeModelsByAgent(data) {
     }
     return mapped;
   }
-  const explicit = asObject(obj.modelsByAgent);
-  if (explicit) return { ...explicit };
-  const agentName = firstString([obj.agentId, obj.agent]);
-  if (agentName) {
-    const models = obj.models ?? obj.available ?? obj.data;
-    return { [agentName]: Array.isArray(models) || asObject(models) ? models : [] };
+  for (const obj of envelopeCandidates(data)) {
+    const explicit = asObject(obj.modelsByAgent);
+    if (explicit) return { ...explicit };
+    const agentName = firstString([obj.agentId, obj.agent]);
+    if (agentName) {
+      const models = obj.models ?? obj.available ?? obj.data;
+      return { [agentName]: Array.isArray(models) || asObject(models) ? models : [] };
+    }
+    const agentsMap = asObject(obj.agents);
+    if (agentsMap) return { ...agentsMap };
+    if (Array.isArray(obj.models) && fallbackAgentId) {
+      return { [fallbackAgentId]: obj.models };
+    }
+    const modelsField = asObject(obj.models);
+    if (modelsField) return { ...modelsField };
+    if (isPlainObjectMap(obj)) return { ...obj };
   }
-  const agentsMap = asObject(obj.agents);
-  if (agentsMap) return { ...agentsMap };
-  const modelsField = asObject(obj.models);
-  if (modelsField) return { ...modelsField };
-  if (Array.isArray(obj.models)) return {};
-  if (isPlainObjectMap(obj)) return { ...obj };
   return {};
+}
+
+function agentHasModels(modelsByAgent, agentId) {
+  if (!Object.prototype.hasOwnProperty.call(modelsByAgent, agentId)) return false;
+  const value = modelsByAgent[agentId];
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return Boolean(value);
 }
 
 async function collectModelsByAgent(agentIds, options = {}) {
@@ -539,12 +565,12 @@ async function collectModelsByAgent(agentIds, options = {}) {
     anySuccess = true;
     modelsByAgent = normalizeModelsByAgent(global.data);
   }
-  const missing = agentIds.filter((id) => id && !Object.prototype.hasOwnProperty.call(modelsByAgent, id));
+  const missing = agentIds.filter((id) => id && !agentHasModels(modelsByAgent, id));
   for (const agentId of missing) {
     const perAgent = await runOrcaIde(['agent', 'models', '--agent', agentId, '--json'], { timeout: 20000 });
     if (!perAgent.ok) continue;
     anySuccess = true;
-    const normalized = normalizeModelsByAgent(perAgent.data);
+    const normalized = normalizeModelsByAgent(perAgent.data, agentId);
     if (normalized[agentId] !== undefined) {
       modelsByAgent[agentId] = normalized[agentId];
     } else {
@@ -658,10 +684,29 @@ async function handlePair(req, res) {
   sendJson(res, 200, payload);
 }
 
+function unwrapOrcaEnvelope(value) {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    const obj = asObject(current);
+    if (!obj) break;
+    const inner = asObject(obj.result);
+    if (!inner) break;
+    current = inner;
+  }
+  return current;
+}
+
 function monitorField(result) {
   if (!result) return { error: 'unavailable' };
   if (!result.ok) return { error: result.error || 'orca-ide failed' };
-  return result.data ?? null;
+  if (result.data === null || result.data === undefined) return null;
+  const unwrapped = unwrapOrcaEnvelope(result.data);
+  const obj = asObject(unwrapped);
+  if (obj && obj.ok === false) {
+    const detail = findStringField(obj, ['error', 'message']) || 'orca-ide reported failure';
+    return { error: detail };
+  }
+  return unwrapped ?? null;
 }
 
 async function handleMonitor(req, res) {

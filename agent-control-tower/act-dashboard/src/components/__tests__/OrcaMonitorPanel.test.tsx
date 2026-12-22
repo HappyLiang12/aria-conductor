@@ -55,6 +55,53 @@ describe('OrcaMonitorPanel', () => {
     expect(within(memory).getByText('1234')).toBeInTheDocument();
   });
 
+  it('renders worktree processes from unwrapped monitor payloads', async () => {
+    mockedMonitor.mockResolvedValue({
+      ok: true,
+      worktrees: { worktrees: [{ id: 'wt-1', path: '/orca-workspaces/aria-main', status: 'running' }] },
+      agents: { agents: [] },
+      workers: { workers: [] },
+      memory: { usedBytes: 1234 },
+      checkedAt: '2026-12-22T10:00:00Z',
+    });
+    ui();
+
+    const worktrees = await screen.findByTestId('orca-monitor-worktrees');
+    expect(within(worktrees).getByText('/orca-workspaces/aria-main')).toBeInTheDocument();
+    expect(within(worktrees).getByText(/status: running/)).toBeInTheDocument();
+  });
+
+  it('formats diagnostics memory as a MB/CPU summary card', async () => {
+    mockedMonitor.mockResolvedValue({
+      ok: true,
+      worktrees: { worktrees: [] },
+      agents: { agents: [] },
+      workers: { workers: [] },
+      memory: {
+        app: {
+          main: { cpu: 0, memory: 0 },
+          renderer: { cpu: 0, memory: 0 },
+          other: { cpu: 0, memory: 83206144 },
+          cpu: 0,
+          memory: 83206144,
+          history: [],
+        },
+      },
+      checkedAt: '2026-12-22T10:00:00Z',
+    });
+    ui();
+
+    const memory = await screen.findByTestId('orca-monitor-memory');
+    expect(within(memory).getByText('CPU 0%')).toBeInTheDocument();
+    const summary = within(memory).getByTestId('orca-monitor-memory-summary');
+    for (const label of ['Total', 'Main', 'Renderer', 'Other']) {
+      expect(within(summary).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(summary).getAllByText('79.4 MB')).toHaveLength(2);
+    expect(within(summary).getAllByText('0 MB')).toHaveLength(2);
+    expect(within(memory).queryByText(/"app":/)).not.toBeInTheDocument();
+  });
+
   it('degrades per-section errors without hiding healthy sections', async () => {
     mockedMonitor.mockResolvedValue({
       ok: true,

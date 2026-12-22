@@ -61,6 +61,37 @@ describe('orcaRuntime api', () => {
     await expect(getOrcaMonitor()).resolves.toEqual(payload);
     expect(get).toHaveBeenCalledWith('/api/v1/runtime/orca/monitor');
   });
+
+  it('getOrcaMonitor unwraps result envelopes from monitor subcommands', async () => {
+    const memory = {
+      app: {
+        main: { cpu: 0, memory: 0 },
+        renderer: { cpu: 0, memory: 0 },
+        other: { cpu: 0, memory: 83206144 },
+        cpu: 0,
+        memory: 83206144,
+        history: [],
+      },
+    };
+    get.mockResolvedValue({
+      data: {
+        ok: true,
+        worktrees: { ok: true, result: { worktrees: [{ id: 'wt-1' }] } },
+        agents: { ok: true, result: { agents: [] } },
+        workers: { ok: true, result: { workers: [{ id: 'w-1' }] } },
+        memory: { ok: true, result: memory },
+        checkedAt: '2026-12-22T10:00:00Z',
+      },
+    });
+
+    await expect(getOrcaMonitor()).resolves.toMatchObject({
+      ok: true,
+      worktrees: { worktrees: [{ id: 'wt-1' }] },
+      agents: { agents: [] },
+      workers: { workers: [{ id: 'w-1' }] },
+      memory,
+    });
+  });
 });
 
 describe('orcaRuntime payload helpers', () => {

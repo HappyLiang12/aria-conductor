@@ -663,6 +663,7 @@ public class RunService {
                 .coreId(binding == null ? null : binding.getCoreId())
                 .executionMode(binding == null || binding.getExecutionMode() == null
                         ? null : binding.getExecutionMode().name())
+                .orcaSessionId(run.getOrcaSessionId())
                 .approvalMode(effectiveApprovalMode(run.getApprovalMode()))
                 .createdAt(run.getCreatedAt())
                 .updatedAt(run.getUpdatedAt())

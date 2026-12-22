@@ -184,6 +184,18 @@ public interface RunRepository extends JpaRepository<Run, UUID> {
                                  @Param("terminal") List<RunStatus> terminal);
 
     /**
+     * Persists the Orca runtime session/terminal handle when a native turn launches.
+     * A single-column write avoids clobbering lifecycle columns written concurrently by
+     * the run coordinator.
+     */
+    @Modifying(clearAutomatically = true)
+    @Transactional
+    @Query("UPDATE Run r SET r.orcaSessionId = :orcaSessionId, r.updatedAt = :updatedAt WHERE r.id = :id")
+    int updateOrcaSessionId(@Param("id") UUID id,
+                            @Param("orcaSessionId") String orcaSessionId,
+                            @Param("updatedAt") Instant updatedAt);
+
+    /**
      * Persists the resolved iteration cap only while the run is still startable, so a
      * queued/cancelled run never receives the write.
      */

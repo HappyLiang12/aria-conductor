@@ -85,6 +85,21 @@ class OrcaHttpClientTest {
     }
 
     @Test
+    void startSessionParsesOrcaSessionIdHandle(WireMockRuntimeInfo wm) {
+        String runId = "run-http-orca-handle";
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"orcaSessionId\":\"term_handle_42\","
+                        + "\"status\":\"RUNNING\"}")));
+
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                runId, null, null, null, "hi", null, null, null, Map.of());
+        OrcaHttpClient.SessionResult result = client(wm, "").startSession(request);
+
+        assertThat(result.orcaSessionId()).isEqualTo("term_handle_42");
+    }
+
+    @Test
     void startSessionSendsRemoteMcpServersAndRedactsHeadersInToString(WireMockRuntimeInfo wm) {
         String runId = "run-http-mcp";
         stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()

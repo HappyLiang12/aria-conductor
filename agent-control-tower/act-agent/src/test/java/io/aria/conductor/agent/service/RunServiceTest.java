@@ -1343,4 +1343,18 @@ class RunServiceTest {
         assertThat(counts.get(RunStatus.PENDING)).isEqualTo((long) RunStatus.PENDING.ordinal());
         assertThat(counts.get(RunStatus.CANCELLED)).isEqualTo((long) RunStatus.CANCELLED.ordinal());
     }
+
+    @Test
+    void getRun_serializesThePersistedOrcaSessionId() {
+        UUID runId = UUID.randomUUID();
+        Run run = Run.builder()
+                .id(runId).agentId(UUID.randomUUID()).status(RunStatus.COMPLETED)
+                .orcaSessionId("term_handle_42").createdAt(Instant.now()).build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        when(progressEvents.findByRunIdOrderBySeqAsc(runId)).thenReturn(List.of());
+
+        RunResponse response = service.getRun(runId);
+
+        assertThat(response.getOrcaSessionId()).isEqualTo("term_handle_42");
+    }
 }

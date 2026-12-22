@@ -1,6 +1,7 @@
 package io.aria.conductor.execution.runtime.core;
 
 import io.aria.conductor.agent.repository.LlmProviderRepository;
+import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.model.WorkflowNodeRun;
@@ -57,6 +58,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
     private final WorkflowNodeRunRepository workflowNodeRuns;
     private final RemoteMcpForwardingResolver remoteMcpResolver;
     private final Clock clock;
+    private final RunRepository runRepository;
     private final AtomicReference<HealthCache> healthCache = new AtomicReference<>();
 
     public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
@@ -94,6 +96,15 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
             WorkflowNodeRunRepository workflowNodeRuns, Clock clock,
             RemoteMcpForwardingResolver remoteMcpResolver) {
+        this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
+                workflowNodeRuns, clock, remoteMcpResolver, null);
+    }
+
+    public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
+            LlmProviderRepository llmProviders, LlmProperties llmProperties,
+            GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
+            WorkflowNodeRunRepository workflowNodeRuns, Clock clock,
+            RemoteMcpForwardingResolver remoteMcpResolver, RunRepository runRepository) {
         this.client = Objects.requireNonNull(client, "client");
         this.properties = properties == null ? new OrcaProperties() : properties;
         this.llmProviders = llmProviders;
@@ -103,6 +114,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         this.workflowNodeRuns = workflowNodeRuns;
         this.remoteMcpResolver = remoteMcpResolver;
         this.clock = clock == null ? Clock.systemUTC() : clock;
+        this.runRepository = runRepository;
     }
 
     @Override
@@ -163,7 +175,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
                 persistentFolder, null, baseBranch, toolCallRepository,
                 resolveApiUrl(), workflow.workflowRunId(), workflow.nodeRunId(),
                 remoteMcpServers, spec.orcaAgentId(), spec.orcaModelId(),
-                spec.orcaEffort(), spec.worktreeSelector());
+                spec.orcaEffort(), spec.worktreeSelector(), runRepository);
     }
 
     private WorkflowContext resolveWorkflowContext(UUID runId) {

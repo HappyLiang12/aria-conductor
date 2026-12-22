@@ -75,6 +75,10 @@ public class Run {
     @Column(name = "worktree_selector", length = 512)
     private String worktreeSelector;
 
+    /** The Orca runtime session/terminal handle (outcome.handle) for this run, when native. */
+    @Column(name = "orca_session_id", length = 128)
+    private String orcaSessionId;
+
     @Builder.Default
     private int maxIterations = 50;
 

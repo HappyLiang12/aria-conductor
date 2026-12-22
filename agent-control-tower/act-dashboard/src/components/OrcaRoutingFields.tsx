@@ -163,6 +163,18 @@ export function OrcaRoutingFields({
         )}
       </Field>
 
+      {value.orcaAgentId === 'qoder' && (
+        <p
+          className="m-0 text-xs leading-[18px] text-muted-foreground"
+          data-testid={`${idPrefix}-orca-qoder-hint`}
+          role="note"
+        >
+          Qoder runs in terminal-only mode in Orca: output streams from a terminal session
+          instead of structured chat. Sign in to the Qoder CLI (qodercli) inside the runtime
+          before launching; authentication is required for every workspace.
+        </p>
+      )}
+
       {hasCatalog && !showCustomOrca ? (
         <Field id={`${idPrefix}-orca-model`} label="Orca model">
           {(control) => (

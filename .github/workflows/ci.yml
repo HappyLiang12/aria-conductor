@@ -59,6 +59,18 @@ jobs:
       - name: 'Startup checks: workspace roots + bridge freshness (pwsh)'
         run: pwsh -NoProfile -File scripts/lib/startup-checks.test.ps1
 
+  orca-runtime-tests:
+    name: Orca Runtime Contract Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run orca-runtime unit tests
+        run: node --test orca-runtime/server.test.mjs
+
   build:
     name: Build Backend
     runs-on: ubuntu-latest
@@ -288,3 +300,7 @@ jobs:
           '
       - name: Build frontend image
         run: docker build -t aria-frontend ./agent-control-tower/act-dashboard
+      - name: Build orca-runtime image
+        run: docker build -t aria-orca-runtime ./orca-runtime
+      - name: Real orca-ide CLI contract smoke test (90s timeout)
+        run: timeout 90s docker run --rm --entrypoint node aria-orca-runtime /app/contract-smoke.mjs

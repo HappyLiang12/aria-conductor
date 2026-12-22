@@ -30,6 +30,16 @@ function fail(message, code) {
   if (message) process.stderr.write(String(message) + '\\n');
   process.exit(code || 1);
 }
+function failJson(code, message) {
+  process.stdout.write(JSON.stringify({ ok: false, error: { code, message } }) + '\\n');
+  process.exit(1);
+}
+const WORKTREE_PREFIXES = ['path:', 'id:', 'identity:', 'folder:', 'name:', 'branch:', 'issue:'];
+function validWorktreeSelector(value) {
+  if (!value) return false;
+  if (value === 'active' || value === 'current') return true;
+  return WORKTREE_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
 function nextCount(name) {
   const file = path.join(__FAKE_STATE__, name);
   let n = 0;
@@ -122,11 +132,35 @@ function main() {
     fail('not found');
   }
   if (args[0] === 'agent' && args[1] === 'launch') {
+    const worktree = valueAfter('--worktree');
+    if (!validWorktreeSelector(worktree)) {
+      failJson('invalid_argument', 'worktree requires a selector prefix');
+    }
+    if (args.includes('--effort') && !args.includes('--model')) {
+      failJson('invalid_argument', '--effort requires --model');
+    }
     if (FLAGS.FAKE_LAUNCH === 'fail') {
       process.stderr.write('launch failed secret=LAUNCH_STDERR_SECRET\\n');
       process.exit(1);
     }
-    print({ sessionId: FLAGS.FAKE_SESSION_ID || 'orca-sess-1', status: 'running' });
+    if (FLAGS.FAKE_LAUNCH_JSON_ERROR === '1') {
+      failJson('auth_failed', 'bad credentials secret=JSON_SECRET_TOKEN');
+    }
+    if (FLAGS.FAKE_CAPABILITY_UNSUPPORTED === '1' && (args.includes('--model') || args.includes('--effort'))) {
+      failJson('capability_unsupported', 'OpenCode cannot safely start with a chosen model on this version. Update OpenCode to a supported release, or omit the model choice.');
+    }
+    const handle = FLAGS.FAKE_SESSION_ID || 'orca-sess-1';
+    print({
+      id: 'rpc-launch-uuid',
+      ok: true,
+      result: {
+        outcome: { kind: 'terminal', handle, paneKey: 'pane-1' },
+        worktreeId: 'repo-1::' + worktree,
+        receipt: { mode: 'terminal' },
+        prompt: { delivery: 'submit', outcome: 'handed-to-terminal' },
+        operationId: 'op-1',
+      },
+    });
   }
   if (args[0] === 'agent' && args[1] === 'read') {
     if (FLAGS.FAKE_AGENT_ID === 'qoder') fail('agent read should not be used for qoder');
@@ -137,11 +171,32 @@ function main() {
     });
   }
   if (args[0] === 'terminal' && args[1] === 'read') {
-    if (FLAGS.FAKE_AGENT_ID !== 'qoder') fail('terminal read unexpected for chat agent');
+    const handle = valueAfter('--terminal');
+    if (!handle) failJson('invalid_argument', 'terminal read requires --terminal <handle>');
+    if (args.includes('--id')) failJson('invalid_argument', 'terminal read does not accept --id');
+    const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
+    const count = nextCount('terminal-read-count');
+    const status = count >= completeAfter ? 'exited' : 'running';
+    const text = FLAGS.FAKE_AGENT_ID === 'qoder' ? 'qoder terminal text' : 'native assistant text';
     print({
-      output: 'qoder terminal text',
-      tools: [{ id: 'term-tool-1', name: 'shell', state: 'completed' }],
+      ok: true,
+      result: {
+        terminal: {
+          handle,
+          status,
+          tail: [text],
+          nextCursor: 'cursor-' + count,
+        },
+      },
     });
+  }
+  if (args[0] === 'terminal' && args[1] === 'close') {
+    const positional = args[2] && !args[2].startsWith('--') ? args[2] : null;
+    const handle = valueAfter('--terminal');
+    if (positional || !handle) {
+      failJson('invalid_argument', 'terminal close requires --terminal <handle>');
+    }
+    print({ ok: true, result: { closed: true, handle } });
   }
   if (args[0] === 'orchestration' && args[1] === 'worker-list') {
     if (FLAGS.FAKE_MONITOR === 'partial') {
@@ -536,7 +591,7 @@ test('GET /monitor aggregates subcommands with graceful degradation', async (t) 
   assert.equal(partial.status, 200);
   assert.equal(partial.json.ok, true);
   assert.deepEqual(partial.json.worktrees, { worktrees: [{ id: 'proc-1' }] });
-  assert.deepEqual(partial.json.agents, { error: 'orca-ide exited with code 1' });
+  assert.deepEqual(partial.json.agents, { error: 'orca-ide exited with code 1: agent list secret=[REDACTED]' });
   assert.deepEqual(partial.json.workers, { error: 'orca-ide returned invalid JSON' });
   assert.equal(partial.json.memory.app.memory, 83206144);
   const logs = partialRuntime.logs();
@@ -587,7 +642,7 @@ test('registerFolder uses repo add and the opencode path writes and removes a 06
   assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(token), false);
 });
 
-test('POST /sessions native orcaAgentId launches the agent, polls agent read and honors managed override', async (t) => {
+test('POST /sessions native orcaAgentId launches the agent, reads terminal output and honors managed override', async (t) => {
   const runtime = await startRuntime(t, {
     env: {
       FAKE_NATIVE: '1',
@@ -617,14 +672,8 @@ test('POST /sessions native orcaAgentId launches the agent, polls agent read and
   }, 8000, 'native session completion');
   assert.equal(finished.orcaSessionId, 'orca-sess-1');
   assert.equal(finished.outputText, 'native assistant text');
-  assert.equal(finished.toolCalls.length, 1);
-  assert.equal(finished.toolCalls[0].toolName, 'bash');
-  assert.equal(finished.toolCalls[0].status, 'COMPLETED');
-  assert.equal(finished.toolCalls[0].arguments, 'ls');
-  assert.equal(finished.toolCalls[0].result, 'ok');
-  assert.equal(finished.tokenUsage.inputTokens, 5);
-  assert.equal(finished.tokenUsage.outputTokens, 3);
-  assert.equal(finished.tokenUsage.totalTokens, 8);
+  assert.equal(finished.toolCalls.length, 0);
+  assert.equal(finished.tokenUsage, null);
 
   const log = runtime.readLog();
   const launchCalls = log.filter((args) => args[0] === 'agent' && args[1] === 'launch');
@@ -632,14 +681,18 @@ test('POST /sessions native orcaAgentId launches the agent, polls agent read and
   assert.deepEqual(launchCalls[0], [
     'agent', 'launch',
     '--agent', 'opencode',
-    '--worktree', 'wt-1',
+    '--worktree', 'path:wt-1',
     '--model', 'oc-model-1',
     '--effort', 'high',
     '--prompt', 'do native work',
     '--json',
   ]);
-  assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), true);
-  assert.equal(log.some((args) => args[0] === 'terminal' && args[1] === 'read'), false);
+  const terminalReads = log.filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.ok(terminalReads.length > 0);
+  assert.deepEqual(terminalReads[0], [
+    'terminal', 'read', '--terminal', 'orca-sess-1', '--json',
+  ]);
+  assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), false);
   const repoIndex = log.findIndex((args) => args[0] === 'repo' && args[1] === 'add');
   const launchIndex = log.findIndex((args) => args[0] === 'agent' && args[1] === 'launch');
   assert.ok(repoIndex >= 0 && repoIndex < launchIndex);
@@ -670,7 +723,7 @@ test('POST /sessions native orcaAgentId launches the agent, polls agent read and
   assert.equal(runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'launch').length, 1);
 });
 
-test('POST /sessions native qoder agent uses terminal read and maps tool entries', async (t) => {
+test('POST /sessions native qoder agent uses terminal read and parses terminal tail', async (t) => {
   const runtime = await startRuntime(t, {
     env: {
       FAKE_NATIVE: '1',
@@ -693,20 +746,21 @@ test('POST /sessions native qoder agent uses terminal read and maps tool entries
     return response.json && response.json.status === 'COMPLETED' ? response.json : null;
   }, 8000, 'qoder session completion');
   assert.equal(finished.outputText, 'qoder terminal text');
-  assert.equal(finished.toolCalls.length, 1);
-  assert.equal(finished.toolCalls[0].toolName, 'shell');
-  assert.equal(finished.toolCalls[0].status, 'COMPLETED');
+  assert.equal(finished.toolCalls.length, 0);
 
   const log = runtime.readLog();
   const launch = log.find((args) => args[0] === 'agent' && args[1] === 'launch');
   assert.deepEqual(launch, [
     'agent', 'launch',
     '--agent', 'qoder',
-    '--worktree', runtime.workspaceFor(runId),
+    '--worktree', `path:${runtime.workspaceFor(runId)}`,
     '--prompt', 'qoder task',
     '--json',
   ]);
-  assert.equal(log.filter((args) => args[0] === 'terminal' && args[1] === 'read').length > 0, true);
+  const terminalRead = log.find((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.deepEqual(terminalRead, [
+    'terminal', 'read', '--terminal', 'orca-sess-qoder', '--json',
+  ]);
   assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), false);
   assert.equal(fs.existsSync(path.join(runtime.workspaceFor(runId), '.aria-run-env.json')), false);
 });
@@ -734,6 +788,13 @@ test('POST /sessions stop cleans the run env file for a running native session',
   assert.equal(stopped.status, 200);
   assert.equal(stopped.json.stopped, true);
   assert.equal(fs.existsSync(envFile), false);
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-stop', '--json']);
   const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
   assert.equal(view.json.status, 'CANCELLED');
   await delay(150);
@@ -750,7 +811,133 @@ test('POST /sessions native launch failure returns 502 without leaking stderr se
   });
   assert.equal(started.status, 502);
   assert.equal(started.text.includes('LAUNCH_STDERR_SECRET'), false);
+  assert.match(started.json.error, /orca-ide exited with code 1/);
+  assert.match(started.json.error, /launch failed/);
+  assert.match(started.json.error, /\[REDACTED\]/);
   assert.equal(fs.existsSync(path.join(runtime.workspaceFor(runId), '.aria-run-env.json')), false);
   const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
   assert.equal(view.json.status, 'FAILED');
+});
+
+test('POST /sessions native launch surfaces parsed JSON errors with redaction', async (t) => {
+  const runtime = await startRuntime(t, { env: { FAKE_LAUNCH_JSON_ERROR: '1' } });
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId: 'run-json-error-1',
+    prompt: 'json fail',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 502);
+  assert.match(started.json.error, /auth_failed: bad credentials/);
+  assert.match(started.json.error, /\[REDACTED\]/);
+  assert.equal(started.text.includes('JSON_SECRET_TOKEN'), false);
+  const logs = runtime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes('JSON_SECRET_TOKEN'), false);
+});
+
+test('native launch normalizes bare worktree selectors to path: or id:', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: { FAKE_NATIVE: '1', FAKE_NATIVE_COMPLETE_AFTER: '1', FAKE_AGENT_ID: 'opencode' },
+  });
+  const cases = [
+    {
+      runId: 'run-norm-path',
+      selector: '/orca-workspaces/runs/run-norm-path',
+      expected: 'path:/orca-workspaces/runs/run-norm-path',
+    },
+    {
+      runId: 'run-norm-id',
+      selector: 'repo-1::/orca-workspaces/aria-main',
+      expected: 'id:repo-1::/orca-workspaces/aria-main',
+    },
+    { runId: 'run-norm-prefixed', selector: 'name:aria-main', expected: 'name:aria-main' },
+    { runId: 'run-norm-active', selector: 'active', expected: 'active' },
+  ];
+  for (const item of cases) {
+    const started = await runtime.request('POST', '/api/v1/sessions', {
+      runId: item.runId,
+      prompt: 'normalize selector',
+      orcaAgentId: 'opencode',
+      worktreeSelector: item.selector,
+    });
+    assert.equal(started.status, 202, `start ${item.runId}`);
+  }
+  const launches = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.equal(launches.length, cases.length);
+  cases.forEach((item, index) => {
+    const worktreeIndex = launches[index].indexOf('--worktree');
+    assert.ok(worktreeIndex >= 0);
+    assert.equal(launches[index][worktreeIndex + 1], item.expected, item.runId);
+  });
+});
+
+test('native launch omits --effort when no --model is provided', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: { FAKE_NATIVE: '1', FAKE_NATIVE_COMPLETE_AFTER: '1' },
+  });
+  const runId = 'run-effort-no-model';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'effort only',
+    orcaAgentId: 'opencode',
+    orcaEffort: 'high',
+  });
+  assert.equal(started.status, 202);
+  const launch = runtime.readLog().find((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.deepEqual(launch, [
+    'agent', 'launch',
+    '--agent', 'opencode',
+    '--worktree', `path:${runtime.workspaceFor(runId)}`,
+    '--prompt', 'effort only',
+    '--json',
+  ]);
+});
+
+test('native launch retries without --effort and --model on capability_unsupported', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_CAPABILITY_UNSUPPORTED: '1',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_AGENT_ID: 'opencode',
+    },
+  });
+  const runId = 'run-capability-fallback';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'fallback launch',
+    orcaAgentId: 'opencode',
+    orcaModelId: 'oc-model-1',
+    orcaEffort: 'high',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-1');
+  const launches = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.equal(launches.length, 3);
+  assert.equal(launches[0].includes('--model'), true);
+  assert.equal(launches[0].includes('--effort'), true);
+  assert.equal(launches[1].includes('--model'), true);
+  assert.equal(launches[1].includes('--effort'), false);
+  assert.equal(launches[2].includes('--model'), false);
+  assert.equal(launches[2].includes('--effort'), false);
+  const logs = `${runtime.logs().stdout}\n${runtime.logs().stderr}`;
+  assert.match(logs, /capability_unsupported/);
+  assert.match(logs, /fallback/i);
+});
+
+test('native launch prefers result.outcome.handle over the RPC envelope id', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_SESSION_ID: 'term_handle_42',
+    },
+  });
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId: 'run-handle-1',
+    prompt: 'handle extraction',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'term_handle_42');
+  assert.notEqual(started.json.orcaSessionId, 'rpc-launch-uuid');
 });

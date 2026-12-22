@@ -247,12 +247,16 @@ public class OrcaHttpClient implements AutoCloseable {
         if (errorMessage == null) {
             errorMessage = textOrNull(node, "error");
         }
+        String orcaSessionId = textOrNull(node, "orcaSessionId");
+        if (orcaSessionId == null) {
+            orcaSessionId = textOrNull(node, "orca_session_id");
+        }
         List<ToolCallData> toolCalls = parseToolCalls(node.get("toolCalls"));
         TokenUsage usage = parseUsage(node.get("tokenUsage"));
         if (usage == null) {
             usage = parseUsage(node.get("usage"));
         }
-        return new SessionResult(runId, status, outputText, errorMessage, toolCalls, usage);
+        return new SessionResult(runId, orcaSessionId, status, outputText, errorMessage, toolCalls, usage);
     }
 
     private List<ToolCallData> parseToolCalls(JsonNode array) {
@@ -548,8 +552,9 @@ public class OrcaHttpClient implements AutoCloseable {
         }
     }
 
-    public record SessionResult(String runId, String status, String outputText,
-            String errorMessage, List<ToolCallData> toolCalls, TokenUsage tokenUsage) {
+    public record SessionResult(String runId, String orcaSessionId, String status,
+            String outputText, String errorMessage, List<ToolCallData> toolCalls,
+            TokenUsage tokenUsage) {
 
         public SessionResult {
             toolCalls = toolCalls == null ? List.of() : List.copyOf(toolCalls);

@@ -2,6 +2,7 @@ package io.aria.conductor.execution.runtime.core;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.model.ToolCall;
 import io.aria.conductor.common.model.ToolCallStatus;
 import io.aria.conductor.execution.adk.TaskExecutionException;
@@ -78,10 +79,12 @@ public class OrcaCoreSession implements CoreSession {
     private final String orcaModelId;
     private final String orcaEffort;
     private final String worktreeSelector;
+    private final RunRepository runRepository;
 
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final Map<String, String> emittedStates = new ConcurrentHashMap<>();
     private final Map<String, Boolean> seenCalls = new ConcurrentHashMap<>();
+    private String lastPersistedOrcaSessionId;
 
     public OrcaCoreSession(String sessionId, UUID runId, OrcaHttpClient client,
             OrcaProperties properties, OrcaHttpClient.LlmConfig llm, Map<String, String> env,
@@ -121,6 +124,19 @@ public class OrcaCoreSession implements CoreSession {
             List<OrcaHttpClient.RemoteMcpServerConfig> remoteMcpServers,
             String orcaAgentId, String orcaModelId, String orcaEffort,
             String worktreeSelector) {
+        this(sessionId, runId, client, properties, llm, env, persistentFolder, repoUrl,
+                baseBranch, toolCallRepository, apiUrl, workflowRunId, nodeRunId,
+                remoteMcpServers, orcaAgentId, orcaModelId, orcaEffort, worktreeSelector, null);
+    }
+
+    public OrcaCoreSession(String sessionId, UUID runId, OrcaHttpClient client,
+            OrcaProperties properties, OrcaHttpClient.LlmConfig llm, Map<String, String> env,
+            String persistentFolder, String repoUrl, String baseBranch,
+            ToolCallRepository toolCallRepository, String apiUrl,
+            String workflowRunId, String nodeRunId,
+            List<OrcaHttpClient.RemoteMcpServerConfig> remoteMcpServers,
+            String orcaAgentId, String orcaModelId, String orcaEffort,
+            String worktreeSelector, RunRepository runRepository) {
         this.sessionId = sessionId;
         this.runId = runId;
         this.client = client;
@@ -139,6 +155,7 @@ public class OrcaCoreSession implements CoreSession {
         this.orcaModelId = blankToNull(orcaModelId);
         this.orcaEffort = blankToNull(orcaEffort);
         this.worktreeSelector = blankToNull(worktreeSelector);
+        this.runRepository = runRepository;
     }
 
     @Override
@@ -188,6 +205,7 @@ public class OrcaCoreSession implements CoreSession {
                 orcaEffort,
                 worktreeSelector);
         OrcaHttpClient.SessionResult current = client.startSession(request);
+        persistOrcaSessionId(current);
         ingest(current, events);
 
         while (!current.terminal() && !cancelled.get()) {
@@ -201,6 +219,7 @@ public class OrcaCoreSession implements CoreSession {
                 break;
             }
             current = client.getSession(runId.toString());
+            persistOrcaSessionId(current);
             ingest(current, events);
         }
 
@@ -217,6 +236,23 @@ public class OrcaCoreSession implements CoreSession {
         }
         emitUsage(current, events);
         return new CoreResult(sessionId, safeText(current.outputText()), usage(current), false, false);
+    }
+
+    private void persistOrcaSessionId(OrcaHttpClient.SessionResult result) {
+        if (runRepository == null || result == null) {
+            return;
+        }
+        String orcaSessionId = blankToNull(result.orcaSessionId());
+        if (orcaSessionId == null || orcaSessionId.equals(lastPersistedOrcaSessionId)) {
+            return;
+        }
+        try {
+            runRepository.updateOrcaSessionId(runId, orcaSessionId, Instant.now());
+            lastPersistedOrcaSessionId = orcaSessionId;
+        } catch (RuntimeException e) {
+            log.debug("Run {}: could not persist the Orca session id: {}", runId,
+                    CredentialRedactor.redact(safeMessage(e)));
+        }
     }
 
     private void sleepUntilNextPoll(Instant deadline) {

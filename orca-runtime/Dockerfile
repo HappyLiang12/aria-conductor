@@ -61,7 +61,9 @@ RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca &&
     git config --system --add safe.directory '*'
 
 COPY server.mjs /app/server.mjs
-RUN chmod 0644 /app/server.mjs && chown orca:orca /app/server.mjs
+COPY contract-smoke.mjs /app/contract-smoke.mjs
+RUN chmod 0644 /app/server.mjs /app/contract-smoke.mjs && \
+    chown orca:orca /app/server.mjs /app/contract-smoke.mjs
 
 COPY aria-upload /usr/local/bin/aria-upload
 COPY aria-cli-wrap /usr/local/bin/aria-cli-wrap

@@ -157,7 +157,7 @@ async function main() {
     console.log(`[contract-smoke] daemon ${daemon ? 'started' : 'already reachable'}`);
 
     workspace = fs.mkdtempSync(path.join('/tmp', 'orca-smoke-'));
-    const repoResult = run(['repo', 'add', '--path', workspace, '--json'], { timeout: 20000 });
+    const repoResult = run(['repo', 'add', '--path', workspace, '--kind', 'folder', '--json'], { timeout: 20000 });
     const repoJson = requireJson('orca-ide repo add', repoResult);
     if (repoJson.ok === false) {
       throw new Error(`orca-ide repo add returned ok=false: ${repoResult.stdout.trim().slice(0, 400)}`);

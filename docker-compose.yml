@@ -104,10 +104,17 @@ services:
       ORCA_BRIDGE_TOKEN: ${ORCA_BRIDGE_TOKEN:-}
       ORCA_WORKSPACES_ROOT: /orca-workspaces
       ORCA_RUNTIME_PORT: "19478"
+      ORCAD_PORT: "19477"
+      ORCA_PAIRING_ADDRESS: ${ORCA_PAIRING_ADDRESS:-}
     ports:
       - "127.0.0.1:${ORCA_RUNTIME_PORT:-19478}:19478"
+      - "${ORCAD_BIND_HOST:-127.0.0.1}:${ORCAD_PORT:-19477}:19477"
     volumes:
       - orca_workspaces:/orca-workspaces
+      - orca_profile:/home/orca/.config/orca
+      - orca_qoder:/home/orca/.qoder
+      - orca_opencode_config:/home/orca/.config/opencode
+      - orca_opencode_data:/home/orca/.local/share/opencode
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:19478/health || exit 1"]
       interval: 15s
@@ -123,6 +130,10 @@ volumes:
   knowledge_data:
   aria_workspaces:
   orca_workspaces:
+  orca_profile:
+  orca_qoder:
+  orca_opencode_config:
+  orca_opencode_data:
 
 networks:
   # Data plane: no route off the compose project. MariaDB is reachable only

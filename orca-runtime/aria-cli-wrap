@@ -1,0 +1,47 @@
+#!/bin/sh
+# aria-cli-wrap: run a CLI with per-run environment loaded from a 0600 JSON file
+# in the current working directory. Never logs values.
+# Usage: aria-cli-wrap <command> [args...]
+set -eu
+
+if [ "$#" -lt 1 ]; then
+  echo "aria-cli-wrap: usage: aria-cli-wrap <command> [args...]" >&2
+  exit 2
+fi
+
+ENV_FILE="${ARIA_RUN_ENV_FILE:-.aria-run-env.json}"
+
+if [ -f "$ENV_FILE" ]; then
+  EXPORTS="$(ARIA_RUN_ENV_FILE="$ENV_FILE" node -e '
+const fs = require("fs");
+const allowed = new Set([
+  "GITHUB_TOKEN",
+  "GH_TOKEN",
+  "GIT_ASKPASS",
+  "GIT_TERMINAL_PROMPT",
+  "ARIA_API_URL",
+  "ARIA_WORKFLOW_RUN_ID",
+  "ARIA_NODE_RUN_ID",
+]);
+let data = null;
+try {
+  data = JSON.parse(fs.readFileSync(process.env.ARIA_RUN_ENV_FILE, "utf8"));
+} catch {
+  process.exit(0);
+}
+if (!data || typeof data !== "object" || Array.isArray(data)) process.exit(0);
+const q = String.fromCharCode(39);
+const quote = (value) => q + String(value).split(q).join(q + String.fromCharCode(92) + q + q) + q;
+for (const key of Object.keys(data)) {
+  if (!allowed.has(key)) continue;
+  const value = data[key];
+  if (typeof value !== "string" || value.length === 0) continue;
+  process.stdout.write("export " + key + "=" + quote(value) + String.fromCharCode(10));
+}
+')" || EXPORTS=""
+  if [ -n "$EXPORTS" ]; then
+    eval "$EXPORTS"
+  fi
+fi
+
+exec "$@"

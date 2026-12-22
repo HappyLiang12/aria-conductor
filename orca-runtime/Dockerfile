@@ -4,8 +4,9 @@
 
 FROM mcr.microsoft.com/playwright:v1.52.0-noble
 
-ARG ORCA_VERSION=1.4.310
+ARG ORCA_VERSION=1.4.318
 ARG ORCA_SERVER_URL=https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-x64.tar.gz
+ARG QODERCLI_VERSION=1.2.2
 ARG INSTALL_GH=true
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -45,12 +46,17 @@ RUN mkdir -p /opt/orca-server && \
 # OpenCode CLI used to execute each session turn.
 RUN npm install -g opencode-ai && opencode --version
 
+# Qoder CLI used by Orca's native qoder agent (detected by `orca-ide agent installed`).
+RUN npm install -g "@qoder-ai/qodercli@${QODERCLI_VERSION}" && qodercli --version
+
 # Global Playwright package matching the base image's preinstalled Chromium so
 # sandboxed agents can require('playwright') immediately via NODE_PATH.
 RUN npm install -g playwright@1.52.0 && node -e "require('playwright')"
 
 RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca && \
-    mkdir -p /orca-workspaces/aria-main /orca-workspaces/runs /app && \
+    mkdir -p /orca-workspaces/aria-main /orca-workspaces/runs /app \
+        /home/orca/.config/orca /home/orca/.qoder \
+        /home/orca/.config/opencode /home/orca/.local/share/opencode && \
     chown -R orca:orca /orca-workspaces /home/orca /app && \
     git config --system --add safe.directory '*'
 
@@ -58,7 +64,9 @@ COPY server.mjs /app/server.mjs
 RUN chmod 0644 /app/server.mjs && chown orca:orca /app/server.mjs
 
 COPY aria-upload /usr/local/bin/aria-upload
-RUN chmod 0755 /usr/local/bin/aria-upload && chown root:root /usr/local/bin/aria-upload
+COPY aria-cli-wrap /usr/local/bin/aria-cli-wrap
+RUN chmod 0755 /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap && \
+    chown root:root /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
 
 USER orca
 WORKDIR /app

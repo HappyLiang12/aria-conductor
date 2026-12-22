@@ -1,0 +1,718 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SERVER_PATH = path.join(__dirname, 'server.mjs');
+const WRAPPER_PATH = path.join(__dirname, 'aria-cli-wrap');
+const execFileAsync = promisify(execFile);
+
+const FAKE_ORCA_IDE = `#!/usr/bin/env node
+const fs = require('fs');
+const path = require('path');
+
+const FLAGS = __FAKE_FLAGS__;
+const args = process.argv.slice(2);
+const logFile = __FAKE_LOG__;
+if (logFile) fs.appendFileSync(logFile, JSON.stringify(args) + '\\n');
+
+function print(value) {
+  process.stdout.write(JSON.stringify(value) + '\\n');
+  process.exit(0);
+}
+function fail(message, code) {
+  if (message) process.stderr.write(String(message) + '\\n');
+  process.exit(code || 1);
+}
+function nextCount(name) {
+  const file = path.join(__FAKE_STATE__, name);
+  let n = 0;
+  try { n = Number(fs.readFileSync(file, 'utf8')) || 0; } catch {}
+  n += 1;
+  fs.writeFileSync(file, String(n));
+  return n;
+}
+function valueAfter(flag) {
+  const index = args.indexOf(flag);
+  return index >= 0 && index + 1 < args.length ? args[index + 1] : null;
+}
+
+function main() {
+  if (args[0] === 'serve') {
+    setInterval(() => {}, 1000);
+    return;
+  }
+  if (args[0] === '--version') {
+    process.stdout.write('1.4.318\\n');
+    return;
+  }
+  if (args[0] === 'status' && args[1] === '--json') {
+    if (FLAGS.FAKE_STATUS === 'fail') fail('status boom');
+    print({ version: '1.4.318', runtimeState: 'running' });
+  }
+  if (args[0] === 'agent' && args[1] === 'installed') {
+    if (FLAGS.FAKE_INSTALLED === 'fail') fail('installed boom');
+    print({ agents: [{ id: 'opencode', name: 'OpenCode' }, { id: 'qoder', name: 'Qoder' }] });
+  }
+  if (args[0] === 'agent' && args[1] === 'models') {
+    const agent = valueAfter('--agent');
+    if (!agent) {
+      print({ modelsByAgent: { opencode: [{ id: 'oc-model-1' }] } });
+    }
+    if (agent === 'qoder') {
+      if (FLAGS.FAKE_QODER_MODELS === 'fail') fail('models boom');
+      print({ agent: 'qoder', models: [{ id: 'qoder-efficient' }] });
+    }
+    print({ agent, models: [{ id: agent + '-model' }] });
+  }
+  if (args[0] === 'worktree' && args[1] === 'list') {
+    if (FLAGS.FAKE_WORKTREE_LIST === 'fail') fail('worktree list boom');
+    print({ worktrees: [{ id: 'wt-1', path: '/orca-workspaces/aria-main' }] });
+  }
+  if (args[0] === 'pair' && args[1] === 'devices') {
+    if (FLAGS.FAKE_DEVICES === 'fail') fail('devices boom');
+    print({ devices: [
+      { id: 'dev-1', token: 'DEVICE_TOKEN_SECRET' },
+      { id: 'dev-2', key: 'DEVICE_KEY_SECRET' },
+    ] });
+  }
+  if (args[0] === 'pair' && args[1] === '--address') {
+    const address = valueAfter('--address');
+    if (address && address.startsWith('failpair')) {
+      process.stderr.write('pairing failed url=orca://pair/STDERR_SECRET_CODE qr=STDERR_QR_SECRET\\n');
+      process.exit(1);
+    }
+    print({
+      endpoint: address,
+      scope: args.includes('--mobile') ? 'mobile' : 'desktop',
+      url: 'orca://pair/PAIR_CODE_SECRET',
+      qr: 'QR_DATA_SECRET',
+    });
+  }
+  if (args[0] === 'repo' && args[1] === 'add') {
+    print({ ok: true });
+  }
+  if (args[0] === 'worktree' && args[1] === 'ps') {
+    print({ processes: [{ id: 'proc-1' }] });
+  }
+  if (args[0] === 'agent' && args[1] === 'list') {
+    if (FLAGS.FAKE_MONITOR === 'partial') {
+      process.stderr.write('agent list secret=MONITOR_STDERR_SECRET\\n');
+      process.exit(1);
+    }
+    if (FLAGS.FAKE_NATIVE === '1') {
+      const sessionId = FLAGS.FAKE_SESSION_ID || 'orca-sess-1';
+      const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
+      const count = nextCount('agent-list-count');
+      const status = count >= completeAfter ? 'completed' : 'running';
+      print({ agents: [{ id: sessionId, agentId: FLAGS.FAKE_AGENT_ID || 'opencode', status }] });
+    }
+    print({ agents: [] });
+  }
+  if (args[0] === 'agent' && args[1] === 'show') {
+    fail('not found');
+  }
+  if (args[0] === 'agent' && args[1] === 'launch') {
+    if (FLAGS.FAKE_LAUNCH === 'fail') {
+      process.stderr.write('launch failed secret=LAUNCH_STDERR_SECRET\\n');
+      process.exit(1);
+    }
+    print({ sessionId: FLAGS.FAKE_SESSION_ID || 'orca-sess-1', status: 'running' });
+  }
+  if (args[0] === 'agent' && args[1] === 'read') {
+    if (FLAGS.FAKE_AGENT_ID === 'qoder') fail('agent read should not be used for qoder');
+    print({
+      output: 'native assistant text',
+      tools: [{ id: 'tool-1', name: 'bash', state: 'completed', input: 'ls', output: 'ok' }],
+      usage: { inputTokens: 5, outputTokens: 3, totalTokens: 8 },
+    });
+  }
+  if (args[0] === 'terminal' && args[1] === 'read') {
+    if (FLAGS.FAKE_AGENT_ID !== 'qoder') fail('terminal read unexpected for chat agent');
+    print({
+      output: 'qoder terminal text',
+      tools: [{ id: 'term-tool-1', name: 'shell', state: 'completed' }],
+    });
+  }
+  if (args[0] === 'orchestration' && args[1] === 'worker-list') {
+    if (FLAGS.FAKE_MONITOR === 'partial') {
+      process.stdout.write('not-json\\n');
+      process.exit(0);
+    }
+    print({ workers: [] });
+  }
+  if (args[0] === 'diagnostics' && args[1] === 'memory') {
+    print({ usedBytes: 1234 });
+  }
+  fail('unhandled fake orca-ide command: ' + args.join(' '));
+}
+main();
+`;
+
+const FAKE_OPENCODE = `#!/usr/bin/env node
+const fs = require('fs');
+const path = require('path');
+
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('99.0.0\\n');
+  process.exit(0);
+}
+const report = { args };
+try {
+  const file = path.resolve(process.cwd(), '.aria-run-env.json');
+  const raw = fs.readFileSync(file, 'utf8');
+  const stat = fs.statSync(file);
+  report.envFile = { mode: stat.mode & 0o777, data: JSON.parse(raw) };
+} catch (error) {
+  report.envFile = { error: String((error && error.code) || error) };
+}
+process.stdout.write(JSON.stringify({ type: 'text', text: JSON.stringify(report) }) + '\\n');
+process.exit(0);
+`;
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitFor(fn, timeoutMs = 8000, label = 'condition') {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(30);
+  }
+  throw new Error(`timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`);
+}
+
+async function startRuntime(t, options = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orca-test-'));
+  const workspacesRoot = path.join(root, 'workspaces');
+  const home = path.join(root, 'home');
+  const fakeBin = path.join(root, 'fake-bin');
+  const stateDir = path.join(root, 'state');
+  const logPath = path.join(root, 'fake-orca.log');
+  const runtimeConfig = path.join(home, '.config', 'orca', 'orca-runtime.json');
+  fs.mkdirSync(workspacesRoot, { recursive: true });
+  fs.mkdirSync(fakeBin, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.mkdirSync(path.dirname(runtimeConfig), { recursive: true });
+  fs.writeFileSync(runtimeConfig, JSON.stringify({ reachable: true }));
+  const fakeFlags = {};
+  for (const [key, value] of Object.entries(options.env || {})) {
+    if (key.startsWith('FAKE_')) fakeFlags[key] = value;
+  }
+  const fakeOrcaIde = FAKE_ORCA_IDE
+    .replace('__FAKE_FLAGS__', () => JSON.stringify(fakeFlags))
+    .replace('__FAKE_LOG__', () => JSON.stringify(logPath))
+    .replace('__FAKE_STATE__', () => JSON.stringify(stateDir));
+  fs.writeFileSync(path.join(fakeBin, 'orca-ide'), fakeOrcaIde, { mode: 0o755 });
+  fs.writeFileSync(path.join(fakeBin, 'opencode'), FAKE_OPENCODE, { mode: 0o755 });
+
+  const port = await freePort();
+  const token = options.token === undefined ? 'bridge-secret' : options.token;
+  const env = {
+    PATH: process.env.PATH,
+    HOME: home,
+    TMPDIR: process.env.TMPDIR || os.tmpdir(),
+    ORCA_RUNTIME_PORT: String(port),
+    ORCA_WORKSPACES_ROOT: workspacesRoot,
+    ORCA_RUNTIME_CONFIG: runtimeConfig,
+    ORCA_IDE_BIN: path.join(fakeBin, 'orca-ide'),
+    OPENCODE_BIN: path.join(fakeBin, 'opencode'),
+    ORCA_BRIDGE_TOKEN: token,
+    ORCA_NATIVE_POLL_MS: '25',
+    FAKE_ORCA_LOG: logPath,
+    FAKE_ORCA_STATE_DIR: stateDir,
+    ...(options.env || {}),
+  };
+  if (options.pairingAddress === undefined) env.ORCA_PAIRING_ADDRESS = '100.122.154.65';
+  else if (options.pairingAddress !== null) env.ORCA_PAIRING_ADDRESS = options.pairingAddress;
+
+  const child = spawn(process.execPath, [SERVER_PATH], {
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  let exited = false;
+  child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+  child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+  child.on('exit', () => { exited = true; });
+
+  t.after(async () => {
+    if (!exited) {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch { /* gone */ }
+          resolve();
+        }, 1500);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  await waitFor(async () => {
+    if (exited) throw new Error(`server exited early: ${stderr || stdout}`);
+    const response = await fetch(`${baseUrl}/health`);
+    return response.ok;
+  }, 8000, 'server health');
+
+  const request = async (method, urlPath, body, options2 = {}) => {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (token && options2.auth !== false) headers.Authorization = `Bearer ${token}`;
+    if (options2.headers) Object.assign(headers, options2.headers);
+    const response = await fetch(`${baseUrl}${urlPath}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await response.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch { /* non JSON */ }
+    return { status: response.status, text, json };
+  };
+
+  const readLog = () => {
+    if (!fs.existsSync(logPath)) return [];
+    return fs.readFileSync(logPath, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line));
+  };
+
+  const workspaceFor = (runId, persistentFolder) => persistentFolder
+    ? path.join(workspacesRoot, persistentFolder)
+    : path.join(workspacesRoot, 'runs', runId);
+
+  return {
+    port,
+    token,
+    root,
+    workspacesRoot,
+    home,
+    stateDir,
+    logPath,
+    request,
+    readLog,
+    workspaceFor,
+    logs: () => ({ stdout, stderr }),
+    baseUrl,
+  };
+}
+
+test('aria-cli-wrap exports allowed per-run env keys from cwd file', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-cli-wrap-test-'));
+  try {
+    fs.writeFileSync(path.join(dir, '.aria-run-env.json'), JSON.stringify({
+      GITHUB_TOKEN: "tok'quote",
+      GH_TOKEN: 'gh-token',
+      GIT_ASKPASS: '/tmp/askpass.sh',
+      GIT_TERMINAL_PROMPT: '0',
+      ARIA_API_URL: 'http://aria-backend:8080',
+      ARIA_WORKFLOW_RUN_ID: 'wf-1',
+      ARIA_NODE_RUN_ID: 'node-1',
+      UNRELATED: 'must-not-export',
+    }), { mode: 0o600 });
+    const script = `
+      const out = {};
+      for (const key of ['GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','GIT_TERMINAL_PROMPT','ARIA_API_URL','ARIA_WORKFLOW_RUN_ID','ARIA_NODE_RUN_ID','UNRELATED']) {
+        out[key] = process.env[key] === undefined ? null : process.env[key];
+      }
+      process.stdout.write(JSON.stringify(out));
+    `;
+    const { stdout, stderr } = await execFileAsync(
+      WRAPPER_PATH,
+      [process.execPath, '-e', script],
+      { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR || os.tmpdir() } },
+    );
+    assert.equal(stderr, '');
+    const exported = JSON.parse(stdout);
+    assert.equal(exported.GITHUB_TOKEN, "tok'quote");
+    assert.equal(exported.GH_TOKEN, 'gh-token');
+    assert.equal(exported.GIT_ASKPASS, '/tmp/askpass.sh');
+    assert.equal(exported.GIT_TERMINAL_PROMPT, '0');
+    assert.equal(exported.ARIA_API_URL, 'http://aria-backend:8080');
+    assert.equal(exported.ARIA_WORKFLOW_RUN_ID, 'wf-1');
+    assert.equal(exported.ARIA_NODE_RUN_ID, 'node-1');
+    assert.equal(exported.UNRELATED, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET /capabilities returns discovery data, redacts device secrets and caches models', async (t) => {
+  const runtime = await startRuntime(t);
+  const unauth = await runtime.request('GET', '/capabilities', undefined, { auth: false });
+  assert.equal(unauth.status, 401);
+
+  const first = await runtime.request('GET', '/capabilities');
+  assert.equal(first.status, 200);
+  assert.equal(first.json.ok, true);
+  assert.equal(first.json.orcaVersion, '1.4.318');
+  assert.equal(first.json.runtimeState, 'running');
+  assert.deepEqual(first.json.agents.map((agent) => agent.id), ['opencode', 'qoder']);
+  assert.deepEqual(first.json.modelsByAgent.opencode, [{ id: 'oc-model-1' }]);
+  assert.deepEqual(first.json.modelsByAgent.qoder, [{ id: 'qoder-efficient' }]);
+  assert.deepEqual(first.json.worktrees, [{ id: 'wt-1', path: '/orca-workspaces/aria-main' }]);
+  assert.equal(first.json.pairedDeviceCount, 2);
+  assert.equal(typeof first.json.cachedAt, 'string');
+  assert.equal(Number.isNaN(Date.parse(first.json.cachedAt)), false);
+  for (const secret of ['DEVICE_TOKEN_SECRET', 'DEVICE_KEY_SECRET', 'dev-1', 'dev-2']) {
+    assert.equal(first.text.includes(secret), false, `response leaked ${secret}`);
+  }
+
+  const modelsCalls = () => runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'models');
+  assert.equal(modelsCalls().length, 2);
+
+  const second = await runtime.request('GET', '/capabilities');
+  assert.equal(second.status, 200);
+  assert.equal(second.json.cachedAt, first.json.cachedAt);
+  assert.equal(modelsCalls().length, 2);
+
+  await delay(20);
+  const refreshed = await runtime.request('GET', '/capabilities?refresh=true');
+  assert.equal(refreshed.status, 200);
+  assert.equal(modelsCalls().length, 4);
+  assert.ok(Date.parse(refreshed.json.cachedAt) >= Date.parse(first.json.cachedAt));
+});
+
+test('GET /capabilities degrades when status fails', async (t) => {
+  const runtime = await startRuntime(t, { env: { FAKE_STATUS: 'fail' } });
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  assert.equal(response.json.ok, false);
+  assert.equal(response.json.orcaVersion, null);
+  assert.equal(response.json.modelsByAgent.opencode.length, 1);
+});
+
+test('POST /pair validates address, invokes CLI safely and never logs secrets', async (t) => {
+  const runtime = await startRuntime(t, { pairingAddress: '100.122.154.65' });
+  const unauth = await runtime.request('POST', '/pair', { address: '100.122.154.65' }, { auth: false });
+  assert.equal(unauth.status, 401);
+
+  const paired = await runtime.request('POST', '/pair', { address: '100.122.154.65', mobile: true });
+  assert.equal(paired.status, 200);
+  assert.deepEqual(paired.json, {
+    ok: true,
+    endpoint: '100.122.154.65',
+    scope: 'mobile',
+    url: 'orca://pair/PAIR_CODE_SECRET',
+    qr: 'QR_DATA_SECRET',
+  });
+
+  const defaulted = await runtime.request('POST', '/pair', {});
+  assert.equal(defaulted.status, 200);
+  assert.equal(defaulted.json.scope, 'desktop');
+
+  const pairCalls = () => runtime.readLog().filter((args) => args[0] === 'pair' && args[1] === '--address');
+  assert.deepEqual(pairCalls()[0], ['pair', '--address', '100.122.154.65', '--mobile', '--json']);
+  assert.deepEqual(pairCalls()[1], ['pair', '--address', '100.122.154.65', '--json']);
+  const beforeInvalid = pairCalls().length;
+
+  for (const address of [
+    '127.0.0.1; rm -rf /',
+    '$(whoami)',
+    '-bad.example',
+    'a b',
+    'host..example',
+    '100.122.154.65:99999',
+    '`id`',
+  ]) {
+    const bad = await runtime.request('POST', '/pair', { address });
+    assert.equal(bad.status, 400, `address should be rejected: ${address}`);
+  }
+  const nonString = await runtime.request('POST', '/pair', { address: 123 });
+  assert.equal(nonString.status, 400);
+  const badMobile = await runtime.request('POST', '/pair', { address: '100.122.154.65', mobile: 'yes' });
+  assert.equal(badMobile.status, 400);
+  assert.equal(pairCalls().length, beforeInvalid);
+
+  const failed = await runtime.request('POST', '/pair', { address: 'failpair.example' });
+  assert.equal(failed.status, 502);
+  assert.equal(failed.json.ok, false);
+  assert.equal(failed.text.includes('STDERR_SECRET_CODE'), false);
+  assert.equal(failed.text.includes('STDERR_QR_SECRET'), false);
+
+  const logs = runtime.logs();
+  const combinedLogs = `${logs.stdout}\n${logs.stderr}`;
+  for (const secret of [
+    'PAIR_CODE_SECRET', 'QR_DATA_SECRET', 'STDERR_SECRET_CODE', 'STDERR_QR_SECRET',
+  ]) {
+    assert.equal(combinedLogs.includes(secret), false, `logs leaked ${secret}`);
+    assert.equal(failed.text.includes(secret), false, `response leaked ${secret}`);
+  }
+});
+
+test('POST /pair requires an address when no pairing default is configured', async (t) => {
+  const runtime = await startRuntime(t, { pairingAddress: null });
+  const response = await runtime.request('POST', '/pair', {});
+  assert.equal(response.status, 400);
+});
+
+test('GET /monitor aggregates subcommands with graceful degradation', async (t) => {
+  const runtime = await startRuntime(t);
+  const unauth = await runtime.request('GET', '/monitor', undefined, { auth: false });
+  assert.equal(unauth.status, 401);
+
+  const healthy = await runtime.request('GET', '/monitor');
+  assert.equal(healthy.status, 200);
+  assert.equal(healthy.json.ok, true);
+  assert.deepEqual(healthy.json.worktrees, { processes: [{ id: 'proc-1' }] });
+  assert.deepEqual(healthy.json.agents, { agents: [] });
+  assert.deepEqual(healthy.json.workers, { workers: [] });
+  assert.deepEqual(healthy.json.memory, { usedBytes: 1234 });
+  assert.equal(typeof healthy.json.checkedAt, 'string');
+
+  const partialRuntime = await startRuntime(t, { env: { FAKE_MONITOR: 'partial' } });
+  const partial = await partialRuntime.request('GET', '/monitor');
+  assert.equal(partial.status, 200);
+  assert.equal(partial.json.ok, true);
+  assert.deepEqual(partial.json.worktrees, { processes: [{ id: 'proc-1' }] });
+  assert.deepEqual(partial.json.agents, { error: 'orca-ide exited with code 1' });
+  assert.deepEqual(partial.json.workers, { error: 'orca-ide returned invalid JSON' });
+  assert.deepEqual(partial.json.memory, { usedBytes: 1234 });
+  const logs = partialRuntime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes('MONITOR_STDERR_SECRET'), false);
+  assert.equal(partial.text.includes('MONITOR_STDERR_SECRET'), false);
+});
+
+test('registerFolder uses repo add and the opencode path writes and removes a 0600 run env file', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-open-1';
+  const token = 'ghp_test_token_1234567890';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'hello opencode',
+    env: { GITHUB_TOKEN: token, UNRELATED: 'must_not_appear' },
+    apiUrl: 'http://aria-backend:8080',
+    workflowRunId: 'wf-1',
+    nodeRunId: 'node-1',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.status, 'RUNNING');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'opencode session completion');
+
+  const report = JSON.parse(finished.outputText);
+  assert.deepEqual(report.args, ['run', '--format', 'json', 'hello opencode']);
+  assert.equal(report.envFile.mode, 0o600);
+  assert.equal(report.envFile.data.GITHUB_TOKEN, token);
+  assert.equal(report.envFile.data.GH_TOKEN, token);
+  assert.equal(report.envFile.data.GIT_TERMINAL_PROMPT, '0');
+  assert.equal(typeof report.envFile.data.GIT_ASKPASS, 'string');
+  assert.equal(report.envFile.data.ARIA_API_URL, 'http://aria-backend:8080');
+  assert.equal(report.envFile.data.ARIA_WORKFLOW_RUN_ID, 'wf-1');
+  assert.equal(report.envFile.data.ARIA_NODE_RUN_ID, 'node-1');
+  assert.equal('UNRELATED' in report.envFile.data, false);
+
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => runtime.readLog().some((args) => args[0] === 'repo' && args[1] === 'add'), 4000, 'repo add call');
+  const repoCalls = runtime.readLog().filter((args) => args[0] === 'repo' && args[1] === 'add');
+  assert.deepEqual(repoCalls[0], ['repo', 'add', '--path', workspace, '--kind', 'folder', '--json']);
+  assert.equal(runtime.readLog().some((args) => args[0] === 'project'), false);
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-run-env.json')), false);
+
+  const logs = runtime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(token), false);
+});
+
+test('POST /sessions native orcaAgentId launches the agent, polls agent read and honors managed override', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-1',
+      FAKE_NATIVE_COMPLETE_AFTER: '2',
+      FAKE_AGENT_ID: 'opencode',
+    },
+  });
+  const runId = 'run-native-1';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'do native work',
+    orcaAgentId: 'opencode',
+    orcaModelId: 'oc-model-1',
+    orcaEffort: 'high',
+    worktreeSelector: 'wt-1',
+    llm: { baseUrl: 'https://llm.example/v1', apiKey: 'sk-native-secret-123456', model: 'gpt-4o' },
+    env: { GITHUB_TOKEN: 'ghp_native_token_123456' },
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.status, 'RUNNING');
+  assert.equal(started.json.orcaSessionId, 'orca-sess-1');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'native session completion');
+  assert.equal(finished.orcaSessionId, 'orca-sess-1');
+  assert.equal(finished.outputText, 'native assistant text');
+  assert.equal(finished.toolCalls.length, 1);
+  assert.equal(finished.toolCalls[0].toolName, 'bash');
+  assert.equal(finished.toolCalls[0].status, 'COMPLETED');
+  assert.equal(finished.toolCalls[0].arguments, 'ls');
+  assert.equal(finished.toolCalls[0].result, 'ok');
+  assert.equal(finished.tokenUsage.inputTokens, 5);
+  assert.equal(finished.tokenUsage.outputTokens, 3);
+  assert.equal(finished.tokenUsage.totalTokens, 8);
+
+  const log = runtime.readLog();
+  const launchCalls = log.filter((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.equal(launchCalls.length, 1);
+  assert.deepEqual(launchCalls[0], [
+    'agent', 'launch',
+    '--agent', 'opencode',
+    '--worktree', 'wt-1',
+    '--model', 'oc-model-1',
+    '--effort', 'high',
+    '--prompt', 'do native work',
+    '--json',
+  ]);
+  assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), true);
+  assert.equal(log.some((args) => args[0] === 'terminal' && args[1] === 'read'), false);
+  const repoIndex = log.findIndex((args) => args[0] === 'repo' && args[1] === 'add');
+  const launchIndex = log.findIndex((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.ok(repoIndex >= 0 && repoIndex < launchIndex);
+  const workspace = runtime.workspaceFor(runId);
+  assert.equal(fs.existsSync(path.join(workspace, 'opencode.json')), false);
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-run-env.json')), false);
+  const logs = runtime.logs();
+  const combinedLogs = `${logs.stdout}\n${logs.stderr}`;
+  assert.equal(combinedLogs.includes('sk-native-secret-123456'), false);
+  assert.equal(combinedLogs.includes('ghp_native_token_123456'), false);
+
+  const managedRunId = 'run-managed-1';
+  const managed = await runtime.request('POST', '/api/v1/sessions', {
+    runId: managedRunId,
+    prompt: 'managed path',
+    orcaAgentId: 'opencode',
+    useManagedLlm: true,
+    llm: { baseUrl: 'https://llm.example/v1', apiKey: 'sk-managed-secret-123456', model: 'deepseek-v4-flash' },
+  });
+  assert.equal(managed.status, 202);
+  assert.equal(managed.json.orcaSessionId, undefined);
+  const managedDone = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${managedRunId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'managed session completion');
+  const managedReport = JSON.parse(managedDone.outputText);
+  assert.deepEqual(managedReport.args, ['run', '--format', 'json', '--model', 'aria/deepseek-v4-flash', 'managed path']);
+  assert.equal(runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'launch').length, 1);
+});
+
+test('POST /sessions native qoder agent uses terminal read and maps tool entries', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder',
+      FAKE_NATIVE_COMPLETE_AFTER: '2',
+      FAKE_AGENT_ID: 'qoder',
+    },
+  });
+  const runId = 'run-qoder-1';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-qoder');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'qoder session completion');
+  assert.equal(finished.outputText, 'qoder terminal text');
+  assert.equal(finished.toolCalls.length, 1);
+  assert.equal(finished.toolCalls[0].toolName, 'shell');
+  assert.equal(finished.toolCalls[0].status, 'COMPLETED');
+
+  const log = runtime.readLog();
+  const launch = log.find((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.deepEqual(launch, [
+    'agent', 'launch',
+    '--agent', 'qoder',
+    '--worktree', runtime.workspaceFor(runId),
+    '--prompt', 'qoder task',
+    '--json',
+  ]);
+  assert.equal(log.filter((args) => args[0] === 'terminal' && args[1] === 'read').length > 0, true);
+  assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), false);
+  assert.equal(fs.existsSync(path.join(runtime.workspaceFor(runId), '.aria-run-env.json')), false);
+});
+
+test('POST /sessions stop cleans the run env file for a running native session', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-stop',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+    },
+  });
+  const runId = 'run-stop-1';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'long running',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-stop');
+  const envFile = path.join(runtime.workspaceFor(runId), '.aria-run-env.json');
+  assert.equal(fs.existsSync(envFile), true);
+
+  const stopped = await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+  assert.equal(stopped.status, 200);
+  assert.equal(stopped.json.stopped, true);
+  assert.equal(fs.existsSync(envFile), false);
+  const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(view.json.status, 'CANCELLED');
+  await delay(150);
+  assert.equal(fs.existsSync(envFile), false);
+});
+
+test('POST /sessions native launch failure returns 502 without leaking stderr secrets', async (t) => {
+  const runtime = await startRuntime(t, { env: { FAKE_LAUNCH: 'fail' } });
+  const runId = 'run-launch-fail-1';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'will fail',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 502);
+  assert.equal(started.text.includes('LAUNCH_STDERR_SECRET'), false);
+  assert.equal(fs.existsSync(path.join(runtime.workspaceFor(runId), '.aria-run-env.json')), false);
+  const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(view.json.status, 'FAILED');
+});

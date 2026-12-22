@@ -215,9 +215,12 @@ const FAILED_DETAIL: WorkflowRunDetail = {
   },
 };
 
-function renderPage() {
+function renderPage(queryDefaults: {
+  retry?: boolean | number;
+  retryDelay?: number;
+} = { retry: false }) {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    defaultOptions: { queries: queryDefaults, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
@@ -517,6 +520,24 @@ describe('WorkflowsPage', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel run' }));
     expect(mockCancelRun).toHaveBeenCalledWith('run-1');
+  });
+
+  it('keeps the inspector usable and does not retry when the run definition 404s', async () => {
+    mockListDefinitions.mockResolvedValue([]);
+    mockGetDefinition.mockRejectedValue({
+      response: { status: 404, data: { error: 'NOT_FOUND' } },
+    });
+    renderPage({ retry: 1, retryDelay: 0 });
+
+    await userEvent.click(await runRow('run-1'));
+    const inspector = await screen.findByTestId('workflow-run-inspector');
+    expect(within(inspector).getByText('Quote to Order run')).toBeInTheDocument();
+    expect(await screen.findByTestId('definition-deleted')).toHaveTextContent('Definition deleted');
+    expect(screen.queryByText('Run unavailable')).not.toBeInTheDocument();
+
+    // Give any would-be retry a chance to fire before counting requests.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mockGetDefinition).toHaveBeenCalledTimes(1);
   });
 
   it('follows the lineage link to the parent run', async () => {

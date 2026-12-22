@@ -19,6 +19,11 @@ const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
 const ASKPASS_PATH = path.join(os.tmpdir(), 'aria-orca-git-askpass.sh');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const MAX_ATTACHMENT_TOTAL_BYTES = 16 * 1024 * 1024;
+const MAX_ATTACHMENT_COUNT = 20;
+const TEXT_ATTACHMENT_MIME_TYPES = new Set(['application/json', 'application/x-yaml', 'application/yaml']);
+const TEXT_ATTACHMENT_EXTENSIONS = new Set(['.txt', '.md', '.json', '.yaml', '.yml', '.csv', '.log']);
 const TURN_TIMEOUT_MS = parsePositiveMillis(process.env.ORCA_TURN_TIMEOUT_MS, 300000);
 
 function parsePositiveMillis(raw, fallback) {
@@ -373,6 +378,88 @@ function nextRemoteMcpKey(baseName, usedKeys) {
   }
   usedKeys.add(candidate);
   return candidate;
+}
+
+function sanitizeAttachmentFilename(raw, index) {
+  const fallback = `attachment-${index + 1}`;
+  if (typeof raw !== 'string') return fallback;
+  const normalized = raw.replace(/\\/g, '/');
+  const slash = normalized.lastIndexOf('/');
+  let base = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  base = base.trim().replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (base.length > 128) base = base.slice(0, 128);
+  return base || fallback;
+}
+
+function isTextAttachment(mimeType, filename) {
+  const mime = String(mimeType || '').trim().toLowerCase().split(';')[0].trim();
+  if (mime.startsWith('text/') || TEXT_ATTACHMENT_MIME_TYPES.has(mime)) return true;
+  const name = String(filename || '').toLowerCase();
+  const dot = name.lastIndexOf('.');
+  const ext = dot < 0 ? '' : name.slice(dot);
+  return TEXT_ATTACHMENT_EXTENSIONS.has(ext);
+}
+
+function decodeAttachmentBase64(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.length > Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4) return null;
+  try {
+    const buffer = Buffer.from(trimmed, 'base64');
+    if (buffer.length === 0 || buffer.length > MAX_ATTACHMENT_BYTES) return null;
+    return buffer;
+  } catch {
+    return null;
+  }
+}
+
+function materializeAttachments(workspace, rawAttachments) {
+  if (!Array.isArray(rawAttachments) || rawAttachments.length === 0) return [];
+  const root = path.resolve(workspace);
+  const directory = path.resolve(root, '.aria-attachments');
+  if (!directory.startsWith(root + path.sep)) return [];
+  const materialized = [];
+  let totalBytes = 0;
+  const limit = Math.min(rawAttachments.length, MAX_ATTACHMENT_COUNT);
+  for (let index = 0; index < limit; index += 1) {
+    const entry = rawAttachments[index];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const mimeType = typeof entry.mimeType === 'string' && entry.mimeType.trim() !== ''
+      ? entry.mimeType.trim() : 'application/octet-stream';
+    const filename = sanitizeAttachmentFilename(entry.filename, index);
+    const buffer = decodeAttachmentBase64(entry.contentBase64);
+    if (!buffer) continue;
+    if (totalBytes + buffer.length > MAX_ATTACHMENT_TOTAL_BYTES) continue;
+    totalBytes += buffer.length;
+    try {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const target = path.resolve(directory, filename);
+      if (!target.startsWith(directory + path.sep)) continue;
+      fs.writeFileSync(target, buffer, { mode: 0o600 });
+      materialized.push({
+        filename,
+        mimeType,
+        sizeBytes: buffer.length,
+        relativePath: `.aria-attachments/${filename}`,
+        binary: !isTextAttachment(mimeType, typeof entry.filename === 'string' ? entry.filename : filename),
+      });
+    } catch {
+      // a single unwritable attachment never blocks the turn and never logs its content
+    }
+  }
+  return materialized;
+}
+
+function attachmentWorkspaceHint(materialized) {
+  const binaries = materialized.filter((item) => item.binary);
+  if (binaries.length === 0) return '';
+  const listed = binaries
+    .map((item) => `${item.relativePath} (${item.mimeType}, ${item.sizeBytes} bytes)`)
+    .join(', ');
+  return `[Workspace attachments: ${listed}]`;
 }
 
 function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers) {
@@ -740,7 +827,7 @@ async function handleStartSession(req, res) {
     throw Object.assign(new Error('runId is required'), { statusCode: 400 });
   }
   const runId = validateId(String(body.runId), 'runId');
-  const prompt = typeof body.prompt === 'string' ? body.prompt : '';
+  let prompt = typeof body.prompt === 'string' ? body.prompt : '';
   const systemPrompt = typeof body.systemPrompt === 'string' ? body.systemPrompt : '';
   const persistentFolder = typeof body.persistentFolder === 'string' ? body.persistentFolder : null;
   const repoUrl = typeof body.repoUrl === 'string' ? body.repoUrl : null;
@@ -819,6 +906,23 @@ async function handleStartSession(req, res) {
     logSessionFinish(session);
     sendJson(res, 500, { error: 'could not write workspace configuration', runId });
     return;
+  }
+
+  let materializedAttachments = [];
+  try {
+    materializedAttachments = materializeAttachments(workspace, body.attachments);
+  } catch {
+    session.status = 'FAILED';
+    session.finished = true;
+    session.errorMessage = 'could not materialize attachments';
+    session.updatedAt = new Date().toISOString();
+    logSessionFinish(session);
+    sendJson(res, 500, { error: 'could not materialize attachments', runId });
+    return;
+  }
+  const workspaceHint = attachmentWorkspaceHint(materializedAttachments);
+  if (workspaceHint) {
+    prompt = prompt ? `${prompt}\n\n${workspaceHint}` : workspaceHint;
   }
 
   const args = ['run', '--format', 'json'];

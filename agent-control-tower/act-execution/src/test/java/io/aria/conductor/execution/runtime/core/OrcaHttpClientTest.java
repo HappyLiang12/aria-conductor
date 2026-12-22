@@ -5,8 +5,10 @@ import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.aria.conductor.execution.adk.TaskExecutionException;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -110,6 +112,34 @@ class OrcaHttpClientTest {
                 .withRequestBody(notMatching("(?s).*skip\\.example.*")));
         assertThat(request.toString()).doesNotContain("remote-secret-123456");
         assertThat(secured.toString()).doesNotContain("remote-secret-123456");
+    }
+
+    @Test
+    void startSessionSendsAttachmentsAndRedactsTheirContentInToString(WireMockRuntimeInfo wm) {
+        String runId = "run-http-attachments";
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        byte[] content = "secret attachment body".getBytes(StandardCharsets.UTF_8);
+        String base64 = Base64.getEncoder().encodeToString(content);
+        OrcaHttpClient.AttachmentPayload payload = new OrcaHttpClient.AttachmentPayload(
+                "notes.txt", "text/plain", base64);
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                runId, null, null, null, "hi", null, null, null, Map.of(),
+                null, null, null, List.of(), List.of(payload));
+
+        client(wm, "").startSession(request);
+
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                .withRequestBody(matchingJsonPath("$.attachments[0].filename",
+                        equalTo("notes.txt")))
+                .withRequestBody(matchingJsonPath("$.attachments[0].mimeType",
+                        equalTo("text/plain")))
+                .withRequestBody(matchingJsonPath("$.attachments[0].contentBase64",
+                        equalTo(base64))));
+        assertThat(payload.toString()).contains("notes.txt").contains("text/plain")
+                .contains("redacted").doesNotContain(base64);
+        assertThat(request.toString()).doesNotContain(base64);
     }
 
     @Test

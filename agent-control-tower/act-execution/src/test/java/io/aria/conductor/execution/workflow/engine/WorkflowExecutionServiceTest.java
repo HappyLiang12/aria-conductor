@@ -900,6 +900,37 @@ class WorkflowExecutionServiceTest {
     }
 
     @Test
+    void agentNodeOrcaRoutingOverridesAreForwardedToTheRun() {
+        seedDefinition("def-routed", "routed-agent", """
+                slug: routed-agent
+                name: Routed Agent
+                category: CUSTOM
+                entry: task
+                nodes:
+                  - id: task
+                    kind: AGENT
+                    agent: worker
+                    orca_agent: opencode
+                    model: oc-model-1
+                    effort: high
+                    worktree: wt-1
+                    next: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+
+        service.startRun("def-routed", Map.of(), "USER", "t");
+
+        ArgumentCaptor<CreateRunRequest> request = ArgumentCaptor.forClass(CreateRunRequest.class);
+        verify(runService).createRun(request.capture());
+        assertThat(request.getValue().getOrcaAgentId()).isEqualTo("opencode");
+        assertThat(request.getValue().getOrcaModelId()).isEqualTo("oc-model-1");
+        assertThat(request.getValue().getOrcaEffort()).isEqualTo("high");
+        assertThat(request.getValue().getWorktreeSelector()).isEqualTo("wt-1");
+    }
+
+    @Test
     void agentPromptExposesRunAndNodeRunIdsForArtifactUpload() {
         seedDefinition("def-context", "context-agent", """
                 slug: context-agent

@@ -190,6 +190,10 @@ public class RunService {
                 .status(RunStatus.PENDING)
                 .dispatchedByRunId(request.getDispatchedByRunId())
                 .approvalMode(approvalMode)
+                .orcaAgentId(trimToNull(request.getOrcaAgentId()))
+                .orcaModelId(trimToNull(request.getOrcaModelId()))
+                .orcaEffort(trimToNull(request.getOrcaEffort()))
+                .worktreeSelector(trimToNull(request.getWorktreeSelector()))
                 .build();
 
         Run saved = runRepository.save(run);
@@ -706,5 +710,13 @@ public class RunService {
         long input = run.getInputTokens() != null ? run.getInputTokens() : 0L;
         long output = run.getOutputTokens() != null ? run.getOutputTokens() : 0L;
         return input + output;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

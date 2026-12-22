@@ -85,6 +85,31 @@ public class OrcaHttpClient implements AutoCloseable {
                 node.path("playwrightAvailable").asBoolean(false));
     }
 
+    public JsonNode getCapabilities(boolean refresh) {
+        String path = refresh ? "/capabilities?refresh=true" : "/capabilities";
+        HttpResponse<String> response = send("GET", path, null, requestTimeout);
+        requireSuccess("GET", "/capabilities", response);
+        return parseBody(response.body(), "GET", "/capabilities");
+    }
+
+    /** Requests a pairing payload; the returned URL/QR is never logged by this client. */
+    public JsonNode createPairing(String address, boolean mobile) {
+        ObjectNode body = MAPPER.createObjectNode();
+        if (address != null && !address.isBlank()) {
+            body.put("address", address.trim());
+        }
+        body.put("mobile", mobile);
+        HttpResponse<String> response = send("POST", "/pair", toJson(body), requestTimeout);
+        requireSuccess("POST", "/pair", response);
+        return parseBody(response.body(), "POST", "/pair");
+    }
+
+    public JsonNode getMonitor() {
+        HttpResponse<String> response = send("GET", "/monitor", null, requestTimeout);
+        requireSuccess("GET", "/monitor", response);
+        return parseBody(response.body(), "GET", "/monitor");
+    }
+
     public SessionResult startSession(SessionRequest request) {
         String body = toJson(buildSessionBody(request));
         HttpResponse<String> response = send("POST", "/api/v1/sessions", body, requestTimeout);
@@ -138,6 +163,10 @@ public class OrcaHttpClient implements AutoCloseable {
         putIfPresent(body, "apiUrl", request.apiUrl());
         putIfPresent(body, "workflowRunId", request.workflowRunId());
         putIfPresent(body, "nodeRunId", request.nodeRunId());
+        putIfPresent(body, "orcaAgentId", request.orcaAgentId());
+        putIfPresent(body, "orcaModelId", request.orcaModelId());
+        putIfPresent(body, "orcaEffort", request.orcaEffort());
+        putIfPresent(body, "worktreeSelector", request.worktreeSelector());
         if (request.remoteMcpServers() != null && !request.remoteMcpServers().isEmpty()) {
             var servers = body.putArray("remoteMcpServers");
             for (RemoteMcpServerConfig server : request.remoteMcpServers()) {
@@ -459,7 +488,9 @@ public class OrcaHttpClient implements AutoCloseable {
             LlmConfig llm, Map<String, String> env, String apiUrl,
             String workflowRunId, String nodeRunId,
             List<RemoteMcpServerConfig> remoteMcpServers,
-            List<AttachmentPayload> attachments) {
+            List<AttachmentPayload> attachments,
+            String orcaAgentId, String orcaModelId, String orcaEffort,
+            String worktreeSelector) {
 
         public SessionRequest {
             env = env == null ? Map.of() : Map.copyOf(env);
@@ -473,14 +504,15 @@ public class OrcaHttpClient implements AutoCloseable {
                 String workflowRunId, String nodeRunId,
                 List<RemoteMcpServerConfig> remoteMcpServers) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, apiUrl, workflowRunId, nodeRunId, remoteMcpServers, List.of());
+                    llm, env, apiUrl, workflowRunId, nodeRunId, remoteMcpServers,
+                    List.of(), null, null, null, null);
         }
 
         public SessionRequest(String runId, String persistentFolder, String repoUrl,
                 String baseBranch, String prompt, String systemPrompt, String mcpUrl,
                 LlmConfig llm, Map<String, String> env) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, null, null, null, List.of(), List.of());
+                    llm, env, null, null, null, List.of(), List.of(), null, null, null, null);
         }
 
         public SessionRequest(String runId, String persistentFolder, String repoUrl,
@@ -488,7 +520,8 @@ public class OrcaHttpClient implements AutoCloseable {
                 LlmConfig llm, Map<String, String> env, String apiUrl,
                 String workflowRunId, String nodeRunId) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, apiUrl, workflowRunId, nodeRunId, List.of(), List.of());
+                    llm, env, apiUrl, workflowRunId, nodeRunId, List.of(), List.of(),
+                    null, null, null, null);
         }
 
         @Override
@@ -498,6 +531,8 @@ public class OrcaHttpClient implements AutoCloseable {
                     + ", workflowRunId=" + workflowRunId + ", nodeRunId=" + nodeRunId
                     + ", remoteMcpServers=" + remoteMcpServers.size()
                     + ", attachments=" + attachments.size()
+                    + ", orcaAgentId=" + orcaAgentId + ", orcaModelId=" + orcaModelId
+                    + ", orcaEffort=" + orcaEffort + ", worktreeSelector=" + worktreeSelector
                     + ", llm=" + llm + ", env=redacted]";
         }
     }

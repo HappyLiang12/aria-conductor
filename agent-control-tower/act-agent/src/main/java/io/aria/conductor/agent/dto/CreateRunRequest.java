@@ -45,4 +45,13 @@ public class CreateRunRequest {
      * parent's mode; declaring a different one here is a bad request.
      */
     private ApprovalMode approvalMode;
+
+    /** Optional per-run Orca routing overrides supplied by a workflow AGENT node. */
+    private String orcaAgentId;
+
+    private String orcaModelId;
+
+    private String orcaEffort;
+
+    private String worktreeSelector;
 }

@@ -1,5 +1,6 @@
 package io.aria.conductor.execution.runtime.core;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.aria.conductor.execution.adk.TaskExecutionException;
@@ -126,7 +127,8 @@ class OrcaHttpClientTest {
                 "notes.txt", "text/plain", base64);
         OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
                 runId, null, null, null, "hi", null, null, null, Map.of(),
-                null, null, null, List.of(), List.of(payload));
+                null, null, null, List.of(), List.of(payload),
+                null, null, null, null);
 
         client(wm, "").startSession(request);
 
@@ -140,6 +142,64 @@ class OrcaHttpClientTest {
         assertThat(payload.toString()).contains("notes.txt").contains("text/plain")
                 .contains("redacted").doesNotContain(base64);
         assertThat(request.toString()).doesNotContain(base64);
+    }
+
+    @Test
+    void startSessionSendsOrcaRoutingFieldsWhileKeepingLlmPayload(WireMockRuntimeInfo wm) {
+        String runId = "run-http-routed";
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        OrcaHttpClient.LlmConfig llm = new OrcaHttpClient.LlmConfig(
+                "https://llm.example/v1", "sk-routed-secret-1234567890", "ds");
+        OrcaHttpClient.SessionRequest request = new OrcaHttpClient.SessionRequest(
+                runId, null, null, null, "hi", null, null, llm, Map.of(),
+                null, null, null, List.of(), List.of(),
+                "opencode", "oc-model-1", "high", "wt-1");
+
+        client(wm, "").startSession(request);
+
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                .withRequestBody(matchingJsonPath("$.orcaAgentId", equalTo("opencode")))
+                .withRequestBody(matchingJsonPath("$.orcaModelId", equalTo("oc-model-1")))
+                .withRequestBody(matchingJsonPath("$.orcaEffort", equalTo("high")))
+                .withRequestBody(matchingJsonPath("$.worktreeSelector", equalTo("wt-1")))
+                .withRequestBody(matchingJsonPath("$.llm.model", equalTo("ds")))
+                .withRequestBody(matchingJsonPath("$.llm.apiKey", equalTo("sk-routed-secret-1234567890"))));
+        assertThat(request.toString()).doesNotContain("sk-routed-secret-1234567890");
+    }
+
+    @Test
+    void capabilitiesPairAndMonitorCallTheRuntimeEndpoints(WireMockRuntimeInfo wm) {
+        stubFor(get(urlEqualTo("/capabilities")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"orcaVersion\":\"1.4.318\",\"agents\":[],\"pairedDeviceCount\":1}")));
+        stubFor(get(urlEqualTo("/capabilities?refresh=true")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"orcaVersion\":\"1.4.318\",\"agents\":[],\"pairedDeviceCount\":2}")));
+        stubFor(post(urlEqualTo("/pair")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"endpoint\":\"100.122.154.65:19478\","
+                        + "\"scope\":\"mobile\",\"url\":\"orca://pair/secret-code\",\"qr\":\"data:image/png;base64,AAA\"}")));
+        stubFor(get(urlEqualTo("/monitor")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"worktrees\":[],\"agents\":[],\"workers\":[],\"memory\":null}")));
+
+        OrcaHttpClient client = client(wm, "bridge-secret");
+
+        assertThat(client.getCapabilities(false).path("pairedDeviceCount").asInt()).isEqualTo(1);
+        assertThat(client.getCapabilities(true).path("pairedDeviceCount").asInt()).isEqualTo(2);
+        JsonNode pair = client.createPairing("100.122.154.65", true);
+        assertThat(pair.path("ok").asBoolean()).isTrue();
+        assertThat(pair.path("endpoint").asText()).isEqualTo("100.122.154.65:19478");
+        assertThat(client.getMonitor().path("ok").asBoolean()).isTrue();
+
+        verify(getRequestedFor(urlEqualTo("/capabilities"))
+                .withHeader("Authorization", equalTo("Bearer bridge-secret")));
+        verify(postRequestedFor(urlEqualTo("/pair"))
+                .withRequestBody(matchingJsonPath("$.address", equalTo("100.122.154.65")))
+                .withRequestBody(matchingJsonPath("$.mobile", equalToJson("true"))));
+        verify(getRequestedFor(urlEqualTo("/monitor")));
     }
 
     @Test

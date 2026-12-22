@@ -162,7 +162,8 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         return new OrcaCoreSession(sessionId, handle.runId(), client, properties, llm, env,
                 persistentFolder, null, baseBranch, toolCallRepository,
                 resolveApiUrl(), workflow.workflowRunId(), workflow.nodeRunId(),
-                remoteMcpServers);
+                remoteMcpServers, spec.orcaAgentId(), spec.orcaModelId(),
+                spec.orcaEffort(), spec.worktreeSelector());
     }
 
     private WorkflowContext resolveWorkflowContext(UUID runId) {

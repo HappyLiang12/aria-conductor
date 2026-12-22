@@ -20,6 +20,8 @@ public class WorkflowValidator {
 
     private static final Pattern TOOL_REFERENCE = Pattern.compile("^[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*$");
     private static final Pattern MCP_SERVER_REFERENCE = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
+    private static final Pattern SAFE_CLI_TOKEN = Pattern.compile("^[^\\s\\x00-\\x1F\\x7F-][^\\s\\x00-\\x1F\\x7F]*$");
+    private static final Set<String> ORCA_EFFORTS = Set.of("low", "medium", "high", "xhigh", "max");
 
     public void validate(WorkflowSpec spec) {
         if (spec == null) {
@@ -97,6 +99,7 @@ public class WorkflowValidator {
                         + "' must be a registered remote MCP server name or id");
             }
         }
+        validateOrcaRouting(node, errors);
 
         List<RouteSpec> routes = node.routes() == null ? List.of() : node.routes();
         for (RouteSpec route : routes) {
@@ -122,6 +125,29 @@ public class WorkflowValidator {
                         + route.onExhausted() + "' is not defined");
             }
         }
+    }
+
+    private void validateOrcaRouting(NodeSpec node, Set<String> errors) {
+        String id = node.id();
+        if (!blank(node.orcaAgent()) && !isSafeCliToken(node.orcaAgent(), 64)) {
+            errors.add("node '" + id + "' orca_agent must be a single token of at most 64 characters");
+        }
+        if (!blank(node.model()) && !isSafeCliToken(node.model(), 255)) {
+            errors.add("node '" + id + "' model must be a single token of at most 255 characters");
+        }
+        if (!blank(node.worktree()) && !isSafeCliToken(node.worktree(), 512)) {
+            errors.add("node '" + id + "' worktree must be a single token of at most 512 characters");
+        }
+        if (!blank(node.effort())
+                && !ORCA_EFFORTS.contains(node.effort().trim().toLowerCase(java.util.Locale.ROOT))) {
+            errors.add("node '" + id + "' effort '" + node.effort()
+                    + "' must be one of low, medium, high, xhigh, max");
+        }
+    }
+
+    private static boolean isSafeCliToken(String value, int maxLength) {
+        String trimmed = value.trim();
+        return trimmed.length() <= maxLength && SAFE_CLI_TOKEN.matcher(trimmed).matches();
     }
 
     private void validateToolNode(NodeSpec node, Set<String> errors) {

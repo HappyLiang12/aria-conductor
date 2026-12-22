@@ -64,6 +64,32 @@ class WorkflowYamlParserTest {
     }
 
     @Test
+    void parsesAgentOrcaRoutingOverrides() {
+        String yaml = """
+                slug: orca-routed
+                name: Orca Routed
+                category: DEV
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: worker
+                    orca_agent: opencode
+                    model: oc-model-1
+                    effort: high
+                    worktree: wt-1
+                """;
+
+        WorkflowSpec spec = parser.parseAndValidate(yaml);
+        NodeSpec node = spec.nodes().get(0);
+
+        assertThat(node.orcaAgent()).isEqualTo("opencode");
+        assertThat(node.model()).isEqualTo("oc-model-1");
+        assertThat(node.effort()).isEqualTo("high");
+        assertThat(node.worktree()).isEqualTo("wt-1");
+    }
+
+    @Test
     void parsesCamelCaseAliasesForBoundedRoutes() {
         WorkflowSpec spec = parser.parse(YamlFixtures.cycleWithCamelCaseAliases());
 

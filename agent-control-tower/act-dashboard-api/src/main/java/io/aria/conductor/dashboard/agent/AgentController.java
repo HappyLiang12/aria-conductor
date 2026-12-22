@@ -58,7 +58,7 @@ public class AgentController {
         return ResponseEntity.ok(agentService.getAgent(id));
     }
 
-    @PutMapping("/{id}")
+    @RequestMapping(value = "/{id}", method = {RequestMethod.PUT, RequestMethod.PATCH})
     public ResponseEntity<AgentResponse> updateAgent(@PathVariable UUID id,
                                                      @Valid @RequestBody UpdateAgentRequest request) {
         return ResponseEntity.ok(agentService.updateAgent(id, request));

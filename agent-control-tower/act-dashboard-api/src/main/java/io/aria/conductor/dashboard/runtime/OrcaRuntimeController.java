@@ -3,6 +3,7 @@ package io.aria.conductor.dashboard.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.aria.conductor.execution.adk.TaskExecutionException;
 import io.aria.conductor.execution.runtime.core.OrcaHttpClient;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,6 +41,9 @@ public class OrcaRuntimeController {
             JsonNode payload = client.getCapabilities(refresh);
             return ResponseEntity.ok(payload);
         } catch (TaskExecutionException e) {
+            if (unavailable(e)) {
+                return ResponseEntity.ok(degradedCapabilities(e));
+            }
             return failure(e);
         }
     }
@@ -61,14 +66,50 @@ public class OrcaRuntimeController {
             JsonNode payload = client.getMonitor();
             return ResponseEntity.ok(payload);
         } catch (TaskExecutionException e) {
+            if (unavailable(e)) {
+                return ResponseEntity.ok(degradedMonitor(e));
+            }
             return failure(e);
         }
     }
 
-    private static ResponseEntity<Object> failure(TaskExecutionException e) {
-        String detail = e.getMessage() == null || e.getMessage().isBlank()
+    private static boolean unavailable(TaskExecutionException e) {
+        return e.cause() == TaskExecutionException.Cause.TIMEOUT
+                || detail(e).contains("unreachable");
+    }
+
+    private static Map<String, Object> degradedCapabilities(TaskExecutionException e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", false);
+        body.put("runtimeState", "unavailable");
+        body.put("error", CredentialRedactor.redact(detail(e)));
+        body.put("agents", List.of());
+        body.put("modelsByAgent", Map.of());
+        body.put("worktrees", List.of());
+        body.put("pairedDeviceCount", 0);
+        return body;
+    }
+
+    private static Map<String, Object> degradedMonitor(TaskExecutionException e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("ok", false);
+        body.put("runtimeState", "unavailable");
+        body.put("error", CredentialRedactor.redact(detail(e)));
+        body.put("worktrees", List.of());
+        body.put("agents", List.of());
+        body.put("workers", List.of());
+        body.put("memory", null);
+        return body;
+    }
+
+    private static String detail(TaskExecutionException e) {
+        return e.getMessage() == null || e.getMessage().isBlank()
                 ? "Orca runtime request failed"
                 : e.getMessage();
+    }
+
+    private static ResponseEntity<Object> failure(TaskExecutionException e) {
+        String detail = detail(e);
         HttpStatus status;
         String code;
         if (detail.contains("returned HTTP 400")) {

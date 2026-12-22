@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
 import { SystemConfigPanel } from './SystemConfigPanel';
 import { RuntimeCredentialsCard } from './RuntimeCredentialsCard';
@@ -10,6 +10,15 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { listSkills } from '../api/skills';
 import { applyFleetRuntime, listAgents } from '../api/agents';
 import { listAdkProviders } from '../api/adk';
+import {
+  createOrcaPairing,
+  getOrcaCapabilities,
+  orcaAgentIdOf,
+  orcaAgentLabelOf,
+  orcaModelsFor,
+  type OrcaPairingResponse,
+} from '../api/orcaRuntime';
+import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
 import {
   createMcpServer,
   deleteMcpServer,
@@ -273,6 +282,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
           >
             <div className="m-0 p-0">
               <RuntimePane open={open} />
+              <OrcaRuntimeSection open={open} />
               {/* F8: the workflow git handoff credential (pack-git-0001) had no
                   editor; it lives with the other runtime credentials. */}
               <GitCredentialCard />
@@ -598,6 +608,312 @@ function RuntimePane({ open }: { open: boolean }) {
         onCancel={() => setConfirmOpen(false)}
       />
     </div>
+  );
+}
+
+
+function qrImageSrc(qr: unknown): string | null {
+  if (typeof qr === 'string') {
+    return /^data:image\//i.test(qr) ? qr : null;
+  }
+  if (qr && typeof qr === 'object') {
+    const obj = qr as Record<string, unknown>;
+    for (const key of ['dataUrl', 'dataURL', 'image', 'src', 'url']) {
+      const value = obj[key];
+      if (typeof value === 'string' && value.trim() !== '') return value;
+    }
+  }
+  return null;
+}
+
+function qrText(qr: unknown): string | null {
+  if (typeof qr === 'string') {
+    return /^data:image\//i.test(qr) ? null : qr;
+  }
+  if (qr && typeof qr === 'object') {
+    const obj = qr as Record<string, unknown>;
+    for (const key of ['text', 'code', 'value', 'payload', 'qr']) {
+      const value = obj[key];
+      if (typeof value === 'string' && value.trim() !== '') return value;
+    }
+  }
+  return null;
+}
+
+/**
+ * Ephemeral pairing view: the link/code/QR lives only in component state while
+ * this modal is open. Nothing is written to localStorage, console or logs.
+ */
+function PairingPayloadView({
+  pairing,
+  onClear,
+}: {
+  pairing: OrcaPairingResponse;
+  onClear: () => void;
+}) {
+  const { isCopied, copyToClipboard } = useCopyToClipboard();
+  const imageSrc = qrImageSrc(pairing.qr);
+  const text = qrText(pairing.qr);
+  const scope = pairing.scope ?? 'desktop';
+  return (
+    <div
+      role="status"
+      data-testid="orca-pairing-view"
+      className="mt-3 rounded-md border border-primary/30 bg-primary/5 p-3 text-xs leading-[18px]"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-foreground">Pairing payload · {scope}</span>
+        {pairing.endpoint && (
+          <span className="font-mono text-muted-foreground">{pairing.endpoint}</span>
+        )}
+        <Button type="button" variant="outline" size="xs" className="ml-auto" onClick={onClear}>
+          Clear pairing
+        </Button>
+      </div>
+      {pairing.url && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <code
+            data-testid="orca-pairing-url"
+            className="min-w-0 flex-1 rounded-sm border border-border bg-background px-2 py-1 font-mono break-all text-foreground"
+          >
+            {pairing.url}
+          </code>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            aria-label={isCopied ? 'Pairing link copied' : 'Copy pairing link'}
+            onClick={() => copyToClipboard(pairing.url ?? '')}
+          >
+            {isCopied ? 'Copied' : 'Copy link'}
+          </Button>
+        </div>
+      )}
+      {imageSrc && (
+        <img
+          src={imageSrc}
+          alt="Pairing QR code"
+          data-testid="orca-pairing-qr-image"
+          className="mt-2 size-40 rounded-sm border border-border bg-background object-contain"
+        />
+      )}
+      {!imageSrc && text && (
+        <div className="mt-2">
+          <div className="text-muted-foreground">Pairing code</div>
+          <code
+            data-testid="orca-pairing-qr"
+            className="mt-1 block rounded-sm border border-border bg-background px-2 py-1 font-mono break-all text-foreground"
+          >
+            {text}
+          </code>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Orca Runtime & Pairing card plus the read-only Discovered Agents & Models
+ * catalog. Pairing payloads are generated on demand and stay ephemeral.
+ */
+function OrcaRuntimeSection({ open }: { open: boolean }) {
+  const queryClient = useQueryClient();
+  const [pairing, setPairing] = useState<OrcaPairingResponse | null>(null);
+
+  const capabilitiesQuery = useQuery({
+    queryKey: ['orca-capabilities'],
+    queryFn: () => getOrcaCapabilities(false),
+    enabled: open,
+    retry: false,
+  });
+  const capabilities = capabilitiesQuery.data;
+  const ready = capabilities?.ok === true;
+
+  const pairMutation = useMutation({
+    mutationFn: (mobile: boolean) => createOrcaPairing({ mobile }),
+    onSuccess: (data) => setPairing(data),
+  });
+  const refreshMutation = useMutation({
+    mutationFn: () => getOrcaCapabilities(true),
+    onSuccess: (data) => queryClient.setQueryData(['orca-capabilities'], data),
+  });
+
+  // Leaving the modal discards any pairing payload still on screen.
+  useEffect(() => {
+    if (!open) setPairing(null);
+  }, [open]);
+
+  const discoveredAgents = (capabilities?.agents ?? []).map((agent) => {
+    const id = orcaAgentIdOf(agent) ?? 'unknown';
+    return { id, label: orcaAgentLabelOf(agent), models: orcaModelsFor(capabilities, id) };
+  });
+
+  return (
+    <>
+      <div
+        className="mt-4 rounded-md border border-border bg-card p-3"
+        data-testid="orca-runtime-card"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="m-0 text-sm leading-[22px] font-semibold text-card-foreground">
+            Orca Runtime &amp; Pairing
+          </h3>
+          <Badge
+            variant={ready ? 'secondary' : 'destructive'}
+            data-testid="orca-readiness-badge"
+          >
+            {ready ? 'ready' : 'unavailable'}
+          </Badge>
+        </div>
+        <div className="mt-2 grid gap-2 sm:grid-cols-2">
+          <div className="rounded-sm border border-border bg-muted/20 px-2.5 py-2">
+            <div className="text-[12px] leading-[18px] text-muted-foreground">Orca version</div>
+            <div
+              className="font-mono text-sm leading-[22px] text-foreground"
+              data-testid="orca-version"
+            >
+              {capabilities?.orcaVersion ?? '—'}
+            </div>
+          </div>
+          <div className="rounded-sm border border-border bg-muted/20 px-2.5 py-2">
+            <div className="text-[12px] leading-[18px] text-muted-foreground">Paired devices</div>
+            <div
+              className="text-sm leading-[22px] font-semibold tabular-nums text-foreground"
+              data-testid="orca-paired-devices"
+            >
+              {capabilities?.pairedDeviceCount ?? '—'}
+            </div>
+          </div>
+        </div>
+        {capabilitiesQuery.isError && (
+          <div className="mt-2">
+            <ErrorNotice
+              presented={presentError(
+                capabilitiesQuery.error,
+                'The Orca runtime capabilities could not be read.',
+              )}
+            />
+          </div>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={pairMutation.isPending && pairMutation.variables === false}
+            onClick={() => pairMutation.mutate(false)}
+          >
+            Generate Desktop Pairing Link
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            busy={pairMutation.isPending && pairMutation.variables === true}
+            onClick={() => pairMutation.mutate(true)}
+          >
+            Generate Mobile Pairing
+          </Button>
+        </div>
+        {pairMutation.isError && (
+          <div className="mt-2">
+            <ErrorNotice
+              presented={presentError(
+                pairMutation.error,
+                'The pairing payload could not be generated.',
+              )}
+            />
+          </div>
+        )}
+        {pairing && (
+          <PairingPayloadView
+            pairing={pairing}
+            onClear={() => {
+              setPairing(null);
+              pairMutation.reset();
+            }}
+          />
+        )}
+      </div>
+
+      <div
+        className="mt-3 rounded-md border border-border bg-card p-3"
+        data-testid="orca-discovery-card"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="m-0 text-sm leading-[22px] font-semibold text-card-foreground">
+            Discovered Agents &amp; Models
+          </h3>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            className="ml-auto"
+            busy={refreshMutation.isPending}
+            aria-label="Refresh discovered agents and models"
+            onClick={() => refreshMutation.mutate()}
+          >
+            <RefreshCw aria-hidden="true" />
+            Refresh
+          </Button>
+        </div>
+        {refreshMutation.isError && (
+          <div className="mt-2">
+            <ErrorNotice
+              presented={presentError(
+                refreshMutation.error,
+                'The Orca discovery catalog could not be refreshed.',
+              )}
+            />
+          </div>
+        )}
+        {capabilities && !ready && (
+          <p className="mt-2 text-xs leading-[18px] text-warning">
+            The Orca runtime reported unavailable — discovery may be incomplete.
+          </p>
+        )}
+        {capabilitiesQuery.isLoading && (
+          <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
+            Loading discovered agents…
+          </p>
+        )}
+        {!capabilitiesQuery.isLoading && discoveredAgents.length === 0 && (
+          <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
+            {capabilitiesQuery.isError ? 'Discovery unavailable.' : 'No agents discovered.'}
+          </p>
+        )}
+        {discoveredAgents.length > 0 && (
+          <ul
+            className="m-0 mt-2 flex list-none flex-col gap-2 p-0"
+            data-testid="orca-agent-list"
+          >
+            {discoveredAgents.map((agent) => (
+              <li
+                key={agent.id}
+                className="rounded-sm border border-border bg-muted/20 px-2.5 py-2"
+                data-testid={`orca-agent-${agent.id}`}
+              >
+                <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px]">
+                  <span className="font-semibold text-foreground">{agent.label}</span>
+                  <Badge variant="outline" className="ml-auto">
+                    {agent.models.length} model{agent.models.length === 1 ? '' : 's'}
+                  </Badge>
+                </div>
+                {agent.models.length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {agent.models.map((option) => (
+                      <Badge key={option.id} variant="ghost" className="font-mono">
+                        {option.label}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
   );
 }
 

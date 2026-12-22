@@ -1,0 +1,122 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { RunsPage } from '../RunsPage';
+import { listRuns } from '../../api/runs';
+import { listAgents } from '../../api/agents';
+
+vi.mock('../../api/runs', () => ({
+  listRuns: vi.fn(),
+  createRun: vi.fn(),
+  cancelRun: vi.fn(),
+  pauseRun: vi.fn(),
+  resumeRun: vi.fn(),
+  getRunTrajectory: vi.fn().mockResolvedValue([]),
+  getRunToolCalls: vi.fn().mockResolvedValue([]),
+  injectRunMessage: vi.fn(),
+}));
+vi.mock('../../api/agents', () => ({ listAgents: vi.fn() }));
+vi.mock('../../api/memory', () => ({
+  runContextManifest: vi.fn().mockResolvedValue([]),
+}));
+vi.mock('../../components/Layout', () => ({
+  useWebSocketContext: () => ({ lastMessage: null, isConnected: false }),
+}));
+
+const mockedListRuns = vi.mocked(listRuns);
+const mockedListAgents = vi.mocked(listAgents);
+
+function runFixture(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'r-orca',
+    agentId: 'a-1',
+    status: 'COMPLETED',
+    promptSeed: 'do the orca thing',
+    maxIterations: 10,
+    iterationCount: 2,
+    totalTokensUsed: null,
+    usageState: 'NOT_REPORTED',
+    errorMessage: null,
+    finalOutput: 'done',
+    createdAt: '2026-12-22T10:00:00Z',
+    completedAt: '2026-12-22T10:05:00Z',
+    conversationId: null,
+    coreId: 'orca',
+    executionMode: 'HOST',
+    orcaSessionId: 'orca-sess-42',
+    ...overrides,
+  };
+}
+
+function ui() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <RunsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mockedListAgents.mockResolvedValue([
+    { id: 'a-1', name: 'Orca Scribe', role: 'dev', healthStatus: 'HEALTHY' } as never,
+  ]);
+});
+
+describe('RunsPage Orca metadata and token display', () => {
+  it('shows the orcaSessionId badge and renders — (Orca managed) instead of 0', async () => {
+    mockedListRuns.mockResolvedValue([runFixture() as never]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
+    expect(screen.getByTestId('orca-session-badge-r-orca')).toHaveTextContent('Orca · orca-sess-42');
+    expect(row).toHaveTextContent('— (Orca managed)');
+    expect(row).not.toHaveTextContent(/not reported/);
+  });
+
+  it('shows the Orca-managed token label in the detail view and the session metadata', async () => {
+    mockedListRuns.mockResolvedValue([runFixture() as never]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
+
+    const tokens = (await screen.findByText('Tokens Used')).closest('.detail-info-item') as HTMLElement;
+    expect(tokens).toHaveTextContent('— (Orca managed)');
+    expect(screen.getByTestId('orca-session-detail-r-orca')).toHaveTextContent('orca-sess-42');
+  });
+
+  it('keeps showing reported token totals for Orca-managed runs', async () => {
+    mockedListRuns.mockResolvedValue([
+      runFixture({ totalTokensUsed: 1500, usageState: 'REPORTED' }) as never,
+    ]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
+    expect(row).toHaveTextContent('1,500');
+    expect(row).not.toHaveTextContent('— (Orca managed)');
+  });
+
+  it('keeps the existing not-reported wording for runs with no Orca session', async () => {
+    mockedListRuns.mockResolvedValue([
+      runFixture({
+        id: 'r-plain',
+        coreId: null,
+        orcaSessionId: null,
+        totalTokensUsed: 0,
+        usageState: 'NOT_REPORTED',
+      }) as never,
+    ]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-plain')) as HTMLElement;
+    expect(row).toHaveTextContent('not reported');
+    expect(row).not.toHaveTextContent('— (Orca managed)');
+    expect(screen.queryByTestId('orca-session-badge-r-plain')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('run-row-r-plain')).toBeInTheDocument());
+  });
+});

@@ -23,6 +23,7 @@ import {
   nativePermissionSummary,
 } from '../components/NativePermissionAsk';
 import HousekeepingPanel from '../components/HousekeepingPanel';
+import OrcaMonitorPanel from '../components/OrcaMonitorPanel';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -394,8 +395,9 @@ export default function OpsPage() {
         </div>
       )}
 
-      {/* ---------- Housekeeping + 2-column ops grid ---------- */}
+      {/* ---------- Housekeeping + Orca monitor + 2-column ops grid ---------- */}
       <HousekeepingPanel />
+      <OrcaMonitorPanel />
       <div className="ops-grid-2 grid grid-cols-1 gap-4 min-[1100px]:grid-cols-2">
         {/* =================== LEFT COLUMN =================== */}
         <div className="flex min-w-0 flex-col gap-4">

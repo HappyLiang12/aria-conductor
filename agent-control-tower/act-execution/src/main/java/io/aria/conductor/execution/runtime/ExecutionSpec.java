@@ -13,5 +13,15 @@ import java.util.UUID;
  */
 public record ExecutionSpec(UUID runId, UUID agentId,
         String coreId, ExecutionMode mode, AgentExecutionSettings settings,
-        String credentialRef, String configurationRevision, Instant deadline) {
+        String credentialRef, String configurationRevision, Instant deadline,
+        String orcaAgentId, String orcaModelId, String orcaEffort,
+        String worktreeSelector) {
+
+    /** Pre-Orca-routing constructor kept so existing callers compile unchanged. */
+    public ExecutionSpec(UUID runId, UUID agentId,
+            String coreId, ExecutionMode mode, AgentExecutionSettings settings,
+            String credentialRef, String configurationRevision, Instant deadline) {
+        this(runId, agentId, coreId, mode, settings, credentialRef, configurationRevision,
+                deadline, null, null, null, null);
+    }
 }

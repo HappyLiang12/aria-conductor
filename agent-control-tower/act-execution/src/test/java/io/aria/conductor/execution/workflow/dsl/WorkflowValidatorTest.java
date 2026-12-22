@@ -145,6 +145,26 @@ class WorkflowValidatorTest {
     }
 
     @Test
+    void rejectsInvalidOrcaRoutingOverrides() {
+        NodeSpec badEffort = new NodeSpec("a", NodeKind.AGENT, null, "worker", "do it", null, null,
+                null, null, null, "END", null, null, null, "opencode", "model-1", "turbo", "wt-1");
+        assertThatThrownBy(() -> validator.validate(spec("a", badEffort)))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("effort")
+                .hasMessageContaining("xhigh");
+
+        NodeSpec badWorktree = new NodeSpec("a", NodeKind.AGENT, null, "worker", "do it", null, null,
+                null, null, null, "END", null, null, null, "opencode", "model-1", "high", "-wt");
+        assertThatThrownBy(() -> validator.validate(spec("a", badWorktree)))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("worktree");
+
+        NodeSpec valid = new NodeSpec("a", NodeKind.AGENT, null, "worker", "do it", null, null,
+                null, null, null, "END", null, null, null, "opencode", "oc/model:1", "XHIGH", "wt-1");
+        assertThatCode(() -> validator.validate(spec("a", valid))).doesNotThrowAnyException();
+    }
+
+    @Test
     void rejectsInvalidMcpServerEntry() {
         NodeSpec node = new NodeSpec("a", NodeKind.AGENT, null, "worker", "do it", null, null,
                 null, null, null, "END", null, null, List.of("bad server!"));

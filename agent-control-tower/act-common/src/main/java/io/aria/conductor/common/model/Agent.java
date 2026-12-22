@@ -66,6 +66,27 @@ public class Agent {
     @Column(length = 255)
     private String workspaceBaseRef;
 
+    /** Orca-native routing: selected Orca agent id (null keeps the managed LLM path). */
+    @Column(length = 64)
+    private String orcaAgentId;
+
+    /** Orca-native routing: model id forwarded to {@code orca agent launch --model}. */
+    @Column(length = 255)
+    private String orcaModelId;
+
+    /** Orca-native routing: reasoning effort ({@code low}/{@code medium}/{@code high}/{@code xhigh}/{@code max}). */
+    @Column(length = 32)
+    private String orcaEffort;
+
+    /** Worktree reuse policy: {@code EPHEMERAL} (default), {@code PERSISTENT} or {@code EXISTING}. */
+    @Builder.Default
+    @Column(length = 32)
+    private String worktreeMode = "EPHEMERAL";
+
+    /** Optional worktree selector forwarded to the Orca runtime. */
+    @Column(length = 512)
+    private String worktreeSelector;
+
     @Column(nullable = false)
     private Boolean pickupEnabled;
 
@@ -108,6 +129,7 @@ public class Agent {
         if (healthStatus == null) healthStatus = HealthStatus.HEALTHY;
         if (pickupEnabled == null) pickupEnabled = Boolean.TRUE;
         if (origin == null) origin = AgentOrigin.USER;
+        if (worktreeMode == null || worktreeMode.isBlank()) worktreeMode = "EPHEMERAL";
     }
 
     @PreUpdate

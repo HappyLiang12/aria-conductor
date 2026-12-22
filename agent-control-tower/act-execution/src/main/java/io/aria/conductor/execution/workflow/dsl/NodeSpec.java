@@ -13,6 +13,10 @@ import java.util.Map;
  *
  * <p>{@code mcp_servers} is an optional allowlist for an AGENT node: only the named
  * enabled registered remote MCP servers are forwarded into the agent runtime.
+ *
+ * <p>{@code orca_agent}, {@code model}, {@code effort} and {@code worktree} are
+ * optional per-node Orca routing overrides for an AGENT node. Each one falls back
+ * to the agent's own routing configuration when omitted.
  */
 public record NodeSpec(
         String id,
@@ -28,14 +32,18 @@ public record NodeSpec(
         String next,
         List<RouteSpec> routes,
         Map<String, Object> args,
-        List<String> mcpServers) {
+        List<String> mcpServers,
+        String orcaAgent,
+        String model,
+        String effort,
+        String worktree) {
 
     /** Pre-args constructor kept so existing positional callers and tests compile unchanged. */
     public NodeSpec(String id, NodeKind kind, String title, String agent, String prompt,
                     String tool, String report, GateSpec gate, String subworkflow,
                     ParallelSpec parallel, String next, List<RouteSpec> routes) {
         this(id, kind, title, agent, prompt, tool, report, gate, subworkflow, parallel, next,
-                routes, null, null);
+                routes, null, null, null, null, null, null);
     }
 
     /** Pre-mcp_servers constructor kept so existing positional callers and tests compile unchanged. */
@@ -44,6 +52,15 @@ public record NodeSpec(
                     ParallelSpec parallel, String next, List<RouteSpec> routes,
                     Map<String, Object> args) {
         this(id, kind, title, agent, prompt, tool, report, gate, subworkflow, parallel, next,
-                routes, args, null);
+                routes, args, null, null, null, null, null);
+    }
+
+    /** Pre-Orca-routing constructor kept so existing positional callers and tests compile unchanged. */
+    public NodeSpec(String id, NodeKind kind, String title, String agent, String prompt,
+                    String tool, String report, GateSpec gate, String subworkflow,
+                    ParallelSpec parallel, String next, List<RouteSpec> routes,
+                    Map<String, Object> args, List<String> mcpServers) {
+        this(id, kind, title, agent, prompt, tool, report, gate, subworkflow, parallel, next,
+                routes, args, mcpServers, null, null, null, null);
     }
 }

@@ -5,6 +5,7 @@ import io.aria.conductor.agent.dto.AgentTemplateDTO;
 import io.aria.conductor.agent.dto.ApplyRuntimeRequest;
 import io.aria.conductor.agent.dto.ApplyRuntimeResult;
 import io.aria.conductor.agent.dto.CreateAgentRequest;
+import io.aria.conductor.agent.dto.UpdateAgentRequest;
 import io.aria.conductor.agent.service.AgentService;
 import io.aria.conductor.agent.service.AgentTemplateService;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
@@ -36,6 +37,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -269,6 +271,51 @@ class AgentControllerCrudTest extends WebMvcTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(json(Map.of("model", "gpt-4o"))))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void updateAgent_patchUpdatesOrcaRoutingFields() throws Exception {
+        UUID id = UUID.randomUUID();
+        AgentResponse updated = sampleAgent(id);
+        updated.setOrcaAgentId("opencode");
+        updated.setOrcaModelId("oc-model-1");
+        updated.setOrcaEffort("high");
+        updated.setWorktreeMode("PERSISTENT");
+        updated.setWorktreeSelector("wt-1");
+        when(agentService.updateAgent(eq(id), any())).thenReturn(updated);
+
+        mvc.perform(patch("/api/v1/agents/" + id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("orcaAgentId", "opencode", "orcaModelId", "oc-model-1",
+                                "orcaEffort", "high", "worktreeMode", "persistent",
+                                "worktreeSelector", "wt-1"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orcaAgentId").value("opencode"))
+                .andExpect(jsonPath("$.orcaModelId").value("oc-model-1"))
+                .andExpect(jsonPath("$.orcaEffort").value("high"))
+                .andExpect(jsonPath("$.worktreeMode").value("PERSISTENT"))
+                .andExpect(jsonPath("$.worktreeSelector").value("wt-1"));
+
+        ArgumentCaptor<UpdateAgentRequest> body = ArgumentCaptor.forClass(UpdateAgentRequest.class);
+        verify(agentService).updateAgent(eq(id), body.capture());
+        assertThat(body.getValue().getOrcaAgentId()).isEqualTo("opencode");
+        assertThat(body.getValue().getWorktreeMode()).isEqualTo("persistent");
+    }
+
+    @Test
+    void updateAgent_invalidOrcaRoutingFields_return400() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(put("/api/v1/agents/" + id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("orcaEffort", "turbo"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(
+                        "orcaEffort: orcaEffort must be one of low, medium, high, xhigh, max"));
+        mvc.perform(put("/api/v1/agents/" + id)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("worktreeMode", "SHARED"))))
+                .andExpect(status().isBadRequest());
+        verify(agentService, never()).updateAgent(any(), any());
     }
 
     @Test

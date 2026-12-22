@@ -583,6 +583,10 @@ public class WorkflowExecutionService {
                 .agentId(agent.getId())
                 .promptSeed(prompt)
                 .suppressAutoCard(true)
+                .orcaAgentId(blankToNull(node.orcaAgent()))
+                .orcaModelId(blankToNull(node.model()))
+                .orcaEffort(blankToNull(node.effort()))
+                .worktreeSelector(blankToNull(node.worktree()))
                 .build());
         nodeRun.setAgentRunId(response.getId().toString());
         nodeRun.setStatus(NODE_RUNNING);
@@ -1356,6 +1360,10 @@ public class WorkflowExecutionService {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
     }
 
     // ------------------------------------------------------------------ helpers

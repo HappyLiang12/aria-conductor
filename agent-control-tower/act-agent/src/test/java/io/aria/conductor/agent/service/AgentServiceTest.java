@@ -167,6 +167,74 @@ class AgentServiceTest {
         verify(agentRepository).save(argThat(a -> Boolean.TRUE.equals(a.getPickupEnabled())));
     }
 
+    @Test
+    void createAgent_persistsOrcaRoutingFieldsAndNormalizesValues() {
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> {
+            Agent agent = inv.getArgument(0);
+            agent.setId(agentId);
+            return agent;
+        });
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("routed").agentType(AgentType.ADK)
+                .orcaAgentId(" opencode ").orcaModelId("oc-model-1")
+                .orcaEffort("HIGH").worktreeMode("persistent").worktreeSelector("wt-1")
+                .build());
+
+        assertThat(response.getOrcaAgentId()).isEqualTo("opencode");
+        assertThat(response.getOrcaModelId()).isEqualTo("oc-model-1");
+        assertThat(response.getOrcaEffort()).isEqualTo("high");
+        assertThat(response.getWorktreeMode()).isEqualTo("PERSISTENT");
+        assertThat(response.getWorktreeSelector()).isEqualTo("wt-1");
+    }
+
+    @Test
+    void createAgent_defaultsWorktreeModeToEphemeralWhenOmitted() {
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> {
+            Agent agent = inv.getArgument(0);
+            agent.setId(agentId);
+            return agent;
+        });
+
+        AgentResponse response = service.createAgent(CreateAgentRequest.builder()
+                .name("default-worktree").agentType(AgentType.ADK).build());
+
+        assertThat(response.getWorktreeMode()).isEqualTo("EPHEMERAL");
+        assertThat(response.getOrcaAgentId()).isNull();
+    }
+
+    @Test
+    void createAgent_rejectsInvalidOrcaEffortAndWorktreeMode() {
+        assertThatThrownBy(() -> service.createAgent(CreateAgentRequest.builder()
+                .name("bad-effort").agentType(AgentType.ADK).orcaEffort("turbo").build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("orcaEffort")
+                .hasMessageContaining("xhigh");
+        assertThatThrownBy(() -> service.createAgent(CreateAgentRequest.builder()
+                .name("bad-worktree").agentType(AgentType.ADK).worktreeMode("SHARED").build()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("worktreeMode")
+                .hasMessageContaining("EXISTING");
+        verify(agentRepository, never()).save(any());
+    }
+
+    @Test
+    void updateAgent_updatesOrcaRoutingFields() {
+        when(agentRepository.findById(agentId)).thenReturn(Optional.of(existingWorker()));
+        when(agentRepository.save(any(Agent.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AgentResponse response = service.updateAgent(agentId, UpdateAgentRequest.builder()
+                .orcaAgentId("qoder").orcaModelId("qoder-model")
+                .orcaEffort("Xhigh").worktreeMode("existing").worktreeSelector("wt-2")
+                .build());
+
+        assertThat(response.getOrcaAgentId()).isEqualTo("qoder");
+        assertThat(response.getOrcaModelId()).isEqualTo("qoder-model");
+        assertThat(response.getOrcaEffort()).isEqualTo("xhigh");
+        assertThat(response.getWorktreeMode()).isEqualTo("EXISTING");
+        assertThat(response.getWorktreeSelector()).isEqualTo("wt-2");
+    }
+
     // ---- Task 18 fix round 1: the write path runs the shared admission policy ----
 
     @Test

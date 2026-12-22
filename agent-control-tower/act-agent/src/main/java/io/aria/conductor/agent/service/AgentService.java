@@ -33,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -42,6 +43,10 @@ import java.util.stream.Collectors;
 @Slf4j
 @Service
 public class AgentService {
+
+    private static final String DEFAULT_WORKTREE_MODE = "EPHEMERAL";
+    private static final Set<String> WORKTREE_MODES = Set.of("EPHEMERAL", "PERSISTENT", "EXISTING");
+    private static final Set<String> ORCA_EFFORTS = Set.of("low", "medium", "high", "xhigh", "max");
 
     private final AgentRepository agentRepository;
     private final ApplicationEventPublisher eventPublisher;
@@ -143,6 +148,11 @@ public class AgentService {
                 .workspaceMode(request.getWorkspaceMode())
                 .workspacePath(request.getWorkspacePath())
                 .workspaceBaseRef(request.getWorkspaceBaseRef())
+                .orcaAgentId(trimToNull(request.getOrcaAgentId()))
+                .orcaModelId(trimToNull(request.getOrcaModelId()))
+                .orcaEffort(normalizeOrcaEffort(request.getOrcaEffort()))
+                .worktreeMode(normalizeWorktreeMode(request.getWorktreeMode()))
+                .worktreeSelector(trimToNull(request.getWorktreeSelector()))
                 .config(serializeConfig(request.getConfig()))
                 .healthStatus(HealthStatus.HEALTHY)
                 .pickupEnabled(Boolean.TRUE)
@@ -194,6 +204,11 @@ public class AgentService {
         if (request.getWorkspaceMode() != null) agent.setWorkspaceMode(request.getWorkspaceMode());
         if (request.getWorkspacePath() != null) agent.setWorkspacePath(request.getWorkspacePath());
         if (request.getWorkspaceBaseRef() != null) agent.setWorkspaceBaseRef(request.getWorkspaceBaseRef());
+        if (request.getOrcaAgentId() != null) agent.setOrcaAgentId(trimToNull(request.getOrcaAgentId()));
+        if (request.getOrcaModelId() != null) agent.setOrcaModelId(trimToNull(request.getOrcaModelId()));
+        if (request.getOrcaEffort() != null) agent.setOrcaEffort(normalizeOrcaEffort(request.getOrcaEffort()));
+        if (request.getWorktreeMode() != null) agent.setWorktreeMode(normalizeWorktreeMode(request.getWorktreeMode()));
+        if (request.getWorktreeSelector() != null) agent.setWorktreeSelector(trimToNull(request.getWorktreeSelector()));
         if (request.getConfig() != null) agent.setConfig(serializeConfig(request.getConfig()));
         if (request.getPickupEnabled() != null) {
             agent.setPickupEnabled(request.getPickupEnabled());
@@ -461,6 +476,12 @@ public class AgentService {
                 .workspaceMode(agent.getWorkspaceMode())
                 .workspacePath(agent.getWorkspacePath())
                 .workspaceBaseRef(agent.getWorkspaceBaseRef())
+                .orcaAgentId(agent.getOrcaAgentId())
+                .orcaModelId(agent.getOrcaModelId())
+                .orcaEffort(agent.getOrcaEffort())
+                .worktreeMode(agent.getWorktreeMode() == null || agent.getWorktreeMode().isBlank()
+                        ? DEFAULT_WORKTREE_MODE : agent.getWorktreeMode())
+                .worktreeSelector(agent.getWorktreeSelector())
                 .config(agent.getConfig())
                 .healthStatus(agent.getHealthStatus())
                 .origin(agent.getOrigin() != null ? agent.getOrigin() : AgentOrigin.USER)
@@ -496,5 +517,39 @@ public class AgentService {
             log.warn("Failed to serialize config, storing as toString()", e);
             return config.toString();
         }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    static String normalizeWorktreeMode(String value) {
+        String trimmed = trimToNull(value);
+        if (trimmed == null) {
+            return DEFAULT_WORKTREE_MODE;
+        }
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        if (!WORKTREE_MODES.contains(upper)) {
+            throw new IllegalArgumentException(
+                    "worktreeMode must be one of EPHEMERAL, PERSISTENT, EXISTING");
+        }
+        return upper;
+    }
+
+    static String normalizeOrcaEffort(String value) {
+        String trimmed = trimToNull(value);
+        if (trimmed == null) {
+            return null;
+        }
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!ORCA_EFFORTS.contains(lower)) {
+            throw new IllegalArgumentException(
+                    "orcaEffort must be one of low, medium, high, xhigh, max");
+        }
+        return lower;
     }
 }

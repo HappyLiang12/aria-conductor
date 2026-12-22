@@ -32,6 +32,11 @@ public class AgentResponse {
     private WorkspaceMode workspaceMode;
     private String workspacePath;
     private String workspaceBaseRef;
+    private String orcaAgentId;
+    private String orcaModelId;
+    private String orcaEffort;
+    private String worktreeMode;
+    private String worktreeSelector;
     private String config;
     private HealthStatus healthStatus;
     /** Provenance (V84): {@code USER} for operator-owned rows, {@code E2E} for test data. */

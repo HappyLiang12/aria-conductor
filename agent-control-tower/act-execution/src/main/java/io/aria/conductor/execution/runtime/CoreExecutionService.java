@@ -571,7 +571,8 @@ RunExecutionBindingRepository bindings,
                     ExecutionSpec migrated = new ExecutionSpec(spec.runId(), spec.agentId(),
                             currentAgentCore, agent.getExecutionMode(), spec.settings(),
                             superseding.getCredentialRef(), superseding.getConfigurationRevision(),
-                            migratedDeadline);
+                            migratedDeadline, spec.orcaAgentId(), spec.orcaModelId(),
+                            spec.orcaEffort(), spec.worktreeSelector());
                     current = migrated;
                     runtime = openRuntime(migrated, adapters.require(migrated.coreId()));
                 } catch (RuntimeException migrationFailure) {

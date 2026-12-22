@@ -244,6 +244,37 @@ class OrcaCoreAdapterTest {
     }
 
     @Test
+    void promptForwardsOrcaRoutingFieldsFromTheExecutionSpecWhileKeepingLlm() {
+        UUID runId = UUID.randomUUID();
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"ok\"}")));
+        io.aria.conductor.execution.runtime.ExecutionSpec routed =
+                new io.aria.conductor.execution.runtime.ExecutionSpec(runId, UUID.randomUUID(),
+                        "orca", ExecutionMode.HOST, null, null, null,
+                        Instant.now().plusSeconds(3600),
+                        "opencode", "oc-model-1", "high", "wt-1");
+
+        CoreSession session = adapter.open(handle(runId), routed, new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.orcaAgentId", equalTo("opencode")))
+                        .withRequestBody(matchingJsonPath("$.orcaModelId", equalTo("oc-model-1")))
+                        .withRequestBody(matchingJsonPath("$.orcaEffort", equalTo("high")))
+                        .withRequestBody(matchingJsonPath("$.worktreeSelector", equalTo("wt-1")))
+                        .withRequestBody(matchingJsonPath("$.llm.model", equalTo("fallback-model")))
+                        .withRequestBody(matchingJsonPath("$.llm.baseUrl",
+                                equalTo("https://fallback.example/v1"))));
+    }
+
+    @Test
     void promptPassesWorkflowContextAndConfiguredApiUrlToTheRuntime() {
         properties.setApiUrl("https://aria-api.example/");
         UUID runId = UUID.randomUUID();

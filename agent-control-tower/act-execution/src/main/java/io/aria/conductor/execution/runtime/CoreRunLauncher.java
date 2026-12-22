@@ -133,8 +133,22 @@ public class CoreRunLauncher {
         }
 
         ExecutionSpec spec = new ExecutionSpec(run.getId(), agent.getId(), coreId, mode, settings,
-                credentialRef, configurationRevision, deadline);
+                credentialRef, configurationRevision, deadline,
+                firstNonBlank(run.getOrcaAgentId(), agent.getOrcaAgentId()),
+                firstNonBlank(run.getOrcaModelId(), agent.getOrcaModelId()),
+                firstNonBlank(run.getOrcaEffort(), agent.getOrcaEffort()),
+                firstNonBlank(run.getWorktreeSelector(), agent.getWorktreeSelector()));
         return coordinator.execute(spec, adapters.require(coreId), task);
+    }
+
+    private static String firstNonBlank(String preferred, String fallback) {
+        if (preferred != null && !preferred.isBlank()) {
+            return preferred.trim();
+        }
+        if (fallback != null && !fallback.isBlank()) {
+            return fallback.trim();
+        }
+        return null;
     }
 
     /**

@@ -62,6 +62,19 @@ public class Run {
     @Column(name = "approval_mode", length = 16)
     private ApprovalMode approvalMode;
 
+    /** Per-run Orca routing overrides (workflow AGENT node); null falls back to the agent. */
+    @Column(name = "orca_agent_id", length = 64)
+    private String orcaAgentId;
+
+    @Column(name = "orca_model_id", length = 255)
+    private String orcaModelId;
+
+    @Column(name = "orca_effort", length = 32)
+    private String orcaEffort;
+
+    @Column(name = "worktree_selector", length = 512)
+    private String worktreeSelector;
+
     @Builder.Default
     private int maxIterations = 50;
 

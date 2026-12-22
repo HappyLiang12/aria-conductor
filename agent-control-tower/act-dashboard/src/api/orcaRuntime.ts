@@ -67,9 +67,40 @@ export async function createOrcaPairing(
   return data;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function unwrapResultEnvelope(value: unknown): unknown {
+  let current = value;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (!isRecord(current)) break;
+    const inner = current.result;
+    if (!isRecord(inner)) break;
+    current = inner;
+  }
+  return current;
+}
+
+function normalizeMonitorSection(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (!isRecord(value)) return value;
+  if (typeof value.error === 'string' && value.error.trim() !== '') return value;
+  return unwrapResultEnvelope(value);
+}
+
+export function normalizeOrcaMonitor(raw: unknown): OrcaMonitor {
+  const obj: Record<string, unknown> = isRecord(raw) ? raw : {};
+  const normalized: Record<string, unknown> = { ...obj, ok: obj.ok !== false };
+  for (const key of ['worktrees', 'agents', 'workers', 'memory']) {
+    if (key in obj) normalized[key] = normalizeMonitorSection(obj[key]);
+  }
+  return normalized as OrcaMonitor;
+}
+
 export async function getOrcaMonitor(): Promise<OrcaMonitor> {
   const { data } = await client.get<OrcaMonitor>('/api/v1/runtime/orca/monitor');
-  return data;
+  return normalizeOrcaMonitor(data);
 }
 
 function firstNonEmptyString(...values: unknown[]): string | null {

@@ -64,6 +64,8 @@ public class RunResponse {
      */
     private String coreId;
     private String executionMode;
+    /** The Orca runtime session/terminal handle (outcome.handle) when this run ran natively. */
+    private String orcaSessionId;
     /**
      * The run's tool calls, name/status only (issue #166): the detail endpoint's answer to
      * "was this answer grounded in a tool result?". Null on list responses and on the

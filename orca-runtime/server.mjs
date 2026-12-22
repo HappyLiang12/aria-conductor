@@ -142,11 +142,19 @@ writeAskpassScript();
 function redactSecrets(text, secrets) {
   if (!text) return text;
   let redacted = String(text);
-  for (const secret of secrets) {
+  for (const secret of secrets || []) {
     if (secret && secret.length >= 4) {
       redacted = redacted.split(secret).join('[REDACTED]');
     }
   }
+  redacted = redacted.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]');
+  redacted = redacted.replace(/\bgh[pousr]_[A-Za-z0-9]{10,}\b/g, '[REDACTED]');
+  redacted = redacted.replace(/\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, '[REDACTED]');
+  redacted = redacted.replace(
+    /\b(secret|token|password|passwd|api[_-]?key|authorization)(\s*[=:]\s*)(\S+)/gi,
+    (match, key, separator) => `${key}${separator}[REDACTED]`,
+  );
+  redacted = redacted.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [REDACTED]');
   return redacted;
 }
 
@@ -359,37 +367,106 @@ function registerFolder(workspace, agentEnv) {
 }
 
 function runOrcaIde(args, options = {}) {
+  const secrets = options.secrets || [];
   return new Promise((resolve) => {
     execFile(ORCA_IDE_BIN, args, {
       cwd: options.cwd || HOME_DIR,
       env: options.env || baseEnv(),
       timeout: options.timeout || 15000,
       maxBuffer: 8 * 1024 * 1024,
-    }, (error, stdout) => {
+    }, (error, stdout, stderr) => {
       const raw = String(stdout || '').trim();
+      const stderrText = String(stderr || '').trim();
+      const parsed = parseJsonSafe(raw);
       if (error) {
-        resolve({ ok: false, data: null, raw, error: cliFailureMessage(error) });
+        const jsonError = extractCliJsonError(parsed);
+        resolve({
+          ok: false,
+          data: null,
+          raw,
+          error: cliFailureMessage(error, jsonError, stderrText, secrets),
+          errorCode: jsonError ? jsonError.code : null,
+          stderr: redactSecrets(stderrText, secrets),
+        });
         return;
       }
       if (!raw) {
-        resolve({ ok: true, data: null, raw: '', error: null });
+        resolve({ ok: true, data: null, raw: '', error: null, errorCode: null, stderr: '' });
         return;
       }
-      try {
-        resolve({ ok: true, data: JSON.parse(raw), raw, error: null });
-      } catch {
-        resolve({ ok: false, data: null, raw, error: 'orca-ide returned invalid JSON' });
+      if (parsed === null) {
+        resolve({
+          ok: false,
+          data: null,
+          raw,
+          error: 'orca-ide returned invalid JSON',
+          errorCode: null,
+          stderr: redactSecrets(stderrText, secrets),
+        });
+        return;
       }
+      const jsonError = extractCliJsonError(parsed);
+      if (jsonError && asObject(parsed) && asObject(parsed).ok === false) {
+        resolve({
+          ok: false,
+          data: parsed,
+          raw,
+          error: cliFailureMessage({ code: 1 }, jsonError, stderrText, secrets),
+          errorCode: jsonError.code,
+          stderr: redactSecrets(stderrText, secrets),
+        });
+        return;
+      }
+      resolve({ ok: true, data: parsed, raw, error: null, errorCode: null, stderr: '' });
     });
   });
 }
 
-function cliFailureMessage(error) {
+function parseJsonSafe(raw) {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function extractCliJsonError(parsed) {
+  const obj = asObject(parsed);
+  if (!obj) return null;
+  const rawError = obj.error;
+  if (typeof rawError === 'string' && rawError.trim()) {
+    return { code: null, message: rawError.trim() };
+  }
+  const errObj = asObject(rawError);
+  if (errObj) {
+    const code = firstString([errObj.code, errObj.type]) || null;
+    const message = firstString([errObj.message, errObj.detail]) || null;
+    if (code || message) return { code, message };
+  }
+  if (obj.ok === false) {
+    const message = firstString([obj.message, obj.detail]);
+    if (message) return { code: null, message };
+  }
+  return null;
+}
+
+function cliFailureMessage(error, jsonError, stderrText, secrets) {
   if (!error) return 'orca-ide unavailable';
   if (error.killed) return 'orca-ide timed out';
-  if (typeof error.code === 'number') return `orca-ide exited with code ${error.code}`;
-  if (typeof error.code === 'string') return `orca-ide failed (${error.code})`;
-  return 'orca-ide unavailable';
+  if (jsonError) {
+    const parts = [];
+    if (jsonError.code) parts.push(jsonError.code);
+    if (jsonError.message) parts.push(jsonError.message);
+    if (parts.length > 0) {
+      return redactSecrets(parts.join(': '), secrets).slice(0, 2000);
+    }
+  }
+  const base = typeof error.code === 'number'
+    ? `orca-ide exited with code ${error.code}`
+    : (typeof error.code === 'string' ? `orca-ide failed (${error.code})` : 'orca-ide unavailable');
+  const detail = redactSecrets(stderrText || '', secrets).trim();
+  return detail ? `${base}: ${detail}`.slice(0, 2000) : base;
 }
 
 function asObject(value) {
@@ -402,7 +479,7 @@ function objectCandidates(value) {
     const obj = asObject(node);
     if (!obj || depth > 3 || found.includes(obj)) return;
     found.push(obj);
-    for (const key of ['data', 'result', 'response', 'session', 'agent', 'status', 'runtime', 'entry']) {
+    for (const key of ['data', 'result', 'response', 'session', 'agent', 'status', 'runtime', 'entry', 'outcome', 'terminal']) {
       if (asObject(obj[key])) visit(obj[key], depth + 1);
     }
   };
@@ -767,6 +844,15 @@ function removeRunEnvFile(workspace) {
 
 function extractOrcaSessionId(data) {
   for (const obj of objectCandidates(data)) {
+    const outcome = asObject(obj.outcome);
+    if (outcome) {
+      const id = firstString([outcome.handle, outcome.sessionId, outcome.session_id]);
+      if (id) return id;
+    }
+    const handle = firstString([obj.handle]);
+    if (handle) return handle;
+  }
+  for (const obj of objectCandidates(data)) {
     const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.runId]);
     if (id) return id;
   }
@@ -775,6 +861,20 @@ function extractOrcaSessionId(data) {
     if (id) return id;
   }
   return null;
+}
+
+function extractOrcaLaunchOutcome(data) {
+  let kind = null;
+  for (const obj of objectCandidates(data)) {
+    const outcome = asObject(obj.outcome);
+    if (outcome && !kind) {
+      kind = firstString([outcome.kind, outcome.type, outcome.mode]);
+    }
+  }
+  const sessionId = extractOrcaSessionId(data);
+  const terminal = String(kind || '').toLowerCase() === 'terminal'
+    || Boolean(sessionId && sessionId.startsWith('term_'));
+  return { sessionId, terminal };
 }
 
 function findNativeEntry(data, sessionId) {
@@ -834,12 +934,12 @@ function isTerminalOnlyAgent(agentId, entry) {
   return false;
 }
 
-async function readNativeOutput(sessionId, workspace, agentEnv, terminalOnly) {
+async function readNativeOutput(sessionId, workspace, agentEnv, terminalOnly, secrets = []) {
   const commands = terminalOnly
-    ? [['terminal', 'read', '--id', sessionId, '--json'], ['agent', 'read', '--id', sessionId, '--json']]
-    : [['agent', 'read', '--id', sessionId, '--json'], ['terminal', 'read', '--id', sessionId, '--json']];
+    ? [['terminal', 'read', '--terminal', sessionId, '--json'], ['agent', 'read', '--id', sessionId, '--json']]
+    : [['agent', 'read', '--id', sessionId, '--json'], ['terminal', 'read', '--terminal', sessionId, '--json']];
   for (const args of commands) {
-    const result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout: 10000 });
+    const result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout: 10000, secrets });
     if (result.ok) return result.data;
   }
   return null;
@@ -890,6 +990,22 @@ function extractNativeReadText(data) {
     }
     if (Array.isArray(obj.lines)) {
       const joined = obj.lines.filter((line) => typeof line === 'string').join('\n');
+      if (joined) return joined;
+    }
+    if (Array.isArray(obj.tail)) {
+      const parts = [];
+      for (const line of obj.tail) {
+        if (typeof line === 'string') {
+          if (line.length > 0) parts.push(line);
+          continue;
+        }
+        const entry = asObject(line);
+        if (!entry) continue;
+        const content = entry.text ?? entry.line ?? entry.content ?? entry.output ?? entry.data ?? entry.message;
+        const text = extractTextFromContent(content);
+        if (text) parts.push(text);
+      }
+      const joined = parts.join('\n');
       if (joined) return joined;
     }
   }
@@ -1061,6 +1177,7 @@ function finishNativeSession(session, state, status, errorMessage) {
     ? redactSecrets(String(errorMessage), state.secrets || []).slice(0, 2000)
     : null;
   session.updatedAt = new Date().toISOString();
+  void closeNativeTerminal(session);
   logSessionFinish(session);
 }
 
@@ -1071,22 +1188,85 @@ function delay(ms) {
   });
 }
 
+const WORKTREE_SELECTOR_PREFIXES = ['path:', 'id:', 'identity:', 'folder:', 'name:', 'branch:', 'issue:'];
+
+function normalizeWorktreeSelector(selector) {
+  const value = String(selector || '').trim();
+  if (!value) return value;
+  if (value === 'active' || value === 'current') return value;
+  if (WORKTREE_SELECTOR_PREFIXES.some((prefix) => value.startsWith(prefix))) return value;
+  if (value.includes('::')) return `id:${value}`;
+  return `path:${value}`;
+}
+
+function buildLaunchArgs({ orcaAgentId, selector, orcaModelId, orcaEffort, prompt }) {
+  const args = ['agent', 'launch', '--agent', orcaAgentId, '--worktree', selector];
+  if (orcaModelId) {
+    args.push('--model', orcaModelId);
+    if (orcaEffort) args.push('--effort', orcaEffort);
+  }
+  args.push('--prompt', prompt, '--json');
+  return args;
+}
+
 async function launchNativeAgent(session, state, options) {
   const {
     orcaAgentId, orcaModelId, orcaEffort, worktreeSelector, workspace, agentEnv, prompt,
   } = options;
-  const selector = worktreeSelector || workspace;
-  const args = ['agent', 'launch', '--agent', orcaAgentId, '--worktree', selector];
-  if (orcaModelId) args.push('--model', orcaModelId);
-  if (orcaEffort) args.push('--effort', orcaEffort);
-  args.push('--prompt', prompt, '--json');
+  const selector = normalizeWorktreeSelector(worktreeSelector || workspace);
   const timeout = Math.max(5000, Math.min(TURN_TIMEOUT_MS, 120000));
-  return runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout });
+  const secrets = state.secrets || [];
+  let attempt = {
+    model: orcaModelId || null,
+    effort: orcaModelId ? (orcaEffort || null) : null,
+  };
+  let result = null;
+  for (let index = 0; index < 3; index += 1) {
+    const args = buildLaunchArgs({
+      orcaAgentId,
+      selector,
+      orcaModelId: attempt.model,
+      orcaEffort: attempt.effort,
+      prompt,
+    });
+    result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout, secrets });
+    if (result.ok || result.errorCode !== 'capability_unsupported') return result;
+    const next = attempt.effort
+      ? { model: attempt.model, effort: null }
+      : (attempt.model ? { model: null, effort: null } : null);
+    if (!next) return result;
+    const omitted = attempt.effort ? '--effort' : '--model';
+    console.warn(`[session] launch capability_unsupported fallback runId=${session.runId}`
+      + ` agent=${orcaAgentId} omitted=${omitted}`);
+    attempt = next;
+  }
+  return result;
+}
+
+async function closeNativeTerminal(session) {
+  if (!session || !session.terminalHandle || session.terminalClosed) return;
+  session.terminalClosed = true;
+  try {
+    const result = await runOrcaIde(
+      ['terminal', 'close', '--terminal', session.terminalHandle, '--json'],
+      {
+        cwd: session.workspace,
+        env: session.agentEnv || baseEnv(),
+        timeout: 10000,
+        secrets: session.secrets || [],
+      },
+    );
+    if (!result.ok) {
+      console.warn(`[session] terminal close failed runId=${session.runId}`);
+    }
+  } catch {
+    // best-effort terminal cleanup
+  }
 }
 
 async function pollNativeSession(session, state, context) {
   const {
-    orcaSessionId, agentId, workspace, agentEnv,
+    orcaSessionId, agentId, workspace, agentEnv, terminalMode,
   } = context;
   const deadline = Date.now() + TURN_TIMEOUT_MS;
   let seenEntry = false;
@@ -1105,8 +1285,11 @@ async function pollNativeSession(session, state, context) {
       } else if (seenEntry) {
         missingPolls += 1;
       }
-      const terminalOnly = isTerminalOnlyAgent(agentId, entry);
-      const readData = await readNativeOutput(orcaSessionId, workspace, agentEnv, terminalOnly);
+      const terminalOnly = Boolean(terminalMode) || Boolean(session.terminalMode)
+        || isTerminalOnlyAgent(agentId, entry);
+      const readData = await readNativeOutput(
+        orcaSessionId, workspace, agentEnv, terminalOnly, state.secrets || [],
+      );
       if (readData) applyNativeRead(session, state, readData);
       session.updatedAt = new Date().toISOString();
 
@@ -1670,6 +1853,11 @@ async function handleStartSession(req, res) {
     persistentFolder: persistent ? persistentFolder : null,
     mode: nativeMode ? 'orca-native' : 'opencode',
     orcaSessionId: null,
+    terminalMode: false,
+    terminalHandle: null,
+    terminalClosed: false,
+    agentEnv: null,
+    secrets: state.secrets,
     child: null,
     turnTimer: null,
     timedOut: false,
@@ -1682,6 +1870,7 @@ async function handleStartSession(req, res) {
   logSessionStart(session);
 
   const agentEnv = buildAgentEnv(body.env, state.secrets, { apiUrl, workflowRunId, nodeRunId });
+  session.agentEnv = agentEnv;
   try {
     await ensureRepository(workspace, repoUrl, baseBranch, agentEnv, state.secrets);
   } catch (error) {
@@ -1731,13 +1920,15 @@ async function handleStartSession(req, res) {
       sendJson(res, 502, { error: session.errorMessage, runId });
       return;
     }
-    const orcaSessionId = extractOrcaSessionId(launch.data);
+    const { sessionId: orcaSessionId, terminal } = extractOrcaLaunchOutcome(launch.data);
     if (!orcaSessionId) {
       finishNativeSession(session, state, 'FAILED', 'orca-ide agent launch returned no session id');
       sendJson(res, 502, { error: session.errorMessage, runId });
       return;
     }
     session.orcaSessionId = orcaSessionId;
+    session.terminalMode = terminal;
+    if (terminal) session.terminalHandle = orcaSessionId;
     session.updatedAt = new Date().toISOString();
     sendJson(res, 202, sessionView(session));
     pollNativeSession(session, state, {
@@ -1745,6 +1936,7 @@ async function handleStartSession(req, res) {
       agentId: orcaAgentId,
       workspace,
       agentEnv,
+      terminalMode: terminal,
     }).catch(() => {
       // polling failures are finalized inside pollNativeSession
     });
@@ -1898,6 +2090,7 @@ async function handleRequest(req, res) {
           session.turnTimer = null;
         }
         killSessionChild(session);
+        await closeNativeTerminal(session);
         removeRunEnvFile(session.workspace);
       }
       sendJson(res, 200, { stopped: true });
@@ -1922,6 +2115,7 @@ async function handleRequest(req, res) {
           session.turnTimer = null;
         }
         killSessionChild(session);
+        await closeNativeTerminal(session);
         removeRunEnvFile(session.workspace);
         sessions.delete(runId);
       }
@@ -1958,6 +2152,7 @@ function shutdown() {
   if (orcadRestartTimer) clearTimeout(orcadRestartTimer);
   for (const session of sessions.values()) {
     killSessionChild(session);
+    void closeNativeTerminal(session);
     removeRunEnvFile(session.workspace);
   }
   if (orcadChild) {

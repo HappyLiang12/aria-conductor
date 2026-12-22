@@ -2,6 +2,7 @@ package io.aria.conductor.execution.runtime.core;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
+import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.execution.runtime.CoreAttachment;
 import io.aria.conductor.execution.runtime.CoreSession;
 import io.aria.conductor.execution.runtime.CoreTask;
@@ -18,6 +19,9 @@ import java.util.UUID;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 
 @WireMockTest(httpPort = 0)
 class OrcaCoreSessionTest {
@@ -38,6 +42,30 @@ class OrcaCoreSessionTest {
                 .withStatus(202).withHeader("Content-Type", "application/json")
                 .withBody("{\"runId\":\"" + runId + "\",\"status\":\"COMPLETED\","
                         + "\"outputText\":\"ok\"}")));
+    }
+
+    @Test
+    void startSessionPersistsTheRuntimeOrcaSessionIdOntoTheRun(WireMockRuntimeInfo wm) {
+        UUID runId = UUID.randomUUID();
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"orcaSessionId\":\"term_handle_42\","
+                        + "\"status\":\"COMPLETED\",\"outputText\":\"ok\"}")));
+        OrcaProperties properties = new OrcaProperties();
+        properties.setEndpoint("http://localhost:" + wm.getHttpPort());
+        properties.setRequestTimeout(Duration.ofSeconds(5));
+        properties.setPollInterval(Duration.ofMillis(10));
+        OrcaHttpClient client = new OrcaHttpClient(properties.getEndpoint(), "",
+                properties.getRequestTimeout(), Duration.ofSeconds(2));
+        RunRepository runs = mock(RunRepository.class);
+
+        OrcaCoreSession session = new OrcaCoreSession("orca-" + runId, runId, client, properties,
+                null, Map.of(), null, null, null, null, null, null, null, List.of(),
+                null, null, null, null, runs);
+        session.prompt(new CoreTask(null, List.of(), "hello"), event -> { },
+                Instant.now().plusSeconds(10)).toCompletableFuture().join();
+
+        org.mockito.Mockito.verify(runs).updateOrcaSessionId(eq(runId), eq("term_handle_42"), any(Instant.class));
     }
 
     @Test

@@ -97,6 +97,24 @@ beforeEach(() => {
 });
 
 describe('AgentDrawer Orca routing editor', () => {
+  it('shows a terminal-only and auth hint when Qoder is selected', async () => {
+    ui();
+
+    await screen.findByRole('heading', { name: 'Orca Scribe' });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Edit routing' }));
+
+    const form = await screen.findByTestId('agent-orca-edit-form');
+    await within(form).findByRole('option', { name: 'Qoder (qoder)' });
+    expect(within(form).queryByTestId('edit-agent-a-1-orca-qoder-hint')).not.toBeInTheDocument();
+
+    await user.selectOptions(within(form).getByLabelText('Orca CLI'), 'qoder');
+
+    const hint = within(form).getByTestId('edit-agent-a-1-orca-qoder-hint');
+    expect(hint).toHaveTextContent(/terminal-only/i);
+    expect(hint).toHaveTextContent(/auth|sign in|login/i);
+  });
+
   it('edits and saves Orca routing via PUT /api/v1/agents/{id}', async () => {
     mockedUpdateAgent.mockResolvedValue(agentFixture({
       orcaAgentId: 'qoder',

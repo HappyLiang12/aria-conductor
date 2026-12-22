@@ -162,6 +162,23 @@ public class OrcaHttpClient implements AutoCloseable {
                 body.remove("remoteMcpServers");
             }
         }
+        if (request.attachments() != null && !request.attachments().isEmpty()) {
+            var attachments = body.putArray("attachments");
+            for (AttachmentPayload attachment : request.attachments()) {
+                if (attachment == null) {
+                    continue;
+                }
+                ObjectNode item = attachments.addObject();
+                putIfPresent(item, "filename", attachment.filename());
+                putIfPresent(item, "mimeType", attachment.mimeType());
+                if (attachment.contentBase64() != null) {
+                    item.put("contentBase64", attachment.contentBase64());
+                }
+            }
+            if (attachments.isEmpty()) {
+                body.remove("attachments");
+            }
+        }
         if (request.llm() != null) {
             ObjectNode llm = body.putObject("llm");
             putIfPresent(llm, "baseUrl", request.llm().baseUrl());
@@ -429,22 +446,41 @@ public class OrcaHttpClient implements AutoCloseable {
         }
     }
 
+    public record AttachmentPayload(String filename, String mimeType, String contentBase64) {
+        @Override
+        public String toString() {
+            return "AttachmentPayload[filename=" + filename + ", mimeType=" + mimeType
+                    + ", contentBase64=redacted]";
+        }
+    }
+
     public record SessionRequest(String runId, String persistentFolder, String repoUrl,
             String baseBranch, String prompt, String systemPrompt, String mcpUrl,
             LlmConfig llm, Map<String, String> env, String apiUrl,
             String workflowRunId, String nodeRunId,
-            List<RemoteMcpServerConfig> remoteMcpServers) {
+            List<RemoteMcpServerConfig> remoteMcpServers,
+            List<AttachmentPayload> attachments) {
 
         public SessionRequest {
             env = env == null ? Map.of() : Map.copyOf(env);
             remoteMcpServers = remoteMcpServers == null ? List.of() : List.copyOf(remoteMcpServers);
+            attachments = attachments == null ? List.of() : List.copyOf(attachments);
+        }
+
+        public SessionRequest(String runId, String persistentFolder, String repoUrl,
+                String baseBranch, String prompt, String systemPrompt, String mcpUrl,
+                LlmConfig llm, Map<String, String> env, String apiUrl,
+                String workflowRunId, String nodeRunId,
+                List<RemoteMcpServerConfig> remoteMcpServers) {
+            this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
+                    llm, env, apiUrl, workflowRunId, nodeRunId, remoteMcpServers, List.of());
         }
 
         public SessionRequest(String runId, String persistentFolder, String repoUrl,
                 String baseBranch, String prompt, String systemPrompt, String mcpUrl,
                 LlmConfig llm, Map<String, String> env) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, null, null, null, List.of());
+                    llm, env, null, null, null, List.of(), List.of());
         }
 
         public SessionRequest(String runId, String persistentFolder, String repoUrl,
@@ -452,7 +488,7 @@ public class OrcaHttpClient implements AutoCloseable {
                 LlmConfig llm, Map<String, String> env, String apiUrl,
                 String workflowRunId, String nodeRunId) {
             this(runId, persistentFolder, repoUrl, baseBranch, prompt, systemPrompt, mcpUrl,
-                    llm, env, apiUrl, workflowRunId, nodeRunId, List.of());
+                    llm, env, apiUrl, workflowRunId, nodeRunId, List.of(), List.of());
         }
 
         @Override
@@ -461,6 +497,7 @@ public class OrcaHttpClient implements AutoCloseable {
                     + ", mcpUrl=" + mcpUrl + ", apiUrl=" + apiUrl
                     + ", workflowRunId=" + workflowRunId + ", nodeRunId=" + nodeRunId
                     + ", remoteMcpServers=" + remoteMcpServers.size()
+                    + ", attachments=" + attachments.size()
                     + ", llm=" + llm + ", env=redacted]";
         }
     }

@@ -19,6 +19,7 @@ import { formatTimestamp as sharedFormatTimestamp } from '../../utils/formatTime
 export interface WorkflowRunInspectorProps {
   detail: WorkflowRunDetail;
   definition?: WorkflowDefinition | null;
+  definitionDeleted?: boolean;
   selectedNodeId: string | null;
   onSelectNode: (nodeId: string | null) => void;
   onSelectRun: (runId: string) => void;
@@ -252,6 +253,7 @@ function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, rep
 export function WorkflowRunInspector({
   detail,
   definition,
+  definitionDeleted = false,
   selectedNodeId,
   onSelectNode,
   onSelectRun,
@@ -277,6 +279,14 @@ export function WorkflowRunInspector({
           <span className="font-mono text-xs text-muted-foreground">
             {run.definitionSlug}@{run.definitionVersion}
           </span>
+          {definitionDeleted && (
+            <span
+              data-testid="definition-deleted"
+              className="text-[11px] text-muted-foreground"
+            >
+              Definition deleted
+            </span>
+          )}
           <StatusBadge status={run.status} />
           {cancellable && (
             <Button

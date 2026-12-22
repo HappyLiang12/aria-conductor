@@ -54,6 +54,13 @@ function errorMessage(error: unknown): string | null {
   return 'The request failed.';
 }
 
+function isNotFoundError(error: unknown): boolean {
+  const candidate = error as
+    | { response?: { status?: number }; status?: number }
+    | undefined;
+  return candidate?.response?.status === 404 || candidate?.status === 404;
+}
+
 /**
  * Dynamic Workflow Engine v2 surface: a filterable definition catalog with YAML
  * authoring, a run launcher generated from the inputs schema, and an
@@ -104,6 +111,7 @@ export function WorkflowsPage() {
     queryKey: ['workflow-definitions', 'detail', runDefinitionId ?? 'none'],
     queryFn: () => getDefinition(runDefinitionId as string),
     enabled: Boolean(runDefinitionId),
+    retry: (failureCount, error) => !isNotFoundError(error) && failureCount < 1,
   });
 
   const invalidateDefinitions = () =>
@@ -222,6 +230,8 @@ export function WorkflowsPage() {
   const inspectorDefinition = detailDefinitionQuery.data
     ?? definitionsQuery.data?.find((definition) => definition.id === runDefinitionId)
     ?? null;
+  const definitionDeleted = inspectorDefinition === null
+    && isNotFoundError(detailDefinitionQuery.error);
 
   const detail = detailQuery.data ?? null;
   const actionError = errorMessage(resumeMutation.error)
@@ -300,6 +310,7 @@ export function WorkflowsPage() {
             <WorkflowRunInspector
               detail={detail}
               definition={inspectorDefinition}
+              definitionDeleted={definitionDeleted}
               selectedNodeId={selectedNodeId}
               onSelectNode={setSelectedNodeId}
               onSelectRun={(runId) => {

@@ -11,6 +11,7 @@ import io.aria.conductor.execution.llm.LlmToolCall;
 import io.aria.conductor.execution.repository.ToolCallRepository;
 import io.aria.conductor.execution.runtime.ControlAck;
 import io.aria.conductor.execution.runtime.ControlState;
+import io.aria.conductor.execution.runtime.CoreAttachment;
 import io.aria.conductor.execution.runtime.CoreEvent;
 import io.aria.conductor.execution.runtime.CoreResult;
 import io.aria.conductor.execution.runtime.CoreSession;
@@ -21,12 +22,16 @@ import io.aria.conductor.execution.telemetry.RunTelemetryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -49,6 +54,11 @@ public class OrcaCoreSession implements CoreSession {
 
     private static final Logger log = LoggerFactory.getLogger(OrcaCoreSession.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final int MAX_INLINE_ATTACHMENT_BYTES = 64 * 1024;
+    private static final Set<String> TEXT_ATTACHMENT_MIME_TYPES = Set.of(
+            "application/json", "application/x-yaml", "application/yaml");
+    private static final Set<String> TEXT_ATTACHMENT_EXTENSIONS = Set.of(
+            ".txt", ".md", ".json", ".yaml", ".yml", ".csv", ".log");
 
     private final String sessionId;
     private final UUID runId;
@@ -148,7 +158,8 @@ public class OrcaCoreSession implements CoreSession {
                 apiUrl,
                 workflowRunId,
                 nodeRunId,
-                remoteMcpServers);
+                remoteMcpServers,
+                attachmentPayloads(task));
         OrcaHttpClient.SessionResult current = client.startSession(request);
         ingest(current, events);
 
@@ -235,7 +246,88 @@ public class OrcaCoreSession implements CoreSession {
         if (task.userPrompt() != null && !task.userPrompt().isBlank()) {
             appendLine(prompt, task.userPrompt());
         }
+        appendAttachments(prompt, task);
         return prompt.toString();
+    }
+
+    private static void appendAttachments(StringBuilder prompt, CoreTask task) {
+        if (task.attachments() == null || task.attachments().isEmpty()) {
+            return;
+        }
+        for (int index = 0; index < task.attachments().size(); index++) {
+            CoreAttachment attachment = task.attachments().get(index);
+            if (attachment == null) {
+                continue;
+            }
+            if (isTextAttachment(attachment)) {
+                appendLine(prompt, "[Attachment: " + attachment.filename() + " ("
+                        + attachment.mimeType() + ")]");
+                byte[] bytes = attachment.bytes();
+                int limit = Math.min(bytes.length, MAX_INLINE_ATTACHMENT_BYTES);
+                appendLine(prompt, new String(bytes, 0, limit, StandardCharsets.UTF_8));
+                if (bytes.length > MAX_INLINE_ATTACHMENT_BYTES) {
+                    appendLine(prompt, "... [truncated: showing first "
+                            + MAX_INLINE_ATTACHMENT_BYTES + " of " + bytes.length + " bytes]");
+                }
+                appendLine(prompt, "[/Attachment]");
+            } else {
+                byte[] bytes = attachment.bytes();
+                appendLine(prompt, "[Attachment: " + attachment.filename() + " ("
+                        + attachment.mimeType() + ", " + bytes.length + " bytes)"
+                        + " — saved in workspace .aria-attachments/"
+                        + sanitizeAttachmentFilename(attachment.filename(), index) + "]");
+            }
+        }
+    }
+
+    private static List<OrcaHttpClient.AttachmentPayload> attachmentPayloads(CoreTask task) {
+        if (task == null || task.attachments() == null || task.attachments().isEmpty()) {
+            return List.of();
+        }
+        List<OrcaHttpClient.AttachmentPayload> payloads = new ArrayList<>();
+        for (CoreAttachment attachment : task.attachments()) {
+            if (attachment == null) {
+                continue;
+            }
+            payloads.add(new OrcaHttpClient.AttachmentPayload(
+                    attachment.filename(),
+                    attachment.mimeType(),
+                    Base64.getEncoder().encodeToString(attachment.bytes())));
+        }
+        return List.copyOf(payloads);
+    }
+
+    private static boolean isTextAttachment(CoreAttachment attachment) {
+        String mime = attachment.mimeType() == null
+                ? "" : attachment.mimeType().trim().toLowerCase(Locale.ROOT);
+        int semicolon = mime.indexOf(';');
+        if (semicolon >= 0) {
+            mime = mime.substring(0, semicolon).trim();
+        }
+        if (mime.startsWith("text/") || TEXT_ATTACHMENT_MIME_TYPES.contains(mime)) {
+            return true;
+        }
+        String name = attachment.filename() == null
+                ? "" : attachment.filename().toLowerCase(Locale.ROOT);
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot);
+        return TEXT_ATTACHMENT_EXTENSIONS.contains(extension);
+    }
+
+    static String sanitizeAttachmentFilename(String filename, int index) {
+        String fallback = "attachment-" + (index + 1);
+        if (filename == null) {
+            return fallback;
+        }
+        String normalized = filename.replace('\\', '/');
+        int slash = normalized.lastIndexOf('/');
+        String base = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        base = base.trim().replaceAll("[^A-Za-z0-9._-]", "_");
+        base = base.replaceAll("^\\.+", "");
+        if (base.length() > 128) {
+            base = base.substring(0, 128);
+        }
+        return base.isEmpty() ? fallback : base;
     }
 
     private static void appendLine(StringBuilder builder, String line) {

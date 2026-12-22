@@ -14,6 +14,20 @@ const RUNS_ROOT = path.join(WORKSPACES_ROOT, 'runs');
 const BRIDGE_TOKEN = process.env.ORCA_BRIDGE_TOKEN || '';
 const OPENCODE_BIN = process.env.OPENCODE_BIN || 'opencode';
 const ORCA_IDE_BIN = process.env.ORCA_IDE_BIN || 'orca-ide';
+const ORCA_PAIRING_ADDRESS = process.env.ORCA_PAIRING_ADDRESS || '';
+const CAPABILITIES_TTL_MS = parsePositiveMillis(process.env.ORCA_CAPABILITIES_TTL_MS, 60000);
+const NATIVE_POLL_MS = parsePositiveMillis(process.env.ORCA_NATIVE_POLL_MS, 750);
+const RUN_ENV_FILE = '.aria-run-env.json';
+const RUN_ENV_ALLOWED_KEYS = [
+  'GITHUB_TOKEN',
+  'GH_TOKEN',
+  'GIT_ASKPASS',
+  'GIT_TERMINAL_PROMPT',
+  'ARIA_API_URL',
+  'ARIA_WORKFLOW_RUN_ID',
+  'ARIA_NODE_RUN_ID',
+];
+const PROTECTED_ENDPOINTS = new Set(['/capabilities', '/pair', '/monitor']);
 const HOME_DIR = process.env.HOME || os.homedir();
 const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
@@ -65,6 +79,7 @@ let orcadRestartTimer = null;
 let shuttingDown = false;
 
 const sessions = new Map();
+let modelsCache = { data: null, at: 0 };
 
 function detectOpencodeVersion() {
   try {
@@ -212,7 +227,7 @@ function safeEqual(a, b) {
 
 function authorized(req, url) {
   if (!BRIDGE_TOKEN) return true;
-  if (!url.pathname.startsWith('/api/')) return true;
+  if (!url.pathname.startsWith('/api/') && !PROTECTED_ENDPOINTS.has(url.pathname)) return true;
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return false;
   return safeEqual(header.slice('Bearer '.length).trim(), BRIDGE_TOKEN);
@@ -329,15 +344,751 @@ async function ensureRepository(workspace, repoUrl, baseBranch, agentEnv, secret
 }
 
 function registerFolder(workspace, agentEnv) {
-  if (!orcadReachable) return;
-  execFile(ORCA_IDE_BIN, ['project', 'setup-existing-folder', workspace], {
+  if (!orcadReachable) return Promise.resolve();
+  return new Promise((resolve) => {
+    execFile(ORCA_IDE_BIN, ['repo', 'add', '--path', workspace, '--kind', 'folder', '--json'], {
+      cwd: workspace,
+      env: agentEnv,
+      timeout: 10000,
+      maxBuffer: 1024 * 1024,
+    }, () => {
+      // orcad registration is best-effort; a failure must not block the turn.
+      resolve();
+    });
+  });
+}
+
+function runOrcaIde(args, options = {}) {
+  return new Promise((resolve) => {
+    execFile(ORCA_IDE_BIN, args, {
+      cwd: options.cwd || HOME_DIR,
+      env: options.env || baseEnv(),
+      timeout: options.timeout || 15000,
+      maxBuffer: 8 * 1024 * 1024,
+    }, (error, stdout) => {
+      const raw = String(stdout || '').trim();
+      if (error) {
+        resolve({ ok: false, data: null, raw, error: cliFailureMessage(error) });
+        return;
+      }
+      if (!raw) {
+        resolve({ ok: true, data: null, raw: '', error: null });
+        return;
+      }
+      try {
+        resolve({ ok: true, data: JSON.parse(raw), raw, error: null });
+      } catch {
+        resolve({ ok: false, data: null, raw, error: 'orca-ide returned invalid JSON' });
+      }
+    });
+  });
+}
+
+function cliFailureMessage(error) {
+  if (!error) return 'orca-ide unavailable';
+  if (error.killed) return 'orca-ide timed out';
+  if (typeof error.code === 'number') return `orca-ide exited with code ${error.code}`;
+  if (typeof error.code === 'string') return `orca-ide failed (${error.code})`;
+  return 'orca-ide unavailable';
+}
+
+function asObject(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function objectCandidates(value) {
+  const found = [];
+  const visit = (node, depth) => {
+    const obj = asObject(node);
+    if (!obj || depth > 3 || found.includes(obj)) return;
+    found.push(obj);
+    for (const key of ['data', 'result', 'response', 'session', 'agent', 'status', 'runtime', 'entry']) {
+      if (asObject(obj[key])) visit(obj[key], depth + 1);
+    }
+  };
+  visit(value, 0);
+  return found;
+}
+
+function firstString(values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return null;
+}
+
+function findStringField(value, keys) {
+  for (const obj of objectCandidates(value)) {
+    for (const key of keys) {
+      const field = obj[key];
+      if (typeof field === 'string' && field.trim() !== '') return field.trim();
+    }
+  }
+  return null;
+}
+
+function findValueField(value, keys) {
+  for (const obj of objectCandidates(value)) {
+    for (const key of keys) {
+      if (obj[key] !== undefined && obj[key] !== null) return obj[key];
+    }
+  }
+  return null;
+}
+
+function findNumberField(value, keys) {
+  for (const obj of objectCandidates(value)) {
+    for (const key of keys) {
+      const n = numberOrNull(obj[key]);
+      if (n !== null) return n;
+    }
+  }
+  return null;
+}
+
+function extractArray(value, keys) {
+  if (Array.isArray(value)) return value;
+  for (const obj of objectCandidates(value)) {
+    for (const key of keys) {
+      if (Array.isArray(obj[key])) return obj[key];
+    }
+  }
+  return null;
+}
+
+function normalizeInstalledAgents(data) {
+  const list = extractArray(data, ['agents', 'installed', 'items', 'list']);
+  if (list) {
+    return list
+      .map((entry) => {
+        if (typeof entry === 'string') return { id: entry, name: entry };
+        const obj = asObject(entry);
+        if (!obj) return null;
+        const id = firstString([obj.id, obj.agentId, obj.name, obj.kind, obj.slug]);
+        return id ? { ...obj, id } : obj;
+      })
+      .filter(Boolean);
+  }
+  const obj = asObject(data);
+  if (!obj) return [];
+  return Object.entries(obj)
+    .filter(([, value]) => asObject(value) || Array.isArray(value))
+    .map(([key, value]) => {
+      const info = asObject(value);
+      if (!info) return { id: key, models: value };
+      return { ...info, id: firstString([info.id, info.agentId]) || key };
+    });
+}
+
+function agentIdFromEntry(entry) {
+  if (typeof entry === 'string') return entry;
+  const obj = asObject(entry);
+  if (!obj) return null;
+  return firstString([obj.id, obj.agentId, obj.name, obj.kind, obj.slug]);
+}
+
+function isPlainObjectMap(value) {
+  const obj = asObject(value);
+  if (!obj) return false;
+  const entries = Object.entries(obj);
+  if (entries.length === 0) return false;
+  const metaKeys = new Set(['models', 'agents', 'modelsByAgent', 'data', 'result', 'ok', 'status']);
+  return entries.every(([key, item]) => !metaKeys.has(key) && (Array.isArray(item) || asObject(item)));
+}
+
+function normalizeModelsByAgent(data) {
+  const obj = asObject(data);
+  if (!obj) {
+    if (!Array.isArray(data)) return {};
+    const mapped = {};
+    for (const item of data) {
+      const entry = asObject(item);
+      if (!entry) continue;
+      const id = firstString([entry.agentId, entry.agent, entry.id, entry.name]);
+      if (!id) continue;
+      mapped[id] = entry.models ?? entry.available ?? [];
+    }
+    return mapped;
+  }
+  const explicit = asObject(obj.modelsByAgent);
+  if (explicit) return { ...explicit };
+  const agentName = firstString([obj.agentId, obj.agent]);
+  if (agentName) {
+    const models = obj.models ?? obj.available ?? obj.data;
+    return { [agentName]: Array.isArray(models) || asObject(models) ? models : [] };
+  }
+  const agentsMap = asObject(obj.agents);
+  if (agentsMap) return { ...agentsMap };
+  const modelsField = asObject(obj.models);
+  if (modelsField) return { ...modelsField };
+  if (Array.isArray(obj.models)) return {};
+  if (isPlainObjectMap(obj)) return { ...obj };
+  return {};
+}
+
+async function collectModelsByAgent(agentIds, options = {}) {
+  const refresh = Boolean(options.refresh);
+  const now = Date.now();
+  if (!refresh && modelsCache.data !== null && now - modelsCache.at < CAPABILITIES_TTL_MS) {
+    return modelsCache.data;
+  }
+  let modelsByAgent = {};
+  let anySuccess = false;
+  const global = await runOrcaIde(['agent', 'models', '--json'], { timeout: 20000 });
+  if (global.ok) {
+    anySuccess = true;
+    modelsByAgent = normalizeModelsByAgent(global.data);
+  }
+  const missing = agentIds.filter((id) => id && !Object.prototype.hasOwnProperty.call(modelsByAgent, id));
+  for (const agentId of missing) {
+    const perAgent = await runOrcaIde(['agent', 'models', '--agent', agentId, '--json'], { timeout: 20000 });
+    if (!perAgent.ok) continue;
+    anySuccess = true;
+    const normalized = normalizeModelsByAgent(perAgent.data);
+    if (normalized[agentId] !== undefined) {
+      modelsByAgent[agentId] = normalized[agentId];
+    } else {
+      const values = Object.values(normalized);
+      if (values.length > 0) modelsByAgent[agentId] = values[0];
+    }
+  }
+  if (anySuccess) {
+    modelsCache = { data: modelsByAgent, at: Date.now() };
+  }
+  return modelsByAgent;
+}
+
+async function handleCapabilities(req, res, url) {
+  const refreshParam = url.searchParams.get('refresh');
+  const refresh = refreshParam === 'true' || refreshParam === '1';
+  const [statusResult, installedResult, worktreeResult, devicesResult] = await Promise.all([
+    runOrcaIde(['status', '--json']),
+    runOrcaIde(['agent', 'installed', '--json']),
+    runOrcaIde(['worktree', 'list', '--json']),
+    runOrcaIde(['pair', 'devices', '--json']),
+  ]);
+  const agents = installedResult.ok ? normalizeInstalledAgents(installedResult.data) : [];
+  const agentIds = agents.map(agentIdFromEntry).filter(Boolean);
+  const modelsByAgent = await collectModelsByAgent(agentIds, { refresh });
+
+  let pairedDeviceCount = 0;
+  if (devicesResult.ok) {
+    const devices = extractArray(devicesResult.data, ['devices', 'pairedDevices', 'items']);
+    const fromArray = devices ? devices.length : null;
+    const fromField = findNumberField(devicesResult.data, ['pairedDeviceCount', 'deviceCount', 'count']);
+    pairedDeviceCount = fromArray !== null ? fromArray : (fromField !== null ? fromField : 0);
+  }
+  const worktrees = worktreeResult.ok
+    ? (extractArray(worktreeResult.data, ['worktrees', 'items']) || [])
+    : [];
+  const orcaVersion = statusResult.ok
+    ? findStringField(statusResult.data, ['orcaVersion', 'version', 'cliVersion', 'appVersion'])
+    : null;
+  const rawRuntimeState = statusResult.ok
+    ? findValueField(statusResult.data, ['runtimeState', 'runtime', 'state', 'status', 'orcadState'])
+    : null;
+  const runtimeObject = asObject(rawRuntimeState);
+  const runtimeState = runtimeObject
+    ? (firstString([runtimeObject.state, runtimeObject.status, runtimeObject.name]) || runtimeObject)
+    : (rawRuntimeState === undefined ? null : rawRuntimeState);
+  const cachedAt = modelsCache.at ? new Date(modelsCache.at).toISOString() : new Date().toISOString();
+  sendJson(res, 200, {
+    ok: Boolean(statusResult.ok),
+    orcaVersion,
+    runtimeState,
+    agents,
+    modelsByAgent,
+    worktrees,
+    pairedDeviceCount,
+    cachedAt,
+  });
+}
+
+const PAIR_ADDRESS_PATTERN = /^(?:(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(?:\.(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?))*|\[[0-9A-Fa-f:]{2,45}\])(?::\d{1,5})?$/;
+
+function validatePairAddress(raw) {
+  if (typeof raw !== 'string') {
+    throw Object.assign(new Error('address must be a string'), { statusCode: 400 });
+  }
+  const address = raw.trim();
+  if (!address || address.length > 255 || !PAIR_ADDRESS_PATTERN.test(address)) {
+    throw Object.assign(new Error('address is not a valid host or host:port'), { statusCode: 400 });
+  }
+  const portMatch = address.match(/:(\d{1,5})$/);
+  if (portMatch && Number(portMatch[1]) > 65535) {
+    throw Object.assign(new Error('address port is out of range'), { statusCode: 400 });
+  }
+  return address;
+}
+
+async function handlePair(req, res) {
+  const body = await readJson(req);
+  if (body.address !== undefined && typeof body.address !== 'string') {
+    throw Object.assign(new Error('address must be a string'), { statusCode: 400 });
+  }
+  if (body.mobile !== undefined && typeof body.mobile !== 'boolean') {
+    throw Object.assign(new Error('mobile must be a boolean'), { statusCode: 400 });
+  }
+  const candidate = typeof body.address === 'string' && body.address.trim() !== ''
+    ? body.address
+    : ORCA_PAIRING_ADDRESS;
+  if (!candidate) {
+    throw Object.assign(new Error('address is required'), { statusCode: 400 });
+  }
+  const address = validatePairAddress(candidate);
+  const mobile = body.mobile === true;
+  const args = ['pair', '--address', address];
+  if (mobile) args.push('--mobile');
+  args.push('--json');
+  const result = await runOrcaIde(args, { timeout: 30000 });
+  if (!result.ok) {
+    console.warn('[pair] pairing request failed');
+    sendJson(res, 502, { ok: false, error: 'orca pair failed' });
+    return;
+  }
+  const parsed = result.data;
+  const endpoint = findStringField(parsed, ['endpoint', 'address', 'host']) || address;
+  const scope = findStringField(parsed, ['scope', 'mode', 'kind']) || (mobile ? 'mobile' : 'desktop');
+  const url = findStringField(parsed, ['url', 'pairUrl', 'pairingUrl', 'link']);
+  const qr = findValueField(parsed, ['qr', 'qrCode', 'qrDataUrl']);
+  const payload = { ok: true, endpoint, scope, url: url || null };
+  if (typeof qr === 'string' && qr.length > 0) payload.qr = qr;
+  else if (qr && typeof qr === 'object') payload.qr = qr;
+  console.log(`[pair] pairing payload generated scope=${scope} mobile=${mobile}`);
+  sendJson(res, 200, payload);
+}
+
+function monitorField(result) {
+  if (!result) return { error: 'unavailable' };
+  if (!result.ok) return { error: result.error || 'orca-ide failed' };
+  return result.data ?? null;
+}
+
+async function handleMonitor(req, res) {
+  const [worktrees, agents, workers, memory] = await Promise.all([
+    runOrcaIde(['worktree', 'ps', '--json']),
+    runOrcaIde(['agent', 'list', '--json']),
+    runOrcaIde(['orchestration', 'worker-list', '--json']),
+    runOrcaIde(['diagnostics', 'memory', '--json']),
+  ]);
+  sendJson(res, 200, {
+    ok: true,
+    worktrees: monitorField(worktrees),
+    agents: monitorField(agents),
+    workers: monitorField(workers),
+    memory: monitorField(memory),
+    checkedAt: new Date().toISOString(),
+  });
+}
+
+function optionalCliToken(value, field) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw Object.assign(new Error(`${field} must be a string`), { statusCode: 400 });
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') return null;
+  if (trimmed.length > 256 || trimmed.startsWith('-') || /[\x00-\x1f\x7f\s]/.test(trimmed)) {
+    throw Object.assign(new Error(`${field} contains disallowed characters`), { statusCode: 400 });
+  }
+  return trimmed;
+}
+
+function writeRunEnvFile(workspace, agentEnv) {
+  const payload = {};
+  for (const key of RUN_ENV_ALLOWED_KEYS) {
+    if (typeof agentEnv[key] === 'string' && agentEnv[key] !== '') {
+      payload[key] = agentEnv[key];
+    }
+  }
+  const filePath = path.join(workspace, RUN_ENV_FILE);
+  fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { mode: 0o600 });
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // best-effort permission tightening
+  }
+  return filePath;
+}
+
+function removeRunEnvFile(workspace) {
+  if (!workspace) return;
+  try {
+    fs.rmSync(path.join(workspace, RUN_ENV_FILE), { force: true });
+  } catch {
+    // absent or already removed
+  }
+}
+
+function extractOrcaSessionId(data) {
+  for (const obj of objectCandidates(data)) {
+    const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.runId]);
+    if (id) return id;
+  }
+  for (const obj of objectCandidates(data)) {
+    const id = firstString([obj.id, obj.uuid]);
+    if (id) return id;
+  }
+  return null;
+}
+
+function findNativeEntry(data, sessionId) {
+  const list = extractArray(data, ['agents', 'sessions', 'items', 'list']);
+  if (list) {
+    for (const item of list) {
+      const obj = asObject(item);
+      if (!obj) continue;
+      const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.id, obj.agentId]);
+      if (id === sessionId) return obj;
+    }
+  }
+  const obj = asObject(data);
+  if (obj) {
+    const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.id]);
+    if (id === sessionId) return obj;
+  }
+  return null;
+}
+
+async function fetchNativeEntry(sessionId, workspace, agentEnv) {
+  const list = await runOrcaIde(['agent', 'list', '--json'], {
     cwd: workspace,
     env: agentEnv,
     timeout: 10000,
-    maxBuffer: 1024 * 1024,
-  }, () => {
-    // orcad registration is best-effort; a failure must not block the turn.
   });
+  if (list.ok) {
+    const entry = findNativeEntry(list.data, sessionId);
+    if (entry) return entry;
+  }
+  for (const showArgs of [
+    ['agent', 'show', '--id', sessionId, '--json'],
+    ['agent', 'show', sessionId, '--json'],
+  ]) {
+    const shown = await runOrcaIde(showArgs, { cwd: workspace, env: agentEnv, timeout: 10000 });
+    if (!shown.ok) continue;
+    const entry = findNativeEntry(shown.data, sessionId);
+    if (entry) return entry;
+    const obj = asObject(shown.data);
+    if (obj && (obj.status !== undefined || obj.state !== undefined || obj.exitCode !== undefined)) return obj;
+  }
+  return null;
+}
+
+const TERMINAL_ONLY_AGENTS = new Set(['qoder']);
+
+function isTerminalOnlyAgent(agentId, entry) {
+  if (TERMINAL_ONLY_AGENTS.has(String(agentId || '').toLowerCase())) return true;
+  const obj = asObject(entry);
+  if (!obj) return false;
+  if (obj.terminalOnly === true || obj.terminal === true) return true;
+  if (obj.supportsChat === false || obj.chat === false) return true;
+  const kind = String(obj.kind || obj.mode || '').toLowerCase();
+  if (kind === 'terminal') return true;
+  const caps = asObject(obj.capabilities);
+  if (caps && (caps.chat === false || caps.read === false)) return true;
+  return false;
+}
+
+async function readNativeOutput(sessionId, workspace, agentEnv, terminalOnly) {
+  const commands = terminalOnly
+    ? [['terminal', 'read', '--id', sessionId, '--json'], ['agent', 'read', '--id', sessionId, '--json']]
+    : [['agent', 'read', '--id', sessionId, '--json'], ['terminal', 'read', '--id', sessionId, '--json']];
+  for (const args of commands) {
+    const result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout: 10000 });
+    if (result.ok) return result.data;
+  }
+  return null;
+}
+
+function extractTextFromContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        const obj = asObject(item);
+        if (!obj) return '';
+        return typeof obj.text === 'string' ? obj.text : '';
+      })
+      .filter((text) => text.length > 0)
+      .join('\n');
+  }
+  const obj = asObject(content);
+  if (!obj) return '';
+  if (typeof obj.text === 'string') return obj.text;
+  if (typeof obj.content === 'string') return obj.content;
+  return '';
+}
+
+function extractNativeReadText(data) {
+  if (typeof data === 'string') return data;
+  const messages = extractArray(data, ['messages', 'events', 'turns']);
+  if (messages) {
+    const parts = [];
+    for (const item of messages) {
+      const obj = asObject(item);
+      if (!obj) {
+        if (typeof item === 'string' && item.trim()) parts.push(item);
+        continue;
+      }
+      const role = String(obj.role || obj.type || '').toLowerCase();
+      if (role === 'user' || role === 'system' || role === 'tool' || role === 'tool_result') continue;
+      const text = extractTextFromContent(obj.content) || (typeof obj.text === 'string' ? obj.text : '');
+      if (text) parts.push(text);
+    }
+    if (parts.length > 0) return parts.join('\n');
+  }
+  for (const obj of objectCandidates(data)) {
+    for (const key of ['outputText', 'output', 'assistantText', 'finalText', 'text', 'content', 'message']) {
+      const text = extractTextFromContent(obj[key]);
+      if (text) return text;
+    }
+    if (Array.isArray(obj.lines)) {
+      const joined = obj.lines.filter((line) => typeof line === 'string').join('\n');
+      if (joined) return joined;
+    }
+  }
+  return '';
+}
+
+function collectNativeToolEntries(data) {
+  const candidates = [];
+  for (const obj of objectCandidates(data)) {
+    for (const key of ['toolCalls', 'tools', 'toolEntries', 'entries', 'steps']) {
+      if (Array.isArray(obj[key])) candidates.push(...obj[key]);
+    }
+  }
+  if (candidates.length === 0 && Array.isArray(data)) {
+    for (const item of data) {
+      const obj = asObject(item);
+      if (obj && !obj.role && (obj.tool || obj.toolName || obj.name)) candidates.push(obj);
+    }
+  }
+  const entries = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    const obj = asObject(item);
+    if (!obj) continue;
+    const toolObj = asObject(obj.tool);
+    const toolName = firstString([
+      obj.toolName,
+      typeof obj.tool === 'string' ? obj.tool : null,
+      typeof obj.name === 'string' ? obj.name : null,
+      toolObj ? toolObj.name : null,
+      asObject(obj.function) ? asObject(obj.function).name : null,
+    ]);
+    if (!toolName) continue;
+    const id = firstString([obj.id, obj.toolCallId, obj.callId, obj.callID, obj.toolUseId])
+      || `orca-tool-${entries.length + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const stateObj = asObject(obj.state);
+    const rawState = firstString([
+      typeof obj.state === 'string' ? obj.state : null,
+      stateObj ? stateObj.status : null,
+      stateObj ? stateObj.state : null,
+      typeof obj.status === 'string' ? obj.status : null,
+      typeof obj.phase === 'string' ? obj.phase : null,
+    ]);
+    const rawArgs = obj.arguments ?? obj.input ?? obj.args ?? obj.params ?? (toolObj ? toolObj.input : null) ?? null;
+    const rawResult = obj.result ?? obj.output ?? obj.summary ?? (toolObj ? toolObj.output : null) ?? null;
+    entries.push({
+      id,
+      toolName,
+      arguments: toText(rawArgs),
+      result: toText(rawResult),
+      status: normalizeStatus(rawState, rawResult !== null && rawResult !== undefined ? String(rawResult) : null),
+      createdAt: typeof obj.createdAt === 'string'
+        ? obj.createdAt
+        : (typeof obj.startedAt === 'string' ? obj.startedAt : new Date().toISOString()),
+    });
+  }
+  return entries;
+}
+
+function extractNativeUsage(data) {
+  let usageObj = null;
+  for (const obj of objectCandidates(data)) {
+    for (const key of ['tokenUsage', 'usage', 'tokens']) {
+      const candidate = asObject(obj[key]);
+      if (candidate) {
+        usageObj = candidate;
+        break;
+      }
+    }
+    if (usageObj) break;
+  }
+  if (!usageObj) return null;
+  const input = numberOrNull(usageObj.input ?? usageObj.inputTokens ?? usageObj.input_tokens
+    ?? usageObj.prompt_tokens ?? usageObj.promptTokens);
+  const output = numberOrNull(usageObj.output ?? usageObj.outputTokens ?? usageObj.output_tokens
+    ?? usageObj.completion_tokens ?? usageObj.completionTokens);
+  const total = numberOrNull(usageObj.total ?? usageObj.totalTokens ?? usageObj.total_tokens);
+  const model = firstString([usageObj.model, usageObj.observedModel]);
+  if (input === null && output === null && total === null && !model) return null;
+  return {
+    inputTokens: input,
+    outputTokens: output,
+    totalTokens: total !== null ? total : ((input || 0) + (output || 0) || null),
+    model,
+  };
+}
+
+function applyNativeRead(session, state, readData) {
+  if (!readData) return;
+  const text = extractNativeReadText(readData);
+  if (text) session.outputText = redactSecrets(text, state.secrets || []);
+  for (const entry of collectNativeToolEntries(readData)) {
+    recordToolCall(state, session, {
+      ...entry,
+      arguments: redactSecrets(entry.arguments, state.secrets || []),
+      result: redactSecrets(entry.result, state.secrets || []),
+    });
+  }
+  const usage = extractNativeUsage(readData);
+  if (usage) session.tokenUsage = usage;
+}
+
+function nativeStatusFromObjects(entry, readData) {
+  const objects = [...objectCandidates(entry), ...objectCandidates(readData)];
+  let raw = null;
+  let exitCode = null;
+  for (const obj of objects) {
+    if (!raw) {
+      for (const key of ['status', 'state', 'phase']) {
+        const value = obj[key];
+        if (typeof value === 'string' && value.trim() !== '') {
+          raw = value.trim();
+          break;
+        }
+        const nested = asObject(value);
+        if (nested) {
+          const inner = firstString([nested.status, nested.state, nested.phase, nested.name]);
+          if (inner) {
+            raw = inner;
+            break;
+          }
+        }
+      }
+    }
+    if (exitCode === null && typeof obj.exitCode === 'number' && Number.isFinite(obj.exitCode)) {
+      exitCode = obj.exitCode;
+    }
+  }
+  return { raw, exitCode };
+}
+
+function normalizeNativeStatus(raw, exitCode) {
+  const value = String(raw || '').trim().toLowerCase();
+  let status = 'RUNNING';
+  if (['completed', 'complete', 'success', 'succeeded', 'done', 'finished', 'exited'].includes(value)) {
+    status = 'COMPLETED';
+  } else if (value === 'stopped') {
+    status = 'CANCELLED';
+  } else if (['failed', 'failure', 'error', 'errored', 'crashed', 'dead'].includes(value)) {
+    status = 'FAILED';
+  } else if (['cancelled', 'canceled', 'aborted', 'killed'].includes(value)) {
+    status = 'CANCELLED';
+  }
+  if (status === 'COMPLETED' && typeof exitCode === 'number' && exitCode !== 0) status = 'FAILED';
+  return status;
+}
+
+function extractNativeError(entry, readData, state) {
+  for (const obj of [...objectCandidates(entry), ...objectCandidates(readData)]) {
+    for (const key of ['error', 'errorMessage', 'failure', 'lastError']) {
+      const value = obj[key];
+      if (value === undefined || value === null) continue;
+      const detail = extractErrorDetail(value);
+      if (detail) return redactSecrets(detail, state.secrets || []).slice(0, 2000);
+    }
+  }
+  return null;
+}
+
+function finishNativeSession(session, state, status, errorMessage) {
+  removeRunEnvFile(session.workspace);
+  if (session.finished) return;
+  session.finished = true;
+  session.child = null;
+  session.status = status;
+  session.errorMessage = errorMessage
+    ? redactSecrets(String(errorMessage), state.secrets || []).slice(0, 2000)
+    : null;
+  session.updatedAt = new Date().toISOString();
+  logSessionFinish(session);
+}
+
+function delay(ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
+
+async function launchNativeAgent(session, state, options) {
+  const {
+    orcaAgentId, orcaModelId, orcaEffort, worktreeSelector, workspace, agentEnv, prompt,
+  } = options;
+  const selector = worktreeSelector || workspace;
+  const args = ['agent', 'launch', '--agent', orcaAgentId, '--worktree', selector];
+  if (orcaModelId) args.push('--model', orcaModelId);
+  if (orcaEffort) args.push('--effort', orcaEffort);
+  args.push('--prompt', prompt, '--json');
+  const timeout = Math.max(5000, Math.min(TURN_TIMEOUT_MS, 120000));
+  return runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout });
+}
+
+async function pollNativeSession(session, state, context) {
+  const {
+    orcaSessionId, agentId, workspace, agentEnv,
+  } = context;
+  const deadline = Date.now() + TURN_TIMEOUT_MS;
+  let seenEntry = false;
+  let missingPolls = 0;
+  try {
+    while (!session.finished && !session.cancelled) {
+      if (Date.now() >= deadline) {
+        session.timedOut = true;
+        finishNativeSession(session, state, 'FAILED', `turn exceeded ${TURN_TIMEOUT_MS}ms without completing`);
+        return;
+      }
+      const entry = await fetchNativeEntry(orcaSessionId, workspace, agentEnv);
+      if (entry) {
+        seenEntry = true;
+        missingPolls = 0;
+      } else if (seenEntry) {
+        missingPolls += 1;
+      }
+      const terminalOnly = isTerminalOnlyAgent(agentId, entry);
+      const readData = await readNativeOutput(orcaSessionId, workspace, agentEnv, terminalOnly);
+      if (readData) applyNativeRead(session, state, readData);
+      session.updatedAt = new Date().toISOString();
+
+      const { raw, exitCode } = nativeStatusFromObjects(entry, readData);
+      const status = normalizeNativeStatus(raw, exitCode);
+      if (status !== 'RUNNING') {
+        const errorMessage = status === 'FAILED'
+          ? (extractNativeError(entry, readData, state) || 'orca agent session failed')
+          : null;
+        finishNativeSession(session, state, status, errorMessage);
+        return;
+      }
+      if (!entry && seenEntry && missingPolls >= 2) {
+        finishNativeSession(session, state, 'COMPLETED', null);
+        return;
+      }
+      if (session.finished || session.cancelled) return;
+      await delay(Math.min(NATIVE_POLL_MS, 5000));
+    }
+  } catch (error) {
+    if (!session.finished) {
+      const message = error && error.message ? error.message : 'orca agent session failed';
+      finishNativeSession(session, state, 'FAILED', redactSecrets(message, state.secrets || []).slice(0, 2000));
+    }
+  } finally {
+    removeRunEnvFile(session.workspace);
+  }
 }
 
 function normalizeRemoteMcpServerList(raw) {
@@ -765,6 +1516,7 @@ function logSessionFinish(session) {
 }
 
 function finalizeSession(session, state, code, signal, stderrText) {
+  removeRunEnvFile(session.workspace);
   if (session.finished) return;
   session.finished = true;
   session.child = null;
@@ -811,7 +1563,7 @@ function finalizeSession(session, state, code, signal, stderrText) {
 }
 
 function sessionView(session) {
-  return {
+  const view = {
     runId: session.runId,
     status: session.status,
     outputText: session.outputText || '',
@@ -819,6 +1571,8 @@ function sessionView(session) {
     toolCalls: session.toolCalls,
     tokenUsage: session.tokenUsage || null,
   };
+  if (session.orcaSessionId) view.orcaSessionId = session.orcaSessionId;
+  return view;
 }
 
 async function handleStartSession(req, res) {
@@ -839,6 +1593,11 @@ async function handleStartSession(req, res) {
     ? body.workflowRunId.trim() : null;
   const nodeRunId = typeof body.nodeRunId === 'string' && body.nodeRunId.trim() !== ''
     ? body.nodeRunId.trim() : null;
+  const orcaAgentId = optionalCliToken(body.orcaAgentId, 'orcaAgentId');
+  const orcaModelId = optionalCliToken(body.orcaModelId, 'orcaModelId');
+  const orcaEffort = optionalCliToken(body.orcaEffort, 'orcaEffort');
+  const worktreeSelector = optionalCliToken(body.worktreeSelector, 'worktreeSelector');
+  const nativeMode = Boolean(orcaAgentId) && body.useManagedLlm !== true;
 
   const existing = sessions.get(runId);
   if (existing && existing.status === 'RUNNING' && !existing.finished) {
@@ -864,6 +1623,8 @@ async function handleStartSession(req, res) {
     workspace,
     persistent,
     persistentFolder: persistent ? persistentFolder : null,
+    mode: nativeMode ? 'orca-native' : 'opencode',
+    orcaSessionId: null,
     child: null,
     turnTimer: null,
     timedOut: false,
@@ -888,17 +1649,68 @@ async function handleStartSession(req, res) {
     return;
   }
 
-  registerFolder(workspace, agentEnv);
+  if (nativeMode) await registerFolder(workspace, agentEnv);
+  else registerFolder(workspace, agentEnv);
   if (agentEnv.GITHUB_TOKEN) {
     execFile('gh', ['auth', 'setup-git'], { env: agentEnv, timeout: 10000 }, () => {
       // best-effort helper setup; GIT_ASKPASS still covers git credential prompts.
     });
   }
 
+  try {
+    writeRunEnvFile(workspace, agentEnv);
+  } catch (error) {
+    removeRunEnvFile(workspace);
+    session.status = 'FAILED';
+    session.finished = true;
+    session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
+    session.updatedAt = new Date().toISOString();
+    logSessionFinish(session);
+    sendJson(res, 500, { error: 'could not write run environment', runId });
+    return;
+  }
+
+  if (nativeMode) {
+    const launch = await launchNativeAgent(session, state, {
+      orcaAgentId,
+      orcaModelId,
+      orcaEffort,
+      worktreeSelector,
+      workspace,
+      agentEnv,
+      prompt,
+    });
+    if (!launch.ok || !launch.data) {
+      const detail = launch.error ? `orca-ide agent launch failed: ${launch.error}` : 'orca-ide agent launch returned no session';
+      finishNativeSession(session, state, 'FAILED', detail);
+      sendJson(res, 502, { error: session.errorMessage, runId });
+      return;
+    }
+    const orcaSessionId = extractOrcaSessionId(launch.data);
+    if (!orcaSessionId) {
+      finishNativeSession(session, state, 'FAILED', 'orca-ide agent launch returned no session id');
+      sendJson(res, 502, { error: session.errorMessage, runId });
+      return;
+    }
+    session.orcaSessionId = orcaSessionId;
+    session.updatedAt = new Date().toISOString();
+    sendJson(res, 202, sessionView(session));
+    pollNativeSession(session, state, {
+      orcaSessionId,
+      agentId: orcaAgentId,
+      workspace,
+      agentEnv,
+    }).catch(() => {
+      // polling failures are finalized inside pollNativeSession
+    });
+    return;
+  }
+
   let modelId = null;
   try {
     modelId = writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
   } catch (error) {
+    removeRunEnvFile(workspace);
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
@@ -1000,6 +1812,21 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (req.method === 'GET' && url.pathname === '/capabilities') {
+    await handleCapabilities(req, res, url);
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/pair') {
+    await handlePair(req, res);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/monitor') {
+    await handleMonitor(req, res);
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/v1/sessions') {
     await handleStartSession(req, res);
     return;
@@ -1026,6 +1853,7 @@ async function handleRequest(req, res) {
           session.turnTimer = null;
         }
         killSessionChild(session);
+        removeRunEnvFile(session.workspace);
       }
       sendJson(res, 200, { stopped: true });
       return;
@@ -1049,6 +1877,7 @@ async function handleRequest(req, res) {
           session.turnTimer = null;
         }
         killSessionChild(session);
+        removeRunEnvFile(session.workspace);
         sessions.delete(runId);
       }
       if (session && session.persistent) {
@@ -1084,6 +1913,7 @@ function shutdown() {
   if (orcadRestartTimer) clearTimeout(orcadRestartTimer);
   for (const session of sessions.values()) {
     killSessionChild(session);
+    removeRunEnvFile(session.workspace);
   }
   if (orcadChild) {
     try { orcadChild.kill('SIGTERM'); } catch { /* ignore */ }

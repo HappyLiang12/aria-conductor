@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { detectOpenCodeTurnComplete, detectTerminalAuthFailure } from './native-detection.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
 const ORCAD_PORT = Number(process.env.ORCAD_PORT || 19477);
@@ -1271,6 +1272,8 @@ async function pollNativeSession(session, state, context) {
   const deadline = Date.now() + TURN_TIMEOUT_MS;
   let seenEntry = false;
   let missingPolls = 0;
+  let lastOutputSnapshot = null;
+  let stablePolls = 0;
   try {
     while (!session.finished && !session.cancelled) {
       if (Date.now() >= deadline) {
@@ -1292,6 +1295,33 @@ async function pollNativeSession(session, state, context) {
       );
       if (readData) applyNativeRead(session, state, readData);
       session.updatedAt = new Date().toISOString();
+
+      const currentOutput = session.outputText || '';
+      const isOpenCode = String(agentId || '').trim().toLowerCase() === 'opencode';
+      if (terminalOnly || isOpenCode) {
+        const authError = detectTerminalAuthFailure(currentOutput, agentId);
+        if (authError) {
+          await closeNativeTerminal(session);
+          finishNativeSession(session, state, 'FAILED', authError);
+          return;
+        }
+        if (detectOpenCodeTurnComplete(currentOutput, agentId)) {
+          if (currentOutput === lastOutputSnapshot) {
+            stablePolls += 1;
+          } else {
+            stablePolls = 0;
+            lastOutputSnapshot = currentOutput;
+          }
+          if (stablePolls >= 1) {
+            await closeNativeTerminal(session);
+            finishNativeSession(session, state, 'COMPLETED', null);
+            return;
+          }
+        } else {
+          stablePolls = 0;
+          lastOutputSnapshot = currentOutput;
+        }
+      }
 
       const { raw, exitCode } = nativeStatusFromObjects(entry, readData);
       const status = normalizeNativeStatus(raw, exitCode);

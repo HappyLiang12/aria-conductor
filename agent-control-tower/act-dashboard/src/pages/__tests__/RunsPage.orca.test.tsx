@@ -101,6 +101,36 @@ describe('RunsPage Orca metadata and token display', () => {
     expect(row).not.toHaveTextContent('— (Orca managed)');
   });
 
+  it('sizes the runs table by content and keeps Duration on one line so Actions cannot overlap it', async () => {
+    mockedListRuns.mockResolvedValue([
+      runFixture({
+        id: 'r-overlap',
+        status: 'RUNNING',
+        createdAt: '2026-12-22T10:00:00Z',
+        completedAt: '2026-12-22T10:02:02Z',
+        finalOutput: null,
+      }) as never,
+    ]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-overlap')) as HTMLElement;
+    const table = row.closest('table') as HTMLElement;
+    expect(table).not.toBeNull();
+    expect(table.className).toContain('table-auto');
+    expect(table.className).not.toContain('table-fixed');
+
+    const cells = within(row).getAllByRole('cell');
+    const durationCell = cells[6];
+    expect(durationCell).toHaveTextContent('2m 2s');
+    expect(durationCell.className).toContain('whitespace-nowrap');
+
+    const actionsCell = cells[7];
+    expect(actionsCell).toHaveClass('action-cell');
+    expect(within(actionsCell).getByRole('button', { name: /Copy reference for run/i })).toBeInTheDocument();
+    expect(within(actionsCell).getByText('Open run')).toBeInTheDocument();
+    expect(within(actionsCell).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
   it('keeps the existing not-reported wording for runs with no Orca session', async () => {
     mockedListRuns.mockResolvedValue([
       runFixture({

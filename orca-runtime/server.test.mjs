@@ -177,14 +177,22 @@ function main() {
     const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
     const count = nextCount('terminal-read-count');
     const status = count >= completeAfter ? 'exited' : 'running';
-    const text = FLAGS.FAKE_AGENT_ID === 'qoder' ? 'qoder terminal text' : 'native assistant text';
+    let tail;
+    if (FLAGS.FAKE_TERMINAL_SCRIPT) {
+      const frames = JSON.parse(FLAGS.FAKE_TERMINAL_SCRIPT);
+      const frame = frames.length ? frames[Math.min(count - 1, frames.length - 1)] : '';
+      tail = String(frame).split('\\n');
+    } else {
+      const text = FLAGS.FAKE_AGENT_ID === 'qoder' ? 'qoder terminal text' : 'native assistant text';
+      tail = [text];
+    }
     print({
       ok: true,
       result: {
         terminal: {
           handle,
           status,
-          tail: [text],
+          tail,
           nextCursor: 'cursor-' + count,
         },
       },
@@ -922,6 +930,206 @@ test('native launch retries without --effort and --model on capability_unsupport
   const logs = `${runtime.logs().stdout}\n${runtime.logs().stderr}`;
   assert.match(logs, /capability_unsupported/);
   assert.match(logs, /fallback/i);
+});
+
+const OPENCODE_TUI_TRANSCRIPT = [
+  '  ┃',
+  '  ┃  Output exactly this token and nothing else: ARIA32R-RUN-OK-8841',
+  '  ┃',
+  '     + Thought: 205ms',
+  '     ARIA32R-RUN-OK-8841',
+  '     ▣  Build · Big Pickle · 8.1s',
+  '  ┃',
+  '  ┃',
+  '  ┃',
+  '  ┃  Build · Big Pickle OpenCode',
+  '  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀',
+  '   /orca-workspaces/runs/062e3a9e-be91-4bba-bb52-24c9d75de65a                               8.0K (4%)  ctrl+p commands',
+].join('\n');
+
+const QODER_UNAUTH_TRANSCRIPT = [
+  '   ██████                            ╭─ Tips for getting started ───────────────────────────────────╮',
+  ' ██      ██                          │ 1. Use AGENTS.md files to customize interactions             │',
+  ' ██  ██  ██  Qoder CLI v1.2.2        │ 2. /help for more information                                │',
+  ' ██    ██                            │ 3. Ask coding questions, edit code or run commands           │',
+  '   ████  ██  Not Login Please Auth   │ 4. Be specific for the best results                          │',
+  '                                     ╰──────────────────────────────────────────────────────────────╯',
+  '    2. Exit the application',
+  ' ↑/↓ navigate · Enter select · Esc back',
+].join('\n');
+
+function opencodeInterimFrame(thoughtMs) {
+  return [
+    '  ┃',
+    '  ┃  Output exactly this token and nothing else: ARIA32R-RUN-OK-8841',
+    '  ┃',
+    `     + Thought: ${thoughtMs}ms`,
+    '     ARIA32R-RUN-OK-8841',
+    '  ┃  Build · Big Pickle OpenCode',
+  ].join('\n');
+}
+
+test('native opencode TUI completion detects the turn summary, completes and closes the terminal', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-tui',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'opencode',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([OPENCODE_TUI_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '3000',
+    },
+  });
+  const runId = 'run-tui-complete';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Output exactly this token and nothing else: ARIA32R-RUN-OK-8841',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'tui session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /ARIA32R-RUN-OK-8841/);
+
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-tui', '--json']);
+});
+
+test('native opencode TUI does not complete while output is still changing and completes after two stable polls', async (t) => {
+  const frames = [
+    opencodeInterimFrame(100),
+    opencodeInterimFrame(150),
+    opencodeInterimFrame(205),
+    opencodeInterimFrame(260),
+    OPENCODE_TUI_TRANSCRIPT,
+  ];
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-quiet',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'opencode',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify(frames),
+      ORCA_TURN_TIMEOUT_MS: '8000',
+    },
+  });
+  const runId = 'run-tui-quiesce';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Output exactly this token and nothing else: ARIA32R-RUN-OK-8841',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read').length >= 3,
+    4000,
+    'three terminal reads',
+  );
+  const midway = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(midway.json.status, 'RUNNING', 'session must not complete while output is still changing');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'quiescent session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /ARIA32R-RUN-OK-8841/);
+
+  const terminalReads = runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.ok(
+    terminalReads.length >= frames.length + 1,
+    `expected at least ${frames.length + 1} terminal reads, got ${terminalReads.length}`,
+  );
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+});
+
+test('native qoder unauthenticated TUI fails fast with an actionable auth error and closes the terminal', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-auth',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_UNAUTH_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '3000',
+    },
+  });
+  const runId = 'run-qoder-auth';
+  const startedAt = Date.now();
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder auth failure');
+  assert.equal(finished.status, 'FAILED');
+  assert.ok(Date.now() - startedAt < 3000, 'auth failure should not wait for the turn timeout');
+  assert.match(finished.errorMessage, /qodercli/i);
+  assert.match(finished.errorMessage, /Not Login Please Auth/);
+
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-qoder-auth', '--json']);
+});
+
+test('detectTerminalAuthFailure recognizes the qoder banner case-insensitively and ignores healthy output', async () => {
+  const { detectTerminalAuthFailure } = await import('./native-detection.mjs');
+  const detected = detectTerminalAuthFailure(QODER_UNAUTH_TRANSCRIPT, 'qoder');
+  assert.ok(detected);
+  assert.match(detected, /qodercli/i);
+  assert.match(detected, /Not Login Please Auth/);
+  assert.match(detected, /authenticat/i);
+
+  const lowercase = detectTerminalAuthFailure('qodercli: not login please auth', 'qoder');
+  assert.ok(lowercase);
+  assert.match(lowercase, /Not Login Please Auth/i);
+
+  assert.ok(detectTerminalAuthFailure('Not Login Please Auth', undefined));
+  assert.equal(detectTerminalAuthFailure(OPENCODE_TUI_TRANSCRIPT, 'opencode'), null);
+  assert.equal(detectTerminalAuthFailure('', 'qoder'), null);
+  assert.equal(detectTerminalAuthFailure('all good here', 'qoder'), null);
+});
+
+test('detectOpenCodeTurnComplete recognizes settled summaries for ms, s and m s durations', async () => {
+  const { detectOpenCodeTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(detectOpenCodeTurnComplete(OPENCODE_TUI_TRANSCRIPT, 'opencode'), true);
+  assert.equal(detectOpenCodeTurnComplete(OPENCODE_TUI_TRANSCRIPT, 'OpenCode'), true);
+  assert.equal(detectOpenCodeTurnComplete(OPENCODE_TUI_TRANSCRIPT, undefined), true);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 450ms\n  ┃', 'opencode'), true);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 8.1s\n  ┃', 'opencode'), true);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 1m 2s\n  ┃', 'opencode'), true);
+
+  assert.equal(detectOpenCodeTurnComplete(opencodeInterimFrame(205), 'opencode'), false);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle\n  ┃', 'opencode'), false);
+  assert.equal(detectOpenCodeTurnComplete('some unrelated text', 'opencode'), false);
+  assert.equal(detectOpenCodeTurnComplete('', 'opencode'), false);
+  assert.equal(detectOpenCodeTurnComplete(OPENCODE_TUI_TRANSCRIPT, 'qoder'), false);
+
+  const active = `${OPENCODE_TUI_TRANSCRIPT}\n  ⠋ Working…`;
+  assert.equal(detectOpenCodeTurnComplete(active, 'opencode'), false);
 });
 
 test('native launch prefers result.outcome.handle over the RPC envelope id', async (t) => {

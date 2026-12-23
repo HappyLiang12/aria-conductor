@@ -617,16 +617,16 @@ export function RunsPage() {
             </div>
           ) : (
           <div className="table-wrapper overflow-x-auto rounded-md border border-border">
-            <table className="data-table w-full min-w-[900px] table-fixed border-collapse text-sm" aria-label="Run history">
+            <table className="data-table w-full min-w-[1040px] table-auto border-collapse text-sm" aria-label="Run history">
               <colgroup>
-                <col style={{ width: '15%' }} />
-                <col style={{ width: '11%' }} />
+                <col style={{ width: '14%' }} />
                 <col style={{ width: '10%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '6%' }} />
                 <col style={{ width: '7%' }} />
-                <col style={{ width: '8%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '8%' }} />
-                <col style={{ width: '28%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '35%' }} />
               </colgroup>
               <thead>
                 <tr>
@@ -665,7 +665,7 @@ export function RunsPage() {
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{run.iterationCount}</td>
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{runTokenCell(run)}</td>
                       <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
-                      <td className={`${TD_CLASS} text-muted-foreground`}>{getDuration(run)}</td>
+                      <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
                         <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                           <CopyReferenceButton

@@ -3,16 +3,16 @@
 .SYNOPSIS
 One-click local-dev startup for Aria Conductor.
 
-Defaults to the opencode provider on podman in the local-dev topology (backend and
-frontend on the host, OpenSandbox in a container) - the topology in which the
-opencode provider's Sandbox mode works. The containerized full-stack compose
-stack (which could only reach the removed legacy ADK runtime) is gone.
+Defaults to the Aria 3.2 split execution plane on podman in the local-dev topology
+(backend and frontend on the host, orca-runtime in a container). The containerized
+full-stack compose stack is available separately via `docker compose up -d --build`
+(or `podman compose up -d --build`).
 
 .PARAMETER DryRun
 Run the environment checks, print the mode block, then exit. No services are started,
 no containers and no ports are touched, and no `.run/` state is written. The one
 exception is that the environment check may start a stopped podman machine - that is
-the repair this script exists to make, and without it the sandbox socket cannot be read.
+the repair this script exists to make, and without it the container engine cannot be read.
 #>
 param(
     [switch]$DryRun,
@@ -31,8 +31,8 @@ $ErrorActionPreference = "Stop"
 
 $RunDir = Join-Path $ProjectRoot ".run"
 
-$provider = 'opencode'
-$topology = 'local-dev (backend + frontend on host)'
+$provider = 'orca-runtime (opencode/qoder)'
+$topology = 'local-dev (backend + frontend on host, orca-runtime in container)'
 $phaseTotal = 8
 
 function Write-Phase([int]$Number, [int]$Total, [string]$Text) {
@@ -46,15 +46,15 @@ function Get-EnvValue([string]$Name, [string]$Default) {
 }
 
 function Write-ModeSummary([string]$Topology, [string]$Provider, [string]$RuntimeLine,
-                          [string]$OpenSandboxUrl, [hashtable]$Checks, [switch]$WithWeKnora) {
+                          [string]$OrcaRuntimeUrl, [hashtable]$Checks, [switch]$WithWeKnora) {
     Write-Host ""
     Write-Host "=========================================================" -ForegroundColor Green
     Write-Host "  Aria Conductor - READY" -ForegroundColor Green
     Write-Host "=========================================================" -ForegroundColor Green
     Write-Host "  Topology : $Topology"
-    Write-Host "  Provider : $Provider"
+    Write-Host "  Execution: $Provider"
     Write-Host "  Runtime  : $RuntimeLine"
-    if ($OpenSandboxUrl) { Write-Host "  OpenSandbox: $OpenSandboxUrl" }
+    if ($OrcaRuntimeUrl) { Write-Host "  Orca Runtime: $OrcaRuntimeUrl" }
     if ($WithWeKnora) { Write-Host "  WeKnora  : optional (degradation allowed)" -ForegroundColor Yellow }
     Write-Host "  Database : h2 (file)"
     Write-Host "---------------------------------------------------------"
@@ -74,8 +74,7 @@ Write-Phase 1 $phaseTotal "Checking environment"
 
 Load-DotEnv $ProjectRoot
 
-# This flow targets podman by default: the opencode sandbox needs a runtime whose socket
-# the OpenSandbox server can mount, and Docker Desktop is commonly installed alongside
+# This flow targets podman by default; Docker Desktop is commonly installed alongside
 # podman, where auto-detection would prefer docker. Pin podman when its CLI is present and
 # only fall back to docker with a loud warning. Whatever is chosen here is what Phase 2
 # records in .env, so the next run agrees with this one.
@@ -164,30 +163,38 @@ if (Test-Path $envPath) {
 # Ports feed both the summary and the port pre-check.
 $backendPort = [int](Get-EnvValue 'BACKEND_PORT' '8080')
 $frontendPort = [int](Get-EnvValue 'VITE_PORT' '5173')
-$sandboxPort = [int](Get-EnvValue 'OPENSANDBOX_PORT' '8090')
+$orcaPort = [int](Get-EnvValue 'ORCA_RUNTIME_PORT' '19478')
+$orcaUrl = Get-EnvValue 'ARIA_ORCA_ENDPOINT' "http://127.0.0.1:$orcaPort"
 
 # ── Dry run: stop before anything is mutated ─────────────────────────────────
 if ($DryRun) {
     Write-ModeSummary -Topology $topology -Provider $provider `
         -RuntimeLine "$runtime ($($runtimeInfo.Mode))" `
-        -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks @{} -WithWeKnora:$WithWeKnora
+        -OrcaRuntimeUrl $orcaUrl -Checks @{} -WithWeKnora:$WithWeKnora
     Write-Host ""
     Write-Host "-DryRun: environment OK, nothing started." -ForegroundColor Yellow
     exit 0
 }
 
 # ── Phase 3: resource preparation ────────────────────────────────────────────
-Write-Phase 3 $phaseTotal "Preparing container resources"
-Ensure-OpencodeSandboxImage -Runtime $runtime -ProjectRoot $ProjectRoot | Out-Null
-Ensure-OpenSandboxServer -Runtime $runtime -ProjectRoot $ProjectRoot | Out-Null
+Write-Phase 3 $phaseTotal "Preparing orca-runtime"
+# orca-runtime is the Aria 3.2 execution plane (opencode + qoder + Playwright). It is
+# multi-arch (linux/amd64 + linux/arm64) and isolated from the control plane.
+Push-Location $ProjectRoot
+try {
+    & $runtime compose up -d orca-runtime | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to start orca-runtime ($runtime compose up -d orca-runtime, exit $LASTEXITCODE)"
+    }
+} finally {
+    Pop-Location
+}
 
 # ── Phase 4: port pre-check ──────────────────────────────────────────────────
 Write-Phase 4 $phaseTotal "Checking ports"
-# Only the ports this script starts on the host. The OpenSandbox port is deliberately excluded:
-# `aria-opensandbox` publishes 127.0.0.1:${OPENSANDBOX_PORT:-8090} and Ensure-OpenSandboxServer
-# (phase 3) owns it. On any restart where the server is already up that helper no-ops, so
-# checking the port here would find our own container's port forward and ask the user to
-# kill the OpenSandbox server this launcher just ensured.
+# Only the ports this script starts on the host. The orca-runtime port is deliberately
+# excluded: the orca-runtime container publishes 127.0.0.1:${ORCA_RUNTIME_PORT:-19478}
+# and the compose start above owns it.
 foreach ($port in @($backendPort, $frontendPort)) {
     $holder = Get-PortHolder -Port $port
     if ($holder) {
@@ -208,10 +215,10 @@ foreach ($port in @($backendPort, $frontendPort)) {
 Write-Phase 5 $phaseTotal "Starting services"
 New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
 $env:VITE_BACKEND_PORT = "$backendPort"
+$env:ARIA_ORCA_ENDPOINT = $orcaUrl
 
 $backendArgs = @(
-    '-NoProfile', '-File', (Join-Path $PSScriptRoot 'start-backend.ps1'),
-    '-AdkProvider', 'opencode'
+    '-NoProfile', '-File', (Join-Path $PSScriptRoot 'start-backend.ps1')
 )
 if ($WithMemoryHub) { $backendArgs += '-WithMemoryHub' }
 if ($WithWeKnora) { $backendArgs += '-WithWeKnora' }
@@ -249,17 +256,17 @@ if ($WithWeKnora) {
 $backendOk = Wait-HttpHealthy -Url "http://localhost:$backendPort/actuator/health" `
     -TimeoutSeconds $backendHealthTimeoutSeconds -ExpectBodyMatch '"status"\s*:\s*"UP"'
 $dashboardOk = Wait-HttpHealthy -Url "http://localhost:$frontendPort" -TimeoutSeconds 120
-$sandboxOk = Wait-HttpHealthy -Url "http://localhost:$sandboxPort/health" -TimeoutSeconds 120
+$orcaOk = Wait-HttpHealthy -Url "$orcaUrl/health" -TimeoutSeconds 120
 $checks['Dashboard'] = @{ Url = "http://localhost:$frontendPort"; Result = $(if ($dashboardOk) { 'OK' } else { 'FAIL' }) }
 $checks['Backend'] = @{ Url = "http://localhost:$backendPort"; Result = $(if ($backendOk) { 'OK' } else { 'FAIL' }) }
-$checks['OpenSandbox'] = @{ Url = "http://localhost:$sandboxPort"; Result = $(if ($sandboxOk) { 'OK' } else { 'FAIL' }) }
-$allOk = $backendOk -and $dashboardOk -and $sandboxOk
+$checks['Orca Runtime'] = @{ Url = $orcaUrl; Result = $(if ($orcaOk) { 'OK' } else { 'FAIL' }) }
+$allOk = $backendOk -and $dashboardOk -and $orcaOk
 
 # ── Phase 7: mode confirmation ───────────────────────────────────────────────
 Write-Phase 7 $phaseTotal "Reporting"
 Write-ModeSummary -Topology $topology -Provider $provider `
     -RuntimeLine "$runtime ($($runtimeInfo.Mode))" `
-    -OpenSandboxUrl "http://localhost:$sandboxPort" -Checks $checks -WithWeKnora:$WithWeKnora
+    -OrcaRuntimeUrl $orcaUrl -Checks $checks -WithWeKnora:$WithWeKnora
 if ($allOk) {
     Start-Process "http://localhost:$frontendPort" | Out-Null
 }

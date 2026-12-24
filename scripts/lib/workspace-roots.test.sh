@@ -74,35 +74,53 @@ else
     pass=$((pass + 1)); printf 'PASS: start-backend.sh no longer defaults inside the checkout\n'
 fi
 
-# 8. F31 wiring: both start scripts preflight the qoder bridge dist, gate it on the
-# qoder provider, clear dist before rebuilding, and keep tsc from leaving a partial
-# dist. The bridge freshness helper is shared by the two scripts.
+# 8. Aria 3.2 wiring: both start scripts target the split orca-runtime execution plane
+# and no longer preflight the removed qoder-acp-bridge or pass --adk.default-provider.
 start_ps1="$SCRIPT_DIR/../start-backend.ps1"
-tsconfig="$SCRIPT_DIR/../../packages/qoder-acp-bridge/tsconfig.json"
 
 assert_contains() {
     local file="$1" pattern="$2" label="$3"
-    if grep -qF "$pattern" "$file"; then
+    if grep -qF -- "$pattern" "$file"; then
         pass=$((pass + 1)); printf 'PASS: %s\n' "$label"
     else
         fail=$((fail + 1)); printf 'FAIL: %s\n' "$label" >&2
     fi
 }
 
-assert_contains "$start_script" 'bridge-freshness.mjs' \
-    'start-backend.sh shares the bridge freshness helper'
-assert_contains "$start_script" 'ADK_PROVIDER" = "qoder"' \
-    'start-backend.sh gates the bridge preflight on the qoder provider'
-assert_contains "$start_script" 'rm -rf "$BRIDGE_DIR/dist"' \
-    'start-backend.sh removes dist before rebuilding'
-assert_contains "$start_ps1" 'bridge-freshness.mjs' \
-    'start-backend.ps1 shares the bridge freshness helper'
-assert_contains "$start_ps1" "AdkProvider -eq 'qoder'" \
-    'start-backend.ps1 gates the bridge preflight on the qoder provider'
-assert_contains "$start_ps1" 'Join-Path $bridgeDir "dist"' \
-    'start-backend.ps1 removes dist before rebuilding'
-assert_contains "$tsconfig" '"noEmitOnError": true' \
-    'the bridge tsconfig stops tsc from emitting on type errors'
+assert_not_contains() {
+    local file="$1" pattern="$2" label="$3"
+    if grep -qF -- "$pattern" "$file"; then
+        fail=$((fail + 1)); printf 'FAIL: %s\n' "$label" >&2
+    else
+        pass=$((pass + 1)); printf 'PASS: %s\n' "$label"
+    fi
+}
+
+assert_contains "$start_script" 'ARIA_ORCA_ENDPOINT' \
+    'start-backend.sh configures the orca-runtime endpoint'
+assert_contains "$start_script" 'compose up -d orca-runtime' \
+    'start-backend.sh ensures orca-runtime via compose'
+assert_contains "$start_script" '--skip-sandbox) SKIP_RUNTIME="true"' \
+    'start-backend.sh keeps --skip-sandbox as a --skip-runtime alias'
+assert_not_contains "$start_script" 'qoder-acp-bridge' \
+    'start-backend.sh no longer references the removed qoder-acp-bridge'
+assert_not_contains "$start_script" '--adk.default-provider' \
+    'start-backend.sh no longer passes --adk.default-provider'
+assert_not_contains "$start_script" 'opensandbox-server' \
+    'start-backend.sh no longer starts opensandbox-server'
+
+assert_contains "$start_ps1" 'ARIA_ORCA_ENDPOINT' \
+    'start-backend.ps1 configures the orca-runtime endpoint'
+assert_contains "$start_ps1" 'compose up -d orca-runtime' \
+    'start-backend.ps1 ensures orca-runtime via compose'
+assert_contains "$start_ps1" 'if ($SkipSandbox) { $SkipRuntime = $true }' \
+    'start-backend.ps1 keeps -SkipSandbox as a -SkipRuntime alias'
+assert_not_contains "$start_ps1" 'qoder-acp-bridge' \
+    'start-backend.ps1 no longer references the removed qoder-acp-bridge'
+assert_not_contains "$start_ps1" '--adk.default-provider' \
+    'start-backend.ps1 no longer passes --adk.default-provider'
+assert_not_contains "$start_ps1" 'opensandbox-server' \
+    'start-backend.ps1 no longer starts opensandbox-server'
 
 printf 'RESULT: %d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

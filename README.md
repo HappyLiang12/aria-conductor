@@ -10,8 +10,8 @@ Aria Conductor provides a complete control tower for managing fleets of AI agent
 - **Governance Workflows** — Built-in approval gates, review cycles, and compliance checkpoints
 - **Aria Assistant** — AI-powered operator assistant for managing your agent fleet
 - **LLM Provider Agnostic** — Works with OpenAI, DeepSeek, or any OpenAI-compatible API
-- **Exchangeable Agent Core** — **OpenCode** is the default and recommended agent core; **Qoder** is the second supported core. Every agent also selects an execution mode: **Host** (no container runtime needed) or **Sandbox** (isolated container via OpenSandbox)
-- **OpenCode Sandbox** — Agent code execution in an isolated container per agent via OpenSandbox
+- **Aria 3.2 Split Execution Plane** — The backend talks over HTTP to **orca-runtime**, an isolated container running **OpenCode** and **Qoder** (`qodercli`) with Playwright and `orcad`. The runtime is multi-arch (`linux/amd64` + `linux/arm64`), so Windows x86_64, Linux x86_64 and Apple Silicon macOS all work
+- **Orca Desktop / Mobile Pairing** — Configure -> Runtime pairs the Orca Desktop app or a mobile device against the runtime (`ORCAD_BIND_HOST`, `ORCA_PAIRING_ADDRESS`)
 - **MCP Server** — Embedded Model Context Protocol server at `/mcp` (Java, `act-mcp`)
 - **Real-time Dashboard** — React-based dashboard with live agent status, kanban board, and activity timeline
 
@@ -54,13 +54,9 @@ To see it locally, follow [Quick Start](#quick-start) and open
 - **No spend cap.** There is no per-run token or cost budget; a run is bounded by the configured
   wall-clock deadline. "Recorded tokens" only sums usage a run actually reported, so a timed-out
   or failed run may be under-counted.
-- **Host file access follows `aria.host.files`.** The default **GATED** posture keeps a HOST
-  core's workspace tools read-only at the core but surfaces each edit/write/patch/shell as an
-  operator approval. `READ_ONLY` auto-denies those asks; `FULL` auto-approves and lets the core
-  edit/write/bash as the backend user (full filesystem, opt-in). SANDBOX runs are unchanged.
-  The qoder core in HOST still applies the CLI's own tool defaults.
-- **Local files are path-scoped.** A HOST agent sees the workspace path typed on the agent; the
-  containerized stack mounts only `/project` read-only.
+- **All agent runs execute in orca-runtime.** The backend no longer spawns agent cores on its own
+  host. If `ARIA_ORCA_ENDPOINT` is unreachable, Aria starts in degraded mode and runs fail until
+  the runtime is reachable.
 - **Memory is operator-fed.** Recall is injected into every prompt, but memory accumulates through
   operator/MCP writes and proposals — there is no automatic post-run extraction.
 
@@ -70,8 +66,7 @@ To see it locally, follow [Quick Start](#quick-start) and open
 |-----------|-----------|
 | Backend | Java 21, Spring Boot 3.3, Spring Data JPA |
 | Frontend | React 19, Vite, TypeScript |
-| Agent Runtime | OpenCode (default core) / Qoder, placed in Host or Sandbox mode |
-| OpenSandbox | One sandbox container per agent (Sandbox mode), via a Docker-compatible socket |
+| Execution Plane | `orca-runtime` container: `orca-ide`/`orcad`, OpenCode, Qoder CLI (`qodercli`), Playwright |
 | Database | H2 (dev) / MariaDB (production) |
 | MCP Server | Java, embedded (Spring AI MCP at `/mcp`) |
 | Containerization | Docker / Podman, Docker Compose / Podman Compose |
@@ -80,8 +75,9 @@ To see it locally, follow [Quick Start](#quick-start) and open
 
 ### Prerequisites
 
-- Podman (default) or Docker, plus a compose provider (`podman compose` / `docker compose`)
+- Docker or Podman with a compose provider (`docker compose` / `podman compose`)
 - An LLM API key (OpenAI, DeepSeek, etc.)
+- **Local Dev Mode only:** Java 21, Maven 3.9+, Node.js 20+, pnpm 9+
 
 ### 1. Clone and configure
 
@@ -96,44 +92,87 @@ Edit `.env` and set your LLM API key:
 LLM_API_KEY=your-api-key-here
 ```
 
-### 2. Start all services (Windows)
+### 2. Choose a topology
+
+Aria 3.2 supports three host OS targets: **Windows x86_64**, **macOS (Apple Silicon arm64 and Intel)**, and **Linux**.
+
+#### Option A — Full Compose (all services in containers)
+
+```bash
+docker compose up -d --build
+# or: podman compose up -d --build
+```
+
+This starts MariaDB, the backend, the frontend and `orca-runtime` (`aria-orca-runtime`).
+Wait for health checks, then open [http://localhost:3000](http://localhost:3000)
+(the Dashboard is published on `FRONTEND_PORT`, default `3000`).
+
+#### Option B — Local Dev Mode (backend + frontend on the host)
+
+The host backend talks to `orca-runtime` at `http://127.0.0.1:19478`. The startup scripts
+start `orca-runtime` via compose when it is not already healthy; if no container runtime is
+available they warn and continue in degraded mode instead of failing startup.
+
+**Windows x86_64 (one-click):**
 
 ```powershell
 .\scripts\start.ps1
 ```
 
-This is the single Windows entrypoint. It defaults to the **local-dev topology on podman**:
-backend and frontend on the host, OpenSandbox in a container. It checks the environment,
-creates or tops up `.env`, prepares the sandbox image and the OpenSandbox server, verifies
-health, then prints the running mode. Wait until it reports every service healthy.
+`start.ps1` checks the environment, starts/repairs the podman machine, prepares `.env`,
+starts `orca-runtime` via compose, starts the backend and frontend on the host, verifies the
+backend (`:8080`), dashboard (`:5173`) and `orca-runtime` (`:19478/health`), then prints the
+running mode. Stop everything with:
 
-On Linux/macOS the equivalent is to start the services individually
-(`./scripts/start-backend.sh` and `./scripts/start-frontend.sh`); see *Development Setup*.
-
-The raw container stack is still available for a database-backed deployment:
-
-```bash
-docker compose up -d        # or: podman compose up -d
+```powershell
+.\scripts\stop.ps1
 ```
 
-It starts MariaDB, the backend, the frontend and the OpenSandbox server. `scripts/start.ps1`
-has no compose mode any more: the containerized full-stack mode existed only to run the
-removed LangChain runtime, and the opencode **Sandbox** mode needs the backend on the host
-(see the topology note under *Starting the stack*). Wait ~60 seconds for all services to be healthy.
+`stop.ps1` runs `compose stop orca-runtime` (never `down -v`), so the volumes (`orca_qoder`,
+`orca_profile`, `orca_opencode_config`, `orca_opencode_data`, `mariadb_data`) are preserved.
 
-> **Aria 3.0 execution plane:** Aria 3.0 runs its execution plane — **opencode + orcad + Playwright** —
-> in a separate `aria-orca-runtime` container. It is isolated from the control plane
-> (`aria-backend`, `aria-frontend`, `aria-mariadb`): it shares no volume or disk with the backend,
-> has no route to the internal MariaDB network, and reaches the backend only over `aria-network`.
+Or start the services individually:
+
+```powershell
+.\scripts\start-backend.ps1
+.\scripts\start-frontend.ps1
+```
+
+**macOS (Apple Silicon arm64 & Intel) / Linux:**
+
+```bash
+./scripts/start-backend.sh
+./scripts/start-frontend.sh
+```
+
+Open [http://localhost:5173](http://localhost:5173). `start-backend.sh` accepts
+`--skip-runtime` (skips the `orca-runtime` health check/startup; `--skip-sandbox` is kept as
+a backwards-compatible alias) and `--orca-endpoint=http://host:19478`.
+
+> **macOS note:** the standalone macOS `orca` binary cannot run `orca serve`. Run
+> `orca-runtime` through the Podman or Docker container (the multi-arch image supports both
+> `linux/amd64` and `linux/arm64`), or pair an Orca Desktop install from Configure -> Runtime.
 
 ### 3. Open the Dashboard
 
-The Dashboard port depends on the topology you started:
+- **Full Compose**: [http://localhost:3000](http://localhost:3000)
+- **Local Dev Mode**: [http://localhost:5173](http://localhost:5173)
 
-- **local-dev** (`.\scripts\start.ps1`, the default): [http://localhost:5173](http://localhost:5173) — Vite serves the Dashboard on the host.
-- **raw container stack** (`docker compose up -d`): [http://localhost:3000](http://localhost:3000) — the Dashboard is published on `FRONTEND_PORT` (default 3000).
+### 4. Authenticate Qoder CLI (for the `qoder` core)
 
-### 4. Configure LLM provider
+Qoder runs inside the `orca-runtime` container. Authenticate it once and the session persists
+in the `orca_qoder` volume (`/home/orca/.qoder`):
+
+```bash
+docker exec -it -u orca aria-orca-runtime qodercli
+# or with podman:
+# podman exec -it -u orca aria-orca-runtime qodercli
+```
+
+Complete the sign-in flow. Unauthenticated Qoder runs fail fast with an actionable
+`qodercli` auth error instead of waiting for a timeout.
+
+### 5. Configure LLM provider
 
 Use the Dashboard Settings page or the API:
 ```bash
@@ -148,68 +187,78 @@ curl -X POST http://localhost:8080/api/v1/llm-providers \
   }'
 ```
 
-### 5. Create an agent
+### 6. Create an agent
 
-Agents default to the **opencode** core in **SANDBOX** mode — that is the recommended path.
-Every agent carries the supported core (`opencode`, `qoder`) and the execution mode (`HOST`,
-`SANDBOX`) plus its workspace selection:
+Agents carry the Orca agent core (`opencode` or `qoder`) plus their worktree policy.
+**OpenCode** is the default and recommended core; **Qoder** is the second supported core.
 
-- **HOST** runs the core directly on the backend host and needs **no Docker or Podman at all**.
-  Start the backend with `scripts/start-backend.ps1 -SkipSandbox` (Windows) or
-  `scripts/start-backend.sh --skip-sandbox` (Linux/macOS): the provider defaults to the
-  Host-capable core `qoder`.
-- **SANDBOX** runs the core in an isolated OpenSandbox container; the backend then needs a
-  container runtime for the OpenSandbox server. This is what `scripts/start.ps1` starts.
+At the API level:
+```bash
+curl -X PUT http://localhost:8080/api/v1/agents/{id} \
+  -H "Content-Type: application/json" \
+  -d '{"orcaAgentId": "qoder", "orcaModelId": "qoder-model", "worktreeMode": "EPHEMERAL"}'
+```
 
-A core or mode that is not supported is refused explicitly — there is no fallback and no
-removed provider to select.
+#### Worktree modes (`worktreeMode`)
 
-## Agent Cores
+| Mode | Behaviour |
+|------|-----------|
+| `EPHEMERAL` | Default. Each run gets a fresh disposable worktree/workspace. |
+| `PERSISTENT` | Reuses the persistent workspace folder (`aria-main` by default) across runs. |
+| `EXISTING` | Reuses an existing worktree selected by `worktreeSelector`. |
 
-**opencode** is the default and recommended core; **qoder** is the second supported core.
-No other core exists — the removed LangChain runtime is neither selectable nor resolvable.
+#### Workflow YAML Orca overrides
 
-| Core | Description | Modes |
-|------|-------------|-------|
-| **opencode** (default, recommended) | OpenCode CLI, run on the host or in a sandbox container via OpenSandbox | `HOST`, `SANDBOX` |
-| **qoder** | Qoder CLI driven over the ACP bridge, run on the host or in a sandbox container | `HOST`, `SANDBOX` |
+A workflow `AGENT` node can override the agent's Orca routing with these keys:
+
+```yaml
+nodes:
+  - id: implement
+    kind: AGENT
+    agent: worker
+    orca_agent: opencode   # opencode | qoder
+    model: oc-model-1      # Orca model id
+    effort: high           # optional effort level (requires model)
+    worktree: wt-1         # selector (path:, id:, name:, branch:, issue:, active, current)
+```
+
+#### Orca Desktop / Mobile pairing
+
+1. Set the bind address for the Orca daemon and optionally a default pairing address in `.env`:
+   - `ORCAD_BIND_HOST` — host interface the Orca daemon publishes on (default `127.0.0.1`).
+   - `ORCA_PAIRING_ADDRESS` — default `host` or `host:port` offered by `POST /pair`.
+2. In the Dashboard open **Configure -> Runtime**, choose **Desktop** or **Mobile**, and pair.
+   The runtime exposes `/pair`, `/capabilities` and `/monitor` for discovery and pairing.
 
 > **Approvals**: Task-level runs require human approval by default: the run starts in
 > approval-pending state and executes after approval from the Overview decision queue. To disable
 > per-agent, set agent config `"taskApprovalRequired": false`.
 
-To select a core for an agent, use the Crew page or the API. opencode is the default:
-```bash
-curl -X PUT http://localhost:8080/api/v1/agents/{id} \
-  -H "Content-Type: application/json" \
-  -d '{"adkProvider": "qoder", "executionMode": "HOST"}'
-```
-
 ## Starting the stack
 
 ```powershell
-.\scripts\start.ps1          # local-dev + opencode + podman (default)
-.\scripts\stop.ps1           # stop what start.ps1 started (local-dev)
+# Windows x86_64
+.\scripts\start.ps1          # local-dev + orca-runtime on podman (default)
+.\scripts\stop.ps1           # stop host services + `compose stop orca-runtime`
+```
+
+```bash
+# macOS / Linux (local-dev)
+./scripts/start-backend.sh
+./scripts/start-frontend.sh
+
+# Full containerized stack (any OS)
+docker compose up -d --build   # or: podman compose up -d --build
+docker compose down            # preserves named volumes; add -v only to delete them
 ```
 
 `start.ps1` checks the environment, starts the podman machine when needed, creates or tops up
-`.env`, prepares the sandbox image and the OpenSandbox server, verifies health, then prints the
-running mode. The opencode provider requires the **local-dev topology** — backend and frontend on
-the host, OpenSandbox in a container. That is what this script starts.
-
-`stop.ps1` stops the backend and frontend processes and the OpenSandbox server container that
-`start.ps1` started (`-All` also stops leftover sandbox containers and the podman machine).
-A raw `docker compose up -d` stack is not torn down by `stop.ps1`; stop it with
-`docker compose down` (use `podman compose down` if you started it with podman).
-
-There is no compose mode in `start.ps1` any more: the containerized full-stack topology
-existed to host the removed LangChain runtime. SANDBOX-placed runs still need the backend on
-the host, where it can reach the OpenSandbox endpoints (see the topology note in
-`opensandbox-config.toml`); HOST-placed runs need no container runtime at all.
+`.env`, starts `orca-runtime` via compose, verifies health, then prints the running mode.
+`start.ps1` has no compose mode; use the compose commands above for the full containerized stack.
 
 ## Container Runtime Selection
 
-Startup scripts and the OpenSandbox server support **podman** (the default for local dev) and **Docker**.
+Startup scripts support **podman** and **Docker**.
 
 - `scripts/start.ps1` (Windows) **prefers podman**: whenever the podman CLI is present it pins
   `CONTAINER_RUNTIME=podman` and only falls back to docker, with a warning, when podman is absent.
@@ -217,30 +266,19 @@ Startup scripts and the OpenSandbox server support **podman** (the default for l
   (running) → podman (running).
 - Set `CONTAINER_RUNTIME=docker|podman` in `.env` to force one runtime (strict: hard error when
   unavailable). An explicit value always wins over the two behaviours above.
-- The OpenSandbox server mounts the container socket from `SANDBOX_SOCKET` (default `/var/run/docker.sock`).
 
 ### podman machine (Windows)
 
 1. `podman machine init` then `podman machine start` (Podman Desktop users: start from the app).
-2. Rootless (recommended): the user socket service is enabled by default inside the VM. Verify:
+2. Verify:
    `podman machine ssh "ls -l /run/user/1000/podman/podman.sock"`
-   If missing: `podman machine ssh "systemctl --user enable --now podman.socket"`
-3. Rootful: `podman machine set --rootful`, then `podman machine ssh "sudo systemctl enable --now podman.socket"`.
-4. In `.env` set:
-   ```
-   CONTAINER_RUNTIME=podman
-   SANDBOX_SOCKET=/run/user/1000/podman/podman.sock   # rootless (or /run/podman/podman.sock for rootful)
-   ```
-5. Build the sandbox image into podman's store:
-   `podman build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode-sandbox`
-6. Start as usual (`docker compose` commands become `podman compose ...`):
-   `podman compose up -d`
-
-> Note: OpenSandbox has no native podman runtime; podman is served through its Docker-compatible socket. OpenSandbox support under podman is validated by the project's E2E suite (see `e2e/container-runtime-e2e.ps1`).
+   If missing: `podman machine ssh "systemctl --user enable --now podman.socket"`.
+3. Start as usual (`docker compose` commands become `podman compose ...`):
+   `podman compose up -d --build`
 
 ## Development Setup
 
-For local development; a container runtime is needed only for SANDBOX-placed runs.
+For local development; a container runtime is needed to run `orca-runtime`.
 
 ### Prerequisites
 
@@ -250,26 +288,29 @@ For local development; a container runtime is needed only for SANDBOX-placed run
 | Maven | 3.9+ | `mvn --version` |
 | Node.js | 20+ | `node --version` |
 | pnpm | 9+ | `pnpm --version` |
-| Docker / Podman (optional) | 24+ / 4.9+ | only for SANDBOX mode; HOST mode needs none |
+| Docker / Podman | 24+ / 4.9+ | runs `orca-runtime` |
 
 ### Quick start with scripts
 
 ```bash
-# Windows one-click (see "Starting the stack" above)
+# Windows (one-click)
 .\scripts\start.ps1
 
 # Or start individual services:
-./scripts/start-backend.sh     # Starts backend (OpenSandbox only for SANDBOX mode)
+# Windows
+.\scripts\start-backend.ps1
+.\scripts\start-frontend.ps1
+
+# macOS / Linux
+./scripts/start-backend.sh     # backend + orca-runtime health/start
 ./scripts/start-frontend.sh    # Vite dev server
 ```
 
-The `start-backend` script defaults to the **opencode** core (the recommended path), and with
-opencode it also starts the OpenSandbox server (requires a container runtime) and passes the
-provider to the backend. Use `--skip-sandbox` or `-SkipSandbox` to skip OpenSandbox startup:
-that selects the Host-capable core **qoder** and needs no container runtime at all. An explicit
-provider always wins: `--provider=qoder` (Linux/macOS) or `-AdkProvider qoder` (Windows), or
-`ADK_PROVIDER=qoder` in the environment — `ADK_PROVIDER` belongs to `scripts/start-backend.{sh,ps1}`
-only.
+`start-backend` ensures `orca-runtime` is reachable at `ARIA_ORCA_ENDPOINT`
+(default `http://127.0.0.1:19478`): if `/health` fails and a container runtime is available it
+runs `compose up -d orca-runtime` and waits up to 45 seconds; with no container runtime it warns
+and starts in degraded mode. Use `--skip-runtime` / `-SkipRuntime` to skip that step
+(`--skip-sandbox` / `-SkipSandbox` remain as backwards-compatible aliases).
 
 ### Local CI before pushing
 
@@ -295,16 +336,10 @@ missing, not that the gate passed. The argument contract has its own smoke test:
 ```bash
 cd agent-control-tower
 mvn clean install -DskipTests
-
-# Default (opencode core; SANDBOX placement needs the OpenSandbox server and a container runtime):
 mvn spring-boot:run -pl act-app -Dspring-boot.run.profiles=h2
 
-# Host placement without any container runtime: the provider is a startup default, not a
-# per-run setting (`--adk.default-provider` is the property name, ADK_DEFAULT_PROVIDER the env var):
-mvn spring-boot:run -pl act-app -Dspring-boot.run.profiles=h2 -Dspring-boot.run.arguments=--adk.default-provider=qoder
-
-# Set OpenSandbox URL for local dev:
-# OPENCODE_SANDBOX_SERVER_URL=http://127.0.0.1:8090
+# Point the backend at an orca-runtime on another host/port:
+# ARIA_ORCA_ENDPOINT=http://127.0.0.1:19478
 ```
 
 Backend starts at `http://localhost:8080`
@@ -317,26 +352,24 @@ pnpm install
 pnpm dev
 ```
 
-Dashboard starts at `http://localhost:5173` — the Vite dev-server port of the **local-dev**
-topology (backend and frontend on the host). The raw container stack publishes the Dashboard
-on `FRONTEND_PORT` instead, which defaults to `3000`.
+Dashboard starts at `http://localhost:5173`.
 
-### OpenSandbox Server (SANDBOX mode)
+### orca-runtime
 
-Required for SANDBOX-placed runs (the opencode core in `SANDBOX` mode; HOST mode needs none).
-Start it with the compose provider of your container runtime — `podman compose` for the local-dev default, `docker compose` is equivalent:
+The execution plane is the `orca-runtime` service in `docker-compose.yml`:
 
 ```bash
-docker compose up -d opensandbox-server
-# or with podman:
-# podman compose up -d opensandbox-server
+docker compose up -d --build orca-runtime
+# or:
+podman compose up -d --build orca-runtime
 ```
 
-OpenSandbox server starts at `http://127.0.0.1:8090`. The opencode sandbox image must be built first:
+It listens on `http://127.0.0.1:19478` (`GET /health`). The image is multi-arch
+(`linux/amd64` and `linux/arm64`) and installs `orca-ide`/`orcad`, OpenCode, Qoder CLI and
+Playwright. Build it directly with:
 
 ```bash
-docker build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode-sandbox
-# or: podman build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode-sandbox
+docker build -t aria-orca-runtime ./orca-runtime
 ```
 
 ## Module Structure
@@ -345,14 +378,15 @@ docker build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode
 |--------|-------------|
 | `act-common` | Shared models, DTOs, repositories |
 | `act-agent` | Agent lifecycle management |
-| `act-execution` | LLM client, run-owned core runtime (coordinator, launcher, adapters, Host/Sandbox backends), approvals |
+| `act-execution` | LLM client, Orca execution adapter/client/session, approvals, workflows |
 | `act-knowledge` | Knowledge base management |
+| `act-memory` | Governed long-term memory (entities, relations, facts, assertions, recall) |
 | `act-aria` | Aria AI assistant service |
 | `act-dashboard-api` | Dashboard REST API controllers |
 | `act-app` | Spring Boot application entry point |
 | `act-test-support` | Shared test utilities |
 | `act-dashboard` | React frontend dashboard |
-| `opencode-sandbox` | Container image for the OpenCode sandbox (podman or docker) |
+| `orca-runtime` | Multi-arch execution plane container (orca-ide/orcad, OpenCode, Qoder CLI, Playwright) |
 
 ## Configuration
 
@@ -363,18 +397,21 @@ docker build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode
 | `LLM_API_KEY` | — | Your LLM provider API key |
 | `LLM_BASE_URL` | `https://api.openai.com/v1` | LLM API base URL |
 | `LLM_MODEL` | `gpt-4o` | Default LLM model |
-| `OPENCODE_SANDBOX_SERVER_URL` | `http://127.0.0.1:8090` | OpenSandbox server URL |
-| `OPENSANDBOX_API_KEY` | — | OpenSandbox API key (empty = insecure mode) |
-| `DEEPSEEK_API_KEY` | — | Injected into sandbox for opencode agents |
+| `ARIA_ORCA_ENDPOINT` | `http://127.0.0.1:19478` (local) / `http://orca-runtime:19478` (compose) | Orca runtime control API endpoint |
+| `ARIA_ORCA_MCP_URL` | `http://aria-backend:8080/mcp` (compose) | MCP URL the runtime uses to reach the backend |
+| `ARIA_ORCA_API_URL` | derived from MCP URL | Backend base URL handed to the runtime for uploads/events |
+| `ORCA_BRIDGE_TOKEN` | — (empty = no auth) | Bearer token protecting `/api/*`, `/capabilities`, `/pair`, `/monitor` on the runtime |
+| `ORCA_RUNTIME_PORT` | `19478` | Host port published for the runtime control API |
+| `ORCAD_PORT` | `19477` | Port the Orca daemon (`orcad`) listens on |
+| `ORCAD_BIND_HOST` | `127.0.0.1` | Host interface the Orca daemon port is published on (use `0.0.0.0` for LAN/device pairing) |
+| `ORCA_PAIRING_ADDRESS` | — | Default `host` or `host:port` used by `POST /pair` when the request omits one |
+| `DEEPSEEK_API_KEY` | — | Optional alias/credential for DeepSeek-backed runs |
 | `ARIA_OPERATOR_BEARER_TOKEN` | — | Operator credential for CI and remote/non-loopback deployments: a request that presents it as a Bearer credential is the operator. Local/loopback deployments need no token — the dashboard is authorized automatically |
 | `ARIA_OPERATOR_TRUSTED_PROXIES` | — | Comma-separated exact peer addresses whose `X-Forwarded-For` is honored (rightmost entry wins). Exact match only: no CIDR, no hostnames. Only relevant to proxied containerized deployments — see the note below |
-| `ARIA_CORES_QODER_EXECUTABLE` | `qoder` (on `PATH`) | Absolute path of the pinned Qoder CLI; Host-mode runs need it |
-| `ARIA_CORES_QODER_MODEL` | `efficient` | Reviewed model pin of a Qoder run |
 | `DB_HOST` | `mariadb` | Database host (Docker) |
 | `DB_PORT` | `3306` | Database port |
 | `DB_NAME` | `aria_conductor` | Database name |
 | `CONTAINER_RUNTIME` | auto-detect | Container runtime: `docker` or `podman`. Unset: `scripts/start.ps1` prefers podman, the Linux/macOS `.sh` scripts auto-detect docker first; an explicit value always wins |
-| `SANDBOX_SOCKET` | `/var/run/docker.sock` | Host container-engine socket mounted into the OpenSandbox server |
 
 #### Operator authority and the Qoder credential
 
@@ -392,9 +429,10 @@ docker build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode
   list that exact IP in `ARIA_OPERATOR_TRUSTED_PROXIES` (the forwarded client address then depends
   on the container runtime's NAT and is typically not loopback — verify against your setup), or use
   `ARIA_OPERATOR_BEARER_TOKEN` for non-dashboard clients.
-- **Qoder credential**: stored plainly in the `core_credentials` table — no operator-managed
-  encryption key — and always masked on read (`****` + last 4) on the dashboard's `/providers` page
-  and via `GET /api/v1/cores/qoder/credential`. Runs receive it as `QODER_PERSONAL_ACCESS_TOKEN`.
+- **Qoder credential**: authenticate `qodercli` once inside `aria-orca-runtime` with
+  `docker exec -it -u orca aria-orca-runtime qodercli`. The session is stored in the
+  `/home/orca/.qoder` path backed by the `orca_qoder` volume, so it survives container restarts
+  and `scripts/stop.ps1`.
 
 ### Spring Profiles
 
@@ -408,7 +446,8 @@ docker build -t aria-conductor/opencode-sandbox:1.1 agent-control-tower/opencode
 The backend embeds an MCP (Model Context Protocol) server at `http://<host>:8080/mcp`
 for AI agents (module `act-mcp`; there is no separate MCP process to run):
 
-- **Sandboxed agents**: in `none` and `actor` modes, Aria's opencode sandbox connects automatically (workers do not); `token` mode wires no platform MCP for a run-owned core, because the static platform token is never handed to a run. Requires a sandbox-reachable host address: set `ARIA_MCP_SANDBOX_HOST_ADDRESS`. The backend refuses to guess one, so a blank value leaves the run without the platform MCP.
+- **Orca runtime sessions**: the runtime receives `ARIA_ORCA_MCP_URL` (compose defaults it to
+  `http://aria-backend:8080/mcp`) and attaches it to OpenCode sessions.
 - **External agents**: point any MCP client at `http://<host>:8080/mcp`.
 - **Auth**: `ARIA_MCP_AUTH_MODE=none` (default — no external credential is required and no static token is configured; a run-owned core still receives a run-scoped worker token from the platform-MCP wiring, so it is refused by the ten operator-only tools as a worker; every tool call is audit-logged), `token` (a legacy static bearer authenticates external clients; set `ARIA_MCP_TOKEN`; a run-owned core is not wired in this mode), or `actor` (every request must carry a verifiable credential — the operator bearer credential `aria.operator.bearer-token` or a run-scoped worker token).
 - **Operator-only tools**: the ten `OPERATOR_ONLY` tools (approval decisions, memory-proposal decisions, housekeeping execute, provider credential changes, agent deletion, …) are reachable only with an operator credential — `actor` mode, or `none` mode with that credential presented. In `token` mode the filter accepts only its static token (an operator bearer is answered 401) and that token identifies no actor, so those ten refuse every caller there.

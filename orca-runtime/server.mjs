@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { detectOpenCodeTurnComplete, detectTerminalAuthFailure } from './native-detection.mjs';
+import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure } from './native-detection.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
 const ORCAD_PORT = Number(process.env.ORCAD_PORT || 19477);
@@ -121,7 +121,7 @@ function baseEnv() {
     LANG: process.env.LANG || 'C.UTF-8',
     TZ: process.env.TZ || 'UTC',
   };
-  for (const name of ['PLAYWRIGHT_BROWSERS_PATH', 'NODE_PATH', 'TMPDIR', 'SSL_CERT_FILE']) {
+  for (const name of ['PLAYWRIGHT_BROWSERS_PATH', 'NODE_PATH', 'TMPDIR', 'SSL_CERT_FILE', 'ORCA_USER_DATA_PATH']) {
     if (process.env[name]) env[name] = process.env[name];
   }
   return env;
@@ -1274,6 +1274,7 @@ async function pollNativeSession(session, state, context) {
   let missingPolls = 0;
   let lastOutputSnapshot = null;
   let stablePolls = 0;
+  let trustAccepted = false;
   try {
     while (!session.finished && !session.cancelled) {
       if (Date.now() >= deadline) {
@@ -1305,7 +1306,23 @@ async function pollNativeSession(session, state, context) {
           finishNativeSession(session, state, 'FAILED', authError);
           return;
         }
-        if (detectOpenCodeTurnComplete(currentOutput, agentId)) {
+        if (!trustAccepted && detectQoderTrustPrompt(currentOutput, agentId)) {
+          trustAccepted = true;
+          try {
+            const accepted = await runOrcaIde(
+              ['terminal', 'send', '--terminal', orcaSessionId, '--text', '', '--enter', '--json'],
+              { cwd: workspace, env: agentEnv, timeout: 10000 },
+            );
+            if (!accepted.ok) {
+              console.warn(`[session] qoder trust auto-accept failed runId=${session.runId}`);
+            }
+          } catch {
+            // best-effort trust acceptance; polling still surfaces the real outcome
+          }
+        }
+        const turnComplete = detectOpenCodeTurnComplete(currentOutput, agentId)
+          || detectQoderTurnComplete(currentOutput, agentId);
+        if (turnComplete) {
           if (currentOutput === lastOutputSnapshot) {
             stablePolls += 1;
           } else {

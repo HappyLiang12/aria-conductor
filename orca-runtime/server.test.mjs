@@ -198,6 +198,14 @@ function main() {
       },
     });
   }
+  if (args[0] === 'terminal' && args[1] === 'send') {
+    const positional = args[2] && !args[2].startsWith('--') ? args[2] : null;
+    const handle = valueAfter('--terminal');
+    if (positional || !handle) {
+      failJson('invalid_argument', 'terminal send requires --terminal <handle>');
+    }
+    print({ ok: true, result: { sent: true, handle } });
+  }
   if (args[0] === 'terminal' && args[1] === 'close') {
     const positional = args[2] && !args[2].startsWith('--') ? args[2] : null;
     const handle = valueAfter('--terminal');
@@ -958,6 +966,22 @@ const QODER_UNAUTH_TRANSCRIPT = [
   ' ↑/↓ navigate · Enter select · Esc back',
 ].join('\n');
 
+const QODER_TRUST_PROMPT_TRANSCRIPT = [
+  'Do you trust the files in this folder?',
+  '────────────────────────────────────────────────────────────────────────────────',
+  'Please confirm this is your own project or from a trusted source. Once',
+  'trusted, Qoder CLI can read, modify, and execute files here...',
+  '❯ 1. Trust folder',
+  '  2. Don\'t trust and exit',
+  '↑/↓ navigate · Enter select · Esc back',
+].join('\n');
+
+const QODER_AUTHENTICATED_TRANSCRIPT = [
+  ...QODER_TRUST_PROMPT_TRANSCRIPT.split('\n'),
+  '▪ LOCAL-QODER-OK-7712',
+  '⎿ Stop hook error: Security: Blocked execution of hook (system) in untrusted folder',
+].join('\n');
+
 function opencodeInterimFrame(thoughtMs) {
   return [
     '  ┃',
@@ -1093,6 +1117,122 @@ test('native qoder unauthenticated TUI fails fast with an actionable auth error 
   );
   const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
   assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-qoder-auth', '--json']);
+});
+
+test('native qoder authenticated TUI auto-accepts the folder trust prompt and completes after two identical polls', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-trust',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_AUTHENTICATED_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-trust';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-qoder-trust');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder trusted session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /LOCAL-QODER-OK-7712/);
+
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const log = runtime.readLog();
+  const sendCalls = log.filter((args) => args[0] === 'terminal' && args[1] === 'send');
+  assert.equal(sendCalls.length, 1);
+  assert.deepEqual(sendCalls[0], [
+    'terminal', 'send', '--terminal', 'orca-sess-qoder-trust', '--text', '', '--enter', '--json',
+  ]);
+  const closeCall = log.find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-qoder-trust', '--json']);
+  const terminalReads = log.filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.ok(terminalReads.length >= 2, `expected at least 2 polls, got ${terminalReads.length}`);
+});
+
+test('native qoder auth failure takes precedence over the trust prompt and completion detection', async (t) => {
+  const combined = `${QODER_AUTHENTICATED_TRANSCRIPT}\nNot Login Please Auth`;
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-auth-precedence',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([combined]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-auth-precedence';
+  const startedAt = Date.now();
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder auth precedence failure');
+  assert.equal(finished.status, 'FAILED');
+  assert.ok(Date.now() - startedAt < 3000, 'auth failure should fail fast');
+  assert.match(finished.errorMessage, /Not Login Please Auth/);
+  const log = runtime.readLog();
+  assert.equal(log.some((args) => args[0] === 'terminal' && args[1] === 'send'), false);
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  assert.equal(
+    runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'send'),
+    false,
+  );
+});
+
+test('detectQoderTrustPrompt recognizes the qoder folder trust prompt and ignores other agents', async () => {
+  const { detectQoderTrustPrompt } = await import('./native-detection.mjs');
+  assert.equal(typeof detectQoderTrustPrompt, 'function');
+  assert.equal(detectQoderTrustPrompt(QODER_TRUST_PROMPT_TRANSCRIPT, 'qoder'), true);
+  assert.equal(detectQoderTrustPrompt(QODER_TRUST_PROMPT_TRANSCRIPT, 'Qoder'), true);
+  assert.equal(detectQoderTrustPrompt(QODER_TRUST_PROMPT_TRANSCRIPT, undefined), true);
+  assert.equal(detectQoderTrustPrompt('Trust folder', 'qoder'), true);
+  assert.equal(detectQoderTrustPrompt('unrelated output', 'qoder'), false);
+  assert.equal(detectQoderTrustPrompt(QODER_TRUST_PROMPT_TRANSCRIPT, 'opencode'), false);
+  assert.equal(detectQoderTrustPrompt(OPENCODE_TUI_TRANSCRIPT, 'opencode'), false);
+  assert.equal(detectQoderTrustPrompt('', 'qoder'), false);
+});
+
+test('detectQoderTurnComplete recognizes a settled response line and ignores active or auth output', async () => {
+  const { detectQoderTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(typeof detectQoderTurnComplete, 'function');
+  assert.equal(detectQoderTurnComplete(QODER_AUTHENTICATED_TRANSCRIPT, 'qoder'), true);
+  assert.equal(detectQoderTurnComplete(QODER_AUTHENTICATED_TRANSCRIPT, 'Qoder'), true);
+  assert.equal(detectQoderTurnComplete(QODER_AUTHENTICATED_TRANSCRIPT, undefined), true);
+  assert.equal(detectQoderTurnComplete('▪ LOCAL-QODER-OK-7712', 'qoder'), true);
+
+  assert.equal(detectQoderTurnComplete(`${QODER_AUTHENTICATED_TRANSCRIPT}\n  ⠋ Thinking…`, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete('▪ partial answer\n  esc to interrupt', 'qoder'), false);
+  assert.equal(detectQoderTurnComplete('▪ partial answer\n  Working on it', 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(QODER_UNAUTH_TRANSCRIPT, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(`${QODER_AUTHENTICATED_TRANSCRIPT}\nNot Login Please Auth`, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete('unrelated output', 'qoder'), false);
+  assert.equal(detectQoderTurnComplete('', 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(QODER_AUTHENTICATED_TRANSCRIPT, 'opencode'), false);
 });
 
 test('detectTerminalAuthFailure recognizes the qoder banner case-insensitively and ignores healthy output', async () => {

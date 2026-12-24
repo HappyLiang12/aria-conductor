@@ -4,7 +4,7 @@
 Stops the services started by scripts/start.ps1.
 
 .PARAMETER All
-Also stops the sandbox containers and, when the resolved runtime is podman, the machine.
+Also stops the podman machine when the resolved runtime is podman.
 #>
 param(
     [switch]$All,
@@ -124,7 +124,7 @@ if ($SkipContainers) {
 
     # Resolved exactly as start.ps1 phase 1 resolves it - .env first, then podman when its CLI
     # is present, docker otherwise. Any other rule here would target a different engine than
-    # the one that started the sandbox, and the stop would silently miss it.
+    # the one that started orca-runtime, and the stop would silently miss it.
     if (-not $env:CONTAINER_RUNTIME) {
         if (Get-Command podman -ErrorAction SilentlyContinue) {
             $env:CONTAINER_RUNTIME = 'podman'
@@ -138,31 +138,21 @@ if ($SkipContainers) {
     } catch {
         # Stopping must not abort on this: the recorded pids still get terminated below.
         Write-Host "  WARNING: could not resolve the container runtime: $($_.Exception.Message)" -ForegroundColor Yellow
-        Write-Host "  the OpenSandbox server was NOT stopped" -ForegroundColor Yellow
+        Write-Host "  orca-runtime was NOT stopped" -ForegroundColor Yellow
     }
 
     if ($runtime) {
         Push-Location $ProjectRoot
         try {
-            & $runtime compose stop opensandbox-server *> $null
+            # `compose stop` (never `down -v`): named volumes orca_qoder, orca_profile,
+            # orca_opencode_config, orca_opencode_data and mariadb_data must survive.
+            & $runtime compose stop orca-runtime *> $null
             if ($LASTEXITCODE -eq 0) {
-                Write-Host "  stopped OpenSandbox" -ForegroundColor DarkGray
+                Write-Host "  stopped orca-runtime (volumes preserved)" -ForegroundColor DarkGray
             } else {
-                Write-Host "  WARNING: $runtime compose stop opensandbox-server failed (exit $LASTEXITCODE)" -ForegroundColor Yellow
+                Write-Host "  WARNING: $runtime compose stop orca-runtime failed (exit $LASTEXITCODE)" -ForegroundColor Yellow
             }
             if ($All) {
-                $sandboxes = & $runtime ps --filter 'name=sandbox-' --format '{{.Names}}' 2>$null
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Host "  WARNING: $runtime ps failed (exit $LASTEXITCODE) - sandbox containers were NOT stopped" -ForegroundColor Yellow
-                }
-                foreach ($s in $sandboxes) {
-                    & $runtime stop $s *> $null
-                    if ($LASTEXITCODE -eq 0) {
-                        Write-Host "  stopped sandbox container $s" -ForegroundColor DarkGray
-                    } else {
-                        Write-Host "  WARNING: could not stop sandbox container $s (exit $LASTEXITCODE)" -ForegroundColor Yellow
-                    }
-                }
                 if ($runtime -eq 'podman') {
                     & podman machine stop *> $null
                     if ($LASTEXITCODE -eq 0) {

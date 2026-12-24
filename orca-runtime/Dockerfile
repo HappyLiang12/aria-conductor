@@ -4,8 +4,9 @@
 
 FROM mcr.microsoft.com/playwright:v1.52.0-noble
 
+ARG TARGETARCH
 ARG ORCA_VERSION=1.4.318
-ARG ORCA_SERVER_URL=https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-x64.tar.gz
+ARG ORCA_SERVER_URL=""
 ARG QODERCLI_VERSION=1.2.2
 ARG INSTALL_GH=true
 
@@ -32,8 +33,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 # Orca server (orcad) - the runtime's session/project supervisor.
+# Multi-arch: linux/amd64 -> x64 archive, linux/arm64 -> arm64 archive.
 RUN mkdir -p /opt/orca-server && \
-    curl -fsSL "${ORCA_SERVER_URL}" -o /tmp/orca-server.tar.gz && \
+    ORCA_ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" && \
+    case "$ORCA_ARCH" in \
+        amd64) ORCA_SERVER_ARCH=x64 ;; \
+        arm64) ORCA_SERVER_ARCH=arm64 ;; \
+        *) echo "Unsupported TARGETARCH/architecture: $ORCA_ARCH" >&2; exit 1 ;; \
+    esac && \
+    ORCA_DOWNLOAD_URL="${ORCA_SERVER_URL:-https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-${ORCA_SERVER_ARCH}.tar.gz}" && \
+    echo "Downloading orca server (${ORCA_ARCH}) from ${ORCA_DOWNLOAD_URL}" && \
+    curl -fsSL "${ORCA_DOWNLOAD_URL}" -o /tmp/orca-server.tar.gz && \
     tar -xzf /tmp/orca-server.tar.gz -C /opt/orca-server && \
     rm -f /tmp/orca-server.tar.gz && \
     if [ ! -x /opt/orca-server/bin/orca-ide ]; then \

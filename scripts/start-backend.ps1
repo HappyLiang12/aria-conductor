@@ -2,7 +2,7 @@
 param(
     [string]$Profile = "h2",
     [switch]$SkipBuild,
-    [string]$AdkProvider = "opencode",
+    [switch]$SkipRuntime,
     [switch]$SkipSandbox,
     [switch]$WithMemoryHub,
     [switch]$WithWeKnora
@@ -18,19 +18,16 @@ $BackendDir = Join-Path $ProjectRoot "agent-control-tower"
 . (Join-Path $PSScriptRoot "lib/startup-checks.ps1")
 Load-DotEnv $ProjectRoot
 
-# -SkipSandbox means no container runtime is available: default the provider to the
-# Host-capable core qoder unless -AdkProvider was set explicitly (an explicit
-# provider always wins). Host mode needs no Docker or Podman at all.
-if ($SkipSandbox -and -not $PSBoundParameters.ContainsKey('AdkProvider')) {
-    $AdkProvider = "qoder"
-    Write-Host "  -SkipSandbox: defaulting ADK provider to qoder (Host mode needs no container runtime)."
+# Aria 3.2: the execution plane is the split orca-runtime service (opencode + qoder + Playwright).
+if (-not $env:ARIA_ORCA_ENDPOINT) {
+    $env:ARIA_ORCA_ENDPOINT = "http://127.0.0.1:19478"
 }
-$sandboxMode = $AdkProvider -eq "opencode" -and -not $SkipSandbox
+# -SkipSandbox is the backwards-compatible alias for skipping runtime startup.
+if ($SkipSandbox) { $SkipRuntime = $true }
 
 # ── Run-owned absolute paths (F30: outside the checkout, never cwd-relative) ──
 # A run's worktree, generated configuration and retained results are owned by the
-# backend's run roots, and the qoder bridge entry is a committed artifact of the
-# repository. The run roots default to a user-scoped location OUTSIDE this checkout
+# backend's run roots. The run roots default to a user-scoped location OUTSIDE this checkout
 # (LOCALAPPDATA\AriaConductor\workspaces on Windows; $HOME/.aria-conductor/workspaces
 # otherwise), so a bare `git` in a run's scratch directory cannot resolve to the
 # operator repository and the result clones never land inside it. Paths are absolute
@@ -46,10 +43,6 @@ if (-not $env:ARIA_WORKSPACES_RUNTIME_ROOT) {
 }
 if (-not $env:ARIA_WORKSPACES_RESULT_ROOT) {
     $env:ARIA_WORKSPACES_RESULT_ROOT = $workspaceRoots.ResultRoot
-}
-$bridgeEntry = Join-Path $ProjectRoot "packages/qoder-acp-bridge/dist/main.js"
-if (-not $env:ARIA_CORES_QODER_BRIDGE_ENTRY -and (Test-Path -LiteralPath $bridgeEntry -PathType Leaf)) {
-    $env:ARIA_CORES_QODER_BRIDGE_ENTRY = $bridgeEntry
 }
 
 # Prerequisites check
@@ -82,91 +75,14 @@ $resultRootOrigin = if ($resultRootFromOperator) { "operator" } else { "default"
 Write-Host "  Workspace runtime root: $($env:ARIA_WORKSPACES_RUNTIME_ROOT) [$runtimeRootOrigin]"
 Write-Host "  Workspace result root : $($env:ARIA_WORKSPACES_RESULT_ROOT) [$resultRootOrigin]"
 
-# ── Qoder HOST launch preflight (F3/F4/F10/F13) ──
-# The run launcher clears the process environment, so the core's shell sees only
-# the PATH this backend was started with (plus aria.cores.toolchain-path). Report
-# what the core can and cannot resolve, with the locations the launcher will use.
-$qoderCli = Join-Path $env:USERPROFILE ".qoder/bin/qodercli"
-if (Test-Path -LiteralPath $qoderCli -PathType Container) {
-    $cliVersioned = Get-ChildItem -LiteralPath $qoderCli -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -like 'qodercli*' } |
-        Sort-Object Name -Descending |
-        Select-Object -First 1
-    if ($cliVersioned) {
-        Write-Host "  qoder CLI: $($cliVersioned.FullName)" -ForegroundColor DarkGray
-    } else {
-        Write-Warning "No qodercli executable under $qoderCli. A HOST qoder run cannot start: install the Qoder CLI, or set ARIA_CORES_QODER_EXECUTABLE to its absolute path."
-    }
-} else {
-    Write-Host "  qoder CLI: not found under $qoderCli (a HOST qoder run needs ARIA_CORES_QODER_EXECUTABLE then)." -ForegroundColor DarkGray
-}
-# F31: a stale packages/qoder-acp-bridge/dist after a merge makes the run-owned core
-# fail with "E_USAGE Unknown flag: --child-env-file" while the API surfaces only the
-# generic control-secret handshake failure. The bridge only runs for a qoder core, so
-# verify its dist before launching that provider; rebuild it when pnpm is available,
-# otherwise stop with the exact commands.
-if ($AdkProvider -eq 'qoder') {
-    $bridgeDir = Join-Path $ProjectRoot "packages/qoder-acp-bridge"
-    $bridgeFreshnessHelper = Join-Path $PSScriptRoot "lib/bridge-freshness.mjs"
-    $bridgeProblem = Get-BridgeDistProblem -BridgeDir $bridgeDir
-    if ($bridgeProblem) {
-        Write-Warning "The qoder bridge dist is not fresh: $bridgeProblem"
-        if (Get-Command pnpm -ErrorAction SilentlyContinue) {
-            Write-Host "  Rebuilding the bridge: pnpm install --frozen-lockfile && pnpm build" -ForegroundColor Yellow
-            Push-Location $bridgeDir
-            try {
-                # Clear dist first: tsc writes into it, and a failed build must not leave a
-                # partial dist that looks usable (tsconfig also sets noEmitOnError).
-                Remove-Item -LiteralPath (Join-Path $bridgeDir "dist") -Recurse -Force -ErrorAction SilentlyContinue
-                pnpm install --frozen-lockfile
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Error "pnpm install --frozen-lockfile failed in $bridgeDir"
-                    exit 1
-                }
-                pnpm build
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Error "pnpm build failed in $bridgeDir"
-                    exit 1
-                }
-            } finally {
-                Pop-Location
-            }
-            if (Get-Command node -ErrorAction SilentlyContinue) {
-                # Record the build inputs so the next start compares hashes, not mtimes.
-                node $bridgeFreshnessHelper write $bridgeDir | Out-Null
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Warning "Could not write the bridge build manifest; the next start falls back to the mtime check."
-                }
-            }
-            $bridgeProblem = Get-BridgeDistProblem -BridgeDir $bridgeDir
-            if ($bridgeProblem) {
-                Write-Error "The qoder bridge is still not fresh after a rebuild: $bridgeProblem"
-                exit 1
-            }
-            Write-Host "  qoder bridge rebuilt: dist/main.js is fresh." -ForegroundColor DarkGray
-        } else {
-            Write-Error ("The qoder bridge dist is not fresh and pnpm is not installed. Rebuild it manually (do not use npm or yarn):" +
-                "`n  cd $bridgeDir`n  pnpm install --frozen-lockfile`n  pnpm build")
-            exit 1
-        }
-    }
-}
-foreach ($tool in @("gh", "jq")) {
-    if (Get-Command $tool -ErrorAction SilentlyContinue) {
-        Write-Host "  $tool : $((Get-Command $tool).Source)" -ForegroundColor DarkGray
-    } else {
-        Write-Warning "$tool is not on this PATH; a HOST core will not see it either. Add its directory to ARIA_CORES_TOOLCHAIN_PATH (comma-separated) if a workflow step needs it."
-    }
-}
-
-# Container runtime status (required only for -AdkProvider opencode)
+# Container runtime status (optional: only needed to start orca-runtime)
 foreach ($rt in @("docker", "podman")) {
     if (Get-Command $rt -ErrorAction SilentlyContinue) {
         & $rt info *> $null
         if ($LASTEXITCODE -eq 0) {
             Write-Host "  $rt : running"
         } else {
-            Write-Warning "$rt is installed but not running. Required only for -AdkProvider opencode."
+            Write-Warning "$rt is installed but not running. Needed to start orca-runtime."
         }
     } else {
         Write-Host "  $rt : not installed" -ForegroundColor DarkGray
@@ -186,7 +102,7 @@ if ($runtimeError) {
     $reason = if ($runtimeInfo.Mode -eq "explicit") { "explicit: CONTAINER_RUNTIME" } else { "auto-detected" }
     Write-Host "  Container runtime: $($runtimeInfo.Runtime) ($reason)"
 } else {
-    Write-Warning "No container runtime available. Required only for -AdkProvider opencode."
+    Write-Warning "No container runtime available. Aria will run in degraded mode until orca-runtime is reachable."
 }
 
 if (-not $env:DEEPSEEK_API_KEY) {
@@ -196,53 +112,60 @@ if (-not $env:DEEPSEEK_API_KEY) {
 }
 
 if (-not $env:GITHUB_TOKEN) {
-    Write-Warning "GITHUB_TOKEN is not set. The backend resolves the git credential per operation, so a credential stored with POST /api/v1/packs/pack-git-0001/credentials is used by the next branch operation without a restart - but a HOST core only receives the resolved pack credential, never an ambient GH_TOKEN/GITHUB_TOKEN. A gh CLI login is not adopted either. Store it once (or export GITHUB_TOKEN before starting) if BA/Dev steps need private repository access."
+    Write-Warning "GITHUB_TOKEN is not set. The backend resolves the git credential per operation, so a credential stored with POST /api/v1/packs/pack-git-0001/credentials is used by the next branch operation without a restart. Store it once (or export GITHUB_TOKEN before starting) if BA/Dev steps need private repository access."
 }
 
-# Windows: the host cores find their own runtimes; no Python runtime is needed.
+# Windows: agent cores run inside orca-runtime; no Python runtime is needed.
 
-# ── OpenSandbox server (required for opencode provider in Sandbox mode) ──
-if ($sandboxMode) {
-    Write-Host "Checking OpenSandbox server..." -ForegroundColor Cyan
-    if ($runtimeError) {
-        Write-Error "Container runtime unavailable: $runtimeError"
-        exit 1
-    }
-    $rt = $runtimeInfo.Runtime
-    if (-not $rt) {
-        Write-Error "Neither docker nor podman is available. The opencode provider in Sandbox mode requires a container runtime for the OpenSandbox server. Install Docker or podman, or run in Host mode with -SkipSandbox (qoder)."
-        exit 1
-    }
-
-    $startedSandbox = $false
+# ── Orca runtime execution plane (Aria 3.2) ──
+# The backend talks to orca-runtime over HTTP (opencode + qoder + Playwright run there).
+# If it is unreachable and a container runtime is available, start it via compose and
+# wait for /health. Without a container runtime, warn and continue in degraded mode.
+if (-not $SkipRuntime) {
+    Write-Host "Checking orca-runtime at $($env:ARIA_ORCA_ENDPOINT)..." -ForegroundColor Cyan
+    $orcaHealthy = $false
     try {
-        # Shared helper: no-ops when aria-opensandbox already runs, else `compose up -d`.
-        $startedSandbox = Ensure-OpenSandboxServer -Runtime $rt -ProjectRoot $ProjectRoot
-    } catch {
-        if ($rt -eq "podman") {
-            Write-Host "podman hint: verify the socket is enabled (podman machine ssh 'systemctl --user is-active podman.socket') and SANDBOX_SOCKET in .env matches its VM path." -ForegroundColor Yellow
+        $probe = Invoke-WebRequest -Uri "$($env:ARIA_ORCA_ENDPOINT)/health" -UseBasicParsing -TimeoutSec 3
+        if ($probe.StatusCode -ge 200 -and $probe.StatusCode -lt 300) { $orcaHealthy = $true }
+    } catch { }
+    if ($orcaHealthy) {
+        Write-Host "  orca-runtime: already healthy" -ForegroundColor DarkGray
+    } else {
+        $rt = $null
+        if (-not $runtimeError -and $runtimeInfo) { $rt = $runtimeInfo.Runtime }
+        if ($rt) {
+            Write-Host "  Starting orca-runtime ($rt compose up -d orca-runtime)..." -ForegroundColor Yellow
+            Push-Location $ProjectRoot
+            try {
+                & $rt compose up -d orca-runtime | Out-Null
+            } finally {
+                Pop-Location
+            }
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warning "Failed to start orca-runtime ($rt compose exit $LASTEXITCODE); Aria will run in degraded mode."
+            } else {
+                $deadline = (Get-Date).AddSeconds(45)
+                while (-not $orcaHealthy -and (Get-Date) -lt $deadline) {
+                    Start-Sleep -Seconds 1
+                    try {
+                        $probe = Invoke-WebRequest -Uri "$($env:ARIA_ORCA_ENDPOINT)/health" -UseBasicParsing -TimeoutSec 3
+                        if ($probe.StatusCode -ge 200 -and $probe.StatusCode -lt 300) { $orcaHealthy = $true }
+                    } catch { }
+                }
+                if ($orcaHealthy) {
+                    Write-Host "  orca-runtime: healthy" -ForegroundColor DarkGray
+                } else {
+                    Write-Warning "orca-runtime did not become healthy within 45s; Aria will run in degraded mode."
+                }
+            }
+        } else {
+            Write-Warning "orca-runtime is unreachable and no container runtime (docker/podman) is available."
+            Write-Host "           Aria will start in degraded mode until orca-runtime is reachable at $($env:ARIA_ORCA_ENDPOINT)." -ForegroundColor Yellow
         }
-        Write-Error "Failed to start OpenSandbox server: $($_.Exception.Message)"
-        exit 1
-    }
-    if ($startedSandbox) {
-        Write-Host "Started OpenSandbox server ($rt compose)" -ForegroundColor DarkGray
-        # `compose up -d` returns before the server accepts connections; the backend warms the
-        # sandbox shortly after this, so give it a moment rather than racing it.
-        Start-Sleep -Seconds 3
-    }
-
-    # Default OpenSandbox URL for local dev (host port 8090). The IPv4 loopback,
-    # never "localhost": an OPENCODE_SANDBOX_SERVER_URL env var overrides the yml,
-    # and the direct execd endpoints the SDK dials carry the server-advertised
-    # host, so a "localhost" base exposes the IPv6-loopback resolution flake
-    # ("Failed to connect to localhost/[0:0:0:0:0:0:0:1]:<port>").
-    if (-not $env:OPENCODE_SANDBOX_SERVER_URL) {
-        $env:OPENCODE_SANDBOX_SERVER_URL = "http://127.0.0.1:8090"
     }
 }
 
-# ── LLM credentials (injected into sandbox env for opencode provider) ──
+# ── LLM credentials (injected into orca-runtime sessions) ──
 # Alias the platform key only on a DeepSeek base URL: the AR locator spends
 # DEEPSEEK_API_KEY and must never send another provider's bearer to api.deepseek.com.
 if (-not $env:DEEPSEEK_API_KEY -and $env:LLM_API_KEY -and $env:LLM_BASE_URL -like '*api.deepseek.com*') {
@@ -364,11 +287,8 @@ if ($WithWeKnora) {
 
 Write-Host "Starting Aria Conductor backend..." -ForegroundColor Cyan
 Write-Host "  Profile: $Profile"
-Write-Host "  ADK Provider: $AdkProvider"
+Write-Host "  Orca runtime: $($env:ARIA_ORCA_ENDPOINT)"
 Write-Host "  Port: 8080"
-if ($AdkProvider -eq "opencode") {
-    Write-Host "  OpenSandbox: $($env:OPENCODE_SANDBOX_SERVER_URL)" -ForegroundColor DarkGray
-}
 
 Set-Location $BackendDir
 
@@ -382,10 +302,9 @@ Write-Host "Launching Spring Boot..." -ForegroundColor Green
 # R-F6 mitigation: JDK 21 HttpClient HTTP/1.1 idle-connection keep-alive tuning.
 # The default keepalive.timeout (1200s = 20min) is below the 15-31min opencode task window,
 # so idle connections get dropped mid-task; raising it (plus a larger connection pool) reduces
-# those drops. NOTE: this cannot fix opencode serve's own timeout on the sandbox side.
+# those drops. NOTE: this cannot fix opencode serve's own timeout on the orca-runtime side.
 # java.net.preferIPv4Stack: "localhost" resolves to the IPv6 loopback ([::1]) on this host and
-# the JDK client dials the first resolved address, so the direct execd endpoints (host
-# "localhost" as advertised by the OpenSandbox server) intermittently fail at connect time
-# ("Failed to connect to localhost/[0:0:0:0:0:0:0:1]:<port>"). Pinning IPv4 makes the loopback
-# resolution deterministic and kills that flake for every dialed URL.
-mvn spring-boot:run -pl act-app "-Dspring-boot.run.profiles=$Profile" "-Dspring-boot.run.jvmArguments=--enable-preview -Djdk.httpclient.keepalive.timeout=3600 -Djdk.httpclient.connectionPoolSize=8 -Djava.net.preferIPv4Stack=true" "-Dspring-boot.run.arguments=--adk.default-provider=$AdkProvider"
+# the JDK client dials the first resolved address, so loopback calls to orca-runtime can
+# intermittently fail at connect time. Pinning IPv4 makes the loopback resolution
+# deterministic and kills that flake for every dialed URL.
+mvn spring-boot:run -pl act-app "-Dspring-boot.run.profiles=$Profile" "-Dspring-boot.run.jvmArguments=--enable-preview -Djdk.httpclient.keepalive.timeout=3600 -Djdk.httpclient.connectionPoolSize=8 -Djava.net.preferIPv4Stack=true"

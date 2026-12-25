@@ -7,7 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { reclaimStaleOrcadLock } from './server.mjs';
+import { reclaimStaleOrcadLock, updateQoderSettingsModel, rewriteLoopbackForContainer } from './server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, 'server.mjs');
@@ -151,6 +151,9 @@ function main() {
     if (args.includes('--effort') && !args.includes('--model')) {
       failJson('invalid_argument', '--effort requires --model');
     }
+    if (FLAGS.FAKE_MODEL_FLAG_INVALID_ARGUMENT === '1' && (args.includes('--model') || args.includes('--effort'))) {
+      failJson('invalid_argument', 'this agent does not support launch-time model selection; omit --model');
+    }
     if (FLAGS.FAKE_LAUNCH === 'fail') {
       process.stderr.write('launch failed secret=LAUNCH_STDERR_SECRET\\n');
       process.exit(1);
@@ -180,6 +183,7 @@ function main() {
   }
   if (args[0] === 'agent' && args[1] === 'read') {
     if (FLAGS.FAKE_AGENT_ID === 'qoder') fail('agent read should not be used for qoder');
+    if (FLAGS.FAKE_NATIVE !== '1') fail('not found');
     print({
       output: 'native assistant text',
       tools: [{ id: 'tool-1', name: 'bash', state: 'completed', input: 'ls', output: 'ok' }],
@@ -190,6 +194,7 @@ function main() {
     const handle = valueAfter('--terminal');
     if (!handle) failJson('invalid_argument', 'terminal read requires --terminal <handle>');
     if (args.includes('--id')) failJson('invalid_argument', 'terminal read does not accept --id');
+    if (FLAGS.FAKE_NATIVE !== '1') fail('not found');
     const screen = args.includes('--screen');
     if (screen && FLAGS.FAKE_SCREEN === 'unsupported') {
       failJson('unsupported_flag', 'terminal read --screen is not supported by this orca-ide');
@@ -2498,4 +2503,476 @@ test('reclaimStaleOrcadLock reclaims a malformed lock and removes a dead runtime
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('native polling stays alive when agent list omits the entry but terminal read succeeds', async (t) => {
+  const omittedFrames = Array.from({ length: 6 }, () => QODER_MULTI_STEP_ACTIVE_TRANSCRIPT)
+    .concat([QODER_MULTI_STEP_DONE_TRANSCRIPT]);
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-omitted-entry',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_NATIVE_BLIP_AT: '1',
+      FAKE_NATIVE_BLIP_LENGTH: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify(omittedFrames),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-native-omitted-entry';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'omitted entry',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'omitted entry session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /DONE-QODER-4021/);
+  const listCalls = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'list');
+  assert.ok(listCalls.length >= 6, `polling should continue past missing entry threshold, got ${listCalls.length}`);
+});
+
+test('qoder settings models parse providers without exposing secrets and resolve ids and labels', async () => {
+  const { parseQoderSettingsModels, resolveQoderSettingsModelId } = await import('./qoder-models.mjs');
+  const raw = JSON.stringify({
+    theme: 'dark',
+    providers: {
+      p1: {
+        apiKey: 'SECRET_QODER_SETTINGS_KEY',
+        baseUrl: 'https://secret-provider.example/v1',
+        authType: 'pat',
+        headers: { Authorization: 'Bearer SECRET_HEADER' },
+        model: 'custom-default',
+        models: [
+          'plain-model',
+          { model: 'obj-model', displayName: 'Object Model' },
+          { id: 'id-model', label: 'ID Model' },
+          { model: 'obj-model', displayName: 'Duplicate Model' },
+          { model: '[REDACTED]', displayName: 'Skipped Redacted' },
+          { model: 'empty-label', displayName: '' },
+        ],
+      },
+      p2: { model: 'custom-default', models: ['plain-model'] },
+      p3: 'not-an-object',
+    },
+  });
+  const models = parseQoderSettingsModels(raw);
+  assert.deepEqual(models, [
+    { id: 'plain-model', label: 'plain-model' },
+    { id: 'obj-model', label: 'Object Model' },
+    { id: 'id-model', label: 'ID Model' },
+    { id: 'empty-label', label: 'empty-label' },
+    { id: 'custom-default', label: 'custom-default' },
+  ]);
+  for (const model of models) {
+    assert.deepEqual(Object.keys(model).sort(), ['id', 'label']);
+  }
+  const serialized = JSON.stringify(models);
+  for (const secret of [
+    'SECRET_QODER_SETTINGS_KEY', 'secret-provider.example', 'SECRET_HEADER', 'authType', 'apiKey', 'baseUrl',
+  ]) {
+    assert.equal(serialized.includes(secret), false, `settings models leaked ${secret}`);
+  }
+  assert.deepEqual(parseQoderSettingsModels(''), []);
+  assert.deepEqual(parseQoderSettingsModels('{broken'), []);
+  assert.deepEqual(parseQoderSettingsModels(null), []);
+  assert.deepEqual(parseQoderSettingsModels({ providers: {} }), []);
+  assert.deepEqual(parseQoderSettingsModels('[]'), []);
+
+  assert.equal(resolveQoderSettingsModelId(raw, 'Object Model'), 'obj-model');
+  assert.equal(resolveQoderSettingsModelId(raw, 'obj-model'), 'obj-model');
+  assert.equal(resolveQoderSettingsModelId(raw, 'id model'), 'id-model');
+  assert.equal(resolveQoderSettingsModelId(raw, 'PLAIN-MODEL'), 'plain-model');
+  assert.equal(resolveQoderSettingsModelId(raw, '  Object Model  '), 'obj-model');
+  assert.equal(resolveQoderSettingsModelId(raw, '  unknown-model  '), 'unknown-model');
+  assert.equal(resolveQoderSettingsModelId(raw, '   '), null);
+  assert.equal(resolveQoderSettingsModelId(raw, ''), null);
+  assert.equal(resolveQoderSettingsModelId('{broken', ' raw-model '), 'raw-model');
+});
+
+test('discoverQoderModels merges CLI models with settings file models and keeps settings models on CLI failure', async (t) => {
+  const { discoverQoderModels } = await import('./qoder-models.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-qoder-settings-models-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const settingsPath = path.join(dir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({
+    providers: {
+      custom: {
+        apiKey: 'SECRET_QODER_DISCOVERY_KEY',
+        models: [
+          { model: 'cli-dup', displayName: 'Custom Duplicate' },
+          { model: 'settings-only', displayName: 'Settings Only' },
+          'settings-plain',
+        ],
+      },
+    },
+  }));
+  const execOk = (bin, args, options, callback) => {
+    callback(null, 'cli-first\ncli-dup\n', '');
+  };
+  const merged = await discoverQoderModels({ settingsPath, exec: execOk });
+  assert.deepEqual(merged, [
+    { id: 'cli-first', label: 'cli-first' },
+    { id: 'cli-dup', label: 'cli-dup' },
+    { id: 'settings-only', label: 'Settings Only' },
+    { id: 'settings-plain', label: 'settings-plain' },
+  ]);
+  assert.equal(JSON.stringify(merged).includes('SECRET_QODER_DISCOVERY_KEY'), false);
+
+  const failed = await discoverQoderModels({
+    settingsPath,
+    exec: (bin, args, options, callback) => callback(new Error('cli failed'), '', ''),
+  });
+  assert.deepEqual(failed, [
+    { id: 'cli-dup', label: 'Custom Duplicate' },
+    { id: 'settings-only', label: 'Settings Only' },
+    { id: 'settings-plain', label: 'settings-plain' },
+  ]);
+
+  const thrown = await discoverQoderModels({
+    settingsPath,
+    exec: () => { throw new Error('sync failure'); },
+  });
+  assert.deepEqual(thrown, failed);
+
+  const skipped = await discoverQoderModels({
+    settingsPath: null,
+    exec: (bin, args, options, callback) => callback(null, 'only-cli\n', ''),
+  });
+  assert.deepEqual(skipped, [{ id: 'only-cli', label: 'only-cli' }]);
+});
+
+test('updateQoderSettingsModel atomically preserves settings, resolves labels and protects invalid files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-qoder-settings-update-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const settingsPath = path.join(dir, '.qoder', 'settings.json');
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+  const original = {
+    theme: 'dark',
+    model: { preferences: { temperature: 1 }, name: 'old-model' },
+    providers: {
+      custom: {
+        apiKey: 'SECRET_QODER_UPDATE_KEY',
+        baseUrl: 'https://internal.example/v1',
+        models: [{ model: 'custom-alpha', displayName: 'Alpha Model' }],
+      },
+    },
+  };
+  fs.writeFileSync(settingsPath, JSON.stringify(original, null, 2), { mode: 0o644 });
+
+  const updated = updateQoderSettingsModel(settingsPath, 'Alpha Model');
+  assert.deepEqual(updated, { updated: true, modelId: 'custom-alpha' });
+  const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  assert.equal(saved.theme, 'dark');
+  assert.deepEqual(saved.providers, original.providers);
+  assert.deepEqual(saved.model, { preferences: { temperature: 1 }, name: 'custom-alpha' });
+  assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(path.dirname(settingsPath)), ['settings.json']);
+
+  fs.chmodSync(settingsPath, 0o600);
+  const second = updateQoderSettingsModel(settingsPath, 'plain-model');
+  assert.deepEqual(second, { updated: true, modelId: 'plain-model' });
+  assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+
+  const badPath = path.join(dir, 'bad.json');
+  fs.writeFileSync(badPath, '{broken', { mode: 0o600 });
+  assert.deepEqual(updateQoderSettingsModel(badPath, 'alpha'), { updated: false, reason: 'invalid_json' });
+  assert.equal(fs.readFileSync(badPath, 'utf8'), '{broken');
+
+  const arrayPath = path.join(dir, 'array.json');
+  fs.writeFileSync(arrayPath, '[]', { mode: 0o600 });
+  assert.deepEqual(updateQoderSettingsModel(arrayPath, 'alpha'), { updated: false, reason: 'invalid_json' });
+  assert.equal(fs.readFileSync(arrayPath, 'utf8'), '[]');
+
+  assert.deepEqual(updateQoderSettingsModel(settingsPath, '   '), { updated: false, reason: 'empty' });
+
+  const missingPath = path.join(dir, 'nested', 'missing', 'settings.json');
+  assert.deepEqual(updateQoderSettingsModel(missingPath, 'new-model'), { updated: true, modelId: 'new-model' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(missingPath, 'utf8')), { model: { name: 'new-model' } });
+  assert.equal(fs.statSync(missingPath).mode & 0o777, 0o600);
+});
+
+test('native qoder launch updates settings.json, omits --model and --effort, and handles missing settings', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-qoder-launch-settings-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const settingsPath = path.join(dir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({
+    keep: true,
+    model: { preferences: { reasoning: 'high' } },
+    providers: {
+      custom: {
+        apiKey: 'SECRET_QODER_LAUNCH_KEY',
+        models: [{ model: 'qoder-custom', displayName: 'Qoder-Custom' }],
+      },
+    },
+  }), { mode: 0o600 });
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-settings',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_AGENT_ID: 'qoder',
+      ORCA_QODER_SETTINGS_FILE: settingsPath,
+    },
+  });
+  const runId = 'run-qoder-settings';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder settings task',
+    orcaAgentId: 'qoder',
+    orcaModelId: 'Qoder-Custom',
+    orcaEffort: 'high',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder settings session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+
+  const launch = runtime.readLog().find((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.equal(launch.includes('--model'), false);
+  assert.equal(launch.includes('--effort'), false);
+  const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  assert.equal(saved.keep, true);
+  assert.equal(saved.model.name, 'qoder-custom');
+  assert.deepEqual(saved.model.preferences, { reasoning: 'high' });
+  assert.equal(saved.providers.custom.apiKey, 'SECRET_QODER_LAUNCH_KEY');
+  assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+  const logs = `${runtime.logs().stdout}\n${runtime.logs().stderr}`;
+  assert.equal(logs.includes('SECRET_QODER_LAUNCH_KEY'), false);
+
+  const missingPath = path.join(dir, 'fresh', 'settings.json');
+  const freshRuntime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-settings-missing',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_AGENT_ID: 'qoder',
+      ORCA_QODER_SETTINGS_FILE: missingPath,
+    },
+  });
+  const freshStarted = await freshRuntime.request('POST', '/api/v1/sessions', {
+    runId: 'run-qoder-settings-missing',
+    prompt: 'missing settings',
+    orcaAgentId: 'qoder',
+    orcaModelId: 'brand-new-model',
+  });
+  assert.equal(freshStarted.status, 202);
+  const freshFinished = await waitFor(async () => {
+    const response = await freshRuntime.request('GET', '/api/v1/sessions/run-qoder-settings-missing');
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder missing settings session finish');
+  assert.equal(freshFinished.status, 'COMPLETED', `unexpected failure: ${freshFinished.errorMessage}`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(missingPath, 'utf8')), { model: { name: 'brand-new-model' } });
+  assert.equal(fs.statSync(missingPath).mode & 0o777, 0o600);
+});
+
+test('concurrent qoder launches serialize settings.json updates without corrupting the file', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-qoder-concurrent-settings-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const settingsPath = path.join(dir, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({ keep: true, model: { preferences: { x: 1 } }, providers: {} }), {
+    mode: 0o600,
+  });
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-concurrent',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_AGENT_ID: 'qoder',
+      ORCA_QODER_SETTINGS_FILE: settingsPath,
+    },
+  });
+  const [first, second] = await Promise.all([
+    runtime.request('POST', '/api/v1/sessions', {
+      runId: 'run-qoder-concurrent-1',
+      prompt: 'first',
+      orcaAgentId: 'qoder',
+      orcaModelId: 'model-one',
+    }),
+    runtime.request('POST', '/api/v1/sessions', {
+      runId: 'run-qoder-concurrent-2',
+      prompt: 'second',
+      orcaAgentId: 'qoder',
+      orcaModelId: 'model-two',
+    }),
+  ]);
+  assert.equal(first.status, 202);
+  assert.equal(second.status, 202);
+  const saved = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+  assert.equal(saved.keep, true);
+  assert.deepEqual(saved.model.preferences, { x: 1 });
+  assert.ok(['model-one', 'model-two'].includes(saved.model.name));
+  assert.equal(fs.statSync(settingsPath).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+});
+
+test('native non-qoder launch retries without model flags on invalid_argument model selection errors', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_NATIVE_COMPLETE_AFTER: '1',
+      FAKE_AGENT_ID: 'opencode',
+      FAKE_MODEL_FLAG_INVALID_ARGUMENT: '1',
+    },
+  });
+  const runId = 'run-invalid-argument-fallback';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'invalid argument fallback',
+    orcaAgentId: 'opencode',
+    orcaModelId: 'oc-model-1',
+    orcaEffort: 'high',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'invalid argument fallback finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  const launches = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.equal(launches.length, 3);
+  assert.equal(launches[0].includes('--model'), true);
+  assert.equal(launches[0].includes('--effort'), true);
+  assert.equal(launches[1].includes('--model'), true);
+  assert.equal(launches[1].includes('--effort'), false);
+  assert.equal(launches[2].includes('--model'), false);
+  assert.equal(launches[2].includes('--effort'), false);
+  const logs = `${runtime.logs().stdout}\n${runtime.logs().stderr}`;
+  assert.match(logs, /invalid_argument/);
+  assert.match(logs, /fallback/i);
+});
+
+test('GET /capabilities advertises launch model selection modes for qoder and opencode', async (t) => {
+  const runtime = await startRuntime(t);
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  const qoder = response.json.agents.find((agent) => agent.id === 'qoder');
+  const opencode = response.json.agents.find((agent) => agent.id === 'opencode');
+  assert.equal(qoder.supportsLaunchModelSelection, true);
+  assert.equal(qoder.modelSelectionMode, 'settings');
+  assert.equal(qoder.name, 'Qoder');
+  assert.equal(opencode.supportsLaunchModelSelection, true);
+  assert.equal(opencode.modelSelectionMode, 'cli');
+  assert.equal(opencode.name, 'OpenCode');
+});
+
+test('rewriteLoopbackForContainer leaves loopback and external URLs untouched outside a container', () => {
+  const options = { inContainer: false, env: {} };
+  for (const url of [
+    'http://127.0.0.1:8080/v1',
+    'http://localhost:8080/v1',
+    'http://[::1]:8080/v1',
+    'https://api.example.com/v1',
+  ]) {
+    assert.equal(rewriteLoopbackForContainer(url, options), url);
+  }
+  assert.equal(rewriteLoopbackForContainer(null, options), null);
+  assert.equal(rewriteLoopbackForContainer('', options), '');
+});
+
+test('rewriteLoopbackForContainer rewrites loopback hosts with ORCA_HOST_GATEWAY and preserves URL parts', () => {
+  const options = { inContainer: true, env: { ORCA_HOST_GATEWAY: 'host.lan' } };
+  assert.equal(rewriteLoopbackForContainer('http://127.0.0.1:8080/v1', options), 'http://host.lan:8080/v1');
+  assert.equal(rewriteLoopbackForContainer('http://localhost:8080/v1', options), 'http://host.lan:8080/v1');
+  assert.equal(rewriteLoopbackForContainer('http://[::1]:8080/v1', options), 'http://host.lan:8080/v1');
+  assert.equal(rewriteLoopbackForContainer('http://localhost:8080', options), 'http://host.lan:8080');
+  assert.equal(
+    rewriteLoopbackForContainer('https://127.0.0.1:9090/a/b?x=1#frag', options),
+    'https://host.lan:9090/a/b?x=1#frag',
+  );
+  assert.equal(rewriteLoopbackForContainer('https://api.example.com/v1', options), 'https://api.example.com/v1');
+  assert.equal(rewriteLoopbackForContainer('not a url', options), 'not a url');
+
+  const detected = rewriteLoopbackForContainer('http://127.0.0.1:8080/v1', {
+    env: { ORCA_HOST_GATEWAY: 'gateway.local' },
+    existsSync: () => false,
+  });
+  assert.equal(detected, 'http://gateway.local:8080/v1');
+});
+
+test('rewriteLoopbackForContainer resolves container gateways in order and caches resolution', () => {
+  const containerCalls = [];
+  const optsContainers = {
+    inContainer: true,
+    env: {},
+    canResolve: (host) => {
+      containerCalls.push(host);
+      return host === 'host.containers.internal';
+    },
+  };
+  assert.equal(
+    rewriteLoopbackForContainer('http://127.0.0.1:8080/v1', optsContainers),
+    'http://host.containers.internal:8080/v1',
+  );
+  assert.deepEqual(containerCalls, ['host.containers.internal']);
+
+  const dockerCalls = [];
+  const optsDocker = {
+    inContainer: true,
+    env: {},
+    canResolve: (host) => {
+      dockerCalls.push(host);
+      return host === 'host.docker.internal';
+    },
+  };
+  assert.equal(
+    rewriteLoopbackForContainer('http://localhost:8080/v1', optsDocker),
+    'http://host.docker.internal:8080/v1',
+  );
+  assert.deepEqual(dockerCalls, ['host.containers.internal', 'host.docker.internal']);
+
+  const noneCalls = [];
+  const optsNone = {
+    inContainer: true,
+    env: {},
+    canResolve: (host) => {
+      noneCalls.push(host);
+      return false;
+    },
+  };
+  assert.equal(rewriteLoopbackForContainer('http://127.0.0.1:8080/v1', optsNone), 'http://127.0.0.1:8080/v1');
+  assert.deepEqual(noneCalls, ['host.containers.internal', 'host.docker.internal']);
+
+  const cachedCalls = [];
+  const resolver = (host) => {
+    cachedCalls.push(host);
+    return host === 'host.containers.internal';
+  };
+  const cachedOptions = { inContainer: true, env: {}, canResolve: resolver };
+  assert.equal(
+    rewriteLoopbackForContainer('http://localhost:8080', cachedOptions),
+    'http://host.containers.internal:8080',
+  );
+  assert.equal(
+    rewriteLoopbackForContainer('http://127.0.0.1:9090/v1', cachedOptions),
+    'http://host.containers.internal:9090/v1',
+  );
+  assert.deepEqual(cachedCalls, ['host.containers.internal']);
+});
+
+test('writeOpencodeConfig rewrites loopback LLM baseURL for containers when ORCA_HOST_GATEWAY is set', async (t) => {
+  const runtime = await startRuntime(t, { env: { ORCA_HOST_GATEWAY: 'container-gateway.local' } });
+  const runId = 'run-container-loopback-llm';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'stay-alive',
+    llm: {
+      baseUrl: 'http://127.0.0.1:8080/v1',
+      apiKey: 'sk-container-loopback-key-123456',
+      model: 'demo',
+    },
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => fs.existsSync(path.join(workspace, 'opencode.json')), 4000, 'opencode config');
+  const config = JSON.parse(fs.readFileSync(path.join(workspace, 'opencode.json'), 'utf8'));
+  assert.equal(config.provider.aria.options.baseURL, 'http://container-gateway.local:8080/v1');
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
 });

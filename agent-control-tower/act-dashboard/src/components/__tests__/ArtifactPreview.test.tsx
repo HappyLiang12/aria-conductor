@@ -85,6 +85,22 @@ describe('ArtifactPreview', () => {
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
+  it.each([
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+  ])('renders an unsafe LINK scheme %s as plain text without an anchor', (storageUri) => {
+    const { container } = render(<ArtifactPreview artifact={artifact({
+      kind: 'LINK',
+      name: 'Unsafe',
+      storageUri,
+    })} />);
+
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(container.querySelector('a')).toBeNull();
+    expect(screen.getByText(storageUri)).toBeInTheDocument();
+  });
+
   it('pretty-prints JSON and offers a download of the raw bytes', () => {
     render(<ArtifactPreview artifact={artifact({
       kind: 'JSON',
@@ -121,5 +137,30 @@ describe('ArtifactPreview', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Exit fullscreen' }));
     expect(screen.queryByTestId('artifact-fullscreen-art-1')).not.toBeInTheDocument();
+  });
+
+  it('moves focus to Exit fullscreen, closes on Escape and restores focus to the trigger', async () => {
+    render(<ArtifactPreview artifact={artifact({ kind: 'REPORT', name: 'qa.html', inlineContent: '<p>QA</p>' })} />);
+
+    const trigger = screen.getByRole('button', { name: 'Fullscreen' });
+    await userEvent.click(trigger);
+
+    expect(screen.getByTestId('artifact-fullscreen-art-1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toHaveFocus();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByTestId('artifact-fullscreen-art-1')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fullscreen' })).toHaveFocus();
+  });
+
+  it('restores focus to the Fullscreen trigger after clicking Exit fullscreen', async () => {
+    render(<ArtifactPreview artifact={artifact({ kind: 'REPORT', name: 'qa.html', inlineContent: '<p>QA</p>' })} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Fullscreen' }));
+    expect(screen.getByRole('button', { name: 'Exit fullscreen' })).toHaveFocus();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Exit fullscreen' }));
+    expect(screen.queryByTestId('artifact-fullscreen-art-1')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fullscreen' })).toHaveFocus();
   });
 });

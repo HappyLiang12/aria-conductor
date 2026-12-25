@@ -167,7 +167,8 @@ describe('ShellTopBar health signals', () => {
     const badge = await screen.findByRole('button', { name: /2 of 2 Agent cores healthy/ });
     expect(badge.textContent).not.toContain('Providers Healthy');
     // The title says what the count covers and what it does not.
-    expect(badge.getAttribute('title') ?? '').toMatch(/agent cores/i);
+    expect(badge.getAttribute('title') ?? '').toMatch(/agent runtime/i);
+    expect(badge.getAttribute('title') ?? '').toMatch(/orca/i);
     expect(badge.getAttribute('title') ?? '').toMatch(/model provider/i);
   });
 

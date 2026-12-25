@@ -124,7 +124,7 @@ describe('MarkdownViewer', () => {
     expect(link).not.toBeNull();
     expect(link!.getAttribute('href')).toBe('https://example.com/help');
     expect(link!.getAttribute('target')).toBe('_blank');
-    expect(link!.getAttribute('rel')).toBe('noopener');
+    expect(link!.getAttribute('rel')).toBe('noopener noreferrer');
 
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();

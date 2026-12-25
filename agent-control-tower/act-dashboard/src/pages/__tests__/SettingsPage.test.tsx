@@ -187,6 +187,9 @@ describe('SettingsPage model-provider scope (M1)', () => {
     const note = screen.getByTestId('model-provider-scope');
     expect(note).toHaveTextContent(/platform LLM calls/i);
     expect(note).toHaveTextContent(/agent cores/i);
+    expect(note).toHaveTextContent(/orca runs the agents/i);
+    expect(note).not.toHaveTextContent(/qoder/i);
+    expect(note).not.toHaveTextContent(/opencode/i);
     expect(note).toHaveTextContent(/header/i);
   });
 

@@ -93,7 +93,7 @@ describe('compileWorkflowYaml', () => {
     expect(yaml).toContain('prompt: "Approve?"');
     expect(yaml).toContain('    gate:\n      mode: APPROVE_REJECT');
     expect(yaml).toContain("      - when: decision == 'APPROVED'\n        goto: report");
-    expect(yaml).toContain("      - when: decision == 'REJECTED'\n        goto: END");
+    expect(yaml).not.toContain("REJECTED");
     expect(yaml).toContain('next: report');
     expect(yaml).not.toContain('question:');
     expect(yaml).not.toMatch(/^\s{4}mode:/m);
@@ -238,6 +238,43 @@ describe('parseLinearWorkflowToSteps', () => {
     expect(yaml).toContain('report: "research-report"');
     expect(yaml).toContain('prompt: "<h1>Research Report</h1><div>{{nodes.research.output.text}}</div>"');
     expect(parseLinearWorkflowToSteps(yaml)).toEqual(steps);
+  });
+
+  it('compiles only an APPROVED route so an unrouted rejection fails the run', () => {
+    const yaml = compileWorkflowYaml(HEADER, [
+      { id: 'review', kind: 'GATE', question: 'Ship it?', mode: 'APPROVE_REJECT' },
+    ], 'agent-a');
+    expect(yaml).toContain("    routes:\n      - when: decision == 'APPROVED'\n        goto: END");
+    expect(yaml).not.toContain('REJECTED');
+  });
+
+  it('accepts a legacy GATE route pair when rejection still stops at END', () => {
+    const yaml = `slug: legacy
+name: Legacy
+category: CUSTOM
+entry: review
+nodes:
+  - id: review
+    kind: GATE
+    prompt: "Ship it?"
+    gate:
+      mode: APPROVE_REJECT
+    routes:
+      - when: decision == 'APPROVED'
+        goto: END
+      - when: decision == 'REJECTED'
+        goto: END
+    next: END
+`;
+    expect(parseLinearWorkflowToSteps(yaml)).toEqual([
+      {
+        id: 'review',
+        kind: 'GATE',
+        question: 'Ship it?',
+        prompt: 'Ship it?',
+        mode: 'APPROVE_REJECT',
+      },
+    ]);
   });
 
   it('rejects GATE routes that do not stop on rejection or branch away from the next step', () => {

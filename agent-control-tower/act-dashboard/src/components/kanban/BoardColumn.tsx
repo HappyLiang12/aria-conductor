@@ -79,9 +79,14 @@ export function BoardColumn({
         <h3 className="text-[12px] leading-[18px] font-semibold tracking-wide whitespace-nowrap text-muted-foreground uppercase">
           {column.label}
         </h3>
-        <Badge variant="secondary" className="shrink-0 tabular-nums">
+        <Badge
+          variant="secondary"
+          className="min-w-0 max-w-full shrink truncate tabular-nums"
+          title={column.isGate ? `${items.length} pending · ${results.length} ready` : undefined}
+          aria-label={column.isGate ? `${items.length} pending · ${results.length} ready` : undefined}
+        >
           {column.isGate
-            ? `${items.length} pending · ${results.length} ready`
+            ? `${items.length}·${results.length} ready`
             : items.length}
         </Badge>
       </header>

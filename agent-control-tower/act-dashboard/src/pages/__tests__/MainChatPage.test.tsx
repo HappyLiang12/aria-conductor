@@ -993,4 +993,27 @@ describe('failedRunReplyText', () => {
     expect(failedRunReplyText({ message: 'unknown error' })).toBe(fallback);
     expect(failedRunReplyText({ reason: '原因不明' })).toBe(fallback);
   });
+
+  it('humanizes a raw APIError JSON blob into plain-language copy', () => {
+    const raw = '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401,"isRetryable":false}}';
+    expect(failedRunReplyText(raw)).toBe(
+      'The AI service rejected the API key (401). Check Configure → LLM Providers.',
+    );
+    expect(failedRunReplyText({ message: 'turn failed', turnFailed: true, reason: raw })).toBe(
+      'The AI service rejected the API key (401). Check Configure → LLM Providers.',
+    );
+    expect(failedRunReplyText(raw)).not.toContain('APIError');
+    expect(failedRunReplyText(raw)).not.toContain('{');
+  });
+
+  it('humanizes other APIError payloads and truncated JSON blobs', () => {
+    const quota = '{"name":"APIError","data":{"message":"Provider quota exceeded","statusCode":429}}';
+    expect(failedRunReplyText(quota)).toBe('The AI service returned an error: Provider quota exceeded');
+    expect(failedRunReplyText(quota)).not.toContain('"name"');
+
+    const truncated = '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401';
+    expect(failedRunReplyText(truncated)).toBe(
+      'The AI service rejected the API key (401). Check Configure → LLM Providers.',
+    );
+  });
 });

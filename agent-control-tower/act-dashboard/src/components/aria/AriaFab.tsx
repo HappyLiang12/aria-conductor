@@ -10,7 +10,7 @@ export function AriaFab({ open, onToggle }: { open: boolean; onToggle: () => voi
   return (
     <button
       type="button"
-      className={`ai-fab ${open ? 'ai-fab-active ring-2 ring-ring' : ''} fixed right-4 bottom-4 z-40 flex size-11 items-center justify-center rounded-full border border-border bg-card bg-none text-card-foreground shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background`}
+      className={`ai-fab ${open ? 'ai-fab-active ring-2 ring-ring' : ''} fixed right-4 bottom-4 z-40 flex size-11 items-center justify-center rounded-full border border-border bg-card bg-none text-card-foreground shadow-lg transition-transform hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background max-[768px]:right-3 max-[768px]:bottom-3 max-[768px]:size-10`}
       onClick={onToggle}
       aria-label={open ? 'Close Aria panel' : 'Open Aria panel'}
       aria-expanded={open}

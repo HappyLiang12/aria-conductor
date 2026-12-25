@@ -196,4 +196,16 @@ export function MarkdownViewer({ content, className }: Props) {
   );
 }
 
+// A sanitized HTML fragment (e.g. a workflow REPORT prompt) rendered through the
+// same reader surface and containment contract as markdown.
+export function HtmlViewer({ content, className }: Props) {
+  const html = DOMPurify.sanitize(content ?? '');
+  return (
+    <div
+      className={`spec-review-markdown ${READER_CLASSES} ${className ?? ''}`}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
+}
+
 export default MarkdownViewer;

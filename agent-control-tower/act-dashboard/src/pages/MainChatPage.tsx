@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAui, useAuiState, type AssistantClient, type MessageState, type ThreadMessageLike } from '@assistant-ui/react';
-import { streamMessage, type StreamError } from '../api/aria';
+import { streamMessage, type StreamError, type StreamErrorDetail } from '../api/aria';
 import {
   deleteConversation,
   getConversationActiveRun,
@@ -165,6 +165,131 @@ const GENERIC_FAILURE_CAUSES = new Set([
 ]);
 const FAILED_TURN_EN_PREFIX = 'This turn failed:';
 
+interface ApiErrorPayload {
+  apiError: boolean;
+  message?: string;
+  statusCode?: number;
+}
+
+function scanApiErrorPayload(value: unknown, out: ApiErrorPayload, depth = 0): void {
+  if (depth > 5 || value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^[{[]/.test(trimmed)) {
+      try {
+        scanApiErrorPayload(JSON.parse(trimmed), out, depth + 1);
+      } catch {
+        // Not JSON: ignore nested text.
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) scanApiErrorPayload(item, out, depth + 1);
+    return;
+  }
+  if (typeof value !== 'object') return;
+  const record = value as Record<string, unknown>;
+  if (typeof record.name === 'string' && /api.?error/i.test(record.name)) {
+    out.apiError = true;
+  }
+  const status = typeof record.statusCode === 'number'
+    ? record.statusCode
+    : typeof record.status === 'number'
+      ? record.status
+      : undefined;
+  if (status !== undefined && out.statusCode === undefined) out.statusCode = status;
+  for (const key of ['message', 'errorMessage', 'reason', 'detail', 'description', 'title']) {
+    const candidate = record[key];
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (!trimmed || /^[{[]/.test(trimmed)) {
+        scanApiErrorPayload(trimmed, out, depth + 1);
+      } else if (out.message === undefined) {
+        out.message = trimmed;
+      }
+    } else if (candidate && typeof candidate === 'object') {
+      scanApiErrorPayload(candidate, out, depth + 1);
+    }
+  }
+  for (const key of ['data', 'error', 'cause', 'response', 'body', 'details']) {
+    if (key in record) scanApiErrorPayload(record[key], out, depth + 1);
+  }
+}
+
+function decodeJsonStringFragment(raw: string): string {
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw.replace(/\\"/g, '"').replace(/\\n/g, ' ').trim();
+  }
+}
+
+/**
+ * A provider failure can arrive as the raw APIError JSON blob (complete or
+ * clipped mid-document). Paint plain-language copy instead of JSON syntax:
+ * extract the human message and status, name the API-key fix for auth failures,
+ * and keep any unknown plain text untouched.
+ */
+export function humanizeErrorText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  const looksJson = /^[{[]/.test(trimmed)
+    || /"name"\s*:\s*"/.test(trimmed)
+    || /"(?:message|error|data|statusCode)"\s*:/.test(trimmed);
+  if (!looksJson) return raw;
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  const jsonSlice = firstBrace >= 0
+    ? (lastBrace > firstBrace ? trimmed.slice(firstBrace, lastBrace + 1) : trimmed.slice(firstBrace))
+    : trimmed;
+  const payload: ApiErrorPayload = { apiError: false };
+  let parsed = false;
+  try {
+    scanApiErrorPayload(JSON.parse(jsonSlice), payload);
+    parsed = true;
+  } catch {
+    const messageMatch = /"(?:message|errorMessage|reason|detail|description|title)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(trimmed);
+    if (messageMatch) payload.message = decodeJsonStringFragment(messageMatch[1]);
+    const statusMatch = /"(?:statusCode|status)"\s*:\s*(\d{3})/.exec(trimmed);
+    if (statusMatch) payload.statusCode = Number(statusMatch[1]);
+    if (/api.?error/i.test(trimmed)) payload.apiError = true;
+  }
+  if (!parsed && !payload.apiError && payload.message === undefined && payload.statusCode === undefined) {
+    return raw;
+  }
+
+  const message = payload.message;
+  const status = payload.statusCode;
+  const lower = (message ?? '').toLowerCase();
+  const authFailure = status === 401 || status === 403
+    || /invalid api key|invalid_api_key|incorrect api key|unauthorized|authentication failed/.test(lower);
+  if (authFailure) {
+    return `The AI service rejected the API key (${status ?? 401}). Check Configure → LLM Providers.`;
+  }
+  if (message) {
+    if (/^the ai service /i.test(message)) return message;
+    return `The AI service returned an error: ${message}`;
+  }
+  if (payload.apiError || status !== undefined) {
+    return 'The AI service returned an error. Check Configure → LLM Providers.';
+  }
+  return raw;
+}
+
+function humanizeStreamError(errorDetail: unknown): StreamError {
+  if (typeof errorDetail === 'string') return humanizeErrorText(errorDetail);
+  if (errorDetail && typeof errorDetail === 'object') {
+    const detail = errorDetail as StreamErrorDetail;
+    const next: StreamErrorDetail = { ...detail };
+    if (typeof detail.message === 'string') next.message = humanizeErrorText(detail.message);
+    if (typeof detail.reason === 'string') next.reason = humanizeErrorText(detail.reason);
+    return next;
+  }
+  return errorDetail as StreamError;
+}
+
 export function failedRunReplyText(source?: unknown): string {
   let cause = failureCause(source);
   if (cause.startsWith(FAILED_TURN_PREFIX)) {
@@ -173,10 +298,13 @@ export function failedRunReplyText(source?: unknown): string {
   if (cause.toLowerCase().startsWith(FAILED_TURN_EN_PREFIX)) {
     cause = cause.slice(FAILED_TURN_EN_PREFIX.length).trim();
   }
-  cause = sanitizeTechnicalText(cause);
+  const humanized = humanizeErrorText(cause);
+  const structured = humanized !== cause;
+  cause = sanitizeTechnicalText(humanized);
   if (!cause || GENERIC_FAILURE_CAUSES.has(cause.toLowerCase())) {
     return FAILED_RUN_FALLBACK;
   }
+  if (structured) return cause;
   return cause.startsWith('Run failed —') ? cause : `Run failed — ${cause}`;
 }
 const FAILED_TOOL_STATUS = new Set(['FAILED', 'DENIED']);
@@ -860,11 +988,12 @@ export default function MainChatPage() {
         pendingDone = null;
         if (sawError) return;
         sawError = true;
+        const displayError = humanizeStreamError(errorDetail);
         if (!sawReply) {
           sawReply = true;
-          callbacks.onMessage?.(failedRunReplyText(errorDetail));
+          callbacks.onMessage?.(failedRunReplyText(displayError));
         }
-        callbacks.onError?.(errorDetail as StreamError);
+        callbacks.onError?.(displayError);
       };
 
       const stream = streamMessage(

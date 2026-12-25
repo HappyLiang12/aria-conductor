@@ -3108,6 +3108,13 @@ describe('AriaPanel token surface', () => {
     // Compact 44px launcher pinned to the corner (lower intrusion over row
     // actions such as /memory Retire and /chat Send).
     expect(fab).toHaveClass('fixed', 'right-4', 'bottom-4', 'size-11');
+    // Phones pull it tighter into the corner and shrink it so it clears the
+    // top-right lane count badge / row actions at 390x844.
+    expect(fab).toHaveClass(
+      'max-[768px]:right-3',
+      'max-[768px]:bottom-3',
+      'max-[768px]:size-10',
+    );
     expect(dialog).toHaveClass('right-6', 'bottom-24');
 
     const fabTop = renderedPx(fab, /^bottom-/) + renderedPx(fab, /^size-/);

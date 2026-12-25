@@ -18,6 +18,14 @@ $BackendDir = Join-Path $ProjectRoot "agent-control-tower"
 . (Join-Path $PSScriptRoot "lib/startup-checks.ps1")
 Load-DotEnv $ProjectRoot
 
+# Local dev convenience: orca-runtime fails closed without ORCA_BRIDGE_TOKEN unless
+# ORCA_ALLOW_INSECURE_LOCAL=true. Never override an explicit operator setting or a token.
+if ([string]::IsNullOrWhiteSpace($env:ORCA_BRIDGE_TOKEN) -and
+    [string]::IsNullOrWhiteSpace($env:ORCA_ALLOW_INSECURE_LOCAL)) {
+    $env:ORCA_ALLOW_INSECURE_LOCAL = "true"
+    Write-Host "  ORCA_BRIDGE_TOKEN not set; enabling ORCA_ALLOW_INSECURE_LOCAL=true for local dev" -ForegroundColor DarkGray
+}
+
 # Aria 3.2: the execution plane is the split orca-runtime service (opencode + qoder + Playwright).
 if (-not $env:ARIA_ORCA_ENDPOINT) {
     $env:ARIA_ORCA_ENDPOINT = "http://127.0.0.1:19478"

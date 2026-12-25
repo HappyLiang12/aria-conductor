@@ -73,7 +73,7 @@ services:
       start_period: 60s
     volumes:
       - knowledge_data:/app/data
-      - ${PROJECT_SOURCE:-.}:/project:ro
+      - ${PROJECT_SOURCE:-./agent-control-tower}:/project:ro
       - aria_workspaces:/workspaces
     networks:
       - aria-internal
@@ -100,8 +100,13 @@ services:
       context: ./orca-runtime
       dockerfile: Dockerfile
     container_name: aria-orca-runtime
+    init: true
+    security_opt:
+      - "no-new-privileges:true"
+    mem_limit: ${ORCA_RUNTIME_MEM_LIMIT:-4g}
     environment:
       ORCA_BRIDGE_TOKEN: ${ORCA_BRIDGE_TOKEN:-}
+      ORCA_ALLOW_INSECURE_LOCAL: ${ORCA_ALLOW_INSECURE_LOCAL:-false}
       ORCA_WORKSPACES_ROOT: /orca-workspaces
       ORCA_RUNTIME_PORT: "19478"
       ORCAD_PORT: "19477"

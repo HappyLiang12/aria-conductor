@@ -119,6 +119,8 @@ done
 [ -f "$FILE" ] || fail "file not found: $FILE"
 [ -r "$FILE" ] || fail "file is not readable: $FILE"
 [ -n "$RUN_ID" ] || fail "run id is required (set ARIA_WORKFLOW_RUN_ID or pass --run-id <id>)"
+printf '%s' "$RUN_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' \
+  || fail "run id must be a UUID"
 [ -n "$API_URL" ] || fail "API URL is required (set ARIA_API_URL or pass --api-url <url>)"
 command -v curl >/dev/null 2>&1 || fail "curl is required but was not found on PATH"
 
@@ -126,12 +128,19 @@ while [ "${API_URL%/}" != "$API_URL" ]; do
   API_URL="${API_URL%/}"
 done
 [ -n "$API_URL" ] || fail "API URL is empty after removing trailing slashes"
+case "$API_URL" in
+  http://*|https://*) ;;
+  *) fail "API URL must start with http:// or https://" ;;
+esac
+if printf '%s' "$API_URL" | grep -Eq '[[:space:][:cntrl:]]'; then
+  fail "API URL contains disallowed characters"
+fi
 
 URL="${API_URL}/api/v1/workflows/runs/${RUN_ID}/artifacts"
 BODY_TMP="$(mktemp "${TMPDIR:-/tmp}/aria-upload.XXXXXX")" || fail "could not create a temporary response file"
 trap 'rm -f "$BODY_TMP"' EXIT HUP INT TERM
 
-set -- -sS -o "$BODY_TMP" -w '%{http_code}' -X POST "$URL" -F "file=@${FILE}"
+set -- -sS --connect-timeout 10 --max-time 120 -o "$BODY_TMP" -w '%{http_code}' -X POST -F "file=@${FILE}"
 if [ -n "$NAME" ]; then
   set -- "$@" --form-string "name=${NAME}"
 fi
@@ -141,6 +150,7 @@ fi
 if [ -n "$NODE_RUN_ID" ]; then
   set -- "$@" --form-string "nodeRunId=${NODE_RUN_ID}"
 fi
+set -- "$@" --url "$URL"
 
 if ! HTTP_CODE="$(curl "$@")"; then
   fail "upload failed: could not reach ${URL}"

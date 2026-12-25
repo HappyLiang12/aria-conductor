@@ -74,6 +74,14 @@ Write-Phase 1 $phaseTotal "Checking environment"
 
 Load-DotEnv $ProjectRoot
 
+# Local dev convenience: orca-runtime fails closed without ORCA_BRIDGE_TOKEN unless
+# ORCA_ALLOW_INSECURE_LOCAL=true. Never override an explicit operator setting or a token.
+if ([string]::IsNullOrWhiteSpace($env:ORCA_BRIDGE_TOKEN) -and
+    [string]::IsNullOrWhiteSpace($env:ORCA_ALLOW_INSECURE_LOCAL)) {
+    $env:ORCA_ALLOW_INSECURE_LOCAL = "true"
+    Write-Host "      ORCA_BRIDGE_TOKEN not set; enabling ORCA_ALLOW_INSECURE_LOCAL=true for local dev" -ForegroundColor DarkGray
+}
+
 # This flow targets podman by default; Docker Desktop is commonly installed alongside
 # podman, where auto-detection would prefer docker. Pin podman when its CLI is present and
 # only fall back to docker with a loud warning. Whatever is chosen here is what Phase 2
@@ -104,7 +112,7 @@ foreach ($tool in @('java', 'node', 'pnpm')) {
 }
 $mavenShimDir = Initialize-MavenShim -ProjectRoot (Join-Path $ProjectRoot 'agent-control-tower') -RunDir $RunDir
 if ($mavenShimDir) {
-    $env:PATH = "$mavenShimDir;$env:PATH"
+    $env:PATH = "$mavenShimDir$([IO.Path]::PathSeparator)$env:PATH"
     Write-Host "      mvn absent - using the repo wrapper (shim in .run/bin)" -ForegroundColor Yellow
 }
 if (-not (Test-ToolchainCommand 'mvn')) {
@@ -153,7 +161,7 @@ if ($DryRun) {
 if (Test-Path $envPath) {
     $llmKey = $null
     foreach ($line in (Get-Content $envPath)) {
-        if ($line.Trim() -match '^LLM_API_KEY=(.*)$') { $llmKey = $Matches[1] }
+        if ($line.Trim() -match '^LLM_API_KEY=(.*)$') { $llmKey = $Matches[1].Trim().Trim('"').Trim("'") }
     }
     if (-not (Test-LlmKeyValid $llmKey)) {
         throw "LLM_API_KEY is missing or still a placeholder in .env. Set a real key and retry."
@@ -207,7 +215,11 @@ foreach ($port in @($backendPort, $frontendPort)) {
         if ([string]::IsNullOrWhiteSpace($answer) -or $answer -notmatch '^(?i)y') {
             throw "Aborted: port $port is still in use."
         }
-        & taskkill /PID $holder.Pid /T /F | Out-Null
+        if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+            & taskkill /PID $holder.Pid /T /F | Out-Null
+        } else {
+            Stop-Process -Id $holder.Pid -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 

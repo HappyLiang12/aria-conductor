@@ -7,6 +7,7 @@ FROM mcr.microsoft.com/playwright:v1.52.0-noble
 ARG TARGETARCH
 ARG ORCA_VERSION=1.4.318
 ARG ORCA_SERVER_URL=""
+ARG OPENCODE_VERSION=1.19.6
 ARG QODERCLI_VERSION=1.2.5
 ARG INSTALL_GH=true
 
@@ -41,11 +42,29 @@ RUN mkdir -p /opt/orca-server && \
         arm64) ORCA_SERVER_ARCH=arm64 ;; \
         *) echo "Unsupported TARGETARCH/architecture: $ORCA_ARCH" >&2; exit 1 ;; \
     esac && \
-    ORCA_DOWNLOAD_URL="${ORCA_SERVER_URL:-https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-linux-${ORCA_SERVER_ARCH}.tar.gz}" && \
-    echo "Downloading orca server (${ORCA_ARCH}) from ${ORCA_DOWNLOAD_URL}" && \
-    curl -fsSL "${ORCA_DOWNLOAD_URL}" -o /tmp/orca-server.tar.gz && \
+    ORCA_TARBALL="orca-server-linux-${ORCA_SERVER_ARCH}.tar.gz" && \
+    if [ -n "${ORCA_SERVER_URL}" ]; then \
+        echo "WARNING: custom ORCA_SERVER_URL is set; skipping release checksum verification" >&2; \
+        curl -fsSL "${ORCA_SERVER_URL}" -o /tmp/orca-server.tar.gz; \
+    else \
+        ORCA_DOWNLOAD_URL="https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/${ORCA_TARBALL}" && \
+        ORCA_CHECKSUMS_URL="https://github.com/stablyai/orca/releases/download/v${ORCA_VERSION}/orca-server-sha256sums.txt" && \
+        echo "Downloading orca server (${ORCA_ARCH}) from ${ORCA_DOWNLOAD_URL}" && \
+        curl -fsSL "${ORCA_DOWNLOAD_URL}" -o /tmp/orca-server.tar.gz && \
+        curl -fsSL "${ORCA_CHECKSUMS_URL}" -o /tmp/orca-server-sha256sums.txt && \
+        CHECKSUM_LINE="$(awk -v f="${ORCA_TARBALL}" '$2 == f || $2 == "*" f { print; exit }' /tmp/orca-server-sha256sums.txt)" && \
+        if [ -z "${CHECKSUM_LINE}" ]; then \
+            echo "No checksum entry for ${ORCA_TARBALL} in orca-server-sha256sums.txt" >&2; \
+            exit 1; \
+        fi && \
+        EXPECTED_SHA="$(printf '%s\n' "${CHECKSUM_LINE}" | awk '{ print $1 }')" && \
+        printf '%s  /tmp/orca-server.tar.gz\n' "${EXPECTED_SHA}" | sha256sum -c - || { \
+            echo "Checksum verification failed for ${ORCA_TARBALL}" >&2; \
+            exit 1; \
+        }; \
+    fi && \
     tar -xzf /tmp/orca-server.tar.gz -C /opt/orca-server && \
-    rm -f /tmp/orca-server.tar.gz && \
+    rm -f /tmp/orca-server.tar.gz /tmp/orca-server-sha256sums.txt && \
     if [ ! -x /opt/orca-server/bin/orca-ide ]; then \
         ORCA_IDE_FOUND="$(find /opt/orca-server -type f -name 'orca-ide' -perm -111 | head -n 1)"; \
         if [ -z "$ORCA_IDE_FOUND" ]; then echo "orca-ide binary not found in orca-server archive" >&2; exit 1; fi; \
@@ -54,7 +73,7 @@ RUN mkdir -p /opt/orca-server && \
     /opt/orca-server/bin/orca-ide --version || true
 
 # OpenCode CLI used to execute each session turn.
-RUN npm install -g opencode-ai && opencode --version
+RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" && opencode --version
 
 # Qoder CLI used by Orca's native qoder agent (detected by `orca-ide agent installed`).
 RUN npm install -g "@qoder-ai/qodercli@${QODERCLI_VERSION}" && qodercli --version

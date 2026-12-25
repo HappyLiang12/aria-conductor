@@ -120,6 +120,7 @@ public class WorkflowExecutionService {
     private final ToolInvocationPort toolInvocationPort;
     private final ArtifactService artifactService;
     private final WorkflowReportPort reportPort;
+    private final Optional<WorkflowReportPersistencePort> reportPersistencePort;
     private final RunService runService;
     private final AgentRepository agentRepository;
     private final RunRepository agentRunRepository;
@@ -147,7 +148,8 @@ public class WorkflowExecutionService {
                                     RouteEvaluator routeEvaluator,
                                     ObjectMapper mapper,
                                     DecisionLessonRepository lessonRepository,
-                                    ApplicationEventPublisher eventPublisher) {
+                                    ApplicationEventPublisher eventPublisher,
+                                    Optional<WorkflowReportPersistencePort> reportPersistencePort) {
         this.definitionRepository = definitionRepository;
         this.runRepository = runRepository;
         this.nodeRunRepository = nodeRunRepository;
@@ -158,6 +160,7 @@ public class WorkflowExecutionService {
         this.toolInvocationPort = toolInvocationPort;
         this.artifactService = artifactService;
         this.reportPort = reportPort;
+        this.reportPersistencePort = reportPersistencePort == null ? Optional.empty() : reportPersistencePort;
         this.runService = runService;
         this.agentRepository = agentRepository;
         this.agentRunRepository = agentRunRepository;
@@ -166,6 +169,32 @@ public class WorkflowExecutionService {
         this.mapper = mapper;
         this.lessonRepository = lessonRepository;
         this.eventPublisher = eventPublisher;
+    }
+
+    /** Backwards-compatible constructor for callers that do not persist reports. */
+    public WorkflowExecutionService(WorkflowDefinitionRepository definitionRepository,
+                                    WorkflowRunRepository runRepository,
+                                    WorkflowNodeRunRepository nodeRunRepository,
+                                    WorkflowArtifactRepository artifactRepository,
+                                    WorkflowEventRepository eventRepository,
+                                    ApprovalRepository approvalRepository,
+                                    WorkflowDefinitionService definitionService,
+                                    ToolInvocationPort toolInvocationPort,
+                                    ArtifactService artifactService,
+                                    WorkflowReportPort reportPort,
+                                    RunService runService,
+                                    AgentRepository agentRepository,
+                                    RunRepository agentRunRepository,
+                                    TemplateInterpolator interpolator,
+                                    RouteEvaluator routeEvaluator,
+                                    ObjectMapper mapper,
+                                    DecisionLessonRepository lessonRepository,
+                                    ApplicationEventPublisher eventPublisher) {
+        this(definitionRepository, runRepository, nodeRunRepository, artifactRepository,
+                eventRepository, approvalRepository, definitionService, toolInvocationPort,
+                artifactService, reportPort, runService, agentRepository, agentRunRepository,
+                interpolator, routeEvaluator, mapper, lessonRepository, eventPublisher,
+                Optional.empty());
     }
 
     /** Backwards-compatible constructor for callers that do not publish status events. */
@@ -189,7 +218,7 @@ public class WorkflowExecutionService {
         this(definitionRepository, runRepository, nodeRunRepository, artifactRepository,
                 eventRepository, approvalRepository, definitionService, toolInvocationPort,
                 artifactService, reportPort, runService, agentRepository, agentRunRepository,
-                interpolator, routeEvaluator, mapper, lessonRepository, null);
+                interpolator, routeEvaluator, mapper, lessonRepository, null, Optional.empty());
     }
 
     // ------------------------------------------------------------------ public API
@@ -700,6 +729,14 @@ public class WorkflowExecutionService {
                     ? node.id() : node.report();
             render = new WorkflowReportPort.ReportRender(name, html, "text/html");
         } else {
+            if (!hasRichContent(variables)) {
+                String upstreamText = latestUpstreamAgentOutputText(run, nodeRun);
+                if (upstreamText != null && !upstreamText.isBlank()) {
+                    Map<String, Object> enriched = new LinkedHashMap<>();
+                    enriched.put("upstreamAgentOutput", upstreamText);
+                    variables = enriched;
+                }
+            }
             render = reportPort.render(node.report(), node.title(), variables);
         }
         String artifactName = render.name().endsWith(".html")
@@ -711,9 +748,76 @@ public class WorkflowExecutionService {
         output.put("artifactId", artifact.getId());
         output.put("name", artifact.getName());
         output.put("mimeType", artifact.getMimeType());
+        String reportTitle = node.title() == null || node.title().isBlank()
+                ? render.name() : node.title();
+        if (reportPersistencePort.isPresent()) {
+            String reportId = reportPersistencePort.get().persistReport(
+                    run.getId(), run.getDefinitionSlug(), node.id(), reportTitle, render.html());
+            if (reportId != null) {
+                output.put("reportId", reportId);
+            }
+        }
         appendEvent(run.getId(), nodeRun.getId(), "REPORT_GENERATED", actorOf(run),
                 Map.of("artifactId", artifact.getId(), "name", artifact.getName()));
         return completeNode(run, spec, nodeRun, node, mapper.valueToTree(output), contained);
+    }
+
+    private static boolean hasRichContent(Map<String, Object> variables) {
+        if (variables == null || variables.isEmpty()) {
+            return false;
+        }
+        for (Object value : variables.values()) {
+            if (value != null && !String.valueOf(value).isBlank()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The latest completed upstream AGENT node's text output, used by REPORT nodes
+     * that declare neither a prompt nor args so their report is never an empty shell.
+     */
+    private String latestUpstreamAgentOutputText(WorkflowRun run, WorkflowNodeRun currentNodeRun) {
+        List<WorkflowNodeRun> nodeRuns =
+                nodeRunRepository.findByWorkflowRunIdOrderByCreatedAtAsc(run.getId());
+        WorkflowNodeRun latest = null;
+        for (WorkflowNodeRun candidate : nodeRuns) {
+            if (candidate == null
+                    || (currentNodeRun != null && currentNodeRun.getId() != null
+                    && currentNodeRun.getId().equals(candidate.getId()))
+                    || !"AGENT".equals(candidate.getKind())
+                    || candidate.getOutputJson() == null
+                    || candidate.getOutputJson().isBlank()) {
+                continue;
+            }
+            latest = candidate;
+        }
+        if (latest == null) {
+            return null;
+        }
+        return agentOutputText(readMap(latest.getOutputJson()));
+    }
+
+    private static String agentOutputText(Map<String, Object> output) {
+        if (output == null || output.isEmpty()) {
+            return null;
+        }
+        Object text = output.get("text");
+        if (text != null && !String.valueOf(text).isBlank()) {
+            return String.valueOf(text);
+        }
+        StringBuilder rendered = new StringBuilder();
+        for (Map.Entry<String, Object> entry : output.entrySet()) {
+            if (entry.getValue() == null || String.valueOf(entry.getValue()).isBlank()) {
+                continue;
+            }
+            if (rendered.length() > 0) {
+                rendered.append('\n');
+            }
+            rendered.append(entry.getKey()).append(": ").append(entry.getValue());
+        }
+        return rendered.length() == 0 ? null : rendered.toString();
     }
 
     private NodeOutcome executeSubworkflow(WorkflowRun run, WorkflowSpec spec,
@@ -920,6 +1024,13 @@ public class WorkflowExecutionService {
     private void advanceFrom(WorkflowRun run, WorkflowSpec spec, NodeSpec node, JsonNode output,
                              String decision) {
         RouteEvaluator.RouteChoice choice = routeEvaluator.choose(node, output, decision);
+        if (isUnroutedGateRejection(node, decision, choice)) {
+            failRun(run, null, node.id(), "GATE_REJECTED",
+                    "Gate " + node.id() + " rejected by operator",
+                    List.of("Review the gate decision and start a new run",
+                            "Add an explicit REJECTED route to the gate if rejection should continue"));
+            return;
+        }
         String target = choice.target();
         if (target == null || target.isBlank() || END.equals(target)) {
             completeRun(run);
@@ -970,8 +1081,19 @@ public class WorkflowExecutionService {
         enterNode(run, spec, target, nextAttempt, false);
     }
 
-    private void completeRun(WorkflowRun run) {
-        String previousStatus = run.getStatus();
+    private static boolean isUnroutedGateRejection(NodeSpec node, String decision,
+                                                   RouteEvaluator.RouteChoice choice) {
+        if (node == null || node.kind() != NodeKind.GATE
+                || decision == null || !"REJECTED".equalsIgnoreCase(decision)
+                || choice == null || choice.fromRoute()) {
+            return false;
+        }
+        boolean approveReject = node.gate() == null || node.gate().mode() == null
+                || node.gate().mode() == GateMode.APPROVE_REJECT;
+        return approveReject;
+    }
+
+    private void completeRun(WorkflowRun run) {        String previousStatus = run.getStatus();
         run.setStatus(RUN_COMPLETED);
         run.setCompletedAt(Instant.now());
         updateActive(run, List.of());

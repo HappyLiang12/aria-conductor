@@ -80,7 +80,8 @@ class AgentServiceTest {
     private Agent existingWorker() {
         return Agent.builder().id(agentId).name("worker").role("dev")
                 .agentType(AgentType.ADK).healthStatus(HealthStatus.HEALTHY)
-                .pickupEnabled(Boolean.TRUE).build();
+                .pickupEnabled(Boolean.TRUE)
+                .executionMode(ExecutionMode.SANDBOX).orcaAgentId("orca-worker").build();
     }
 
     @Test
@@ -137,7 +138,8 @@ class AgentServiceTest {
     void responseReportsEligibilityAndReasons() {
         Agent aria = Agent.builder().id(AriaConstants.ARIA_AGENT_ID).name("Aria")
                 .agentType(AgentType.ADK).healthStatus(HealthStatus.HEALTHY)
-                .pickupEnabled(Boolean.TRUE).build();
+                .pickupEnabled(Boolean.TRUE)
+                .executionMode(ExecutionMode.SANDBOX).orcaAgentId("orca-aria").build();
 
         AgentResponse response = service.toResponse(aria);
 

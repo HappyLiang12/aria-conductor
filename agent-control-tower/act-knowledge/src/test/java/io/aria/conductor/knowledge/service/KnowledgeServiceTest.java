@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -195,5 +196,41 @@ class KnowledgeServiceTest {
                 .thenReturn(Optional.of(currentVersion));
 
         assertThat(service.getYamlContent(workflowItem.getId(), null)).isNull();
+    }
+
+    @Test
+    void retireKnowledge_allowsPendingItems() {
+        workflowItem.setStatus(KnowledgeStatus.PENDING);
+        when(itemRepository.findById(workflowItem.getId())).thenReturn(Optional.of(workflowItem));
+        when(itemRepository.save(any(KnowledgeItem.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(versionRepository.findByKnowledgeItemIdOrderByCreatedAtDesc(workflowItem.getId()))
+                .thenReturn(List.of());
+
+        var response = service.retireKnowledge(workflowItem.getId());
+
+        assertThat(response.getStatus()).isEqualTo(KnowledgeStatus.RETIRED);
+        assertThat(response.getRetiredAt()).isNotNull();
+    }
+
+    @Test
+    void listKnowledge_filtersBySensitivityWhenProvided() {
+        KnowledgeItem publicItem = KnowledgeItem.builder()
+                .id(UUID.randomUUID()).name("Public").type(KnowledgeType.SKILL)
+                .status(KnowledgeStatus.APPROVED).sensitivity(Sensitivity.PUBLIC)
+                .currentVersion("v0.1.0").createdAt(Instant.now()).build();
+        KnowledgeItem secretItem = KnowledgeItem.builder()
+                .id(UUID.randomUUID()).name("Secret").type(KnowledgeType.SKILL)
+                .status(KnowledgeStatus.APPROVED).sensitivity(Sensitivity.CONFIDENTIAL)
+                .currentVersion("v0.1.0").createdAt(Instant.now()).build();
+        when(itemRepository.findByStatus(KnowledgeStatus.APPROVED))
+                .thenReturn(List.of(publicItem, secretItem));
+        when(versionRepository.findByKnowledgeItemIdOrderByCreatedAtDesc(any())).thenReturn(List.of());
+
+        var filtered = service.listKnowledge(null, KnowledgeStatus.APPROVED, Sensitivity.CONFIDENTIAL);
+        var unfiltered = service.listKnowledge(null, KnowledgeStatus.APPROVED, null);
+
+        assertThat(filtered).extracting(item -> item.getName()).containsExactly("Secret");
+        assertThat(unfiltered).extracting(item -> item.getName())
+                .containsExactly("Public", "Secret");
     }
 }

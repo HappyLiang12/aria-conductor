@@ -81,6 +81,8 @@ class KanbanPickupIntegrationTest extends BaseH2IntegrationTest {
                 .id(UUID.randomUUID()).name("pickup-agent").description("kanban pickup test")
                 .agentType(AgentType.ADK).role("tester").model("gpt-4o-mini")
                 .provider("openai").config("{}").healthStatus(HealthStatus.HEALTHY)
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-pickup")
                 .createdAt(Instant.now()).build());
         KanbanItem card = kanbanRepository.save(KanbanItem.builder()
                 .title("add CSV export")

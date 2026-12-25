@@ -117,9 +117,19 @@ public class ReportService {
      */
     @Transactional
     public ReportArtifact capture(String title, String owner, String content) {
+        return capture(title, owner, content, null);
+    }
+
+    /**
+     * Capture an externally-produced report (e.g. a workflow REPORT node) and
+     * link it to the workflow run that produced it.
+     */
+    @Transactional
+    public ReportArtifact capture(String title, String owner, String content, String sourceRunId) {
         ReportArtifact artifact = ReportArtifact.builder()
                 .title(title)
                 .owner(owner)
+                .sourceRunId(sourceRunId)
                 .sensitivity("internal")
                 .version(1)
                 .status("GENERATED")

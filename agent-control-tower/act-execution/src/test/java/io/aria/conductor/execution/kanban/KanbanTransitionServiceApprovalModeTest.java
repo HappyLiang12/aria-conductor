@@ -57,7 +57,9 @@ class KanbanTransitionServiceApprovalModeTest {
 
         when(agentRepository.findById(any(UUID.class)))
                 .thenAnswer(inv -> Optional.of(Agent.builder().id(inv.getArgument(0))
-                        .name("BA Agent").healthStatus(HealthStatus.HEALTHY).build()));
+                        .name("BA Agent").healthStatus(HealthStatus.HEALTHY)
+                        .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                        .orcaAgentId("orca-agent").build()));
         when(kanbanRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(kanbanService.transition(any(), any())).thenAnswer(inv -> {
             KanbanItem item = kanbanRepository.findById(inv.getArgument(0)).orElseThrow();

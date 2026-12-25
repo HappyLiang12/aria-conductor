@@ -77,4 +77,6 @@ public class RunResponse {
     private Instant createdAt;
     private Instant updatedAt;
     private Instant completedAt;
+    /** Wall-clock execution duration in ms; null until the run has completed. */
+    private Long durationMs;
 }

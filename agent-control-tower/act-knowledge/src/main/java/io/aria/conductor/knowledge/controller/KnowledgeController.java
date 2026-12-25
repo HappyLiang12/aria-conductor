@@ -3,6 +3,7 @@ package io.aria.conductor.knowledge.controller;
 import io.aria.conductor.common.exception.ActionableFailure;
 import io.aria.conductor.common.model.KnowledgeStatus;
 import io.aria.conductor.common.model.KnowledgeType;
+import io.aria.conductor.common.model.Sensitivity;
 import io.aria.conductor.knowledge.dto.*;
 import io.aria.conductor.knowledge.service.KnowledgeService;
 import jakarta.validation.Valid;
@@ -37,8 +38,9 @@ public class KnowledgeController {
     @GetMapping
     public ResponseEntity<List<KnowledgeItemResponse>> listKnowledge(
             @RequestParam(required = false) KnowledgeType type,
-            @RequestParam(required = false) KnowledgeStatus status) {
-        List<KnowledgeItemResponse> response = knowledgeService.listKnowledge(type, status);
+            @RequestParam(required = false) KnowledgeStatus status,
+            @RequestParam(required = false) Sensitivity sensitivity) {
+        List<KnowledgeItemResponse> response = knowledgeService.listKnowledge(type, status, sensitivity);
         return ResponseEntity.ok(response);
     }
 

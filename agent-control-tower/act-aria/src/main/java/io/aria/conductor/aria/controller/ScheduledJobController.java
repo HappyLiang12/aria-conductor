@@ -50,4 +50,9 @@ public class ScheduledJobController {
     public ResponseEntity<ScheduledJobDto> resume(@PathVariable String id) {
         return ResponseEntity.ok(scheduledJobService.resume(id));
     }
+
+    @PostMapping("/{id}/trigger")
+    public ResponseEntity<java.util.Map<String, Object>> trigger(@PathVariable String id) {
+        return ResponseEntity.ok(scheduledJobService.triggerNow(id));
+    }
 }

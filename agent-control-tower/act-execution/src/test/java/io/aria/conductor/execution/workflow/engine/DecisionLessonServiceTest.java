@@ -54,12 +54,12 @@ class DecisionLessonServiceTest {
         when(promotionPort.promoteVerifiedLesson(any())).thenReturn(Optional.of(factId));
 
         DecisionLesson lesson = service.recordFromDecision(approvalId, runId, "homelab-uat",
-                "DENIED", "Never merge without a passing QA run");
+                "REJECTED", "Never merge without a passing QA run");
 
         assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_VERIFIED);
         assertThat(lesson.getMemoryFactId()).isEqualTo(factId.toString());
         assertThat(lesson.getRuleSummary()).isEqualTo("Never merge without a passing QA run");
-        assertThat(lesson.getUserDecision()).isEqualTo("DENIED");
+        assertThat(lesson.getUserDecision()).isEqualTo("REJECTED");
         assertThat(lesson.getUserComment()).isEqualTo("Never merge without a passing QA run");
         assertThat(lesson.getDecisionId()).isEqualTo(approvalId.toString());
         assertThat(lesson.getWorkflowRunId()).isEqualTo(runId.toString());
@@ -73,10 +73,10 @@ class DecisionLessonServiceTest {
         when(lessons.findByDomainOrderByHitCountDesc("general")).thenReturn(List.of());
 
         DecisionLesson lesson = service.recordFromDecision(UUID.randomUUID(), null,
-                "  ", "DENIED", "   ");
+                "  ", "REJECTED", "   ");
 
         assertThat(lesson.getDomain()).isEqualTo(DecisionLessonService.DOMAIN_GENERAL);
-        assertThat(lesson.getRuleSummary()).isEqualTo("DENIED");
+        assertThat(lesson.getRuleSummary()).isEqualTo("REJECTED");
         assertThat(lesson.getWorkflowRunId()).isNull();
     }
 
@@ -100,7 +100,7 @@ class DecisionLessonServiceTest {
         when(definitions.findBySlugOrderByVersionDesc("homelab-uat")).thenReturn(List.of(active));
 
         service.recordFromDecision(UUID.randomUUID(), UUID.randomUUID(), "homelab-uat",
-                "DENIED", "Never merge without a passing QA run");
+                "REJECTED", "Never merge without a passing QA run");
 
         verify(definitionService).createDraft(eq("homelab-uat"), eq("Homelab UAT"),
                 contains("Never merge without a passing QA run"), eq(WorkflowDefinition.Category.DEV),
@@ -112,7 +112,7 @@ class DecisionLessonServiceTest {
         when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of(
                 lesson("CANDIDATE", "One lesson")));
 
-        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "DENIED", "One lesson");
+        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "REJECTED", "One lesson");
 
         verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
     }
@@ -144,7 +144,7 @@ class DecisionLessonServiceTest {
         when(definitions.findBySlugOrderByVersionDesc("homelab-uat"))
                 .thenReturn(List.of(draft, active));
 
-        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "DENIED", "Rule two");
+        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "REJECTED", "Rule two");
 
         verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
     }
@@ -156,7 +156,7 @@ class DecisionLessonServiceTest {
                 lesson("DISMISSED", "Rejected rule one"),
                 lesson("DISMISSED", "Rejected rule two")));
 
-        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "DENIED", "Kept rule");
+        service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "REJECTED", "Kept rule");
 
         verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
     }
@@ -168,7 +168,7 @@ class DecisionLessonServiceTest {
         when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of());
 
         DecisionLesson lesson = withoutMemory.recordFromDecision(UUID.randomUUID(), null,
-                "homelab-uat", "DENIED", "Keep the rule");
+                "homelab-uat", "REJECTED", "Keep the rule");
 
         assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
         assertThat(lesson.getMemoryFactId()).isNull();
@@ -182,7 +182,7 @@ class DecisionLessonServiceTest {
                 .thenThrow(new RuntimeException("memory unavailable"));
 
         DecisionLesson lesson = service.recordFromDecision(UUID.randomUUID(), null,
-                "homelab-uat", "DENIED", "Keep the rule");
+                "homelab-uat", "REJECTED", "Keep the rule");
 
         assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
         assertThat(lesson.getMemoryFactId()).isNull();
@@ -259,7 +259,7 @@ class DecisionLessonServiceTest {
         return DecisionLesson.builder()
                 .id(UUID.randomUUID().toString())
                 .domain("homelab-uat")
-                .userDecision("DENIED")
+                .userDecision("REJECTED")
                 .ruleSummary(rule)
                 .status(status)
                 .hitCount(1)
@@ -270,7 +270,7 @@ class DecisionLessonServiceTest {
         return DecisionLesson.builder()
                 .id(id)
                 .domain("homelab-uat")
-                .userDecision("DENIED")
+                .userDecision("REJECTED")
                 .ruleSummary("rule")
                 .status(status)
                 .hitCount(1)

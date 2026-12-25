@@ -127,6 +127,12 @@ public class KnowledgeService {
 
     @Transactional(readOnly = true)
     public List<KnowledgeItemResponse> listKnowledge(KnowledgeType type, KnowledgeStatus status) {
+        return listKnowledge(type, status, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<KnowledgeItemResponse> listKnowledge(KnowledgeType type, KnowledgeStatus status,
+                                                     Sensitivity sensitivity) {
         List<KnowledgeItem> items;
         if (type != null && status != null) {
             items = itemRepository.findByTypeAndStatus(type, status);
@@ -137,7 +143,10 @@ public class KnowledgeService {
         } else {
             items = itemRepository.findAll();
         }
-        return items.stream().map(this::toResponseWithLatestVersion).toList();
+        return items.stream()
+                .filter(item -> sensitivity == null || sensitivity == item.getSensitivity())
+                .map(this::toResponseWithLatestVersion)
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -270,7 +279,8 @@ public class KnowledgeService {
             KnowledgeItem item = itemRepository.findById(id)
                     .orElseThrow(() -> new ResourceNotFoundException("KnowledgeItem", id));
 
-            if (item.getStatus() != KnowledgeStatus.APPROVED) {
+            if (item.getStatus() != KnowledgeStatus.APPROVED
+                    && item.getStatus() != KnowledgeStatus.PENDING) {
                 throw new InvalidStateTransitionException("KnowledgeItem",
                         item.getStatus().name(), "RETIRED");
             }

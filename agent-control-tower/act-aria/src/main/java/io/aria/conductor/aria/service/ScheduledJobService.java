@@ -209,6 +209,19 @@ public class ScheduledJobService {
 
     @Transactional
     public void onFire(String id) {
+        trigger(id);
+    }
+
+    /**
+     * Triggers an existing job immediately on demand and returns its execution
+     * outcome as JSON-ready data.
+     */
+    @Transactional
+    public Map<String, Object> triggerNow(String id) {
+        return trigger(id);
+    }
+
+    private Map<String, Object> trigger(String id) {
         ScheduledJobEntity entity = jobRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("Job not found: " + id));
         Instant now = Instant.now();
@@ -216,33 +229,53 @@ public class ScheduledJobService {
         entity.setUpdatedAt(now);
         jobRepository.save(entity);
 
-        if (TARGET_WORKFLOW.equalsIgnoreCase(entity.getTargetType())) {
-            triggerWorkflow(entity);
-            return;
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("jobId", id);
+        result.put("firedAt", now);
+        String targetType = entity.getTargetType() == null || entity.getTargetType().isBlank()
+                ? TARGET_NOTIFICATION : entity.getTargetType();
+        result.put("targetType", targetType);
+
+        if (TARGET_WORKFLOW.equalsIgnoreCase(targetType)) {
+            WorkflowTriggerOutcome outcome = triggerWorkflow(entity);
+            result.put("status", outcome.success() ? "TRIGGERED" : "FAILED");
+            if (outcome.runId() != null) {
+                result.put("runId", outcome.runId());
+            }
+            if (outcome.reason() != null) {
+                result.put("error", outcome.reason());
+            }
+            return result;
         }
-        notificationService.create(categoryOf(entity),
+        var notification = notificationService.create(categoryOf(entity),
                 entity.getNotificationTitle(),
                 entity.getNotificationBody(),
                 "JOB", id, id);
+        result.put("status", "TRIGGERED");
+        if (notification != null && notification.id() != null) {
+            result.put("notificationId", notification.id());
+        }
+        return result;
     }
 
-    private void triggerWorkflow(ScheduledJobEntity entity) {
+    private WorkflowTriggerOutcome triggerWorkflow(ScheduledJobEntity entity) {
         String slug = trimToNull(entity.getWorkflowSlug());
         String category = categoryOf(entity);
         if (slug == null) {
             notifyWorkflowFailure(entity, category, "(missing workflow slug)", null);
-            return;
+            return new WorkflowTriggerOutcome(false, null, "missing workflow slug");
         }
         Map<String, Object> inputs;
         try {
             inputs = parseWorkflowInputs(entity.getWorkflowInputsJson());
         } catch (IllegalArgumentException e) {
             notifyWorkflowFailure(entity, category, slug, e.getMessage());
-            return;
+            return new WorkflowTriggerOutcome(false, null, e.getMessage());
         }
         if (workflowTriggerPort == null) {
-            notifyWorkflowFailure(entity, category, slug, "workflow trigger port is not configured");
-            return;
+            String reason = "workflow trigger port is not configured";
+            notifyWorkflowFailure(entity, category, slug, reason);
+            return new WorkflowTriggerOutcome(false, null, reason);
         }
         try {
             String runId = workflowTriggerPort.triggerWorkflow(slug, inputs, TRIGGER_SCHEDULED,
@@ -253,11 +286,16 @@ public class ScheduledJobService {
             String body = nonBlank(entity.getNotificationBody())
                     ? entity.getNotificationBody() + "\n" + detail : detail;
             notificationService.create(category, title, body, "JOB", entity.getId(), entity.getId());
+            return new WorkflowTriggerOutcome(true, runId, null);
         } catch (RuntimeException e) {
             log.warn("Scheduled job {} failed to trigger workflow {}: {}",
                     entity.getId(), slug, e.getClass().getSimpleName());
             notifyWorkflowFailure(entity, category, slug, safeMessage(e));
+            return new WorkflowTriggerOutcome(false, null, safeMessage(e));
         }
+    }
+
+    private record WorkflowTriggerOutcome(boolean success, String runId, String reason) {
     }
 
     private void notifyWorkflowFailure(ScheduledJobEntity entity, String category,

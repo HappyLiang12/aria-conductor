@@ -107,7 +107,9 @@ class KanbanServiceCreateValidationTest {
     void rejectsIneligibleDispatchTarget() {
         when(agentRepository.findById(AGENT_ID)).thenReturn(Optional.of(Agent.builder()
                 .id(AGENT_ID).name("Disabled").agentType(AgentType.ADK)
-                .healthStatus(HealthStatus.HEALTHY).pickupEnabled(Boolean.FALSE).build()));
+                .healthStatus(HealthStatus.HEALTHY).pickupEnabled(Boolean.FALSE)
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-agent").build()));
 
         assertThatThrownBy(() -> service.create(CreateKanbanItemRequest.builder()
                 .title("dispatch intent").linkedAgentId(AGENT_ID.toString()).build()))
@@ -139,7 +141,9 @@ class KanbanServiceCreateValidationTest {
     void acceptsEligibleDispatchTarget() {
         when(agentRepository.findById(AGENT_ID)).thenReturn(Optional.of(Agent.builder()
                 .id(AGENT_ID).name("Worker").agentType(AgentType.ADK)
-                .healthStatus(HealthStatus.HEALTHY).pickupEnabled(Boolean.TRUE).build()));
+                .healthStatus(HealthStatus.HEALTHY).pickupEnabled(Boolean.TRUE)
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-agent").build()));
 
         KanbanItem item = service.create(CreateKanbanItemRequest.builder()
                 .title("dispatch intent").linkedAgentId(AGENT_ID.toString()).build());

@@ -1,12 +1,17 @@
 package io.aria.conductor.execution.kanban;
 
+import io.aria.conductor.agent.eligibility.AgentPickupEligibility;
+import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.common.event.KanbanItemCreatedEvent;
+import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.HealthStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -20,14 +25,16 @@ class KanbanAutoDispatchListenerTest {
 
     private KanbanRepository kanbanRepository;
     private KanbanTransitionService kanbanTransitionService;
+    private AgentRepository agentRepository;
     private KanbanAutoDispatchListener listener;
 
     @BeforeEach
     void setUp() {
         kanbanRepository = mock(KanbanRepository.class);
         kanbanTransitionService = mock(KanbanTransitionService.class);
+        agentRepository = mock(AgentRepository.class);
         listener = new KanbanAutoDispatchListener(kanbanRepository, kanbanTransitionService,
-                transactionManager(), Runnable::run);
+                agentRepository, new AgentPickupEligibility(), transactionManager(), Runnable::run);
     }
 
     /** The attempt's own transaction boundary is covered end to end by KanbanListenerTransactionTest. */
@@ -84,6 +91,25 @@ class KanbanAutoDispatchListenerTest {
         listener.onKanbanItemCreated(created("c3"));
 
         verify(kanbanTransitionService, never()).dispatch(any(), any());
+    }
+
+    @Test
+    void linkedAgentWithoutRuntimeConfigIsNotAutoDispatched() {
+        UUID agentId = UUID.fromString("22222222-2222-2222-2222-222222222222");
+        KanbanItem card = KanbanItem.builder().id("c7").title("t")
+                .status(KanbanStatus.TODO).linkedAgentId(agentId.toString()).build();
+        when(kanbanRepository.findById("c7")).thenReturn(Optional.of(card));
+        when(agentRepository.findById(agentId)).thenReturn(Optional.of(Agent.builder()
+                .id(agentId).name("SDD BA Agent").healthStatus(HealthStatus.HEALTHY)
+                .pickupEnabled(Boolean.TRUE).build()));
+
+        listener.onKanbanItemCreated(created("c7"));
+
+        verify(kanbanTransitionService, never()).dispatch(any(), any());
+        verify(kanbanRepository).save(argThat(item ->
+                item.getLastError() != null
+                        && item.getLastError().contains("MISSING_EXECUTION_MODE")
+                        && item.getLastError().contains("MISSING_ORCA_AGENT_ID")));
     }
 
     @Test

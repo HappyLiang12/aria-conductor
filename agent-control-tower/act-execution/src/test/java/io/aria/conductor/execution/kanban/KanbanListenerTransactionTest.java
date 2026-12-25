@@ -83,9 +83,11 @@ class KanbanListenerTransactionTest {
         @Bean
         KanbanAutoDispatchListener kanbanAutoDispatchListener(KanbanRepository kanbanRepository,
                                                              KanbanTransitionService kanbanTransitionService,
+                                                             AgentRepository agentRepository,
+                                                             AgentPickupEligibility agentPickupEligibility,
                                                              PlatformTransactionManager transactionManager) {
-            return new KanbanAutoDispatchListener(kanbanRepository, kanbanTransitionService, transactionManager,
-                    Runnable::run);
+            return new KanbanAutoDispatchListener(kanbanRepository, kanbanTransitionService,
+                    agentRepository, agentPickupEligibility, transactionManager, Runnable::run);
         }
 
         @Bean
@@ -216,6 +218,8 @@ class KanbanListenerTransactionTest {
                 .description("listener transaction test").agentType(AgentType.ADK).role("tester")
                 .model("gpt-4o-mini").provider("openai").config("{}")
                 .pickupEnabled(pickupEnabled).healthStatus(HealthStatus.HEALTHY)
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-agent")
                 .createdAt(Instant.now()).build();
     }
 }

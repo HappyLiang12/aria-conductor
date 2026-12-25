@@ -1,11 +1,14 @@
 package io.aria.conductor.app;
 
 import io.aria.conductor.app.starter.StarterWorkflowInitializer;
+import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
 import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
+import io.aria.conductor.execution.workflow.engine.WorkflowDefinitionService;
 import io.aria.conductor.mcp.tools.DynamicWorkflowTools;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.context.ApplicationContext;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -29,7 +32,13 @@ class DecisionLearningIntegrationTest extends BaseH2IntegrationTest {
     TestRestTemplate restTemplate;
 
     @Autowired
-    StarterWorkflowInitializer starterInitializer;
+    ApplicationContext applicationContext;
+
+    @Autowired
+    WorkflowDefinitionRepository definitionRepository;
+
+    @Autowired
+    WorkflowDefinitionService definitionService;
 
     @Autowired
     DynamicWorkflowTools workflowTools;
@@ -64,7 +73,7 @@ class DecisionLearningIntegrationTest extends BaseH2IntegrationTest {
         Map<String, Object> verified = firstLesson("/api/v1/lessons?domain=" + slug
                 + "&status=VERIFIED", slug);
         assertThat(verified).containsEntry("ruleSummary", rule)
-                .containsEntry("userDecision", "DENIED")
+                .containsEntry("userDecision", "REJECTED")
                 .containsEntry("status", "VERIFIED");
         String memoryFactId = String.valueOf(verified.get("memoryFactId"));
         assertThat(memoryFactId).isNotBlank().isNotEqualTo("null");
@@ -77,7 +86,20 @@ class DecisionLearningIntegrationTest extends BaseH2IntegrationTest {
     }
 
     @Test
-    void starterWorkflowTemplatesAreSeededValidatedAndIdempotent() {
+    void starterWorkflowTemplatesAreDisabledByDefaultAndSeedWhenExplicitlyEnabled() {
+        assertThat(applicationContext.getBeansOfType(StarterWorkflowInitializer.class))
+                .as("starter seeding is off by default")
+                .isEmpty();
+
+        ResponseEntity<List> beforeSeed = restTemplate.getForEntity(
+                "/api/v1/workflows/definitions?status=ACTIVE", List.class);
+        assertThat(beforeSeed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        List<Map<String, Object>> beforeActive = beforeSeed.getBody();
+        assertThat(beforeActive).extracting(definition -> definition.get("slug"))
+                .doesNotContain("pa-daily-brief", "sdd-homelab-uat", "factory-3d-print");
+
+        StarterWorkflowInitializer starterInitializer =
+                new StarterWorkflowInitializer(definitionRepository, definitionService);
         assertThat(starterInitializer.seed()).isEqualTo(3);
         assertThat(starterInitializer.seed()).isZero();
 

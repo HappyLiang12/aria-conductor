@@ -38,8 +38,8 @@
 # the sandbox. The deterministic guarantees live in the Java tests.
 #
 # Prerequisites:
-#   pwsh -NoProfile -File scripts/start.ps1 -Mode local -NonInteractive
-#   (backend :8080, OpenSandbox :8090, .env populated with a working LLM key)
+#   pwsh -NoProfile -File scripts/start.ps1 -NonInteractive
+#   (backend :8080, orca-runtime :19478, .env populated with a working LLM key)
 #
 # On the pinned agent: the picker falls back to its first eligible agent when the
 # pin matches nothing in the eligible pool, so scenario 1 asserts that the pin was
@@ -154,7 +154,7 @@ try {
     $null = Invoke-RestMethod -Method Get -Uri "$ApiUrl/api/v1/agents" -TimeoutSec 15
 } catch {
     Write-Output "FAILURE: the backend is not reachable at $ApiUrl ($($_.Exception.Message))"
-    Write-Output "Start the stack first: pwsh -NoProfile -File scripts/start.ps1 -Mode local -NonInteractive"
+    Write-Output "Start the stack first: pwsh -NoProfile -File scripts/start.ps1 -NonInteractive"
     exit 1
 }
 

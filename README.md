@@ -128,8 +128,9 @@ running mode. Stop everything with:
 .\scripts\stop.ps1
 ```
 
-`stop.ps1` runs `compose stop orca-runtime` (never `down -v`), so the volumes (`orca_qoder`,
-`orca_profile`, `orca_opencode_config`, `orca_opencode_data`, `mariadb_data`) are preserved.
+`stop.ps1` runs `compose stop orca-runtime` (never `down -v`), so the volumes (`mariadb_data`,
+`knowledge_data`, `aria_workspaces`, `orca_workspaces`, `orca_profile`, `orca_qoder`,
+`orca_opencode_config`, `orca_opencode_data`) are preserved.
 
 Or start the services individually:
 
@@ -400,35 +401,28 @@ docker build -t aria-orca-runtime ./orca-runtime
 | `ARIA_ORCA_ENDPOINT` | `http://127.0.0.1:19478` (local) / `http://orca-runtime:19478` (compose) | Orca runtime control API endpoint |
 | `ARIA_ORCA_MCP_URL` | `http://aria-backend:8080/mcp` (compose) | MCP URL the runtime uses to reach the backend |
 | `ARIA_ORCA_API_URL` | derived from MCP URL | Backend base URL handed to the runtime for uploads/events |
-| `ORCA_BRIDGE_TOKEN` | — (empty = no auth) | Bearer token protecting `/api/*`, `/capabilities`, `/pair`, `/monitor` on the runtime |
+| `ORCA_BRIDGE_TOKEN` | — | Required non-empty bearer token protecting `/api/*`, `/capabilities`, `/pair`, `/monitor` on the runtime unless `ORCA_ALLOW_INSECURE_LOCAL=true` |
+| `ORCA_ALLOW_INSECURE_LOCAL` | `false` (compose) | Set `true` only for local dev when `ORCA_BRIDGE_TOKEN` is unset; compose defaults to `false` (fail-closed) |
 | `ORCA_RUNTIME_PORT` | `19478` | Host port published for the runtime control API |
 | `ORCAD_PORT` | `19477` | Port the Orca daemon (`orcad`) listens on |
 | `ORCAD_BIND_HOST` | `127.0.0.1` | Host interface the Orca daemon port is published on (use `0.0.0.0` for LAN/device pairing) |
 | `ORCA_PAIRING_ADDRESS` | — | Default `host` or `host:port` used by `POST /pair` when the request omits one |
+| `ARIA_BIND_HOST` | `127.0.0.1` | Host interface the frontend port is published on (`docker-compose.yml`; loopback only by default) |
 | `DEEPSEEK_API_KEY` | — | Optional alias/credential for DeepSeek-backed runs |
-| `ARIA_OPERATOR_BEARER_TOKEN` | — | Operator credential for CI and remote/non-loopback deployments: a request that presents it as a Bearer credential is the operator. Local/loopback deployments need no token — the dashboard is authorized automatically |
-| `ARIA_OPERATOR_TRUSTED_PROXIES` | — | Comma-separated exact peer addresses whose `X-Forwarded-For` is honored (rightmost entry wins). Exact match only: no CIDR, no hostnames. Only relevant to proxied containerized deployments — see the note below |
+| `PACK_CREDENTIAL_KEY` | — | AES-256 key for encrypting pack credentials at rest; required (non-blank) on the `mariadb` production profile (fail-closed) |
 | `DB_HOST` | `mariadb` | Database host (Docker) |
 | `DB_PORT` | `3306` | Database port |
 | `DB_NAME` | `aria_conductor` | Database name |
 | `CONTAINER_RUNTIME` | auto-detect | Container runtime: `docker` or `podman`. Unset: `scripts/start.ps1` prefers podman, the Linux/macOS `.sh` scripts auto-detect docker first; an explicit value always wins |
 
-#### Operator authority and the Qoder credential
+#### Local-operator posture and the Qoder credential
 
-- **Local/loopback deployments** (the default `scripts/start-backend.ps1` / dev flow): no operator
-  token needed. An anonymous request from `127.0.0.1`/`::1` is the local operator, so the dashboard
-  is authorized automatically.
-- **CI and remote/non-loopback deployments**: set `ARIA_OPERATOR_BEARER_TOKEN`; a request that
-  presents it as a Bearer credential is the operator.
-- **Proxied containerized deployments** (`docker compose`): the frontend nginx proxies `/api` to the
-  backend, so the backend's direct peer is the frontend container, not the browser. Docker assigns
-  that container a dynamic IP, and `ARIA_OPERATOR_TRUSTED_PROXIES` matches exact peer addresses only
-  (no CIDR, no service names), so the compose stack does not grant loopback-style authority to
-  forwarded browser sessions out of the box. Practical paths: run the operator's browser against a
-  non-containerized backend (loopback auto-authority applies), pin a static IP for the frontend and
-  list that exact IP in `ARIA_OPERATOR_TRUSTED_PROXIES` (the forwarded client address then depends
-  on the container runtime's NAT and is typically not loopback — verify against your setup), or use
-  `ARIA_OPERATOR_BEARER_TOKEN` for non-dashboard clients.
+- **Phase 1 local-operator posture**: Phase 1 removed human authentication. Every `/api/v1/**`
+  REST endpoint and every MCP tool executes directly as the local operator — the dashboard and
+  REST API require no operator token. MCP tool execution is governed by the unified approval
+  policy (`aria.approvals.default-mode`, default `AUTO`). Do not expose a default deployment to
+  untrusted networks or the public internet; run it on loopback or behind your own authenticating
+  reverse proxy.
 - **Qoder credential**: authenticate `qodercli` once inside `aria-orca-runtime` with
   `docker exec -it -u orca aria-orca-runtime qodercli`. The session is stored in the
   `/home/orca/.qoder` path backed by the `orca_qoder` volume, so it survives container restarts
@@ -449,12 +443,12 @@ for AI agents (module `act-mcp`; there is no separate MCP process to run):
 - **Orca runtime sessions**: the runtime receives `ARIA_ORCA_MCP_URL` (compose defaults it to
   `http://aria-backend:8080/mcp`) and attaches it to OpenCode sessions.
 - **External agents**: point any MCP client at `http://<host>:8080/mcp`.
-- **Auth**: `ARIA_MCP_AUTH_MODE=none` (default — no external credential is required and no static token is configured; a run-owned core still receives a run-scoped worker token from the platform-MCP wiring, so it is refused by the ten operator-only tools as a worker; every tool call is audit-logged), `token` (a legacy static bearer authenticates external clients; set `ARIA_MCP_TOKEN`; a run-owned core is not wired in this mode), or `actor` (every request must carry a verifiable credential — the operator bearer credential `aria.operator.bearer-token` or a run-scoped worker token).
-- **Operator-only tools**: the ten `OPERATOR_ONLY` tools (approval decisions, memory-proposal decisions, housekeeping execute, provider credential changes, agent deletion, …) are reachable only with an operator credential — `actor` mode, or `none` mode with that credential presented. In `token` mode the filter accepts only its static token (an operator bearer is answered 401) and that token identifies no actor, so those ten refuse every caller there.
+- **Access and governance**: Phase 1 removed human authentication. MCP calls execute directly as
+  the local operator and are governed by the unified approval policy (`aria.approvals.default-mode`,
+  default `AUTO`); every tool call is audit-logged. Any client that can reach the port has the
+  same trust level as the open REST API — do not expose the endpoint to untrusted networks.
 - **Debug**: `ARIA_MCP_DEBUG=true` logs a tool error's cause with its full stack in the server log (server-side only — a tool error response is always exactly the `ok`/`errorType`/`message` envelope; default true on the h2 dev profile).
 - **Disable**: `ARIA_MCP_ENABLED=false` (the `test` profile disables it by default).
-
-> Exposure note: with the default `none` auth mode, any client that can reach the port can call the worker and read-only tools — the same trust level as the open REST API — and the ten operator-only tools refuse it when it presents no credential. `actor` mode is the mode in which every tool class is reachable with the right credential; prefer it for shared networks.
 
 ## API Documentation
 

@@ -7,7 +7,7 @@ import path from 'node:path';
 
 const ORCA_IDE = process.env.ORCA_IDE_BIN || '/opt/orca-server/bin/orca-ide';
 const EXPECTED_VERSION = '1.4.318';
-const REQUIRED_FLAGS = ['--agent', '--worktree', '--prompt', '--model', '--effort', '--json', '--terminal'];
+const REQUIRED_FLAGS = ['--agent', '--worktree', '--prompt', '--model', '--effort', '--json', '--terminal', '--screen'];
 const HELP_COMMANDS = [
   ['agent', 'launch', '--help'],
   ['terminal', 'read', '--help'],
@@ -186,7 +186,7 @@ async function main() {
     let lastReadError = '';
     const readDeadline = Date.now() + 5000;
     while (Date.now() < readDeadline) {
-      const readResult = run(['terminal', 'read', '--terminal', handle, '--json'], {
+      const readResult = run(['terminal', 'read', '--terminal', handle, '--screen', '--json'], {
         timeout: 15000,
         cwd: workspace,
       });

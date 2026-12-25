@@ -174,12 +174,19 @@ function main() {
     const handle = valueAfter('--terminal');
     if (!handle) failJson('invalid_argument', 'terminal read requires --terminal <handle>');
     if (args.includes('--id')) failJson('invalid_argument', 'terminal read does not accept --id');
+    const screen = args.includes('--screen');
+    if (screen && FLAGS.FAKE_SCREEN === 'unsupported') {
+      failJson('unsupported_flag', 'terminal read --screen is not supported by this orca-ide');
+    }
     const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
     const count = nextCount('terminal-read-count');
     const status = count >= completeAfter ? 'exited' : 'running';
     let tail;
-    if (FLAGS.FAKE_TERMINAL_SCRIPT) {
-      const frames = JSON.parse(FLAGS.FAKE_TERMINAL_SCRIPT);
+    const script = !screen && FLAGS.FAKE_TERMINAL_SCROLLBACK
+      ? FLAGS.FAKE_TERMINAL_SCROLLBACK
+      : FLAGS.FAKE_TERMINAL_SCRIPT;
+    if (script) {
+      const frames = JSON.parse(script);
       const frame = frames.length ? frames[Math.min(count - 1, frames.length - 1)] : '';
       tail = String(frame).split('\\n');
     } else {
@@ -192,6 +199,7 @@ function main() {
         terminal: {
           handle,
           status,
+          source: screen ? 'screen' : 'stream',
           tail,
           nextCursor: 'cursor-' + count,
         },
@@ -706,7 +714,7 @@ test('POST /sessions native orcaAgentId launches the agent, reads terminal outpu
   const terminalReads = log.filter((args) => args[0] === 'terminal' && args[1] === 'read');
   assert.ok(terminalReads.length > 0);
   assert.deepEqual(terminalReads[0], [
-    'terminal', 'read', '--terminal', 'orca-sess-1', '--json',
+    'terminal', 'read', '--terminal', 'orca-sess-1', '--screen', '--json',
   ]);
   assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), false);
   const repoIndex = log.findIndex((args) => args[0] === 'repo' && args[1] === 'add');
@@ -775,7 +783,7 @@ test('POST /sessions native qoder agent uses terminal read and parses terminal t
   ]);
   const terminalRead = log.find((args) => args[0] === 'terminal' && args[1] === 'read');
   assert.deepEqual(terminalRead, [
-    'terminal', 'read', '--terminal', 'orca-sess-qoder', '--json',
+    'terminal', 'read', '--terminal', 'orca-sess-qoder', '--screen', '--json',
   ]);
   assert.equal(log.some((args) => args[0] === 'agent' && args[1] === 'read'), false);
   assert.equal(fs.existsSync(path.join(runtime.workspaceFor(runId), '.aria-run-env.json')), false);
@@ -980,6 +988,44 @@ const QODER_AUTHENTICATED_TRANSCRIPT = [
   ...QODER_TRUST_PROMPT_TRANSCRIPT.split('\n'),
   '▪ LOCAL-QODER-OK-7712',
   '⎿ Stop hook error: Security: Blocked execution of hook (system) in untrusted folder',
+].join('\n');
+
+const QODER_SCREEN_TRANSCRIPT = [
+  '   ██████                                      ╭─ Tips for getting started ───────────────────────────────────╮',
+  ' ██      ██                                    │ 1. Use AGENTS.md files to customize interactions             │',
+  ' ██  ██  ██  Qoder CLI v1.2.2                  │ 2. /help for more information                                │',
+  ' ██    ██                                      │ 3. Ask coding questions, edit code or run commands           │',
+  '   ████  ██  Signed in Personal Access Token   │ 4. Be specific for the best results                          │',
+  '                                              ╰──────────────────────────────────────────────────────────────╯',
+  '> Output exactly PROBE-SCREEN-OK-1234 and nothing else. Do not run any tools.',
+  'Thinking',
+  '│ The user wants me to output exactly "PROBE-SCREEN-OK-1234" and nothing else, without running any tools.',
+  '▪ PROBE-SCREEN-OK-1234',
+  '                                                                                                       ? for shortcuts',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  'YOLO Shift+Tab to Auto Mode                                                                                  23 skills',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  '*   Type your message or @path/to/file',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  'DeepSeek-Flash (DeepSeek) Model · Max · 1M context · ctx ░░░░░░░░░░ 2% · /orca-workspaces/runs/probe-qoder-YjtPy0',
+].join('\n');
+
+const QODER_SCROLLBACK_FRAGMENTS = '─ ─ - ✗ Automatic update failed: network unreachable';
+
+const QODER_MULTI_STEP_ACTIVE_TRANSCRIPT = [
+  '> Create hello_aria.txt',
+  '▪ I will create hello_aria.txt',
+  '  ⠋ Running command…',
+  '  esc to interrupt',
+].join('\n');
+
+const QODER_MULTI_STEP_DONE_TRANSCRIPT = [
+  '> Create hello_aria.txt',
+  '▪ I will create hello_aria.txt',
+  'Thinking',
+  '▪ DONE-QODER-4021',
+  '                                                                                                       ? for shortcuts',
+  '*   Type your message or @path/to/file',
 ].join('\n');
 
 function opencodeInterimFrame(thoughtMs) {
@@ -1204,6 +1250,127 @@ test('native qoder auth failure takes precedence over the trust prompt and compl
   );
 });
 
+test('native qoder TUI reads the rendered screen with --screen and completes on the live v1.2.2 transcript', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-screen',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_SCREEN_TRANSCRIPT]),
+      FAKE_TERMINAL_SCROLLBACK: QODER_SCROLLBACK_FRAGMENTS,
+      ORCA_TURN_TIMEOUT_MS: '2500',
+    },
+  });
+  const runId = 'run-qoder-screen';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Output exactly PROBE-SCREEN-OK-1234 and nothing else. Do not run any tools.',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-qoder-screen');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder screen session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /PROBE-SCREEN-OK-1234/);
+
+  const log = runtime.readLog();
+  const terminalReads = log.filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.ok(terminalReads.length >= 2, `expected at least 2 polls, got ${terminalReads.length}`);
+  assert.deepEqual(terminalReads[0], [
+    'terminal', 'read', '--terminal', 'orca-sess-qoder-screen', '--screen', '--json',
+  ]);
+  assert.equal(
+    terminalReads.some((args) => !args.includes('--screen')),
+    false,
+    'plain terminal read must not be used when --screen succeeds',
+  );
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-qoder-screen', '--json']);
+});
+
+test('native qoder TUI falls back to plain terminal read only after --screen is rejected', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-screen-fallback',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_SCREEN: 'unsupported',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_SCREEN_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-screen-fallback';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Output exactly PROBE-SCREEN-OK-1234 and nothing else.',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder fallback session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /PROBE-SCREEN-OK-1234/);
+
+  const terminalReads = runtime.readLog()
+    .filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.deepEqual(terminalReads[0], [
+    'terminal', 'read', '--terminal', 'orca-sess-qoder-screen-fallback', '--screen', '--json',
+  ]);
+  assert.deepEqual(terminalReads[1], [
+    'terminal', 'read', '--terminal', 'orca-sess-qoder-screen-fallback', '--json',
+  ]);
+});
+
+test('native qoder TUI does not complete on an active tool step and completes once the screen is idle', async (t) => {
+  const frames = [
+    QODER_MULTI_STEP_ACTIVE_TRANSCRIPT,
+    QODER_MULTI_STEP_ACTIVE_TRANSCRIPT,
+    QODER_MULTI_STEP_DONE_TRANSCRIPT,
+  ];
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-multistep',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify(frames),
+      FAKE_TERMINAL_SCROLLBACK: QODER_SCROLLBACK_FRAGMENTS,
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-multistep';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Create hello_aria.txt',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder multistep finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.match(finished.outputText, /DONE-QODER-4021/);
+  const terminalReads = runtime.readLog()
+    .filter((args) => args[0] === 'terminal' && args[1] === 'read');
+  assert.ok(terminalReads.length >= 4, `expected polling past active frames, got ${terminalReads.length}`);
+});
+
 test('detectQoderTrustPrompt recognizes the qoder folder trust prompt and ignores other agents', async () => {
   const { detectQoderTrustPrompt } = await import('./native-detection.mjs');
   assert.equal(typeof detectQoderTrustPrompt, 'function');
@@ -1233,6 +1400,15 @@ test('detectQoderTurnComplete recognizes a settled response line and ignores act
   assert.equal(detectQoderTurnComplete('unrelated output', 'qoder'), false);
   assert.equal(detectQoderTurnComplete('', 'qoder'), false);
   assert.equal(detectQoderTurnComplete(QODER_AUTHENTICATED_TRANSCRIPT, 'opencode'), false);
+});
+
+test('detectQoderTurnComplete matches the live --screen transcript with Thinking above the response', async () => {
+  const { detectQoderTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(detectQoderTurnComplete(QODER_SCREEN_TRANSCRIPT, 'qoder'), true);
+  assert.equal(detectQoderTurnComplete(QODER_MULTI_STEP_DONE_TRANSCRIPT, 'qoder'), true);
+  assert.equal(detectQoderTurnComplete(QODER_MULTI_STEP_ACTIVE_TRANSCRIPT, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(`${QODER_SCREEN_TRANSCRIPT}\n⠋ Generating…`, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(`${QODER_SCREEN_TRANSCRIPT}\nesc to interrupt`, 'qoder'), false);
 });
 
 test('detectTerminalAuthFailure recognizes the qoder banner case-insensitively and ignores healthy output', async () => {

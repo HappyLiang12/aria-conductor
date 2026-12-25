@@ -587,7 +587,7 @@ export function MemoryPage() {
   const decideFailure = decideMut.error;
 
   return (
-    <div className="view-zone memory-page mx-auto max-w-[1400px] space-y-4 p-4" data-view="memory">
+    <div className="view-zone memory-page mx-auto max-w-[1400px] space-y-4 p-4 pb-24" data-view="memory">
       <PageHeader
         title="Memory"
         description="Governed long-term memory — entities, facts and the proposals awaiting your decision."

@@ -622,18 +622,18 @@ export function RunsPage() {
           <div className="table-wrapper min-w-0 max-w-full overflow-x-auto rounded-md border border-border">
             <table className="data-table w-full min-w-[880px] table-auto border-collapse text-sm" aria-label="Run history">
               <colgroup>
-                <col style={{ width: '14%' }} />
+                <col style={{ width: '18%' }} />
                 <col style={{ width: '10%' }} />
                 <col style={{ width: '9%' }} />
                 <col style={{ width: '6%' }} />
                 <col style={{ width: '7%' }} />
                 <col style={{ width: '12%' }} />
                 <col style={{ width: '7%' }} />
-                <col style={{ width: '35%' }} />
+                <col style={{ width: '31%' }} />
               </colgroup>
               <thead>
                 <tr>
-                  <th className={TH_CLASS}>Agent</th>
+                  <th className={`${TH_CLASS} min-w-[160px] whitespace-nowrap`}>Agent</th>
                   <th className={TH_CLASS}>Runtime</th>
                   <th className={TH_CLASS}>Status</th>
                   <th className={TH_CLASS}>Iterations</th>
@@ -651,7 +651,7 @@ export function RunsPage() {
                       data-testid={`run-row-${run.id}`}
                       className={`${expandedRun === run.id ? 'row-expanded bg-primary/10' : 'hover:bg-muted/40'}${flashRunId === run.id ? ' ring-2 ring-primary ring-inset' : ''}`}
                     >
-                      <td className={`${TD_CLASS} max-w-0 truncate font-medium text-foreground`} title={agentNameOf(run.agentId)}>
+                      <td className={`${TD_CLASS} min-w-[160px] max-w-[220px] font-medium text-foreground`} title={agentNameOf(run.agentId)}>
                         <span className="block truncate">{agentNameOf(run.agentId)}</span>
                         {run.orcaSessionId && (
                           <span
@@ -815,6 +815,16 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                 </strong>
               </div>
             )}
+            <div className="detail-info-item flex items-center justify-between gap-2">
+              <span className="text-muted-foreground">Transcript</span>
+              <Link
+                to={`/chat?runId=${encodeURIComponent(runId)}`}
+                className={buttonVariants({ variant: 'outline', size: 'xs' })}
+                aria-label={`View transcript for ${agentName}`}
+              >
+                View transcript
+              </Link>
+            </div>
             {run.errorMessage && (
               <div className="detail-info-item error-detail block space-y-1">
                 <span className="text-muted-foreground">Error</span>

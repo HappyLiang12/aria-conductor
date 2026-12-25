@@ -57,10 +57,10 @@ const run = (id: string, status = 'COMPLETED') => ({
   conversationId: null,
 });
 
-function renderChat() {
+function renderChat(initialEntries: string[] = ['/chat']) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={initialEntries}>
       <QueryClientProvider client={qc}>
         <ChatPage />
       </QueryClientProvider>
@@ -76,11 +76,11 @@ beforeEach(() => {
 // agent-to-agent messaging, and small screens switch panes instead of squeezing
 // a 320px list beside the transcript.
 describe('ChatPage run conversations (Task 9)', () => {
-  it('titles the page as run conversations with honest participant copy', async () => {
+  it('titles the page as run transcripts with honest participant copy', async () => {
     renderChat();
 
     expect(
-      await screen.findByRole('heading', { name: 'Run conversations' }),
+      await screen.findByRole('heading', { name: 'Run transcripts' }),
     ).toBeInTheDocument();
     expect(
       screen.getByText('Operator and agent transcript for each run'),
@@ -139,10 +139,10 @@ describe('ChatPage run conversations (Task 9)', () => {
 
   // ARIA-F2 follow-up: the mobile shell flexes under the page heading instead
   // of hiding the heading and sizing the shell with a fixed viewport sum.
-  it('keeps the Run conversations heading visible on mobile', async () => {
+  it('keeps the Run transcripts heading visible on mobile', async () => {
     renderChat();
 
-    const heading = await screen.findByRole('heading', { name: 'Run conversations' });
+    const heading = await screen.findByRole('heading', { name: 'Run transcripts' });
     let hiddenOnMobile = false;
     for (let el: HTMLElement | null = heading; el; el = el.parentElement) {
       if (el.classList.contains('max-[900px]:hidden')) hiddenOnMobile = true;
@@ -304,6 +304,27 @@ describe('ChatPage run conversations (Task 9)', () => {
 
     expect(await screen.findByText(/Failed to load this transcript/)).toBeInTheDocument();
     expect(screen.queryByText(/No messages recorded yet/)).not.toBeInTheDocument();
+  });
+
+  it('opens the run named by ?runId= so a run transcript is deep-linkable', async () => {
+    const { getRunTrajectory } = await import('../../api/runs');
+    vi.mocked(getRunTrajectory).mockClear();
+    renderChat(['/chat?runId=2222bbbb-0000']);
+
+    await waitFor(() => expect(getRunTrajectory).toHaveBeenCalledWith('2222bbbb-0000'));
+    await waitFor(() => {
+      const active = document.querySelector('.chat-ch.active') as HTMLElement | null;
+      expect(active).not.toBeNull();
+      expect(active?.getAttribute('data-thread-id')).toBe('2222bbbb-0000');
+    });
+  });
+
+  it('points an empty transcript list to the Aria assistant', async () => {
+    runsData = [];
+    renderChat();
+
+    const cta = await screen.findByRole('link', { name: /open aria assistant/i });
+    expect(cta).toHaveAttribute('href', '/aria');
   });
 
   // ARIA-F8: an Aria-assistant run without a conversationId is a deleted-conversation

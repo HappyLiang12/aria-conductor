@@ -108,15 +108,16 @@ describe('ConnectionBanner', () => {
   });
 });
 
-function renderShell(subscribe = vi.fn(() => ({ unsubscribe: vi.fn() }))) {
+function renderShell(subscribe = vi.fn(() => ({ unsubscribe: vi.fn() })), initialEntry = '/') {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const result = render(
     <QueryClientProvider client={queryClient}>
       <WebSocketContext.Provider value={{ lastMessage: null, isConnected: true, subscribe }}>
-        <MemoryRouter initialEntries={['/']}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
             <Route element={<Layout />}>
               <Route index element={<p>page body</p>} />
+              <Route path="/aria" element={<p>aria body</p>} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -130,7 +131,7 @@ describe('Layout shell', () => {
   it('renders the page inside the new sidebar shell with the top bar KPIs', async () => {
     renderShell();
 
-    expect(document.querySelectorAll('.rail-btn[data-view]')).toHaveLength(12);
+    expect(document.querySelectorAll('.rail-btn[data-view]')).toHaveLength(11);
     expect(document.querySelector('.top-stack')).not.toBeNull();
     expect(screen.getByTestId('kpi-active-agents')).toBeInTheDocument();
     expect(screen.getByTestId('kpi-running-runs')).toBeInTheDocument();
@@ -140,6 +141,20 @@ describe('Layout shell', () => {
     const page = await screen.findByText('page body');
     // The page mounts inside the content region, not beside the shell.
     expect(page.closest('[data-slot="sidebar-inset"]')).not.toBeNull();
+  });
+
+  it('reserves bottom safe area on scrolling pages so the Aria FAB clears the last row', async () => {
+    renderShell();
+    await screen.findByText('page body');
+
+    expect(document.querySelector('.content')).toHaveClass('pb-24');
+  });
+
+  it('does not add document scroll padding to the full-height Aria chat', async () => {
+    renderShell(vi.fn(() => ({ unsubscribe: vi.fn() })), '/aria');
+    await screen.findByText('aria body');
+
+    expect(document.querySelector('.content')).not.toHaveClass('pb-24');
   });
 
   it('subscribes to ambient events exactly once', async () => {

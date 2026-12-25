@@ -7,6 +7,7 @@ import AriaApprovalCard from '../AriaApprovalCard';
 import AriaClarificationCard from '../AriaClarificationCard';
 import AriaProposalCard from '../AriaProposalCard';
 import { AriaMessage } from './AriaMessage';
+import { StagedProgress } from './StagedProgress';
 
 type ApprovalItem = Extract<PanelItem, { kind: 'approval' }>;
 type ClarificationItem = Extract<PanelItem, { kind: 'clarification' }>;
@@ -157,12 +158,8 @@ export function AriaThread({
             A
           </div>
           <div className="ai-msg-body flex min-w-0 flex-1 flex-col gap-1">
-            <div className="ai-msg-bubble ai-msg-bubble-thinking inline-flex max-w-[88%] items-center rounded-2xl border border-dashed border-border bg-muted/40 px-3 py-2">
-              <div className="typing-indicator flex items-center gap-1" aria-label="Aria is thinking">
-                <span className="typing-dot size-1.5 rounded-full bg-primary" />
-                <span className="typing-dot size-1.5 rounded-full bg-primary" />
-                <span className="typing-dot size-1.5 rounded-full bg-primary" />
-              </div>
+            <div className="ai-msg-bubble ai-msg-bubble-thinking inline-flex max-w-[88%] items-center">
+              <StagedProgress active={busy} />
             </div>
           </div>
         </div>

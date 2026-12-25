@@ -221,9 +221,31 @@ async function openPanel() {
 function lastOptions(call: number) {
   return mockStream.mock.calls[call][5] as {
     skillId?: string;
+    approvalMode?: string;
     attachments?: Array<{ filename: string; mimeType?: string }>;
   } | undefined;
 }
+
+describe('AriaPanel safe defaults and waiting feedback', () => {
+  it('starts a floating-panel turn in the safe ASK approval mode', async () => {
+    renderPanel();
+    const ta = await openPanel();
+    await userEvent.type(ta, 'safe by default{Enter}');
+
+    expect(mockStream).toHaveBeenCalledTimes(1);
+    expect(lastOptions(0)?.approvalMode).toBe('ASK');
+  });
+
+  it('shows staged progress while waiting for a reply', async () => {
+    mockStream.mockImplementation(() => new Promise<void>(() => {}));
+    renderPanel();
+    const ta = await openPanel();
+    fireEvent.change(ta, { target: { value: 'wait for me' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+
+    expect(await screen.findByText('Connecting…')).toBeInTheDocument();
+  });
+});
 
 beforeEach(() => {
   localStorage.clear();

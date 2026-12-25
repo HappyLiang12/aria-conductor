@@ -131,6 +131,22 @@ describe('RunsPage Orca metadata and token display', () => {
     expect(within(actionsCell).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  it('gives the Agent column enough width so agent names are not severely truncated at 1280px', async () => {
+    mockedListAgents.mockResolvedValue([
+      { id: 'a-1', name: 'ux-dev-opencode', role: 'dev', healthStatus: 'HEALTHY' } as never,
+    ]);
+    mockedListRuns.mockResolvedValue([runFixture() as never]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
+    const agentCell = within(row).getAllByRole('cell')[0];
+    expect(agentCell).toHaveClass('min-w-[160px]');
+    expect(agentCell).toHaveTextContent('ux-dev-opencode');
+
+    const agentHeader = screen.getByRole('columnheader', { name: 'Agent' });
+    expect(agentHeader).toHaveClass('min-w-[160px]', 'whitespace-nowrap');
+  });
+
   it('wraps actions and switches the detail pane to xl columns so 1280px viewports do not overflow', async () => {
     mockedListRuns.mockResolvedValue([runFixture() as never]);
     ui();

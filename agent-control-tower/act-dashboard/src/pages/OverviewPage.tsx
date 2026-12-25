@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ExecutiveSummary from '../components/ExecutiveSummary';
 import KanbanBoard from '../components/KanbanBoard';
 import AgentTeam from '../components/AgentTeam';
@@ -14,13 +15,103 @@ import { useDrawerContext } from '../components/DrawerContext';
 import { approveApproval, answerAsk, rejectApproval } from '../api/approvals';
 import { transitionKanbanItem } from '../api/kanban';
 import { openConfigure, presentError, type PresentedError } from '../api/errorPresentation';
+import { listRuns } from '../api/runs';
 import { useDecisionQueue, type DecisionRow } from '../hooks/useDecisionQueue';
 import { useAttentionQueue, type AttentionRow } from '../hooks/useAttentionQueue';
 import { allAuthoritative } from '../utils/queryState';
+import { Button } from '../components/ui/button';
+import { Card, CardContent } from '../components/ui/card';
 
 interface RowError {
   id: string;
   presented: PresentedError;
+}
+
+export const GETTING_STARTED_DISMISSED_KEY = 'aria.overview.getting-started-dismissed';
+
+function readGettingStartedDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(GETTING_STARTED_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function persistGettingStartedDismissed(): void {
+  try {
+    window.localStorage.setItem(GETTING_STARTED_DISMISSED_KEY, '1');
+  } catch {
+    // Storage unavailable (private mode / quota): dismissal holds for this session.
+  }
+}
+
+function GettingStartedCard({ onDismiss }: { onDismiss: () => void }) {
+  return (
+    <Card className="getting-started" data-testid="getting-started">
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2
+              id="getting-started-title"
+              className="text-[18px] leading-[26px] font-semibold text-foreground"
+            >
+              Getting started
+            </h2>
+            <p className="text-sm leading-[22px] text-muted-foreground">
+              Three steps to your first run.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Dismiss getting started"
+            onClick={onDismiss}
+          >
+            Dismiss
+          </Button>
+        </div>
+        <ol
+          aria-labelledby="getting-started-title"
+          className="grid list-decimal gap-2.5 pl-5 text-sm leading-[22px] sm:grid-cols-3"
+        >
+          <li className="min-w-0">
+            <Link
+              to="/aria"
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Chat with Aria
+            </Link>
+            <p className="text-xs leading-[18px] text-muted-foreground">
+              Ask a question or describe a task.
+            </p>
+          </li>
+          <li className="min-w-0">
+            <Link
+              to="/crew"
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Create an assistant
+            </Link>
+            <p className="text-xs leading-[18px] text-muted-foreground">
+              Add an agent with a role and an AI engine.
+            </p>
+          </li>
+          <li className="min-w-0">
+            <Link
+              to="/workflows"
+              className="font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Run a template workflow
+            </Link>
+            <p className="text-xs leading-[18px] text-muted-foreground">
+              Start from a pre-built flow and watch it run.
+            </p>
+          </li>
+        </ol>
+      </CardContent>
+    </Card>
+  );
 }
 
 /**
@@ -48,6 +139,23 @@ export default function OverviewPage() {
   const locked = Boolean(reviewId) || state.taskDrawer.open || queueHover || queueFocus;
   const decision = useDecisionQueue({ locked });
   const attention = useAttentionQueue({ locked });
+  const [gettingStartedDismissed, setGettingStartedDismissed] = useState(
+    readGettingStartedDismissed,
+  );
+  // First-run onboarding only appears after the runs read confirms zero runs;
+  // loading/error never flashes it as "empty".
+  const { data: runs, isSuccess: runsLoaded } = useQuery({
+    queryKey: ['runs-all'],
+    queryFn: listRuns,
+    refetchInterval: 30_000,
+  });
+  const showGettingStarted = !gettingStartedDismissed
+    && runsLoaded
+    && (runs?.length ?? 0) === 0;
+  const dismissGettingStarted = () => {
+    setGettingStartedDismissed(true);
+    persistGettingStartedDismissed();
+  };
 
   const invalidateDecision = () => {
     void queryClient.invalidateQueries({ queryKey: ['approvals'] });
@@ -172,6 +280,7 @@ export default function OverviewPage() {
             <ReviewWorkspace itemId={reviewId} />
           ) : (
             <>
+              {showGettingStarted && <GettingStartedCard onDismiss={dismissGettingStarted} />}
               <div
                 className="overview-queues flex min-w-0 flex-col gap-4"
                 onMouseEnter={() => setQueueHover(true)}

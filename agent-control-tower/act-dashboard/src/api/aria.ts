@@ -1,4 +1,5 @@
 import type { ApprovalMode } from '../types';
+import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
 
 /**
  * One image travelling with a chat turn. The base64 payload is turn input only:
@@ -143,11 +144,11 @@ export async function streamMessage(
      * (`ASK` | `AUTO` | `FULL`); the live glasses socket's lowercase names are
      * a separate protocol and never travel here.
      *
-     * Absent defaults to `AUTO` on the client: every dashboard caller (the main
-     * Aria page and the floating panel) declares a mode, so the server's
-     * absent-field default of `ASK` is reserved for API/MCP/external callers.
-     * The main Aria page passes its per-conversation selection; a caller that
-     * omits it gets the dashboard default rather than the stricter server one.
+     * Absent defaults to the safe `ASK` posture on the client too, matching the
+     * server's absent-field default, so a dashboard caller that omits the mode
+     * never grants more authority than the operator can see in the selector.
+     * The main Aria page passes its per-conversation selection; the floating
+     * panel declares the safe default explicitly.
      */
     approvalMode?: ApprovalMode;
   },
@@ -165,9 +166,9 @@ export async function streamMessage(
         message,
         history,
         ...(options?.skillId ? { skillId: options.skillId } : {}),
-        // Always explicit: see the option doc — absent means AUTO for a
-        // dashboard caller, never the server-side ASK fallback.
-        approvalMode: options?.approvalMode ?? 'AUTO',
+        // Always explicit: absent means the safe ASK default for a dashboard
+        // caller, matching the server-side fallback.
+        approvalMode: options?.approvalMode ?? DEFAULT_APPROVAL_MODE,
         ...attachmentBody(options?.attachments),
       }),
       signal,

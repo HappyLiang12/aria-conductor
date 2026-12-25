@@ -36,15 +36,17 @@ import { createAriaAdapter, type AriaAdapter } from '../chat/ariaAdapter';
 import { AriaRuntimeProvider } from '../chat/AriaRuntimeProvider';
 import { AriaThread, activeApprovalSeeds } from '../chat/AriaThread';
 import { PendingApprovalWatcher } from '../components/chat/PendingApprovalWatcher';
+import { StagedProgress } from '../components/aria/StagedProgress';
+import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
 /**
  * The approval authority of a chat is stored per conversation, so reopening a
  * conversation keeps the choice that was made for it. A new chat starts at the
- * backend default (AUTO); the uppercase REST enum is what travels on the stream.
+ * safe ASK confirmation default; the uppercase REST enum is what travels on the
+ * stream, and the selector offers a one-click switch to AUTO.
  */
-const DEFAULT_APPROVAL_MODE: ApprovalMode = 'AUTO';
 const APPROVAL_MODE_STORAGE_PREFIX = 'aria:approval-mode:';
 const APPROVAL_MODES: readonly string[] = ['ASK', 'AUTO', 'FULL'];
 /** The chip/segment wording, shared by the control and the active-run hint. */
@@ -479,6 +481,10 @@ export default function MainChatPage() {
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  // The draft id the first turn was sent under, until the backend list includes
+  // it. Only this newly-adopted id gets an optimistic sidebar row; an id opened
+  // from the server (latest, deep link) already belongs to that list.
+  const [optimisticConversationId, setOptimisticConversationId] = useState<string | null>(null);
   // A new chat needs a conversation id before the adapter opens its request; the
   // backend takes the id it is given, so this draft id becomes the real one.
   const [draftId, setDraftId] = useState(entryId);
@@ -567,6 +573,9 @@ export default function MainChatPage() {
     try {
       const rows = await listConversations();
       setConversations(sortByRecentActivity(rows));
+      setOptimisticConversationId((current) =>
+        current && rows.some((row) => row.conversationId === current) ? null : current,
+      );
       setListError(null);
     } catch (err) {
       setListError(err instanceof Error ? err.message : String(err));
@@ -590,6 +599,7 @@ export default function MainChatPage() {
     if (conversationIdRef.current) return;
     conversationIdRef.current = id;
     setConversationId(id);
+    setOptimisticConversationId(id);
     // The draft's choice belongs to the conversation the turn just created.
     writeApprovalMode(id, approvalModeRef.current);
     lastSearchRef.current = new URLSearchParams({ conversationId: id }).toString();
@@ -636,6 +646,7 @@ export default function MainChatPage() {
     const token = ++loadTokenRef.current;
     conversationIdRef.current = id;
     setConversationId(id);
+    setOptimisticConversationId(null);
     // The choice belongs to the conversation, not the page: restore its own.
     const storedMode = readApprovalMode(id);
     approvalModeRef.current = storedMode;
@@ -684,6 +695,7 @@ export default function MainChatPage() {
     conversationIdRef.current = null;
     activeRunIdRef.current = null;
     setConversationId(null);
+    setOptimisticConversationId(null);
     const nextDraftId = entryId();
     setDraftId(nextDraftId);
     // A new chat is a fresh scope: the previous conversation's mode stays with
@@ -1018,6 +1030,23 @@ export default function MainChatPage() {
     return active?.title ?? (conversationId ? 'Conversation' : 'New conversation');
   }, [conversationId, conversations]);
 
+  // A conversation adopted by the first turn exists before the backend list
+  // refresh lands; merge it optimistically so the active thread is visible at
+  // once, and deduplicate by id once the server list catches up.
+  const sidebarConversations = useMemo(() => {
+    if (!conversationId || conversationId !== optimisticConversationId) return orderedConversations;
+    if (orderedConversations.some((row) => row.conversationId === conversationId)) {
+      return orderedConversations;
+    }
+    const optimistic: ConversationListItem = {
+      conversationId,
+      title: activeTitle,
+      lastMessageAt: new Date().toISOString(),
+      runCount: 0,
+    };
+    return sortByRecentActivity([optimistic, ...orderedConversations]);
+  }, [activeTitle, conversationId, optimisticConversationId, orderedConversations]);
+
   const initialMessages = useMemo(
     () => [...toSeedMessages(entries), ...activeApprovalSeeds(activeRun)],
     [activeRun, entries],
@@ -1030,7 +1059,9 @@ export default function MainChatPage() {
     : [];
   const indicator = isLive && liveItems.length > 0
     ? <ProgressTimeline items={liveItems} />
-    : undefined;
+    : busy
+      ? <StagedProgress active={busy} />
+      : undefined;
 
   const showEmpty = !historyLoading && entries.length === 0 && messageCount === 0;
 
@@ -1048,7 +1079,7 @@ export default function MainChatPage() {
       )}
       {!sidebarCollapsed && (
         <ConversationSidebar
-          items={orderedConversations}
+          items={sidebarConversations}
           activeId={conversationId}
           loading={listLoading}
           error={listError}
@@ -1301,7 +1332,7 @@ export default function MainChatPage() {
         open={pendingDelete !== null}
         danger
         title="Delete conversation"
-        message="This cancels any live runs and destroys this conversation's history. Runs already recorded stay on the Runs page, and their threads stay listed on Run chats without a transcript."
+        message="This cancels any live runs and destroys this conversation's history. Runs already recorded stay on the Runs page, and their threads stay listed on Run transcripts without a transcript."
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
       />

@@ -203,6 +203,45 @@ describe('MainChatPage', () => {
     });
   });
 
+  it('shows staged progress while waiting for a response', async () => {
+    holdStream();
+    renderPage();
+    await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-1'));
+
+    await sendText('Long job');
+
+    expect(await screen.findByText('Connecting…')).toBeTruthy();
+  });
+
+  it('shows the active conversation immediately in the sidebar before the list refreshes, then deduplicates it', async () => {
+    holdStream();
+    mockList.mockResolvedValue([]);
+    mockLatest.mockResolvedValue(null);
+    mockTimeline.mockResolvedValue([]);
+    renderPage();
+    await screen.findByText('Ask Aria anything.');
+
+    await sendText('First prompt');
+    const conversationId = mockStream.mock.calls[0][0] as string;
+    const callbacks = mockStream.mock.calls[0][3] as StreamCallbacks;
+
+    await waitFor(() => {
+      const rows = document.querySelectorAll('.mc-conversation');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].querySelector('[aria-current="true"]')).not.toBeNull();
+    });
+    expect(screen.getByRole('button', { name: 'Conversation' })).toHaveAttribute('aria-current', 'true');
+
+    // The backend list catches up with the same conversation: still one row.
+    mockList.mockResolvedValue([
+      { conversationId, title: 'First prompt', lastMessageAt: '2026-12-25T10:00:00Z', runCount: 1 },
+    ]);
+    act(() => callbacks.onThinking?.('run-1'));
+    act(() => callbacks.onDone?.({ runId: 'run-1', conversationId, intent: '' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'First prompt' })).toBeInTheDocument());
+    expect(document.querySelectorAll('.mc-conversation')).toHaveLength(1);
+  });
+
   it('sends the page-loaded history with the turn and replays progress when the run settles', async () => {
     holdStream();
     renderPage();
@@ -386,9 +425,9 @@ describe('MainChatPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Delete conversation Deploy the crew/i }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toBeTruthy();
-    // ARIA-F8: the delete copy names the surviving Run chats threads so a
+    // ARIA-F8: the delete copy names the surviving Run transcripts threads so a
     // deleted conversation's run-backed thread is not a surprise on /chat.
-    expect(dialog.textContent).toMatch(/Run chats/i);
+    expect(dialog.textContent).toMatch(/Run transcripts/i);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(mockDelete).not.toHaveBeenCalled();
 
@@ -591,10 +630,11 @@ describe('MainChatPage empty-chat polish', () => {
     const note = document.getElementById('mc-scope-note');
     expect(note).not.toBeNull();
     expect(note!.tagName).toBe('P');
-    // The default mode is AUTO, so the scope note states what AUTO settles and
-    // what still asks; the mode-aware variants live in MainChatApprovalMode.test.
+    // The default mode is ASK (safe confirmation), so the scope note states
+    // that approvals are required; the mode-aware variants live in
+    // MainChatApprovalMode.test.
     expect(note).toHaveTextContent(
-      'Aria can act on the live system. Writes run automatically; destructive actions still ask.',
+      'Aria can act on the live system. Approvals are required before destructive actions.',
     );
     // The old all-caps, 0.6rem `.ai-hint` fine print must be gone.
     expect(note!.className).not.toContain('ai-hint');

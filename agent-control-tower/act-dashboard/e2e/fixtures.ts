@@ -117,7 +117,9 @@ function executionSelection(opts: ExecutionSelectionOpts) {
 /**
  * POST /agents — agents are created HEALTHY, so they are immediately
  * runnable. Optional explicit core/mode/workspace selection is passed through
- * to the same fields the Crew create form submits.
+ * to the same fields the Crew create form submits. A seeded agent also carries
+ * the fleet default placement (SANDBOX) and core runtime identity (`opencode`)
+ * so it is pickup-eligible for Kanban auto-dispatch.
  */
 export async function seedAgent(
   request: APIRequestContext,
@@ -128,6 +130,8 @@ export async function seedAgent(
     name: name ?? uniqueName('e2e-agent'),
     agentType: 'ADK',
     description: 'Seeded by Phase E e2e fixtures',
+    executionMode: 'SANDBOX',
+    orcaAgentId: 'opencode',
     ...ephemeralTestData(),
     ...executionSelection(opts),
   });

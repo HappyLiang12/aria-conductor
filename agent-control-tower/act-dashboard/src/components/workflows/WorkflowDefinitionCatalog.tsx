@@ -1,4 +1,4 @@
-import { Eye, Pencil, Play, Trash2, Workflow } from 'lucide-react';
+import { Eye, Pencil, Play, Trash2, Upload, Workflow } from 'lucide-react';
 import type {
   WorkflowCategory,
   WorkflowDefinition,
@@ -23,7 +23,9 @@ export interface WorkflowDefinitionCatalogProps {
   onNew: () => void;
   onEdit: (definition: WorkflowDefinition) => void;
   onRun: (definition: WorkflowDefinition) => void;
+  onPublish?: (definition: WorkflowDefinition) => void;
   onDelete?: (definition: WorkflowDefinition) => void;
+  publishingId?: string | null;
 }
 
 const CATEGORIES: Array<WorkflowCategory | 'ALL'> = ['ALL', 'PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
@@ -46,7 +48,9 @@ export function WorkflowDefinitionCatalog({
   onNew,
   onEdit,
   onRun,
+  onPublish,
   onDelete,
+  publishingId = null,
 }: WorkflowDefinitionCatalogProps) {
   return (
     <div className="flex flex-col gap-3">
@@ -139,10 +143,22 @@ export function WorkflowDefinitionCatalog({
                   </Button>
                 )}
                 {definition.status === 'DRAFT' && (
-                  <Button type="button" size="sm" variant="outline" onClick={() => onEdit(definition)}>
-                    <Pencil aria-hidden="true" />
-                    Edit YAML
-                  </Button>
+                  <>
+                    <Button type="button" size="sm" variant="outline" onClick={() => onEdit(definition)}>
+                      <Pencil aria-hidden="true" />
+                      Edit Workflow
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={publishingId === definition.id}
+                      busy={publishingId === definition.id}
+                      onClick={() => onPublish?.(definition)}
+                    >
+                      <Upload aria-hidden="true" />
+                      Publish
+                    </Button>
+                  </>
                 )}
                 {(definition.status === 'ACTIVE' || definition.status === 'ARCHIVED') && (
                   <Button type="button" size="sm" variant="outline" onClick={() => onEdit(definition)}>

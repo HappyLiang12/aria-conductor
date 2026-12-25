@@ -516,6 +516,20 @@ export function WorkflowDefinitionEditor({
                         />
                       )}
                     </Field>
+                    <div className="sm:col-span-2">
+                      <Field label={`Step ${index + 1} report prompt`}>
+                        {(control) => (
+                          <Textarea
+                            {...control}
+                            rows={2}
+                            value={step.prompt ?? ''}
+                            readOnly={readOnly}
+                            placeholder="Optional HTML template, e.g. <h1>Report</h1>{{nodes.research.output.text}}"
+                            onChange={(event) => updateStep(index, { prompt: event.target.value })}
+                          />
+                        )}
+                      </Field>
+                    </div>
                   </>
                 )}
               </div>

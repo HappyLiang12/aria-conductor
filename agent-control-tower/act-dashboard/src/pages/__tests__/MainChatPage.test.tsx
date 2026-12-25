@@ -4,7 +4,7 @@ import type { ThreadMessageLike } from '@assistant-ui/react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import MainChatPage, { toSeedMessages } from '../MainChatPage';
+import MainChatPage, { failedRunReplyText, toSeedMessages } from '../MainChatPage';
 import { isToolFailureResult } from '../../components/assistant-ui/elements/tool-fallback.aui';
 import type { StreamCallbacks } from '../../api/aria';
 import type { WsEvent } from '../../types';
@@ -971,5 +971,26 @@ describe('failed run reply visibility', () => {
     ]);
 
     expect(messages[0].content).toBe('Run failed — provider down');
+  });
+});
+
+
+describe('failedRunReplyText', () => {
+  it('prefers the real reason, strips technical ids and keeps plain language', () => {
+    expect(failedRunReplyText({
+      message: 'turn failed',
+      turnFailed: true,
+      runId: 'run-1',
+      reason: 'provider down for 123e4567-e89b-12d3-a456-426614174000',
+    })).toBe('Run failed — provider down for [id]');
+  });
+
+  it('falls back when the backend error is missing or generic', () => {
+    const fallback = 'Run failed — check Operations or provider settings.';
+    expect(failedRunReplyText(undefined)).toBe(fallback);
+    expect(failedRunReplyText('')).toBe(fallback);
+    expect(failedRunReplyText('unknown error')).toBe(fallback);
+    expect(failedRunReplyText({ message: 'unknown error' })).toBe(fallback);
+    expect(failedRunReplyText({ reason: '原因不明' })).toBe(fallback);
   });
 });

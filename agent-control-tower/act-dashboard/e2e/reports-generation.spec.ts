@@ -25,8 +25,8 @@ test.describe('Reports workspace', () => {
     await page.goto('/reports');
     await page.waitForLoadState('networkidle');
     if ((data ?? []).length === 0) {
-      await expect(page.locator('h2').filter({ hasText: 'Reports' })).toContainText('no dossiers yet');
-      await expect(page.getByText('The archive is silent.')).toBeVisible();
+      await expect(page.locator('h2').filter({ hasText: 'Reports' })).toContainText('none yet');
+      await expect(page.getByText('No reports yet.')).toBeVisible();
     } else {
       await expect(page.locator('.report-tab')).toHaveCount(data.length);
     }

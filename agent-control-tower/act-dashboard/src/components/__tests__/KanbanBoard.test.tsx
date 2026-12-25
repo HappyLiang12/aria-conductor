@@ -1255,7 +1255,7 @@ describe('KanbanBoard REVIEW lane decisions vs results (Task 5)', () => {
     return utils;
   };
 
-  it('counts 12 decisions and folds 2 no-ask cards into results without decision buttons', async () => {
+  it('shows 12 pending · 2 ready and folds 2 no-ask cards into results without decision buttons', async () => {
     const decisions = Array.from({ length: 12 }, (_, i) =>
       baseItem({
         id: `k-d${i}`,
@@ -1271,7 +1271,7 @@ describe('KanbanBoard REVIEW lane decisions vs results (Task 5)', () => {
     await renderBoard([...decisions, ...results]);
 
     const lane = screen.getByTestId('lane-REVIEW');
-    expect(within(lane).getByText('12 decisions')).toBeInTheDocument();
+    expect(within(lane).getByText('12 pending · 2 ready')).toBeInTheDocument();
     expect(within(lane).getByText('2 results')).toBeInTheDocument();
     expect(screen.getAllByLabelText('Quick approve')).toHaveLength(12);
 

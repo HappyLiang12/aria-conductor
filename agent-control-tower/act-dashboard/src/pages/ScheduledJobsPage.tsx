@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { listJobs, createJob, updateJob, deleteJob, pauseJob, resumeJob } from '../api/ariaJobs';
+import { listJobs, createJob, updateJob, deleteJob, pauseJob, resumeJob, triggerJob } from '../api/ariaJobs';
 import { listDefinitions } from '../api/dynamicWorkflows';
 import type { ScheduledJob, CreateScheduledJobRequest, JobCategory, JobStatus, JobTargetType } from '../types';
 import { apiErrorMessage } from '../api/operatorSession';
@@ -187,6 +187,17 @@ export function ScheduledJobsPage() {
   const deleteMut = useMutation({ mutationFn: deleteJob, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] }); setDeletingJob(null); }, onError: (err: unknown) => { setToastMsg(apiErrorMessage(err, (err as Error)?.message ?? 'Operation failed.')); setDeletingJob(null); } });
   const pauseMut = useMutation({ mutationFn: pauseJob, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] }), onError: (err: unknown) => { setToastMsg(apiErrorMessage(err, (err as Error)?.message ?? 'Operation failed.')); } });
   const resumeMut = useMutation({ mutationFn: resumeJob, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] }), onError: (err: unknown) => { setToastMsg(apiErrorMessage(err, (err as Error)?.message ?? 'Operation failed.')); } });
+  const triggerMut = useMutation({
+    mutationFn: (job: ScheduledJob) => triggerJob(job.id),
+    onSuccess: (_result, job) => {
+      setToastMsg(`Triggered "${job.title}".`);
+      queryClient.invalidateQueries({ queryKey: ['scheduled-jobs'] });
+    },
+    onError: (err: unknown) => {
+      setToastMsg(apiErrorMessage(err, (err as Error)?.message ?? 'Trigger failed.'));
+    },
+  });
+  const triggeringJobId = triggerMut.isPending ? triggerMut.variables?.id ?? null : null;
 
   const categoryEmoji: Record<string, string> = { REMINDER: '🔔', MONITOR: '📊', BRIEF: '📋' };
 
@@ -417,6 +428,16 @@ export function ScheduledJobsPage() {
                 <span>Last: {formatTimestamp(job.lastFiredAt)}</span>
               </div>
               <div className="job-card-actions flex flex-wrap gap-1.5 border-t border-border pt-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => triggerMut.mutate(job)}
+                  disabled={triggeringJobId === job.id}
+                  busy={triggeringJobId === job.id}
+                  busyLabel="Running…"
+                >
+                  Run Now
+                </Button>
                 {job.status === 'ACTIVE' && (
                   <Button variant="outline" size="sm" onClick={() => pauseMut.mutate(job.id)} disabled={pauseMut.isPending}>
                     {pauseMut.isPending ? 'Pausing…' : '⏸ Pause'}

@@ -339,8 +339,8 @@ export function ReportsPage() {
       data-view="reports"
     >
       <PageHeader
-        title="Generative UI · Agent Report Workspace"
-        description="Agents author sandboxed HTML briefings · review them in tabs · chat to amend or regenerate."
+        title="Agent Report Workspace"
+        description="Agents write reports · review them in tabs · ask for changes or regenerate."
         actions={
           <Button
             onClick={() => {
@@ -372,11 +372,11 @@ export function ReportsPage() {
       )}
 
       {!isLoading && !error && totalReports === 0 && (
-        <SectionCard title="Reports · no dossiers yet">
+        <SectionCard title="Reports · none yet">
           <div className="max-w-3xl space-y-3 text-sm leading-[22px] text-muted-foreground">
             <p>
-              The archive is silent. Commission your first dossier — the agent composes structured
-              HTML from a prompt and your data scope, then renders it inside a sandboxed iframe.
+              No reports yet. Create your first report — the agent writes a structured report from
+              your prompt and data scope, then displays it here.
             </p>
             <Button onClick={() => setShowCreate(true)}>+ Generate Report</Button>
           </div>
@@ -384,8 +384,8 @@ export function ReportsPage() {
       )}
 
       {totalReports > 0 && (
-        <SectionCard title="Reports · sandboxed render · amend on demand">
-            {/* Delete soft-archives: archived dossiers are hidden unless revealed. */}
+        <SectionCard title="Reports · preview and request changes">
+            {/* Delete soft-archives: archived reports are hidden unless revealed. */}
             <div className="mb-3 flex justify-end">
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
                 <input
@@ -402,7 +402,7 @@ export function ReportsPage() {
               <aside className="min-w-0">
                 {sortedReports.length === 0 && (
                   <div className="mb-2 text-xs leading-[18px] text-muted-foreground">
-                    No active dossiers — archived reports are hidden.
+                    No active reports — archived reports are hidden.
                   </div>
                 )}
                 <div className="report-tabs grid gap-2 p-0">
@@ -491,7 +491,7 @@ export function ReportsPage() {
                     </div>
                     <div className="report-sub mt-1 text-xs leading-[18px] text-muted-foreground">
                       {selected
-                        ? `Version ${selected.version} · ${selected.dataScope ?? 'no scope'} · sandboxed preview`
+                        ? `Version ${selected.version} · ${selected.dataScope ?? 'no scope'} · preview`
                         : 'Pick a report from the left, or generate a new one.'}
                     </div>
                   </div>
@@ -663,8 +663,8 @@ export function ReportsPage() {
       >
         <h3 id="generateReportTitle" className="text-base leading-[22px] font-semibold text-foreground">Generate New Report</h3>
         <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
-          Describe the briefing you want the agent to author. The output renders in a sandboxed iframe —
-          no scripts, no exfiltration.
+          Describe the report you want the agent to write. It is shown in a safe preview with
+          scripts disabled.
         </p>
 
         <div className={`flex flex-col gap-3 ${DIALOG_FIELD_OVERRIDES}`}>

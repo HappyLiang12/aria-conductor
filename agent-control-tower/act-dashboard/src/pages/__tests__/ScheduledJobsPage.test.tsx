@@ -12,18 +12,20 @@ vi.mock('../../api/ariaJobs', () => ({
   deleteJob: vi.fn(),
   pauseJob: vi.fn(),
   resumeJob: vi.fn(),
+  triggerJob: vi.fn(),
 }));
 
 vi.mock('../../api/dynamicWorkflows', () => ({
   listDefinitions: vi.fn(),
 }));
 
-import { listJobs, createJob, deleteJob } from '../../api/ariaJobs';
+import { listJobs, createJob, deleteJob, triggerJob } from '../../api/ariaJobs';
 import { listDefinitions } from '../../api/dynamicWorkflows';
 
 const mockListJobs = listJobs as Mock;
 const mockCreateJob = createJob as Mock;
 const mockDeleteJob = deleteJob as Mock;
+const mockTriggerJob = triggerJob as Mock;
 const mockListDefinitions = listDefinitions as Mock;
 
 const JOB: ScheduledJob = {
@@ -319,5 +321,35 @@ describe('ScheduledJobsPage workflow target (W3)', () => {
       workflowInputsJson: '{"env":"prod"}',
       scheduleExpression: '@daily',
     });
+  });
+});
+
+
+describe('ScheduledJobsPage Run Now', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListJobs.mockResolvedValue([JOB]);
+  });
+
+  it('triggers the job through POST trigger and reports success', async () => {
+    mockTriggerJob.mockResolvedValue(JOB);
+    ui();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Run Now' }));
+
+    await waitFor(() => expect(mockTriggerJob).toHaveBeenCalledWith('job-1'));
+    expect(await screen.findByRole('status')).toHaveTextContent('Triggered "Daily summary".');
+  });
+
+  it('reports a trigger failure through the page toast and stays operable', async () => {
+    mockTriggerJob.mockRejectedValue({
+      response: { data: { message: 'Workflow trigger failed.' } },
+    });
+    ui();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Run Now' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Workflow trigger failed.');
+    expect(screen.getByRole('button', { name: 'Run Now' })).not.toBeDisabled();
   });
 });

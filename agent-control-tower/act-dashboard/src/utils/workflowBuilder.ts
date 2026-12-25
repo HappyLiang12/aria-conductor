@@ -104,6 +104,7 @@ function templateSteps(templateId: WorkflowTemplateId, agent: string): WorkflowB
           kind: 'REPORT',
           title: 'Research Report',
           report: 'research-report',
+          prompt: '<h1>Research Report</h1><p>Report: research-report</p><div>{{nodes.research.output.text}}</div>',
         },
       ];
     case 'blank':
@@ -184,10 +185,18 @@ export function compileWorkflowYaml(
       lines.push(`    prompt: ${quoteYamlString(question)}`);
       lines.push('    gate:');
       lines.push(`      mode: ${normalizeGateMode(step.mode)}`);
+      lines.push('    routes:');
+      lines.push("      - when: decision == 'APPROVED'");
+      lines.push(`        goto: ${yamlToken(next)}`);
+      lines.push("      - when: decision == 'REJECTED'");
+      lines.push('        goto: END');
     } else if (step.kind === 'REPORT') {
       const report = step.report?.trim() || DEFAULT_REPORT_SLUG;
       lines.push(`    title: ${quoteYamlString(step.title ?? 'Report')}`);
       lines.push(`    report: ${quoteYamlString(report)}`);
+      if (step.prompt !== undefined && step.prompt.trim() !== '') {
+        lines.push(`    prompt: ${quoteYamlString(step.prompt)}`);
+      }
     }
     lines.push(`    next: ${yamlToken(next)}`);
   });
@@ -425,6 +434,14 @@ function stringField(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined;
 }
 
+function canonicalGateRouteDecision(when: unknown): 'APPROVED' | 'REJECTED' | null {
+  if (typeof when !== 'string') return null;
+  const match = /^decision\s*==\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z]+))$/.exec(when.trim());
+  if (!match) return null;
+  const value = (match[1] ?? match[2] ?? match[3] ?? '').trim().toUpperCase();
+  return value === 'APPROVED' || value === 'REJECTED' ? value : null;
+}
+
 export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] | null {
   try {
     const lines = toLines(yaml);
@@ -435,13 +452,14 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
     if (!Array.isArray(rawNodes) || rawNodes.length === 0) return null;
 
     const steps: WorkflowBuilderStep[] = [];
-    for (const raw of rawNodes) {
+    for (let rawIndex = 0; rawIndex < rawNodes.length; rawIndex += 1) {
+      const raw = rawNodes[rawIndex];
       if (!isMapping(raw)) return null;
-      if (Object.prototype.hasOwnProperty.call(raw, 'routes')) return null;
       if (Object.prototype.hasOwnProperty.call(raw, 'parallel')) return null;
       const id = stringField(raw.id)?.trim();
       if (!id) return null;
       const kind = stringField(raw.kind)?.trim().toUpperCase();
+      if (Object.prototype.hasOwnProperty.call(raw, 'routes') && kind !== 'GATE') return null;
       if (kind === 'AGENT') {
         steps.push({
           id,
@@ -459,18 +477,44 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
         const mode = normalizeGateMode(
           stringField(gate.mode) ?? stringField(raw.mode),
         );
+        if (Object.prototype.hasOwnProperty.call(raw, 'routes')) {
+          const routes = raw.routes;
+          if (!Array.isArray(routes)) return null;
+          if (routes.length > 0) {
+            const targets: Partial<Record<'APPROVED' | 'REJECTED', string>> = {};
+            for (const route of routes) {
+              if (!isMapping(route)) return null;
+              const decision = canonicalGateRouteDecision(route.when);
+              const target = (stringField(route.goto) ?? stringField(route.next) ?? '').trim();
+              if (!decision || !target || targets[decision] !== undefined) return null;
+              targets[decision] = target;
+            }
+            const expectedNext = rawIndex < rawNodes.length - 1
+              ? (isMapping(rawNodes[rawIndex + 1])
+                ? (stringField((rawNodes[rawIndex + 1] as Record<string, unknown>).id) ?? '').trim()
+                : '')
+              : 'END';
+            if (!targets.APPROVED || !targets.REJECTED) return null;
+            if (targets.REJECTED.toUpperCase() !== 'END') return null;
+            if (targets.APPROVED !== expectedNext) return null;
+            const nodeNext = (stringField(raw.next) ?? '').trim();
+            if (nodeNext !== expectedNext) return null;
+          }
+        }
         steps.push({ id, kind: 'GATE', question: prompt, prompt, mode });
       } else if (kind === 'REPORT') {
         const report = stringField(raw.report)
-          ?? stringField(raw.prompt)
           ?? stringField(raw.template)
           ?? DEFAULT_REPORT_SLUG;
-        steps.push({
+        const step: WorkflowBuilderStep = {
           id,
           kind: 'REPORT',
           title: stringField(raw.title) ?? '',
           report,
-        });
+        };
+        const reportPrompt = stringField(raw.prompt);
+        if (reportPrompt !== undefined) step.prompt = reportPrompt;
+        steps.push(step);
       } else {
         return null;
       }

@@ -155,6 +155,13 @@ export function WorkflowsPage() {
     },
   });
 
+  const publishMutation = useMutation({
+    mutationFn: (id: string) => publishDefinition(id),
+    onSuccess: () => {
+      invalidateDefinitions();
+    },
+  });
+
   const archiveMutation = useMutation({
     mutationFn: (id: string) => archiveDefinition(id),
     onSuccess: () => {
@@ -271,6 +278,8 @@ export function WorkflowsPage() {
       ? 'reject'
       : null;
   const deleteError = errorMessage(deleteMutation.error);
+  const catalogError = deleteError
+    ?? errorMessage(publishMutation.error);
 
   return (
     <PageFrame className="overflow-x-clip">
@@ -291,12 +300,12 @@ export function WorkflowsPage() {
           count={definitionsQuery.data?.length}
           meta="Filter by category and lifecycle status"
         >
-          {deleteError && (
+          {catalogError && (
             <div
               role="alert"
               className="mb-3 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs leading-[18px] text-destructive"
             >
-              {deleteError}
+              {catalogError}
             </div>
           )}
           <WorkflowDefinitionCatalog
@@ -310,6 +319,11 @@ export function WorkflowsPage() {
             onNew={openNewEditor}
             onEdit={openEditor}
             onRun={setRunTarget}
+            onPublish={(definition) => {
+              publishMutation.reset();
+              publishMutation.mutate(definition.id);
+            }}
+            publishingId={publishMutation.isPending ? publishMutation.variables ?? null : null}
             onDelete={(definition) => {
               deleteMutation.reset();
               setDeleteTarget(definition);

@@ -68,14 +68,18 @@ beforeEach(() => {
 });
 
 describe('RunsPage Orca metadata and token display', () => {
-  it('shows the orcaSessionId badge and renders — (Orca managed) instead of 0', async () => {
+  it('shows the orcaSessionId badge and renders — with an Orca tooltip instead of 0', async () => {
     mockedListRuns.mockResolvedValue([runFixture() as never]);
     ui();
 
     const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
     expect(screen.getByTestId('orca-session-badge-r-orca')).toHaveTextContent('Orca · orca-sess-42');
-    expect(row).toHaveTextContent('— (Orca managed)');
+    expect(row).toHaveTextContent('—');
+    expect(row).not.toHaveTextContent('— (Orca managed)');
     expect(row).not.toHaveTextContent(/not reported/);
+    const tokensCell = row.querySelectorAll('td')[4] as HTMLElement;
+    expect(tokensCell).toHaveTextContent('—');
+    expect(tokensCell.getAttribute('title') ?? '').toMatch(/Orca manages this run/i);
   });
 
   it('shows the Orca-managed token label in the detail view and the session metadata', async () => {
@@ -86,7 +90,9 @@ describe('RunsPage Orca metadata and token display', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
 
     const tokens = (await screen.findByText('Tokens Used')).closest('.detail-info-item') as HTMLElement;
-    expect(tokens).toHaveTextContent('— (Orca managed)');
+    expect(tokens).toHaveTextContent('—');
+    expect(tokens).not.toHaveTextContent('— (Orca managed)');
+    expect(tokens.querySelector('[title]')?.getAttribute('title') ?? '').toMatch(/Orca manages this run/i);
     expect(screen.getByTestId('orca-session-detail-r-orca')).toHaveTextContent('orca-sess-42');
   });
 

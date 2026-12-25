@@ -48,4 +48,27 @@ describe('useAmbientInvalidation', () => {
     renderHook(() => useAmbientInvalidation(), { wrapper: wrapper(client, 'approval.decided') });
     expect(spy).toHaveBeenCalledWith({ queryKey: ['approvals'] });
   });
+
+  it('invalidates workflow runs and lessons for an approval event', () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    renderHook(() => useAmbientInvalidation(), { wrapper: wrapper(client, 'approval.requested') });
+    for (const key of [['approvals'], ['dashboard-summary'], ['workflow-runs'], ['lessons']]) {
+      expect(spy).toHaveBeenCalledWith({ queryKey: key });
+    }
+  });
+
+  it('invalidates workflow runs, definitions, approvals and summary for workflow events', () => {
+    const client = new QueryClient();
+    const spy = vi.spyOn(client, 'invalidateQueries');
+    renderHook(() => useAmbientInvalidation(), { wrapper: wrapper(client, 'workflow.run.completed') });
+    for (const key of [
+      ['workflow-runs'],
+      ['workflow-definitions'],
+      ['approvals'],
+      ['dashboard-summary'],
+    ]) {
+      expect(spy).toHaveBeenCalledWith({ queryKey: key });
+    }
+  });
 });

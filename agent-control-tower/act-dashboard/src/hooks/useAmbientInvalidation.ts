@@ -11,7 +11,12 @@ export function keysForAmbientEvent(type: string): readonly (readonly unknown[])
   // `run.progress` frames run-scoped (AgentDrawer/RunDetailView), so the globally
   // mounted hook cannot turn them into a board/list refetch storm.
   if (isRunLifecycleEvent(type)) return [queryKeys.runs, queryKeys.summary];
-  if (APPROVAL_EVENTS.includes(type)) return [queryKeys.approvals, queryKeys.summary];
+  if (APPROVAL_EVENTS.includes(type)) {
+    return [queryKeys.approvals, queryKeys.summary, ['workflow-runs'], queryKeys.lessons];
+  }
+  if (type.startsWith('workflow.')) {
+    return [['workflow-runs'], ['workflow-definitions'], queryKeys.approvals, queryKeys.summary];
+  }
   if (type.startsWith('kanban.')) return [queryKeys.kanban, queryKeys.summary];
   if (type.startsWith('knowledge.')) return [queryKeys.knowledge];
   if (type.startsWith('report.')) return [queryKeys.reports];

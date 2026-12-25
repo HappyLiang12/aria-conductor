@@ -24,6 +24,7 @@ import type {
   WorkflowRunStatus,
 } from '../api/dynamicWorkflows';
 import { approveApproval, rejectApproval } from '../api/approvals';
+import { listAgents } from '../api/agents';
 import { queryKeys } from '../api/queryKeys';
 import { queryPhase } from '../utils/queryState';
 import { PageFrame } from '../components/layout/PageFrame';
@@ -89,6 +90,11 @@ export function WorkflowsPage() {
   const definitionsQuery = useQuery({
     queryKey: queryKeys.workflowDefinitions(category, definitionStatus),
     queryFn: () => listDefinitions(category, definitionStatus),
+  });
+
+  const agentsQuery = useQuery({
+    queryKey: queryKeys.agents,
+    queryFn: listAgents,
   });
 
   const runsQuery = useQuery({
@@ -399,6 +405,7 @@ export function WorkflowsPage() {
           if (!open) setEditingDefinition(null);
         }}
         definition={editingDefinition}
+        agents={agentsQuery.data ?? []}
         busy={saveMutation.isPending || archiveMutation.isPending}
         error={errorMessage(saveMutation.error) ?? errorMessage(archiveMutation.error)}
         validate={validateYaml}

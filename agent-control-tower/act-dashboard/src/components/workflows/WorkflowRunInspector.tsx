@@ -59,6 +59,25 @@ function hasBrief(brief: WorkflowFailureBrief | null | undefined): brief is Work
   return Boolean(brief) && Object.keys(brief as Record<string, unknown>).length > 0;
 }
 
+function gatePrompt(nodeRun: WorkflowNodeRun): string {
+  const raw = nodeRun.inputsSnapshotJson;
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Record<string, unknown>;
+        for (const key of ['prompt', 'question', 'message', 'description']) {
+          const value = record[key];
+          if (typeof value === 'string' && value.trim()) return value.trim();
+        }
+      }
+    } catch {
+      // Fall through to the node id when the snapshot is not JSON.
+    }
+  }
+  return nodeRun.nodeId;
+}
+
 function DataBlock({ label, value, testId, destructive = false }: {
   label: string;
   value: string;
@@ -363,9 +382,16 @@ export function WorkflowRunInspector({
   approvalError = null,
 }: WorkflowRunInspectorProps) {
   const [view, setView] = useState<InspectorView>('dag');
+  const [decisionNote, setDecisionNote] = useState('');
   const { run } = detail;
   const latest = useMemo(() => latestNodeRuns(detail.nodeRuns), [detail.nodeRuns]);
   const selectedNodeRun = selectedNodeId ? latest.get(selectedNodeId) : undefined;
+  const pendingGateNode = run.status === 'WAITING_DECISION'
+    ? Array.from(latest.values()).find((nodeRun) => (
+      nodeRun.status === 'WAITING_DECISION' && nodeRun.kind.toUpperCase() === 'GATE'
+    ))
+    : undefined;
+  const approvalBusy = approvalPending !== null;
   const cancellable = run.status === 'RUNNING' || run.status === 'WAITING_DECISION';
 
   return (
@@ -420,6 +446,85 @@ export function WorkflowRunInspector({
           )}
         </div>
       </header>
+
+      {pendingGateNode && (
+        <section
+          className="flex min-w-0 flex-col gap-3 rounded-lg border border-warning/50 bg-warning/5 p-4"
+          aria-label="Pending decision"
+          data-testid="pending-decision-banner"
+        >
+          <header className="flex flex-wrap items-center gap-2">
+            <AlertTriangle aria-hidden="true" className="size-4 text-warning" />
+            <h3 className="text-sm font-semibold text-foreground">Pending Decision</h3>
+            <span className="font-mono text-xs text-muted-foreground">{pendingGateNode.nodeId}</span>
+          </header>
+          <p
+            className="m-0 text-sm leading-[22px] break-words text-foreground"
+            data-testid="pending-decision-prompt"
+          >
+            {gatePrompt(pendingGateNode)}
+          </p>
+          {pendingGateNode.approvalId ? (
+            <>
+              <Input
+                aria-label="Decision note"
+                placeholder="Optional decision note"
+                value={decisionNote}
+                disabled={approvalBusy}
+                onChange={(event) => setDecisionNote(event.target.value)}
+              />
+              {approvalError && (
+                <p role="alert" className="m-0 text-xs text-destructive">{approvalError}</p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  busy={approvalPending === 'approve'}
+                  disabled={approvalBusy}
+                  onClick={() => onApproveApproval?.(
+                    pendingGateNode.approvalId as string,
+                    decisionNote.trim() || undefined,
+                  )}
+                >
+                  {approvalPending === 'approve' ? 'Approving…' : 'Approve'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  busy={approvalPending === 'reject'}
+                  disabled={approvalBusy}
+                  onClick={() => onRejectApproval?.(
+                    pendingGateNode.approvalId as string,
+                    decisionNote.trim() || undefined,
+                  )}
+                >
+                  {approvalPending === 'reject' ? 'Rejecting…' : 'Reject'}
+                </Button>
+              </div>
+              <Link
+                to="/"
+                className="w-fit rounded-sm text-xs text-primary underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Open in Decision Queue
+              </Link>
+            </>
+          ) : (
+            <>
+              <span className="text-xs leading-[18px] text-muted-foreground">
+                This gate is waiting for a decision, but its approval is loaded separately.
+              </span>
+              <Link
+                to="/"
+                className="w-fit rounded-sm text-xs text-primary underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Open in Decision Queue
+              </Link>
+            </>
+          )}
+        </section>
+      )}
 
       <RecoveryBrief detail={detail} onResume={onResume} busy={resumeBusy} />
 

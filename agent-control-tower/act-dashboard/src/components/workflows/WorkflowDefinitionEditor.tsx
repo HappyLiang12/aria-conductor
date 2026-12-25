@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -18,6 +18,18 @@ import type {
   WorkflowDefinition,
   WorkflowValidationResult,
 } from '../../api/dynamicWorkflows';
+import {
+  WORKFLOW_STARTER_TEMPLATES,
+  compileWorkflowYaml,
+  createTemplateSteps,
+  extractYamlHeader,
+  getSubmitDisabledReason,
+  parseLinearWorkflowToSteps,
+  syncYamlHeader,
+  type BuilderStepKind,
+  type WorkflowBuilderStep,
+  type WorkflowTemplateId,
+} from '../../utils/workflowBuilder';
 
 export interface WorkflowDefinitionDraft {
   slug: string;
@@ -32,6 +44,7 @@ export interface WorkflowDefinitionEditorProps {
   onOpenChange: (open: boolean) => void;
   /** Null creates a new revision; a DRAFT row edits in place. */
   definition: WorkflowDefinition | null;
+  agents?: Array<{ id: string; name: string }>;
   busy?: boolean;
   error?: string | null;
   validate: (yaml: string) => Promise<WorkflowValidationResult>;
@@ -41,23 +54,7 @@ export interface WorkflowDefinitionEditorProps {
 }
 
 const CATEGORIES: WorkflowCategory[] = ['PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
-
-const STARTER_YAML = `slug: my-workflow
-name: My Workflow
-category: CUSTOM
-entry: start
-inputs:
-  - name: request
-    type: STRING
-    required: true
-    description: What the workflow should do
-nodes:
-  - id: start
-    kind: AGENT
-    agent: pa-specialist
-    prompt: "Handle {{inputs.request}}"
-    next: END
-`;
+const GATE_MODE_OPTIONS = ['APPROVAL', 'DECISION', 'REVIEW'];
 
 /**
  * Authoring drawer for one YAML revision: validate the pasted document against
@@ -68,6 +65,7 @@ export function WorkflowDefinitionEditor({
   open,
   onOpenChange,
   definition,
+  agents = [],
   busy = false,
   error = null,
   validate,
@@ -79,25 +77,66 @@ export function WorkflowDefinitionEditor({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState<WorkflowCategory>('CUSTOM');
-  const [yaml, setYaml] = useState(STARTER_YAML);
+  const [yaml, setYaml] = useState('');
+  const [steps, setSteps] = useState<WorkflowBuilderStep[]>([]);
+  const [tab, setTab] = useState<'guided' | 'yaml'>('guided');
+  const [yamlNotice, setYamlNotice] = useState<string | null>(null);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<WorkflowValidationResult | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [yamlScrollTop, setYamlScrollTop] = useState(0);
+  const touchedRef = useRef(false);
+  const templateRef = useRef<WorkflowTemplateId>('dev-review');
+  const lastDefaultAgentRef = useRef<string | null>(null);
+
+  const firstAgent = agents[0];
+  const defaultAgent = firstAgent?.id?.trim()
+    || firstAgent?.name?.trim()
+    || 'default-agent';
 
   useEffect(() => {
     if (!open) return;
-    setSlug(definition?.slug ?? '');
-    setName(definition?.name ?? '');
+    const nextSlug = definition?.slug ?? '';
+    const nextName = definition?.name ?? '';
+    const nextCategory = definition?.category ?? 'CUSTOM';
+    setSlug(nextSlug);
+    setName(nextName);
     setDescription(definition?.description ?? '');
-    setCategory(definition?.category ?? 'CUSTOM');
-    setYaml(definition?.definitionYaml ?? STARTER_YAML);
+    setCategory(nextCategory);
     setValidation(null);
     setValidationError(null);
     setConfirmArchive(false);
     setYamlScrollTop(0);
+    setYamlNotice(null);
+    touchedRef.current = false;
+    lastDefaultAgentRef.current = defaultAgent;
+    if (definition) {
+      templateRef.current = 'dev-review';
+      setTab('yaml');
+      setYaml(definition.definitionYaml);
+      setSteps(parseLinearWorkflowToSteps(definition.definitionYaml) ?? []);
+    } else {
+      templateRef.current = 'dev-review';
+      setTab('guided');
+      const nextSteps = createTemplateSteps('dev-review', defaultAgent);
+      setSteps(nextSteps);
+      setYaml(compileWorkflowYaml(
+        { slug: nextSlug, name: nextName, category: nextCategory },
+        nextSteps,
+        defaultAgent,
+      ));
+    }
   }, [open, definition]);
+
+  useEffect(() => {
+    if (!open || definition !== null || touchedRef.current) return;
+    if (lastDefaultAgentRef.current === defaultAgent) return;
+    lastDefaultAgentRef.current = defaultAgent;
+    const nextSteps = createTemplateSteps(templateRef.current, defaultAgent);
+    setSteps(nextSteps);
+    setYaml(compileWorkflowYaml({ slug, name, category }, nextSteps, defaultAgent));
+  }, [open, definition, defaultAgent]);
 
   const draft: WorkflowDefinitionDraft = {
     slug: slug.trim(),
@@ -107,9 +146,148 @@ export function WorkflowDefinitionEditor({
     yaml,
   };
   const readOnly = definition !== null && definition.status !== 'DRAFT';
-  const canSubmit = !readOnly && draft.slug.length > 0 && draft.name.length > 0
-    && yaml.trim().length > 0 && !busy && (validation === null || validation.valid);
+  const submitDisabledReason = getSubmitDisabledReason({
+    readOnly,
+    busy,
+    slug,
+    name,
+    yaml,
+    validation,
+  });
+  const canSubmit = !readOnly
+    && !busy
+    && draft.slug.length > 0
+    && draft.name.length > 0
+    && yaml.trim().length > 0
+    && (validation === null || validation.valid);
   const lineNumbers = yaml.split('\n').map((_, index) => index + 1).join('\n');
+
+  const clearValidation = () => {
+    setValidation(null);
+    setValidationError(null);
+  };
+
+  const handleSlugChange = (value: string) => {
+    setSlug(value);
+    setYaml((previous) => syncYamlHeader(previous, { slug: value }));
+    clearValidation();
+  };
+
+  const handleNameChange = (value: string) => {
+    setName(value);
+    setYaml((previous) => syncYamlHeader(previous, { name: value }));
+    clearValidation();
+  };
+
+  const handleCategoryChange = (value: WorkflowCategory) => {
+    setCategory(value);
+    setYaml((previous) => syncYamlHeader(previous, { category: value }));
+    clearValidation();
+  };
+
+  const handleYamlChange = (nextYaml: string) => {
+    touchedRef.current = true;
+    setYaml(nextYaml);
+    clearValidation();
+    setYamlNotice(null);
+    const extracted = extractYamlHeader(nextYaml);
+    if (!readOnly) {
+      if (extracted.name !== undefined) setName(extracted.name);
+      if (extracted.category !== undefined) setCategory(extracted.category);
+    }
+    if (definition === null && extracted.slug !== undefined) setSlug(extracted.slug);
+  };
+
+  const commitSteps = (nextSteps: WorkflowBuilderStep[]) => {
+    touchedRef.current = true;
+    setSteps(nextSteps);
+    setYaml(compileWorkflowYaml({ slug, name, category }, nextSteps, defaultAgent));
+    clearValidation();
+    setYamlNotice(null);
+  };
+
+  const applyTemplate = (templateId: WorkflowTemplateId) => {
+    templateRef.current = templateId;
+    commitSteps(createTemplateSteps(templateId, defaultAgent));
+  };
+
+  const updateStep = (index: number, patch: Partial<WorkflowBuilderStep>) => {
+    commitSteps(steps.map((step, stepIndex) => (
+      stepIndex === index ? { ...step, ...patch } : step
+    )));
+  };
+
+  const changeStepKind = (index: number, kind: BuilderStepKind) => {
+    const current = steps[index];
+    if (!current || current.kind === kind) return;
+    let next: WorkflowBuilderStep;
+    if (kind === 'AGENT') {
+      next = {
+        id: current.id,
+        kind: 'AGENT',
+        agent: current.agent ?? defaultAgent,
+        prompt: current.prompt ?? current.question ?? '',
+      };
+    } else if (kind === 'GATE') {
+      next = {
+        id: current.id,
+        kind: 'GATE',
+        question: current.question ?? current.prompt ?? 'Approve this step?',
+        mode: current.mode ?? 'APPROVAL',
+      };
+    } else {
+      next = {
+        id: current.id,
+        kind: 'REPORT',
+        title: current.title ?? 'Report',
+        template: current.template ?? '',
+      };
+    }
+    commitSteps(steps.map((step, stepIndex) => (stepIndex === index ? next : step)));
+  };
+
+  const addStep = () => {
+    let number = steps.length + 1;
+    while (steps.some((step) => step.id === `step-${number}`)) number += 1;
+    commitSteps([
+      ...steps,
+      { id: `step-${number}`, kind: 'AGENT', agent: defaultAgent, prompt: '' },
+    ]);
+  };
+
+  const removeStep = (index: number) => {
+    if (steps.length <= 1) return;
+    commitSteps(steps.filter((_, stepIndex) => stepIndex !== index));
+  };
+
+  const moveStep = (index: number, delta: number) => {
+    const target = index + delta;
+    if (target < 0 || target >= steps.length) return;
+    const next = [...steps];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    commitSteps(next);
+  };
+
+  const selectTab = (nextTab: 'guided' | 'yaml') => {
+    if (nextTab === 'yaml') {
+      setTab('yaml');
+      setYamlNotice(null);
+      return;
+    }
+    if (tab === 'guided') return;
+    const parsed = parseLinearWorkflowToSteps(yaml);
+    if (parsed) {
+      setSteps(parsed);
+      setTab('guided');
+      setYamlNotice(null);
+    } else {
+      setYamlNotice(
+        'This YAML uses advanced features and stays in YAML mode. '
+        + 'Simplify it to a linear AGENT/GATE/REPORT chain to use Guided Steps.',
+      );
+    }
+  };
 
   const handleValidate = async () => {
     setValidating(true);
@@ -123,6 +301,234 @@ export function WorkflowDefinitionEditor({
       setValidating(false);
     }
   };
+
+  const renderYamlEditor = () => (
+    <div role="tabpanel" id="workflow-tabpanel-yaml" aria-labelledby="workflow-tab-yaml">
+      <Field label="Definition YAML" description="Validated by the engine's workflow parser before it can be published.">
+        {(control) => (
+          <div className="flex min-w-0 max-w-full gap-2 overflow-hidden rounded-md border border-input bg-background">
+            <div className="h-64 max-h-80 shrink-0 overflow-hidden border-r border-border" aria-hidden="true">
+              <pre
+                className="m-0 px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none"
+                style={{ transform: `translateY(-${yamlScrollTop}px)` }}
+              >
+                {lineNumbers}
+              </pre>
+            </div>
+            <Textarea
+              {...control}
+              value={yaml}
+              rows={16}
+              wrap="off"
+              spellCheck={false}
+              readOnly={readOnly}
+              className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre focus-visible:ring-0"
+              onScroll={(event) => setYamlScrollTop(event.currentTarget.scrollTop)}
+              onChange={(event) => handleYamlChange(event.target.value)}
+            />
+          </div>
+        )}
+      </Field>
+    </div>
+  );
+
+  const renderGuidedSteps = () => (
+    <div
+      role="tabpanel"
+      id="workflow-tabpanel-guided"
+      aria-labelledby="workflow-tab-guided"
+      className="flex flex-col gap-3"
+      data-testid="workflow-guided-builder"
+    >
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[13px] leading-5 font-medium text-foreground">Starter templates</span>
+        <div className="flex flex-wrap gap-2">
+          {WORKFLOW_STARTER_TEMPLATES.map((template) => (
+            <Button
+              key={template.id}
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={readOnly}
+              title={template.description}
+              data-testid={`workflow-template-${template.id}`}
+              onClick={() => applyTemplate(template.id)}
+            >
+              {template.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <ol className="m-0 flex list-none flex-col gap-2 p-0" data-testid="workflow-builder-steps">
+        {steps.map((step, index) => {
+          const agentValue = step.agent?.trim() || defaultAgent;
+          const agentKnown = agents.some((agent) => agent.id === agentValue);
+          const modeValue = step.mode?.trim() || 'APPROVAL';
+          const modeKnown = GATE_MODE_OPTIONS.includes(modeValue);
+          return (
+            <li
+              key={step.id}
+              data-testid={`workflow-step-${index}`}
+              className="flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3"
+            >
+              <header className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-foreground">Step {index + 1}</span>
+                <Badge variant="outline">{step.kind}</Badge>
+                <div className="ml-auto flex flex-wrap gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={readOnly || index === 0}
+                    onClick={() => moveStep(index, -1)}
+                  >
+                    Move up
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={readOnly || index === steps.length - 1}
+                    onClick={() => moveStep(index, 1)}
+                  >
+                    Move down
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={readOnly || steps.length <= 1}
+                    onClick={() => removeStep(index)}
+                  >
+                    Remove
+                  </Button>
+                </div>
+              </header>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field label={`Step ${index + 1} kind`}>
+                  {(control) => (
+                    <Select
+                      {...control}
+                      value={step.kind}
+                      disabled={readOnly}
+                      onChange={(event) => changeStepKind(index, event.target.value as BuilderStepKind)}
+                    >
+                      <option value="AGENT">AGENT</option>
+                      <option value="GATE">GATE</option>
+                      <option value="REPORT">REPORT</option>
+                    </Select>
+                  )}
+                </Field>
+
+                {step.kind === 'AGENT' && (
+                  <>
+                    <Field label={`Step ${index + 1} agent`}>
+                      {(control) => (
+                        <Select
+                          {...control}
+                          value={agentValue}
+                          disabled={readOnly}
+                          onChange={(event) => updateStep(index, { agent: event.target.value })}
+                        >
+                          {agents.map((agent) => (
+                            <option key={agent.id} value={agent.id}>
+                              {agent.name || agent.id}
+                            </option>
+                          ))}
+                          {!agentKnown && (
+                            <option value={agentValue}>{agentValue}</option>
+                          )}
+                        </Select>
+                      )}
+                    </Field>
+                    <Field label={`Step ${index + 1} prompt`}>
+                      {(control) => (
+                        <Textarea
+                          {...control}
+                          rows={2}
+                          value={step.prompt ?? ''}
+                          readOnly={readOnly}
+                          placeholder="What should this agent do?"
+                          onChange={(event) => updateStep(index, { prompt: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                  </>
+                )}
+
+                {step.kind === 'GATE' && (
+                  <>
+                    <Field label={`Step ${index + 1} question`}>
+                      {(control) => (
+                        <Input
+                          {...control}
+                          value={step.question ?? ''}
+                          readOnly={readOnly}
+                          placeholder="What should the operator decide?"
+                          onChange={(event) => updateStep(index, { question: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                    <Field label={`Step ${index + 1} mode`}>
+                      {(control) => (
+                        <Select
+                          {...control}
+                          value={modeValue}
+                          disabled={readOnly}
+                          onChange={(event) => updateStep(index, { mode: event.target.value })}
+                        >
+                          {GATE_MODE_OPTIONS.map((mode) => (
+                            <option key={mode} value={mode}>{mode}</option>
+                          ))}
+                          {!modeKnown && <option value={modeValue}>{modeValue}</option>}
+                        </Select>
+                      )}
+                    </Field>
+                  </>
+                )}
+
+                {step.kind === 'REPORT' && (
+                  <>
+                    <Field label={`Step ${index + 1} title`}>
+                      {(control) => (
+                        <Input
+                          {...control}
+                          value={step.title ?? ''}
+                          readOnly={readOnly}
+                          placeholder="Report title"
+                          onChange={(event) => updateStep(index, { title: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                    <Field label={`Step ${index + 1} template`}>
+                      {(control) => (
+                        <Textarea
+                          {...control}
+                          rows={2}
+                          value={step.template ?? ''}
+                          readOnly={readOnly}
+                          placeholder="<h1>{{inputs.request}}</h1>"
+                          onChange={(event) => updateStep(index, { template: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                  </>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <div>
+        <Button type="button" variant="outline" size="sm" disabled={readOnly} onClick={addStep}>
+          Add step
+        </Button>
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -151,7 +557,7 @@ export function WorkflowDefinitionEditor({
                 value={slug}
                 disabled={definition !== null}
                 placeholder="quote-to-order"
-                onChange={(event) => setSlug(event.target.value)}
+                onChange={(event) => handleSlugChange(event.target.value)}
               />
             )}
           </Field>
@@ -162,7 +568,7 @@ export function WorkflowDefinitionEditor({
                 value={name}
                 disabled={readOnly}
                 placeholder="Quote to Order"
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => handleNameChange(event.target.value)}
               />
             )}
           </Field>
@@ -172,7 +578,7 @@ export function WorkflowDefinitionEditor({
                 {...control}
                 value={category}
                 disabled={readOnly}
-                onChange={(event) => setCategory(event.target.value as WorkflowCategory)}
+                onChange={(event) => handleCategoryChange(event.target.value as WorkflowCategory)}
               >
                 {CATEGORIES.map((value) => (
                   <option key={value} value={value}>{value}</option>
@@ -193,35 +599,52 @@ export function WorkflowDefinitionEditor({
           </Field>
         </div>
 
-        <Field label="Definition YAML" description="Validated by the engine's workflow parser before it can be published.">
-          {(control) => (
-            <div className="flex min-w-0 max-w-full gap-2 overflow-hidden rounded-md border border-input bg-background">
-              <div className="h-64 max-h-80 shrink-0 overflow-hidden border-r border-border" aria-hidden="true">
-                <pre
-                  className="m-0 px-2 py-2 text-right font-mono text-xs leading-[18px] text-muted-foreground select-none"
-                  style={{ transform: `translateY(-${yamlScrollTop}px)` }}
-                >
-                  {lineNumbers}
-                </pre>
-              </div>
-              <Textarea
-                {...control}
-                value={yaml}
-                rows={16}
-                wrap="off"
-                spellCheck={false}
-                readOnly={readOnly}
-                className="workflow-editor-textarea h-64 max-h-80 min-w-0 flex-1 overflow-auto rounded-none border-0 bg-transparent px-2.5 py-2 font-mono text-xs leading-[18px] whitespace-pre focus-visible:ring-0"
-                onScroll={(event) => setYamlScrollTop(event.currentTarget.scrollTop)}
-                onChange={(event) => {
-                  setYaml(event.target.value);
-                  setValidation(null);
-                  setValidationError(null);
-                }}
-              />
-            </div>
-          )}
-        </Field>
+        <div role="tablist" aria-label="Workflow authoring mode" className="inline-flex w-fit gap-1 rounded-sm border border-border p-0.5">
+          <button
+            type="button"
+            role="tab"
+            id="workflow-tab-guided"
+            aria-selected={tab === 'guided'}
+            aria-controls="workflow-tabpanel-guided"
+            data-testid="workflow-editor-tab-guided"
+            className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+              tab === 'guided'
+                ? 'bg-secondary text-secondary-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => selectTab('guided')}
+          >
+            Guided Steps
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="workflow-tab-yaml"
+            aria-selected={tab === 'yaml'}
+            aria-controls="workflow-tabpanel-yaml"
+            data-testid="workflow-editor-tab-yaml"
+            className={`rounded-sm px-2.5 py-1 text-xs font-medium transition-colors ${
+              tab === 'yaml'
+                ? 'bg-secondary text-secondary-foreground'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => selectTab('yaml')}
+          >
+            YAML (Advanced)
+          </button>
+        </div>
+
+        {yamlNotice && (
+          <p
+            role="status"
+            data-testid="workflow-guided-notice"
+            className="m-0 rounded-md border border-border bg-muted/30 p-2 text-xs leading-[18px] text-muted-foreground"
+          >
+            {yamlNotice}
+          </p>
+        )}
+
+        {tab === 'guided' ? renderGuidedSteps() : renderYamlEditor()}
 
         <div className="flex min-h-6 flex-wrap items-center gap-2" aria-live="polite">
           <Button
@@ -264,6 +687,14 @@ export function WorkflowDefinitionEditor({
         )}
 
         <DialogFooter className="flex-wrap">
+          {submitDisabledReason && (
+            <span
+              data-testid="workflow-submit-disabled-reason"
+              className="self-center text-xs text-muted-foreground sm:mr-auto"
+            >
+              {submitDisabledReason}
+            </span>
+          )}
           {definition && definition.status === 'DRAFT' && (
             <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmArchive(true)}>
               Archive

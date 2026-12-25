@@ -1438,8 +1438,122 @@ function isQoderAgent(agentId) {
   return String(agentId || '').trim().toLowerCase() === 'qoder';
 }
 
+function isOpencodeAgent(agentId) {
+  return String(agentId || '').trim().toLowerCase() === 'opencode';
+}
+
+const OPENCODE_ANSI_ESCAPE_RE = /(?:\u001b\][^\u0007]*(?:\u0007|\u001b\\))|(?:\u001b\[[0-?]*[ -/]*[@-~])/g;
+const OPENCODE_BOX_DRAWING_RE = /[\u2500-\u257F\u2580-\u259F\u25A3]/u;
+const OPENCODE_SHORTCUT_RE = /\b(?:ctrl|alt|shift|cmd|meta)\s*\+\s*[a-z0-9]\b|\btab\s+(?:agents|variants|commands|switch|complete|completion)\b|\besc(?:\s+to)?\s+(?:interrupt|cancel|close|quit|exit)\b|\bclick\s+to\s+expand\b|\?\s*for\s+shortcuts\b|\b(?:↑|↓)\s*\/\s*(?:↑|↓)\b/iu;
+const OPENCODE_BUILD_LINE_RE = /^\s*(?:Build|Plan)\s*·/u;
+const OPENCODE_THOUGHT_RE = /^\s*\+\s*Thought\b/iu;
+const OPENCODE_SPINNER_RE = /^\s*[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/u;
+const OPENCODE_PERMISSION_HEADER_RE = /^\s*(?:[△⚠!✦]\s*)?(?:permission|approval)\s+(?:required|requested|needed)\b/iu;
+const OPENCODE_PERMISSION_DETAIL_RE = /^\s*(?:opencode|the agent)\s+(?:wants|requests?|is requesting)\s+to\b/iu;
+const OPENCODE_PERMISSION_OPTION_RE = /^\s*(?:[❯▸▶●○•*-]\s*)?(?:\[[A-Za-z0-9 xX]\]\s*)?(?:\d+[.)]\s*)?(?:allow(?:\s+(?:once|always|this\s+time|for\s+this\s+session))?|always\s+allow|deny(?:\s+(?:once|always))?|reject|block|yes,?\s+allow|no,?\s+deny)\b(?:\s*\([^)]*\))?\s*[?.!]?\s*$/iu;
+const OPENCODE_PERMISSION_OPTIONS_RE = /^\s*(?:[❯▸▶●○•*-]\s*)?(?:\[[A-Za-z0-9 xX]\]\s*)?(?:\d+[.)]\s*)?(?:allow\s+once|allow\s+always|always\s+allow|deny)\b.*\b(?:allow\s+once|allow\s+always|always\s+allow|deny)\b/iu;
+const OPENCODE_LS_COMMAND_RE = /^\s*(?:\$\s*)?(?:pwd\s*&&\s*)?ls(?:\s+-[A-Za-z]+)+\b/;
+const OPENCODE_LS_ENTRY_RE = /^\s*(?:total\s+\d+|[-dlcbps][rwxstST-]{9}[.+@]?\s+.*)$/;
+const OPENCODE_WORKSPACE_FILE_RE = /\.aria-run-env\.json\b|\.aria-system-prompt\.md\b|\bopencode\.json\b/;
+const OPENCODE_WORKSPACE_FOOTER_RE = /^\s*\/orca-workspaces\/\S+.*\b\d+(?:\.\d+)?\s*[KMGTP]?i?B?\s*\(\d+%\)/iu;
+const OPENCODE_TOOL_CATALOG_LINE_RE = /^\s*[-*•]\s+[A-Za-z_][A-Za-z0-9_.-]*\s+\((?:WORKER_READ|WORKER_WRITE|OPERATOR_ONLY|GATED|READ_ONLY|WRITE|READ)\)\s*$/u;
+const OPENCODE_SYSTEM_CONTEXT_HEADER_RE = /^\s*(?:[┃│]\s*)?System Context\s*\(Aria Conductor Policy,\s*Memory & Knowledge\):?\s*$/iu;
+const OPENCODE_USER_TASK_HEADER_RE = /^\s*(?:[┃│]\s*)?User Task:\s*.*$/iu;
+const OPENCODE_SYSTEM_TRUNCATION_RE = /^\s*\[System context truncated at \d+ characters; full context is in \.aria-system-prompt\.md in the workspace\.\]\s*$/iu;
+const OPENCODE_TOOL_HEADER_RE = /^\s*(?:[┃│]\s*)?(?:#{1,6}\s*)?(?:Tools|Tool Catalog|Available Tools)\s*:?\s*$/iu;
+
+function isOpencodeNoiseLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (OPENCODE_BOX_DRAWING_RE.test(line)) return true;
+  if (OPENCODE_SHORTCUT_RE.test(trimmed)) return true;
+  if (OPENCODE_BUILD_LINE_RE.test(trimmed)) return true;
+  if (OPENCODE_THOUGHT_RE.test(trimmed)) return true;
+  if (OPENCODE_SPINNER_RE.test(line)) return true;
+  if (OPENCODE_PERMISSION_HEADER_RE.test(trimmed)) return true;
+  if (OPENCODE_PERMISSION_DETAIL_RE.test(trimmed)) return true;
+  if (OPENCODE_PERMISSION_OPTION_RE.test(trimmed)) return true;
+  if (OPENCODE_PERMISSION_OPTIONS_RE.test(trimmed)) return true;
+  if (OPENCODE_LS_COMMAND_RE.test(trimmed)) return true;
+  if (OPENCODE_LS_ENTRY_RE.test(line)) return true;
+  if (OPENCODE_WORKSPACE_FILE_RE.test(trimmed)) return true;
+  if (OPENCODE_WORKSPACE_FOOTER_RE.test(line)) return true;
+  if (OPENCODE_TOOL_CATALOG_LINE_RE.test(trimmed)) return true;
+  if (OPENCODE_SYSTEM_TRUNCATION_RE.test(trimmed)) return true;
+  return false;
+}
+
+export function extractOpencodeAssistantOutput(text) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  const cleaned = text.replace(OPENCODE_ANSI_ESCAPE_RE, '');
+  if (cleaned.trim() === '') return '';
+  const rawLines = cleaned.split(/\r?\n/);
+  const findNextThought = (from) => {
+    for (let index = from; index < rawLines.length; index += 1) {
+      if (OPENCODE_THOUGHT_RE.test(rawLines[index])) return index;
+    }
+    return -1;
+  };
+  const hasCatalogAfter = (from) => {
+    for (let index = from + 1; index < rawLines.length; index += 1) {
+      const next = rawLines[index].trim();
+      if (!next) continue;
+      return OPENCODE_TOOL_CATALOG_LINE_RE.test(next);
+    }
+    return false;
+  };
+  const kept = [];
+  let touched = false;
+  let skipPrompt = false;
+  for (let index = 0; index < rawLines.length; index += 1) {
+    const rawLine = rawLines[index];
+    const line = rawLine.replace(/\s+$/, '');
+    const trimmed = line.trim();
+    if (skipPrompt) {
+      touched = true;
+      if (OPENCODE_THOUGHT_RE.test(trimmed)) skipPrompt = false;
+      continue;
+    }
+    if (OPENCODE_SYSTEM_CONTEXT_HEADER_RE.test(line)
+      || OPENCODE_USER_TASK_HEADER_RE.test(line)) {
+      touched = true;
+      if (findNextThought(index + 1) > index) skipPrompt = true;
+      continue;
+    }
+    if (OPENCODE_TOOL_HEADER_RE.test(line) && hasCatalogAfter(index)) {
+      touched = true;
+      continue;
+    }
+    if (!trimmed) {
+      kept.push('');
+      continue;
+    }
+    if (isOpencodeNoiseLine(line)) {
+      touched = true;
+      continue;
+    }
+    kept.push(line);
+  }
+  if (!touched) return cleaned;
+  while (kept.length > 0 && kept[0].trim() === '') kept.shift();
+  while (kept.length > 0 && kept[kept.length - 1].trim() === '') kept.pop();
+  if (kept.length === 0) return cleaned.trim();
+  const nonEmpty = kept.filter((entry) => entry.trim() !== '');
+  const minIndent = Math.min(...nonEmpty.map((entry) => entry.match(/^[ \t]*/)[0].length));
+  const output = kept
+    .map((entry) => {
+      if (entry.trim() === '') return '';
+      return entry.slice(minIndent).replace(/[ \t]+$/, '');
+    })
+    .join('\n')
+    .trim();
+  return output || cleaned.trim();
+}
+
 function extractAssistantOutputForAgent(agentId, text) {
-  return isQoderAgent(agentId) ? extractQoderAssistantOutput(text) : text;
+  if (isQoderAgent(agentId)) return extractQoderAssistantOutput(text);
+  if (isOpencodeAgent(agentId)) return extractOpencodeAssistantOutput(text);
+  return text;
 }
 
 function nativeStatusFromObjects(entry, readData) {

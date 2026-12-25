@@ -12,6 +12,7 @@ import {
   updateQoderSettingsModel,
   rewriteLoopbackForContainer,
   composeNativePrompt,
+  extractOpencodeAssistantOutput,
 } from './server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1181,7 +1182,7 @@ test('native opencode TUI completion detects the turn summary, completes and clo
     return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
   }, 8000, 'tui session finish');
   assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
-  assert.match(finished.outputText, /ARIA32R-RUN-OK-8841/);
+  assert.equal(finished.outputText, 'ARIA32R-RUN-OK-8841');
 
   await waitFor(
     () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
@@ -1231,7 +1232,7 @@ test('native opencode TUI does not complete while output is still changing and c
     return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
   }, 8000, 'quiescent session finish');
   assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
-  assert.match(finished.outputText, /ARIA32R-RUN-OK-8841/);
+  assert.equal(finished.outputText, 'ARIA32R-RUN-OK-8841');
 
   const terminalReads = runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read');
   assert.ok(
@@ -2141,6 +2142,96 @@ test('extractQoderAssistantOutput returns clean replies and strips TUI chrome, A
   assert.equal(extractQoderAssistantOutput(undefined), '');
   assert.equal(extractQoderAssistantOutput(123), '');
   assert.equal(extractQoderAssistantOutput({ text: '▪ reply' }), '');
+});
+
+test('extractOpencodeAssistantOutput strips OpenCode TUI chrome, footer shortcuts, Build badge, permission prompts, leaked system-prompt tail and workspace listing noise', () => {
+  const transcript = [
+    '  ┃',
+    '  ┃  System Context (Aria Conductor Policy, Memory & Knowledge):',
+    '  ┃  - update_kanban_item (WORKER_WRITE)',
+    '  ┃  User Task:',
+    '  ┃  Output exactly TOKYO-4410 and nothing else.',
+    '  ┃',
+    '     + Thought: 205ms',
+    '     TOKYO-4410',
+    '     ▣  Build · Big Pickle · 8.1s',
+    '  ┃',
+    '  ┃  Build · Big Pickle OpenCode',
+    '  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀',
+    '  ╭─────────────────────────────╮',
+    '  │ Permission required         │',
+    '  ╰─────────────────────────────╯',
+    '  Permission required',
+    '  opencode requests to run bash',
+    '  Allow once',
+    '  Allow always',
+    '  Deny',
+    '  $ ls -la',
+    '  total 28',
+    '  drwxr-xr-x 2 root root 4096 Jan 1 00:00 .',
+    '  -rw------- 1 root root  123 Jan 1 00:00 .aria-run-env.json',
+    '  -rw------- 1 root root  456 Jan 1 00:00 .aria-system-prompt.md',
+    '  -rw-r--r-- 1 root root  789 Jan 1 00:00 opencode.json',
+    '  /orca-workspaces/runs/abc  8.0K (4%)  ctrl+p commands',
+    '  ctrl+t variants',
+    '  tab agents',
+    '  esc interrupt',
+    '  Click to expand',
+    '  - update_kanban_item (WORKER_WRITE)',
+    '  - transition_kanban_item (WORKER_WRITE)',
+  ].join('\n');
+  assert.equal(extractOpencodeAssistantOutput(transcript), 'TOKYO-4410');
+
+  const leakedTail = [
+    '  ## Tools',
+    '  - list_kanban_items (WORKER_READ)',
+    '  - update_kanban_item (WORKER_WRITE)',
+    '     R2DEV_KB_OK_8812',
+    '  ───',
+  ].join('\n');
+  assert.equal(extractOpencodeAssistantOutput(leakedTail), 'R2DEV_KB_OK_8812');
+});
+
+test('extractOpencodeAssistantOutput preserves plain non-TUI OpenCode replies unchanged', () => {
+  const plain = 'Plain OpenCode reply\nsecond line';
+  assert.equal(extractOpencodeAssistantOutput(plain), plain);
+  const markdown = '# Result\n\n- item one\n- item two\n  continuation\n\n| col | val |\n| --- | --- |\n| a | 1 |';
+  assert.equal(extractOpencodeAssistantOutput(markdown), markdown);
+});
+
+test('extractOpencodeAssistantOutput returns empty string for empty or whitespace input', () => {
+  assert.equal(extractOpencodeAssistantOutput(''), '');
+  assert.equal(extractOpencodeAssistantOutput('   \n\t\r\n  '), '');
+  assert.equal(extractOpencodeAssistantOutput(null), '');
+  assert.equal(extractOpencodeAssistantOutput(undefined), '');
+  assert.equal(extractOpencodeAssistantOutput(123), '');
+});
+
+test('extractOpencodeAssistantOutput preserves tokens and multi-line markdown replies exactly', () => {
+  const transcript = [
+    '  ┃  reply with both tokens',
+    '     + Thought: 140ms',
+    '     TOKYO-4410',
+    '     R2DEV_KB_OK_8812',
+    '     ## Summary',
+    '     - First point',
+    '     - Second point',
+    '       nested detail',
+    '     ```js',
+    '     const answer = 42;',
+    '     ```',
+    '     ▣  Build · Big Pickle · 2.4s',
+    '  ┃  Build · Big Pickle OpenCode',
+  ].join('\n');
+  assert.equal(
+    extractOpencodeAssistantOutput(transcript),
+    'TOKYO-4410\nR2DEV_KB_OK_8812\n## Summary\n- First point\n- Second point\n  nested detail\n```js\nconst answer = 42;\n```',
+  );
+});
+
+test('extractOpencodeAssistantOutput falls back to stripped trimmed original text when filtering empties output', () => {
+  assert.equal(extractOpencodeAssistantOutput('Deny'), 'Deny');
+  assert.equal(extractOpencodeAssistantOutput('  ▣ short reply  '), '▣ short reply');
 });
 
 test('GET /capabilities falls back to qodercli --list-models when orca-ide reports no qoder models', async (t) => {

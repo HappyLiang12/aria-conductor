@@ -391,7 +391,7 @@ export function RunsPage() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-[1400px] p-4 pb-24 sm:p-6 sm:pb-24">
+    <div className="mx-auto w-full min-w-0 max-w-[1400px] p-4 pb-24 sm:p-6 sm:pb-24">
       <PageHeader
         title="Runs"
         description="Every run this workspace started: the frozen core it was admitted against, the usage it reported, and the evidence behind each status."
@@ -611,7 +611,7 @@ export function RunsPage() {
                     )}
                   </div>
                   {expandedRun === run.id && (
-                    <div className="mt-3 min-w-0 overflow-x-auto">
+                    <div className="mt-3 min-w-0 max-w-full overflow-x-auto">
                       <RunDetailView runId={run.id} run={run} agentName={agentNameOf(run.agentId)} />
                     </div>
                   )}
@@ -619,8 +619,8 @@ export function RunsPage() {
               ))}
             </div>
           ) : (
-          <div className="table-wrapper overflow-x-auto rounded-md border border-border">
-            <table className="data-table w-full min-w-[1040px] table-auto border-collapse text-sm" aria-label="Run history">
+          <div className="table-wrapper min-w-0 max-w-full overflow-x-auto rounded-md border border-border">
+            <table className="data-table w-full min-w-[880px] table-auto border-collapse text-sm" aria-label="Run history">
               <colgroup>
                 <col style={{ width: '14%' }} />
                 <col style={{ width: '10%' }} />
@@ -670,7 +670,7 @@ export function RunsPage() {
                       <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
-                        <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <CopyReferenceButton
                             variant="outline"
                             size="xs"
@@ -713,7 +713,7 @@ export function RunsPage() {
                     </tr>
                     {expandedRun === run.id && (
                       <tr key={`${run.id}-detail`}>
-                        <td colSpan={8} className="expanded-detail">
+                        <td colSpan={8} className="expanded-detail min-w-0">
                           <RunDetailView runId={run.id} run={run} agentName={agentNameOf(run.agentId)} />
                         </td>
                       </tr>
@@ -769,10 +769,10 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
   });
 
   return (
-    <div className="run-detail-panel space-y-4 p-3">
-      <div className="detail-columns grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
+    <div className="run-detail-panel min-w-0 max-w-full space-y-4 p-3">
+      <div className="detail-columns grid min-w-0 max-w-full grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
         {/* Status, identity and usage — the fields this record actually serves. */}
-        <Card className="detail-col gap-0 bg-muted/30 p-3">
+        <Card className="detail-col min-w-0 gap-0 bg-muted/30 p-3">
           <h4 className="mb-2 text-xs leading-[18px] font-semibold text-muted-foreground">Status &amp; Info</h4>
           <div className="detail-info-list space-y-1.5 text-sm leading-[22px]">
             <div className="detail-info-item flex items-center justify-between gap-2">
@@ -829,7 +829,7 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
         </Card>
 
         {/* Trajectory */}
-        <Card className="detail-col detail-col-wide gap-0 bg-muted/30 p-3">
+        <Card className="detail-col detail-col-wide min-w-0 gap-0 bg-muted/30 p-3">
           <h4 className="mb-2 flex items-center gap-2 text-xs leading-[18px] font-semibold text-muted-foreground">
             Session Trajectory
             {live && (

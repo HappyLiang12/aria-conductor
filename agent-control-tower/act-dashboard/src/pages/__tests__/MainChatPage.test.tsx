@@ -179,6 +179,30 @@ describe('MainChatPage', () => {
     expect(screen.queryByText('Ask Aria anything.')).toBeNull();
   });
 
+  it('lists conversations newest-first and sinks rows with no valid timestamp to the bottom', async () => {
+    mockList.mockResolvedValue([
+      { conversationId: 'conv-old', title: 'Old thread', lastMessageAt: '2026-11-01T10:00:00Z', runCount: 1 },
+      { conversationId: 'conv-bad', title: 'Undated thread', lastMessageAt: 'nope', runCount: 1 },
+      { conversationId: 'conv-new', title: 'Newest thread', lastMessageAt: '2026-11-25T10:00:00Z', runCount: 1 },
+      { conversationId: 'conv-created', title: 'Created-only thread', lastMessageAt: '', createdAt: '2026-11-15T10:00:00Z', runCount: 1 },
+      { conversationId: 'conv-mid', title: 'Middle thread', updatedAt: '2026-11-20T10:00:00Z', runCount: 1 },
+    ]);
+
+    renderPage();
+
+    await waitFor(() => {
+      const titles = Array.from(document.querySelectorAll('.mc-conversation-open'))
+        .map((node) => node.textContent?.trim());
+      expect(titles).toEqual([
+        'Newest thread',
+        'Middle thread',
+        'Created-only thread',
+        'Old thread',
+        'Undated thread',
+      ]);
+    });
+  });
+
   it('sends the page-loaded history with the turn and replays progress when the run settles', async () => {
     holdStream();
     renderPage();

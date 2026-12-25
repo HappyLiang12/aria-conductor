@@ -59,9 +59,10 @@ function fallbackTestUnavailableReason(metadata: QoderCredentialMetadata): strin
   // `=== false`, not falsy: a backend older than this frontend omits the field,
   // and a missing capability must not read as "no probe wired".
   if (metadata.testSupported === false) {
-    return 'No credential probe is wired in this build: the bounded test needs the run-owned core '
-      + 'bridge, so the dashboard cannot make that call. To verify the token, dispatch a Qoder '
-      + 'run — a rejected credential fails it with E_CREDENTIAL_REJECTED at session/new.';
+    return 'No credential probe is wired in this build, so the dashboard cannot make that call. '
+      + 'The Qoder personal access token is stored encrypted and forwarded to orca-runtime as '
+      + 'QODER_PERSONAL_ACCESS_TOKEN on Qoder runs; to verify it, dispatch a Qoder run — a rejected '
+      + 'credential fails the run with E_CREDENTIAL_REJECTED when the Qoder run starts in orca-runtime.';
   }
   return null;
 }
@@ -91,9 +92,11 @@ function saveNotice(metadata: QoderCredentialMetadata): string {
     + 'It was not validated';
   const reason = testUnavailableReason(metadata);
   if (reason !== null) {
-    return `${base}: ${reason} To verify it, keep the value in Configure → LLM Providers → `
-      + 'Qoder runtime credential — save a Qoder personal access token the qoder CLI accepts — and '
-      + 'dispatch a Qoder run; a rejected credential fails that run with E_CREDENTIAL_REJECTED.';
+    return `${base}: ${reason} The Qoder personal access token is stored encrypted and forwarded to `
+      + 'orca-runtime as QODER_PERSONAL_ACCESS_TOKEN on Qoder runs. To verify it, keep the value in '
+      + 'Configure → LLM Providers → Qoder runtime credential — save a Qoder personal access token '
+      + 'the qoder CLI accepts — and dispatch a Qoder run; a rejected credential fails that run with '
+      + 'E_CREDENTIAL_REJECTED when the Qoder run starts in orca-runtime.';
   }
   return `${base} yet — use Test credential to verify it before relying on it.`;
 }
@@ -185,8 +188,11 @@ export function RuntimeCredentialsCard() {
         Qoder runtime credential
       </h3>
       <p className="text-sm leading-[22px] text-muted-foreground">
-        Stored by the platform and injected only into Qoder runs. Reads are masked — the stored
-        secret is never returned to the dashboard.
+        Stored encrypted by the platform and forwarded to orca-runtime as{' '}
+        <code className="rounded bg-muted px-1 py-0.5 text-xs text-foreground">
+          QODER_PERSONAL_ACCESS_TOKEN
+        </code>{' '}
+        on Qoder runs. Reads are masked — the stored secret is never returned to the dashboard.
       </p>
 
       {metadataQuery.isLoading && (

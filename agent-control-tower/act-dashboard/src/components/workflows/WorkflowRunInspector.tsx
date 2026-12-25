@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, GitBranch, RotateCcw, Square } from 'lucide-react';
 import type {
   WorkflowDefinition,
@@ -10,6 +11,7 @@ import { latestNodeRuns } from '../../api/dynamicWorkflows';
 import { ArtifactPreview } from '../ArtifactPreview';
 import { StatusBadge } from '../StatusBadge';
 import { Button } from '../ui/button';
+import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { WorkflowDagGraph } from './WorkflowDagGraph';
 import { WorkflowKanbanView } from './WorkflowKanbanView';
@@ -30,6 +32,10 @@ export interface WorkflowRunInspectorProps {
   replayBusy?: boolean;
   cancelBusy?: boolean;
   actionError?: string | null;
+  onApproveApproval?: (approvalId: string, note?: string) => void;
+  onRejectApproval?: (approvalId: string, note?: string) => void;
+  approvalPending?: 'approve' | 'reject' | null;
+  approvalError?: string | null;
 }
 
 type InspectorView = 'dag' | 'kanban';
@@ -140,16 +146,33 @@ export function RecoveryBrief({ detail, onResume, busy }: {
   );
 }
 
-function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, replayBusy }: {
+function NodeInspector({
+  nodeRun,
+  artifacts,
+  onResume,
+  onReplay,
+  resumeBusy,
+  replayBusy,
+  onApproveApproval,
+  onRejectApproval,
+  approvalPending = null,
+  approvalError = null,
+}: {
   nodeRun: WorkflowNodeRun;
   artifacts: WorkflowRunDetail['artifacts'];
   onResume: (nodeId: string) => void;
   onReplay: (nodeId: string, overrides?: Record<string, unknown>) => void;
   resumeBusy?: boolean;
   replayBusy?: boolean;
+  onApproveApproval?: (approvalId: string, note?: string) => void;
+  onRejectApproval?: (approvalId: string, note?: string) => void;
+  approvalPending?: 'approve' | 'reject' | null;
+  approvalError?: string | null;
 }) {
   const [overridesText, setOverridesText] = useState('');
   const [overridesError, setOverridesError] = useState<string | null>(null);
+  const [decisionNote, setDecisionNote] = useState('');
+  const approvalBusy = approvalPending !== null;
   const resumable = nodeRun.status === 'FAILED' || nodeRun.status === 'WAITING_DECISION';
   const nodeArtifacts = artifacts.filter((artifact) => artifact.nodeRunId === nodeRun.id);
 
@@ -182,6 +205,76 @@ function NodeInspector({ nodeRun, artifacts, onResume, onReplay, resumeBusy, rep
         <span className="text-xs text-muted-foreground">Attempt {nodeRun.attempt}</span>
         <span className="text-xs text-muted-foreground">{formatDuration(nodeRun.durationMs)}</span>
       </header>
+
+      {nodeRun.status === 'WAITING_DECISION' && (
+        <div
+          className="flex min-w-0 flex-col gap-2 rounded-md border border-warning/40 bg-warning/5 p-2"
+          data-testid="gate-approval"
+        >
+          {nodeRun.approvalId ? (
+            <>
+              <span className="text-[11px] leading-4 font-semibold tracking-wide text-muted-foreground uppercase">
+                Gate decision
+              </span>
+              <Input
+                aria-label="Decision note"
+                placeholder="Optional decision note"
+                value={decisionNote}
+                disabled={approvalBusy}
+                onChange={(event) => setDecisionNote(event.target.value)}
+              />
+              {approvalError && (
+                <p role="alert" className="m-0 text-xs text-destructive">{approvalError}</p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  busy={approvalPending === 'approve'}
+                  disabled={approvalBusy}
+                  onClick={() => onApproveApproval?.(
+                    nodeRun.approvalId as string,
+                    decisionNote.trim() || undefined,
+                  )}
+                >
+                  {approvalPending === 'approve' ? 'Approving…' : 'Approve'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  busy={approvalPending === 'reject'}
+                  disabled={approvalBusy}
+                  onClick={() => onRejectApproval?.(
+                    nodeRun.approvalId as string,
+                    decisionNote.trim() || undefined,
+                  )}
+                >
+                  {approvalPending === 'reject' ? 'Rejecting…' : 'Reject'}
+                </Button>
+              </div>
+              <Link
+                to="/"
+                className="w-fit rounded-sm text-xs text-primary underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Open in Decision Queue
+              </Link>
+            </>
+          ) : (
+            <>
+              <span className="text-xs leading-[18px] text-muted-foreground">
+                This gate is waiting for a decision, but its approval is loaded separately.
+              </span>
+              <Link
+                to="/"
+                className="w-fit rounded-sm text-xs text-primary underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                Open in Decision Queue
+              </Link>
+            </>
+          )}
+        </div>
+      )}
 
       {resumable && (
         <div>
@@ -264,6 +357,10 @@ export function WorkflowRunInspector({
   replayBusy = false,
   cancelBusy = false,
   actionError = null,
+  onApproveApproval,
+  onRejectApproval,
+  approvalPending = null,
+  approvalError = null,
 }: WorkflowRunInspectorProps) {
   const [view, setView] = useState<InspectorView>('dag');
   const { run } = detail;
@@ -390,6 +487,10 @@ export function WorkflowRunInspector({
               onReplay={onReplay}
               resumeBusy={resumeBusy}
               replayBusy={replayBusy}
+              onApproveApproval={onApproveApproval}
+              onRejectApproval={onRejectApproval}
+              approvalPending={approvalPending}
+              approvalError={approvalError}
             />
           ) : (
             <p className="m-0 py-6 text-center text-sm text-muted-foreground">

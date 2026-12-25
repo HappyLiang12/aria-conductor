@@ -3,7 +3,7 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CrewPage from '../CrewPage';
-import { createAgent } from '../../api/agents';
+import { createAgent, listAgents } from '../../api/agents';
 import { getOrcaCapabilities } from '../../api/orcaRuntime';
 import type { AdkProviderInfo } from '../../types';
 
@@ -186,5 +186,124 @@ describe('CrewPage Orca routing selectors', () => {
     expect(sent.orcaEffort).toBe('medium');
     expect(sent.worktreeMode).toBe('PERSISTENT');
     expect(sent.worktreeSelector).toBe('aria-main');
+  });
+});
+
+describe('CrewPage Add Agent fleet defaults and layout', () => {
+  beforeEach(() => {
+    vi.mocked(listAgents).mockResolvedValue([]);
+  });
+
+  it('defaults the execution mode to the fleet HOST runtime when the core supports it', async () => {
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({
+      ok: true,
+      runtime: { executionMode: 'HOST' },
+    });
+
+    const dialog = await prepareDialog();
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))
+        .toHaveAccessibleName('Execution mode: Host'),
+    );
+    expect(within(dialog).getByLabelText('Repository path')).toBeInTheDocument();
+  });
+
+  it('defaults HOST from the fleet agent runtime when capabilities are silent', async () => {
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({ ok: true });
+    vi.mocked(listAgents).mockResolvedValue([
+      {
+        id: 'a-host',
+        name: 'Host Agent',
+        healthStatus: 'HEALTHY',
+        adkProvider: 'orca',
+        executionMode: 'HOST',
+      } as never,
+    ]);
+
+    const dialog = await prepareDialog();
+
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))
+        .toHaveAccessibleName('Execution mode: Host'),
+    );
+  });
+
+  it('keeps SANDBOX when the fleet HOST mode is not supported by the selected core', async () => {
+    const { listAdkProviders } = await import('../../api/adk');
+    vi.mocked(listAdkProviders).mockResolvedValue([
+      {
+        id: 'opencode',
+        displayName: 'OpenCode',
+        supportsTaskExecution: true,
+        isDefault: true,
+        executionModes: ['SANDBOX'],
+      },
+    ]);
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({ ok: true, executionMode: 'HOST' });
+    ui();
+    await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    await waitFor(() => expect(within(dialog).getByLabelText('Agent core')).toHaveValue('opencode'));
+
+    expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))
+      .toHaveAccessibleName('Execution mode: Sandbox');
+  });
+
+  it('lets the operator change away from the fleet default', async () => {
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({ ok: true, executionMode: 'HOST' });
+
+    const dialog = await prepareDialog();
+    const user = userEvent.setup({ document });
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))
+        .toHaveAccessibleName('Execution mode: Host'),
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: /^Execution mode:/ }));
+    await user.click(within(dialog).getByRole('option', { name: 'Sandbox' }));
+
+    expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))
+      .toHaveAccessibleName('Execution mode: Sandbox');
+  });
+
+  it('pads the dialog, separates the h3 and spaces the error notice wrapper', async () => {
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({ ok: true });
+    vi.mocked(createAgent).mockRejectedValue({
+      response: { status: 409, data: { message: 'Runtime mixing is not allowed: the fleet runs orca/HOST.' } },
+    });
+
+    const dialog = await prepareDialog();
+    expect(dialog.className).toContain('p-5');
+    expect(dialog.className).toContain('pt-6');
+
+    const title = within(dialog).getByRole('heading', { name: 'Add Agent' });
+    expect(title.className).toContain('pt-1');
+    expect(title.className).toContain('leading-snug');
+
+    const actions = within(dialog).getByRole('button', { name: 'Hire Agent' }).parentElement as HTMLElement;
+    expect(actions.className).toContain('pt-2');
+
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Fleet Agent');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Hire Agent' }));
+
+    const notice = await within(dialog).findByText(/Runtime mixing is not allowed/);
+    const wrapper = notice.closest('.error-notice')?.parentElement;
+    expect(wrapper?.className).toContain('my-1');
+    expect(wrapper?.className).toContain('shrink-0');
+  });
+
+  it('spaces the selection error alert inside the dialog', async () => {
+    const { listAdkProviders } = await import('../../api/adk');
+    vi.mocked(listAdkProviders).mockResolvedValue([]);
+    vi.mocked(getOrcaCapabilities).mockResolvedValue({ ok: true });
+
+    ui();
+    await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.className).toContain('my-1');
+    expect(alert.className).toContain('shrink-0');
   });
 });

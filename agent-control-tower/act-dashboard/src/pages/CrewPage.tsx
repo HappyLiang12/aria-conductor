@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, Eraser, Sparkles, TriangleAlert } from 'lucide-react';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
-import { getOrcaCapabilities } from '../api/orcaRuntime';
+import { getOrcaCapabilities, type OrcaCapabilities } from '../api/orcaRuntime';
 import { OrcaRoutingFields, type OrcaRoutingValue } from '../components/OrcaRoutingFields';
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
@@ -106,6 +106,50 @@ const EXECUTION_MODE_LABELS: Record<ExecutionMode, string> = {
 /** The execution contract's documented modes; a core's declared list wins over it. */
 const DOCUMENTED_EXECUTION_MODES: ExecutionMode[] = ['SANDBOX', 'HOST', 'REMOTE'];
 
+function parseExecutionMode(value: unknown): ExecutionMode | null {
+  if (typeof value !== 'string') return null;
+  const normalized = value.trim().toUpperCase();
+  return (DOCUMENTED_EXECUTION_MODES as string[]).includes(normalized)
+    ? (normalized as ExecutionMode)
+    : null;
+}
+
+const MODE_KEYS = ['executionMode', 'executionModeId', 'runtimeMode', 'fleetMode', 'mode', 'runtime'] as const;
+
+/**
+ * The active fleet execution mode, when either the Orca capabilities payload
+ * or an existing non-retired fleet agent reports it. The fleet is uniform (the
+ * backend refuses a mixed runtime), so either source describes the same fleet;
+ * an absent or malformed value is unknown, never guessed.
+ */
+function fleetExecutionModeOf(
+  agents: Agent[] | undefined,
+  capabilities: OrcaCapabilities | undefined,
+): ExecutionMode | null {
+  const cap = capabilities as unknown as Record<string, unknown> | undefined;
+  if (cap) {
+    for (const key of MODE_KEYS) {
+      const mode = parseExecutionMode(cap[key]);
+      if (mode) return mode;
+    }
+    for (const nestedKey of ['runtime', 'fleet', 'status', 'capabilities']) {
+      const nested = cap[nestedKey];
+      if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue;
+      const record = nested as Record<string, unknown>;
+      for (const key of MODE_KEYS) {
+        const mode = parseExecutionMode(record[key]);
+        if (mode) return mode;
+      }
+    }
+  }
+  const fleetAgent = (agents ?? []).find(
+    (agent) => agent.healthStatus !== 'RETIRED'
+      && agent.adkProvider !== undefined
+      && parseExecutionMode(agent.executionMode) !== null,
+  );
+  return fleetAgent ? parseExecutionMode(fleetAgent.executionMode) : null;
+}
+
 /**
  * Explicit execution-mode selector. The trigger displays exactly the current
  * mode; choosing another mode — including Host — is an explicit action in the
@@ -203,6 +247,8 @@ export default function CrewPage() {
   // opener is restored on every close path (cancel, backdrop, Escape, hire).
   const addAgentDialogRef = useRef<HTMLDivElement | null>(null);
   const addAgentOpenerRef = useRef<HTMLElement | null>(null);
+  // A fleet-mode default applies until the operator explicitly picks a mode.
+  const modeTouchedRef = useRef(false);
 
   const toggle = (prev: Set<string>, id: string, on: boolean) => {
     const next = new Set(prev);
@@ -282,6 +328,20 @@ export default function CrewPage() {
     selectedCoreInfo?.executionModes && selectedCoreInfo.executionModes.length > 0
       ? selectedCoreInfo.executionModes
       : DOCUMENTED_EXECUTION_MODES;
+
+  const fleetMode = fleetExecutionModeOf(agents, orcaCapabilities);
+
+  // Initialize the execution mode from the active fleet runtime on dialog open
+  // (when the selected core supports it) so the first submit does not collide
+  // with the backend's uniform-runtime admission (409). An operator's explicit
+  // choice is never overwritten.
+  useEffect(() => {
+    if (!dialogOpen || modeTouchedRef.current) return;
+    if (!fleetMode || !supportedModes.includes(fleetMode)) return;
+    setForm((prev) =>
+      prev.executionMode === fleetMode ? prev : { ...prev, executionMode: fleetMode },
+    );
+  }, [dialogOpen, fleetMode, supportedModes]);
 
   const trimmedWorkspacePath = form.workspacePath.trim();
   const trimmedWorkspaceBaseRef = form.workspaceBaseRef.trim();
@@ -544,6 +604,7 @@ export default function CrewPage() {
     setError(null);
     setNameError(null);
     setSelectedSkills(new Set());
+    modeTouchedRef.current = false;
     setDialogOpen(true);
   }, []);
 
@@ -855,14 +916,14 @@ export default function CrewPage() {
           />
           <div
             ref={addAgentDialogRef}
-            className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-4 text-card-foreground shadow-2xl"
+            className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-5 pt-6 text-card-foreground shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="add-agent-title"
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 id="add-agent-title" className="text-[18px] leading-[26px] font-semibold text-foreground">
+            <h3 id="add-agent-title" className="pt-1 text-[18px] leading-snug font-semibold text-foreground">
               Add Agent
             </h3>
             <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
@@ -979,15 +1040,16 @@ export default function CrewPage() {
                 value={form.executionMode}
                 modes={supportedModes}
                 disabled={!selectedCoreInfo}
-                onChange={(mode) =>
+                onChange={(mode) => {
+                  modeTouchedRef.current = true;
                   setForm((prev) => ({
                     ...prev,
                     executionMode: mode,
                     // Leaving Host drops nothing; entering Direct clears a base ref
                     // so a stale ref can never be submitted with a Direct run.
                     workspaceBaseRef: mode === 'HOST' ? prev.workspaceBaseRef : '',
-                  }))
-                }
+                  }));
+                }}
               />
 
               {selectedCoreInfo && (
@@ -1107,18 +1169,18 @@ export default function CrewPage() {
               </fieldset>
 
               {selectionError && (
-                <div role="alert" className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
+                <div role="alert" className="my-1 flex shrink-0 items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
                   <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                   <span className="min-w-0 break-words wrap-anywhere">{selectionError}</span>
                 </div>
               )}
               {error && (
-                <div>
+                <div className="my-1 shrink-0">
                   <ErrorNotice presented={error} />
                 </div>
               )}
 
-              <div className="mt-1 flex justify-end gap-2">
+              <div className="flex shrink-0 justify-end gap-2 pt-2">
                 <Button
                   type="button"
                   variant="outline"

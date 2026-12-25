@@ -18,6 +18,7 @@ import { cancelRun } from '../api/runs';
 import { listMemoryProposals, type MemoryProposalView } from '../api/memory';
 import { useSlashCommands } from '../hooks/useSlashCommands';
 import { useMediaQuery } from '../hooks/useMediaQuery';
+import { sortByRecentActivity } from '../utils/conversationOrder';
 import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { WebLiveBar } from '../components/aria/WebLiveBar';
@@ -565,7 +566,7 @@ export default function MainChatPage() {
   const refreshConversations = useCallback(async () => {
     try {
       const rows = await listConversations();
-      setConversations(rows);
+      setConversations(sortByRecentActivity(rows));
       setListError(null);
     } catch (err) {
       setListError(err instanceof Error ? err.message : String(err));
@@ -945,9 +946,9 @@ export default function MainChatPage() {
     try {
       const updated = await renameConversation(id, trimmed);
       setConversations((rows) =>
-        rows.map((row) =>
+        sortByRecentActivity(rows.map((row) =>
           row.conversationId === id ? { ...row, title: updated?.title ?? trimmed } : row,
-        ),
+        )),
       );
       setListError(null);
     } catch (err) {
@@ -1007,6 +1008,11 @@ export default function MainChatPage() {
     textareaRef.current?.focus();
   }, []);
 
+  const orderedConversations = useMemo(
+    () => sortByRecentActivity(conversations),
+    [conversations],
+  );
+
   const activeTitle = useMemo(() => {
     const active = conversations.find((row) => row.conversationId === conversationId);
     return active?.title ?? (conversationId ? 'Conversation' : 'New conversation');
@@ -1042,7 +1048,7 @@ export default function MainChatPage() {
       )}
       {!sidebarCollapsed && (
         <ConversationSidebar
-          items={conversations}
+          items={orderedConversations}
           activeId={conversationId}
           loading={listLoading}
           error={listError}

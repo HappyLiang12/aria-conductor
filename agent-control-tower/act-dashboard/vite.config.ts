@@ -5,11 +5,13 @@ import { defineConfig } from 'vite';
 
 const backendPort = process.env.VITE_BACKEND_PORT || '8080';
 const frontendPort = parseInt(process.env.VITE_PORT || '5173', 10);
+const frontendHost = process.env.VITE_HOST || '127.0.0.1';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { '@': path.resolve(__dirname, './src') } },
   server: {
+    host: frontendHost,
     port: frontendPort,
     proxy: {
       // Use 127.0.0.1 (not localhost) so the proxy targets IPv4 — Node may resolve
@@ -20,10 +22,11 @@ export default defineConfig({
   },
   // `vite preview` serves the built dist/ in CI E2E jobs; it needs its own proxy block
   preview: {
+    host: frontendHost,
     port: frontendPort,
     proxy: {
-      '/api': `http://localhost:${backendPort}`,
-      '/ws': { target: `ws://localhost:${backendPort}`, ws: true }
+      '/api': `http://127.0.0.1:${backendPort}`,
+      '/ws': { target: `ws://127.0.0.1:${backendPort}`, ws: true }
     }
   }
 });

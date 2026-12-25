@@ -50,6 +50,8 @@ tools:
 
 # Backend-embedded MCP endpoint
 aria:
+  security:
+    allow-loopback-urls: ${ARIA_ALLOW_LOOPBACK_URLS:false}
   # Browser origins admitted by Spring MVC CORS (comma-separated patterns).
   # Loopback covers local dev; *.ts.net covers the Tailscale MagicDNS host
   # (HTTP and HTTPS) the UAT dashboard is opened from.

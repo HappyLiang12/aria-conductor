@@ -305,6 +305,110 @@ class LlmProviderServiceTest {
     }
 
     @Test
+    void testConnection_blocksMetadataAddress() {
+        UUID id = UUID.randomUUID();
+        LlmProvider provider = TestDataBuilder.anLlmProvider().withId(id)
+                .withBaseUrl("http://169.254.169.254/v1").build();
+        when(providerRepository.findById(id)).thenReturn(Optional.of(provider));
+
+        assertThat(service.testConnection(id)).isFalse();
+    }
+
+    @Test
+    void testConnection_rejectsLoopbackWhenLoopbackUrlsAreDisabled() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        java.util.concurrent.atomic.AtomicInteger hits = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/v1/chat/completions", exchange -> {
+            hits.incrementAndGet();
+            exchange.sendResponseHeaders(200, 2);
+            exchange.getResponseBody().write("{}".getBytes());
+            exchange.close();
+        });
+        server.start();
+        try {
+            UUID id = UUID.randomUUID();
+            LlmProvider provider = TestDataBuilder.anLlmProvider().withId(id)
+                    .withType(LlmProviderType.OPENAI)
+                    .withBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
+                    .withApiKey("sk-test-key-1234567890")
+                    .build();
+            when(providerRepository.findById(id)).thenReturn(Optional.of(provider));
+
+            setAllowLoopback(service, false);
+            assertThat(service.testConnection(id)).isFalse();
+            assertThat(hits.get()).isZero();
+
+            setAllowLoopback(service, true);
+            assertThat(service.testConnection(id)).isTrue();
+            assertThat(hits.get()).isEqualTo(1);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void testConnection_redactsAndTruncatesTheFailureBodyBeforeLogging() throws Exception {
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        String providerKey = "sk-super-secret-provider-key-1234567890";
+        String rawJsonSecret = "raw-json-secret-value";
+        String errorBody = "{\"error\":\"unauthorized\",\"api_key\":\"" + rawJsonSecret
+                + "\",\"detail\":\"" + providerKey + "\",\"padding\":\""
+                + "x".repeat(2_000) + "\"}";
+        server.createContext("/v1/chat/completions", exchange -> {
+            byte[] bytes = errorBody.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(401, bytes.length);
+            exchange.getResponseBody().write(bytes);
+            exchange.close();
+        });
+        server.start();
+
+        ch.qos.logback.classic.Logger logger =
+                (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(LlmProviderService.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            UUID id = UUID.randomUUID();
+            LlmProvider provider = TestDataBuilder.anLlmProvider().withId(id)
+                    .withType(LlmProviderType.OPENAI)
+                    .withBaseUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
+                    .withApiKey(providerKey)
+                    .build();
+            when(providerRepository.findById(id)).thenReturn(Optional.of(provider));
+            setAllowLoopback(service, true);
+
+            assertThat(service.testConnection(id)).isFalse();
+
+            String warn = appender.list.stream()
+                    .filter(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN)
+                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                    .findFirst().orElseThrow();
+            assertThat(warn)
+                    .doesNotContain(providerKey)
+                    .doesNotContain(rawJsonSecret)
+                    .contains("[REDACTED]");
+            assertThat(warn.length()).isLessThan(1_000);
+        } finally {
+            logger.detachAppender(appender);
+            server.stop(0);
+        }
+    }
+
+    private static void setAllowLoopback(LlmProviderService target, boolean allow) {
+        try {
+            java.lang.reflect.Field field = LlmProviderService.class
+                    .getDeclaredField("allowLoopbackUrls");
+            field.setAccessible(true);
+            field.setBoolean(target, allow);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Test
     void testConnection_throwsNotFoundWhenMissing() {
         UUID id = UUID.randomUUID();
         when(providerRepository.findById(id)).thenReturn(Optional.empty());

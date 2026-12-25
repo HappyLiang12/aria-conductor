@@ -5,10 +5,11 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.common.model.RemoteMcpServer;
 import io.aria.conductor.common.repository.RemoteMcpServerRepository;
+import io.aria.conductor.common.security.OutboundUrlGuard;
 import io.aria.conductor.execution.credential.PackCredentialCipher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -28,6 +29,9 @@ public class RemoteMcpServerService {
     private final RemoteMcpClient client;
     private final PackCredentialCipher cipher;
     private final ObjectMapper mapper = new ObjectMapper();
+
+    @Value("${aria.security.allow-loopback-urls:true}")
+    private boolean allowLoopbackUrls = true;
 
     public RemoteMcpServerService(RemoteMcpServerRepository repository,
                                   RemoteMcpClient client,
@@ -120,6 +124,7 @@ public class RemoteMcpServerService {
         RemoteMcpServer server = get(id);
         String secret = cipher.decrypt(server.getAuthSecretEncrypted());
         try {
+            requireEndpoint(server.getEndpointUrl());
             RemoteMcpSession session = client.initialize(
                     server.getEndpointUrl(), server.getAuthHeaderName(), secret);
             List<RemoteTool> tools = client.listTools(
@@ -160,23 +165,11 @@ public class RemoteMcpServerService {
         return name;
     }
 
-    private static String requireEndpoint(String endpointUrl) {
+    private String requireEndpoint(String endpointUrl) {
         if (endpointUrl == null || endpointUrl.isBlank()) {
             throw new IllegalArgumentException("remote MCP server endpoint is required");
         }
-        URI uri;
-        try {
-            uri = URI.create(endpointUrl);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException(
-                    "remote MCP server endpoint must be an absolute http(s) URL: " + endpointUrl);
-        }
-        String scheme = uri.getScheme();
-        boolean httpScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
-        if (!httpScheme || uri.getHost() == null) {
-            throw new IllegalArgumentException(
-                    "remote MCP server endpoint must be an absolute http(s) URL: " + endpointUrl);
-        }
+        OutboundUrlGuard.validate(endpointUrl, allowLoopbackUrls);
         return endpointUrl;
     }
 

@@ -3,6 +3,7 @@ package io.aria.conductor.execution.runtime.core;
 import com.github.tomakehurst.wiremock.junit5.WireMockRuntimeInfo;
 import com.github.tomakehurst.wiremock.junit5.WireMockTest;
 import io.aria.conductor.agent.repository.RunRepository;
+import io.aria.conductor.execution.adk.TaskExecutionException;
 import io.aria.conductor.execution.runtime.CoreAttachment;
 import io.aria.conductor.execution.runtime.CoreSession;
 import io.aria.conductor.execution.runtime.CoreTask;
@@ -16,9 +17,11 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -143,5 +146,74 @@ class OrcaCoreSessionTest {
                         containing("[Attachment: big.txt (text/plain)]")))
                 .withRequestBody(matchingJsonPath("$.prompt", containing("[/Attachment]")))
                 .withRequestBody(matchingJsonPath("$.prompt", containing("truncated"))));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(5)
+    void aTimedOutStartSessionAttemptsBestEffortCleanup(WireMockRuntimeInfo wm) {
+        UUID runId = UUID.randomUUID();
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withFixedDelay(500).withStatus(202)
+                .withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(post(urlEqualTo("/api/v1/sessions/" + runId + "/stop"))
+                .willReturn(aResponse().withStatus(200)));
+        stubFor(delete(urlEqualTo("/api/v1/sessions/" + runId))
+                .willReturn(aResponse().withStatus(204)));
+
+        OrcaProperties properties = new OrcaProperties();
+        properties.setEndpoint("http://localhost:" + wm.getHttpPort());
+        properties.setRequestTimeout(Duration.ofMillis(100));
+        properties.setPollInterval(Duration.ofMillis(10));
+        OrcaHttpClient client = new OrcaHttpClient(properties.getEndpoint(), "",
+                properties.getRequestTimeout(), Duration.ofSeconds(2));
+        OrcaCoreSession session = new OrcaCoreSession("orca-" + runId, runId, client, properties,
+                null, Map.of(), null, null, null, null);
+
+        Throwable failure = catchThrowable(() -> session.prompt(
+                new CoreTask("", List.of(), "hello"), event -> { }, null)
+                .toCompletableFuture().join());
+
+        assertThat(failure).isNotNull();
+        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        assertThat(cause).isInstanceOf(TaskExecutionException.class);
+        assertThat(((TaskExecutionException) cause).cause()).isEqualTo(TaskExecutionException.Cause.TIMEOUT);
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions/" + runId + "/stop")));
+        verify(deleteRequestedFor(urlEqualTo("/api/v1/sessions/" + runId)));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10)
+    void anUnboundedTurnWithoutADeadlineStopsAfterTheFallbackPollCeiling(WireMockRuntimeInfo wm) {
+        UUID runId = UUID.randomUUID();
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlPathEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(post(urlEqualTo("/api/v1/sessions/" + runId + "/stop"))
+                .willReturn(aResponse().withStatus(200)));
+
+        OrcaProperties properties = new OrcaProperties();
+        properties.setEndpoint("http://localhost:" + wm.getHttpPort());
+        properties.setRequestTimeout(Duration.ofSeconds(5));
+        properties.setPollInterval(Duration.ofMillis(1));
+        OrcaHttpClient client = new OrcaHttpClient(properties.getEndpoint(), "",
+                properties.getRequestTimeout(), Duration.ofSeconds(2));
+        OrcaCoreSession session = new OrcaCoreSession("orca-" + runId, runId, client, properties,
+                null, Map.of(), null, null, null, null);
+
+        Throwable failure = catchThrowable(() -> session.prompt(
+                new CoreTask("", List.of(), "hello"), event -> { }, null)
+                .toCompletableFuture().join());
+
+        assertThat(failure).isNotNull();
+        Throwable cause = failure instanceof CompletionException && failure.getCause() != null
+                ? failure.getCause() : failure;
+        assertThat(cause).isInstanceOf(TaskExecutionException.class);
+        assertThat(((TaskExecutionException) cause).cause()).isEqualTo(TaskExecutionException.Cause.TIMEOUT);
+        verify(postRequestedFor(urlEqualTo("/api/v1/sessions/" + runId + "/stop")));
     }
 }

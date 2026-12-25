@@ -111,7 +111,10 @@ class KnowledgeControllerTest extends WebMvcTestBase {
                 Arguments.of("blank name", Map.of("name", "  ", "type", "SKILL", "content", "c"), "name"),
                 Arguments.of("missing type", Map.of("name", "n", "content", "c"), "type"),
                 Arguments.of("missing content", Map.of("name", "n", "type", "SKILL"), "content"),
-                Arguments.of("blank content", Map.of("name", "n", "type", "SKILL", "content", ""), "content"));
+                Arguments.of("blank content", Map.of("name", "n", "type", "SKILL", "content", ""), "content"),
+                Arguments.of("traversal name", Map.of("name", "../evil", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("slash name", Map.of("name", "a/b", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("space name", Map.of("name", "bad name", "type", "SKILL", "content", "c"), "name"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -533,7 +536,11 @@ class KnowledgeControllerTest extends WebMvcTestBase {
         return Stream.of(
                 Arguments.of("empty body", "{}"),
                 Arguments.of("explicit null targetType", "{\"targetType\":null}"),
-                Arguments.of("unknown targetType enum", "{\"targetType\":\"NOT_A_TYPE\"}"));
+                Arguments.of("unknown targetType enum", "{\"targetType\":\"NOT_A_TYPE\"}"),
+                Arguments.of("traversal targetName",
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"../evil\"}"),
+                Arguments.of("slash targetName",
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"a/b\"}"));
     }
 
     @ParameterizedTest(name = "{0}")

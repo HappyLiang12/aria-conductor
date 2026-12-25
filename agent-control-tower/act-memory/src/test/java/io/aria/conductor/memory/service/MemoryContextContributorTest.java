@@ -194,6 +194,25 @@ class MemoryContextContributorTest {
         assertThat(section.truncated()).isTrue();
     }
 
+    @Test
+    void theDefaultExecutorIsABoundedPoolOfFourDaemonThreads() throws Exception {
+        MemoryContextContributor real = new MemoryContextContributor(recall);
+        try {
+            java.lang.reflect.Field field = MemoryContextContributor.class
+                    .getDeclaredField("executor");
+            field.setAccessible(true);
+            ExecutorService defaultExecutor = (ExecutorService) field.get(real);
+            java.util.concurrent.ThreadPoolExecutor pool =
+                    (java.util.concurrent.ThreadPoolExecutor) defaultExecutor;
+            assertThat(pool.getCorePoolSize()).isEqualTo(4);
+            assertThat(pool.getMaximumPoolSize()).isEqualTo(4);
+            Future<Boolean> daemon = pool.submit(() -> Thread.currentThread().isDaemon());
+            assertThat(daemon.get(2, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            real.shutdown();
+        }
+    }
+
     // ---------------------------------------------------------------- fixtures
 
     private void submitReturns(Future<RecallResult> future) {

@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -133,5 +134,64 @@ class KnowledgeFileServiceTest {
     void deleteContent_missingFile_doesNotThrow() {
         assertThatCode(() -> service.deleteContent(KnowledgeType.TOOL, "ghost", "v1.0.0"))
                 .doesNotThrowAnyException();
+    }
+
+    // ---- path traversal / unsafe coordinates --------------------------------
+
+    @ParameterizedTest(name = "rejects name [{0}]")
+    @ValueSource(strings = {
+            "../evil", "..", "a/b", "a\\b", "bad name", "-leading-dash",
+            "with\u0000null", "unicode-é"
+    })
+    void storeContent_rejectsUnsafeNames(String name) {
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, name, "v1.0.0", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.readContent(KnowledgeType.PROMPT, name, "v1.0.0"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.deleteContent(KnowledgeType.PROMPT, name, "v1.0.0"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest(name = "rejects version [{0}]")
+    @ValueSource(strings = {
+            "../v1", "..", "v1/../../etc", "v1\\evil", "bad version", "v1\u0000"
+    })
+    void storeContent_rejectsUnsafeVersions(String version) {
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, "ok", version, "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.readContent(KnowledgeType.PROMPT, "ok", version))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void storeContent_rejectsOverlongCoordinates() {
+        String tooLong = "a".repeat(129);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, tooLong, "v1.0.0", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, "ok", tooLong, "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void storeContent_rejectsNullAndBlankCoordinates() {
+        assertThatThrownBy(() -> service.storeContent(null, "ok", "v1.0.0", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, null, "v1.0.0", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, "  ", "v1.0.0", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, "ok", null, "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.storeContent(KnowledgeType.PROMPT, "ok", "  ", "c"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void pathTraversalAttempt_neverWritesOutsideTheBasePath() {
+        Path escaped = tempDir.getParent().resolve("escaped");
+        assertThatThrownBy(() -> service.storeContent(
+                KnowledgeType.SCRIPT, "../../escaped", "v1.0.0", "pwned"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(escaped).doesNotExist();
     }
 }

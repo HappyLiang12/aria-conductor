@@ -178,10 +178,10 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
     /**
      * T53 F3 (live bar): the live symptom was a credential rejection surfacing as a control-secret
      * transport error, with {@code testSupported:false} and no way to validate at save time. The
-     * pinned Qoder core only validates the token when it opens an ACP session ({@code session/new}),
-     * which needs a run-owned core to be started, so a real save-time test is not available without
-     * that composition. The honest contract is: {@code testSupported} stays false and the view says
-     * why, and names the marker the failed run will carry.
+     * pinned Qoder core only validates the token when it starts a run-owned core, which needs a
+     * dispatched run, so a real save-time test is not available without that composition. The
+     * honest contract is: {@code testSupported} stays false and the view says why, without
+     * referencing removed ACP session internals, and names the marker the failed run will carry.
      */
     @Test
     void withoutAProbeTheViewStatesWhySaveTimeValidationIsUnavailable() throws Exception {
@@ -193,7 +193,8 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.testSupported").value(false))
                 .andExpect(jsonPath("$.testUnavailableReason").isNotEmpty())
-                .andExpect(jsonPath("$.testUnavailableReason").value(containsString("session/new")))
+                .andExpect(jsonPath("$.testUnavailableReason").value(containsString("run-owned core")))
+                .andExpect(jsonPath("$.testUnavailableReason").value(not(containsString("session/new"))))
                 .andExpect(jsonPath("$.testUnavailableReason").value(containsString("E_CREDENTIAL_REJECTED")))
                 .andExpect(content().string(not(containsString(SECRET))));
     }
@@ -215,7 +216,8 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configured").value(false))
                 .andExpect(jsonPath("$.testSupported").value(false))
-                .andExpect(jsonPath("$.testUnavailableReason").value(containsString("session/new")))
+                .andExpect(jsonPath("$.testUnavailableReason").value(containsString("run-owned core")))
+                .andExpect(jsonPath("$.testUnavailableReason").value(not(containsString("session/new"))))
                 .andExpect(jsonPath("$.maskedSecret").value(nullValue()));
         verifyNoInteractions(probe);
     }

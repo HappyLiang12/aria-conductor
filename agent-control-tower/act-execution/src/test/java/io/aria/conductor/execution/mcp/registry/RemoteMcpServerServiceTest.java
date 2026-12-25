@@ -163,6 +163,71 @@ class RemoteMcpServerServiceTest {
                 .hasMessageContaining("missing");
     }
 
+    @Test
+    void rejectsMetadataAndLoopbackEndpoints() {
+        when(repository.existsByName("meta")).thenReturn(false);
+        assertThatThrownBy(() -> service.create(new RemoteMcpServerCommand(
+                "meta", "http://169.254.169.254/latest/meta-data",
+                RemoteMcpServer.Transport.STREAMABLE_HTTP, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        setAllowLoopback(service, false);
+        when(repository.existsByName("local")).thenReturn(false);
+        assertThatThrownBy(() -> service.create(new RemoteMcpServerCommand(
+                "local", "http://127.0.0.1:8080/mcp",
+                RemoteMcpServer.Transport.STREAMABLE_HTTP, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Loopback");
+    }
+
+    @Test
+    void healthCheckRejectsAStoredMetadataEndpointWithoutCallingTheClient() {
+        RemoteMcpServer existing = RemoteMcpServer.builder()
+                .id("id-meta")
+                .name("meta")
+                .endpointUrl("http://169.254.169.254/latest/meta-data")
+                .transport(RemoteMcpServer.Transport.STREAMABLE_HTTP)
+                .enabled(true)
+                .healthStatus(RemoteMcpServer.Health.UNKNOWN)
+                .build();
+        when(repository.findById("id-meta")).thenReturn(Optional.of(existing));
+        when(cipher.decrypt(any())).thenReturn(null);
+
+        HealthCheckResult result = service.healthCheck("id-meta");
+
+        assertThat(result.healthy()).isFalse();
+        assertThat(result.error()).isNotBlank();
+        org.mockito.Mockito.verifyNoInteractions(client);
+    }
+
+    @Test
+    void loopsBackIsBlockedForHealthCheckWhenDisabledAndAllowedWhenEnabled() {
+        RemoteMcpServer existing = server("id-loop", "enc:token");
+        existing.setEndpointUrl("http://127.0.0.1:8080/mcp");
+        when(cipher.decrypt("enc:token")).thenReturn("token");
+        when(client.initialize(any(), any(), any()))
+                .thenReturn(new RemoteMcpSession("sess-1", mapper.createObjectNode()));
+        when(client.listTools(any(), any(), any(), any())).thenReturn(List.of());
+
+        setAllowLoopback(service, false);
+        assertThat(service.healthCheck("id-loop").healthy()).isFalse();
+        org.mockito.Mockito.verifyNoInteractions(client);
+
+        setAllowLoopback(service, true);
+        assertThat(service.healthCheck("id-loop").healthy()).isTrue();
+    }
+
+    private static void setAllowLoopback(RemoteMcpServerService target, boolean allow) {
+        try {
+            java.lang.reflect.Field field = RemoteMcpServerService.class
+                    .getDeclaredField("allowLoopbackUrls");
+            field.setAccessible(true);
+            field.setBoolean(target, allow);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
     private RemoteMcpServer server(String id, String encryptedSecret) {
         RemoteMcpServer server = RemoteMcpServer.builder()
                 .id(id)

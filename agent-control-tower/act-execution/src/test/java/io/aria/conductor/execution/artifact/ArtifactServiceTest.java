@@ -66,6 +66,38 @@ class ArtifactServiceTest {
     }
 
     @Test
+    void registersHttpAndHttpsLinksCaseInsensitively() {
+        WorkflowArtifact http = service.registerLink("run-1", null, "http",
+                "http://example.test/a", "text/plain", null);
+        WorkflowArtifact upper = service.registerLink("run-1", null, "https",
+                "HTTPS://example.test/b", "text/plain", null);
+
+        assertThat(http.getStorageUri()).isEqualTo("http://example.test/a");
+        assertThat(upper.getStorageUri()).isEqualTo("HTTPS://example.test/b");
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "rejects link [{0}]")
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "javascript:alert(1)",
+            "JavaScript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+            "ftp://example.test/file",
+            "mailto:ops@example.test",
+            "example.test/no-scheme",
+            "//example.test/protocol-relative",
+            "https://",
+            "http://",
+            "http:// bad host"
+    })
+    void rejectsLinksWithNonHttpSchemesOrMissingHosts(String url) {
+        assertThatThrownBy(() -> service.registerLink("run-1", null, "bad", url, "text/plain", null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("http");
+    }
+
+    @Test
     void rejectsInlineRegistrationForFileBackedKinds() {
         assertThatThrownBy(() -> service.registerInline(null, null, "clip.mp4", ArtifactKind.VIDEO,
                 "video/mp4", "not really a video", null))

@@ -7,6 +7,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -69,6 +70,7 @@ public class ArtifactService {
         if (url == null || url.isBlank()) {
             throw new IllegalArgumentException("artifact link url is required");
         }
+        requireHttpLink(url);
         String id = UUID.randomUUID().toString();
         return repository.save(WorkflowArtifact.builder()
                 .id(id)
@@ -267,6 +269,23 @@ public class ArtifactService {
                     "artifact path escapes the configured artifact root: " + storageUri);
         }
         return resolved;
+    }
+
+    private static void requireHttpLink(String url) {
+        URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(
+                    "artifact link must be an absolute http(s) URL: " + url, e);
+        }
+        String scheme = uri.getScheme();
+        boolean httpScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+        String host = uri.getHost();
+        if (!httpScheme || host == null || host.isBlank()) {
+            throw new IllegalArgumentException(
+                    "artifact link must be an absolute http(s) URL: " + url);
+        }
     }
 
     private static String safeFileName(String name) {

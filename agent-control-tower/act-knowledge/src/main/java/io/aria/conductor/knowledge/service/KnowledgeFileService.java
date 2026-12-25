@@ -11,18 +11,21 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @Service
 public class KnowledgeFileService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeFileService.class);
+    private static final Pattern SAFE_SEGMENT = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
 
     private final Path basePath;
 
     public KnowledgeFileService(@Value("${knowledge.storage.base-path:./data/knowledge}") String basePath) {
-        this.basePath = Paths.get(basePath);
-        log.info("Knowledge file storage configured at: {}", this.basePath.toAbsolutePath());
+        this.basePath = Paths.get(basePath).toAbsolutePath().normalize();
+        log.info("Knowledge file storage configured at: {}", this.basePath);
     }
 
     public String storeContent(KnowledgeType type, String name, String version, String content) {
@@ -66,10 +69,31 @@ public class KnowledgeFileService {
     }
 
     private Path resolveFilePath(KnowledgeType type, String name, String version) {
+        if (type == null) {
+            throw new IllegalArgumentException("knowledge type is required");
+        }
+        validateSegment("name", name);
+        validateSegment("version", version);
         String extension = getExtension(type);
-        return basePath.resolve(type.name().toLowerCase())
+        Path root = basePath.toAbsolutePath().normalize();
+        Path resolved = root.resolve(type.name().toLowerCase(Locale.ROOT))
                 .resolve(name)
-                .resolve(version + extension);
+                .resolve(version + extension)
+                .normalize();
+        if (!resolved.startsWith(root)) {
+            throw new IllegalArgumentException("knowledge path escapes the storage root");
+        }
+        return resolved;
+    }
+
+    private static void validateSegment(String field, String value) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("knowledge " + field + " is required");
+        }
+        if (value.contains("..") || !SAFE_SEGMENT.matcher(value).matches()) {
+            throw new IllegalArgumentException(
+                    "knowledge " + field + " contains invalid characters: " + value);
+        }
     }
 
     private String getExtension(KnowledgeType type) {

@@ -752,10 +752,22 @@ public class WorkflowExecutionService {
                     return new NodeOutcome(Outcome.WAITING, nodeRun, null);
                 }
                 if (outcome.outcome() == Outcome.FAILED) {
+                    WorkflowNodeRun child = outcome.nodeRun();
+                    nodeRun.setStatus(NODE_FAILED);
+                    nodeRun.setErrorCode(child != null && child.getErrorCode() != null
+                            ? child.getErrorCode() : "NODE_ERROR");
+                    nodeRun.setErrorSummary(child != null && child.getErrorSummary() != null
+                            ? child.getErrorSummary() : "parallel branch failed");
+                    nodeRun.setCompletedAt(Instant.now());
+                    nodeRun.setDurationMs(durationMillis(nodeRun));
+                    nodeRunRepository.save(nodeRun);
+                    appendEvent(run.getId(), nodeRun.getId(), "NODE_FAILED", actorOf(run), Map.of(
+                            "nodeId", nodeRun.getNodeId(), "errorCode", nodeRun.getErrorCode(),
+                            "errorSummary", nodeRun.getErrorSummary()));
                     return new NodeOutcome(Outcome.FAILED, nodeRun, null);
                 }
                 if (outcome.output() != null) {
-                    outputs.put(childId, mapper.convertValue(outcome.output(), Map.class));
+                    outputs.put(childId, outputAsMap(outcome.output()));
                 }
                 nodeIndex++;
             }
@@ -775,6 +787,17 @@ public class WorkflowExecutionService {
         merged.put("completedBranches", completedBranches);
         merged.put("join", parallel.joinMode().name());
         return completeNode(run, spec, nodeRun, node, mapper.valueToTree(merged), false);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> outputAsMap(JsonNode output) {
+        if (output == null || output.isNull()) {
+            return new LinkedHashMap<>();
+        }
+        if (output.isObject()) {
+            return mapper.convertValue(output, Map.class);
+        }
+        return Map.of("value", mapper.convertValue(output, Object.class));
     }
 
     @SuppressWarnings("unchecked")
@@ -807,7 +830,7 @@ public class WorkflowExecutionService {
                 String childId = branch.nodes() == null || nodeIndex >= branch.nodes().size()
                         ? completed.getNodeId() : branch.nodes().get(nodeIndex);
                 if (output != null) {
-                    outputs.put(childId, mapper.convertValue(output, Map.class));
+                    outputs.put(childId, outputAsMap(output));
                 }
                 checkpoint.put("nodeIndex", nodeIndex + 1);
             }

@@ -60,6 +60,8 @@ public class ReportController {
         String html = reportService.getHtml(id);
         return ResponseEntity.ok()
                 .contentType(MediaType.TEXT_HTML)
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "sandbox; default-src 'none'")
                 .body(html);
     }
 

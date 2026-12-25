@@ -154,6 +154,56 @@ class ArtifactControllerTest {
         assertThat(unsatisfiable.getHeaders().getFirst("Content-Range")).isEqualTo("bytes */5");
     }
 
+    @Test
+    void contentAlwaysAddsNosniffAndSandboxCspHeaders() {
+        byte[] body = "<h1>x</h1>".getBytes(StandardCharsets.UTF_8);
+        when(service.loadContentRange("a-1", null))
+                .thenReturn(new ArtifactContent(200, body, "text/html", body.length, null, "bytes"));
+
+        var response = controller.content("a-1", null);
+
+        assertThat(response.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(response.getHeaders().getFirst("Content-Security-Policy"))
+                .isEqualTo("sandbox; default-src 'none'");
+    }
+
+    @Test
+    void activeMimeTypesForceAttachmentWithSanitizedFilename() {
+        String[] activeTypes = {
+                "text/html", "TEXT/HTML; charset=UTF-8", "image/svg+xml",
+                "application/xhtml+xml", "application/javascript", "text/javascript"
+        };
+        for (String mime : activeTypes) {
+            when(service.loadContentRange("a-1", null))
+                    .thenReturn(new ArtifactContent(200, new byte[]{1}, mime, 1L, null, "bytes"));
+            when(repository.findById("a-1")).thenReturn(Optional.of(WorkflowArtifact.builder()
+                    .id("a-1").name("report\"evil\r\n.html").kind("HTML").mimeType(mime).build()));
+
+            var response = controller.content("a-1", null);
+
+            String disposition = response.getHeaders().getFirst("Content-Disposition");
+            assertThat(disposition).as("mime=%s", mime)
+                    .startsWith("attachment; filename=\"")
+                    .doesNotContain("\r")
+                    .doesNotContain("\n")
+                    .contains("report_evil__.html");
+            assertThat(response.getHeaders().getFirst("Content-Security-Policy"))
+                    .isEqualTo("sandbox; default-src 'none'");
+        }
+    }
+
+    @Test
+    void activeMimeTypeFallsBackToArtifactIdWhenArtifactIsMissing() {
+        when(service.loadContentRange("a-1", null))
+                .thenReturn(new ArtifactContent(200, new byte[]{1}, "text/html", 1L, null, "bytes"));
+        when(repository.findById("a-1")).thenReturn(Optional.empty());
+
+        var response = controller.content("a-1", null);
+
+        assertThat(response.getHeaders().getFirst("Content-Disposition"))
+                .startsWith("attachment; filename=\"").contains("a-1");
+    }
+
     private static WorkflowArtifact artifact(String id) {
         return WorkflowArtifact.builder()
                 .id(id).workflowRunId("run").nodeRunId("node").name("n")

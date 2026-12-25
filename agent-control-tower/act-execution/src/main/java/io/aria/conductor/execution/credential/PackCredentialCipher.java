@@ -1,7 +1,9 @@
 package io.aria.conductor.execution.credential;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.Cipher;
@@ -30,17 +32,44 @@ public class PackCredentialCipher {
     private final boolean encryptionEnabled;
     private final SecureRandom secureRandom = new SecureRandom();
 
-    public PackCredentialCipher(@Value("${PACK_CREDENTIAL_KEY:}") String keyEnv) {
+    public PackCredentialCipher(String keyEnv) {
+        this(keyEnv, null);
+    }
+
+    @Autowired
+    public PackCredentialCipher(@Value("${PACK_CREDENTIAL_KEY:}") String keyEnv,
+                                Environment environment) {
         if (keyEnv != null && !keyEnv.isBlank()) {
             byte[] keyBytes = deriveKey(keyEnv);
             this.secretKey = new SecretKeySpec(keyBytes, "AES");
             this.encryptionEnabled = true;
             log.info("Pack credential encryption enabled (AES-GCM)");
         } else {
+            if (isProductionProfile(environment)) {
+                throw new IllegalStateException(
+                        "PACK_CREDENTIAL_KEY must be configured when running with the mariadb or prod profile");
+            }
             this.secretKey = null;
             this.encryptionEnabled = false;
             log.warn("PACK_CREDENTIAL_KEY not set — credentials stored as Base64 (dev mode only)");
         }
+    }
+
+    private static boolean isProductionProfile(Environment environment) {
+        if (environment == null) {
+            return false;
+        }
+        String[] active = environment.getActiveProfiles();
+        if (active == null) {
+            return false;
+        }
+        for (String profile : active) {
+            if (profile != null && (profile.equalsIgnoreCase("mariadb")
+                    || profile.equalsIgnoreCase("prod"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

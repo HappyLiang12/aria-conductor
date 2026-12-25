@@ -183,6 +183,27 @@ describe('Toast', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it('shows the item name in Knowledge Approved and Knowledge Retired toast bodies', () => {
+    renderToast();
+    emit(
+      { type: 'knowledge.approved', payload: { knowledgeId: 'k-1', name: 'Deploy Playbook', type: 'PROCEDURE' }, timestamp: 't1' },
+      { type: 'knowledge.retired', payload: { knowledgeId: 'k-2', name: 'Old Runbook' }, timestamp: 't2' },
+    );
+
+    const approved = screen.getByText('Knowledge Approved').closest('.toast-item') as HTMLElement;
+    expect(approved).toHaveTextContent('Deploy Playbook');
+    const retired = screen.getByText('Knowledge Retired').closest('.toast-item') as HTMLElement;
+    expect(retired).toHaveTextContent('Old Runbook');
+  });
+
+  it('gives knowledge lifecycle toasts a meaningful fallback detail when the name is absent', () => {
+    renderToast();
+    emit({ type: 'knowledge.approved', payload: {}, timestamp: 't1' });
+
+    const approved = screen.getByText('Knowledge Approved').closest('.toast-item') as HTMLElement;
+    expect(approved).toHaveTextContent('A knowledge item was approved.');
+  });
+
   it('renders aria.notification events with their title and a View action', () => {
     renderToast();
     emit({

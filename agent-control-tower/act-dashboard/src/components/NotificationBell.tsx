@@ -134,6 +134,68 @@ export function NotificationBell() {
   const readableText = (text: string): string =>
     text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (id) => `#${id.slice(0, 8)}`);
 
+  const extractJsonMessage = (value: unknown, depth = 0): string | null => {
+    if (depth > 4 || value === null || value === undefined) return null;
+    if (typeof value === 'string') return value.trim() || null;
+    if (typeof value !== 'object') return null;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const nested = extractJsonMessage(item, depth + 1);
+        if (nested) return nested;
+      }
+      return null;
+    }
+    const obj = value as Record<string, unknown>;
+    for (const key of ['message', 'errorMessage', 'reason', 'detail', 'error', 'description', 'title']) {
+      const candidate = obj[key];
+      if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+      if (candidate && typeof candidate === 'object') {
+        const nested = extractJsonMessage(candidate, depth + 1);
+        if (nested) return nested;
+      }
+    }
+    for (const key of ['data', 'cause', 'response', 'body']) {
+      if (key in obj) {
+        const nested = extractJsonMessage(obj[key], depth + 1);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+
+  const partialJsonMessage = (text: string): string | null => {
+    const match = /"(?:message|errorMessage|reason|detail|error|description|title)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
+    if (!match) return null;
+    const value = match[1].replace(/\\"/g, '"').replace(/\\n/g, ' ').trim();
+    return value || null;
+  };
+
+  /**
+   * Notification bodies can carry a raw provider error blob (full or truncated
+   * mid-JSON). Never paint the structure: extract the human message when one is
+   * present, otherwise state the outcome in one plain sentence.
+   */
+  const humanText = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const looksJson = /^[\[{]/.test(trimmed)
+      || /"name"\s*:\s*"/.test(trimmed)
+      || /"(?:message|error|data)"\s*:/.test(trimmed);
+    if (!looksJson) return readableText(trimmed);
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      parsed = null;
+    }
+    const message = extractJsonMessage(parsed) ?? partialJsonMessage(trimmed);
+    if (message) return readableText(message);
+    if (/api.?error/i.test(trimmed)) {
+      return 'A provider error was reported. Check the run details for more information.';
+    }
+    return 'An error was reported. Check the details for more information.';
+  };
+
   const typeEmoji: Record<string, string> = {
     'run.completed': '✅',
     'run.failed': '❌',
@@ -259,7 +321,7 @@ export function NotificationBell() {
                     {typeEmoji[n.type] || '🔔'}
                   </span>
                   <div className="notif-item-content min-w-0 flex-1">
-                    <div className="notif-item-title text-sm leading-snug text-foreground">{readableText(n.title)}</div>
+                    <div className="notif-item-title text-sm leading-snug text-foreground">{humanText(n.title)}</div>
                     {n.type === 'run.batch.completed' && (
                       <Button
                         type="button"
@@ -272,7 +334,7 @@ export function NotificationBell() {
                       </Button>
                     )}
                     {n.body && (
-                      <div className="mt-0.5 text-xs text-muted-foreground">{readableText(n.body).slice(0, 100)}</div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">{humanText(n.body).slice(0, 120)}</div>
                     )}
                     <div className="notif-item-time mt-0.5 text-[0.72rem] text-muted-foreground">
                       {fmtTime(n.createdAt)}

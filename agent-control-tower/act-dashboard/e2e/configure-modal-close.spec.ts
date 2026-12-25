@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 /**
  * E2E: Configure modal closed-state visibility (F1).
  *
- * The Configure modal (Gates + Skills) stays mounted in the DOM after closing —
+ * The Configure modal stays mounted in the DOM after closing —
  * it merely flips to `opacity: 0` and `pointer-events: none`. Before F1 it
  * lacked `visibility: hidden`, so Playwright's visibility model (and assistive
  * tech / keyboard focus) still treated the overlay as present. This spec pins

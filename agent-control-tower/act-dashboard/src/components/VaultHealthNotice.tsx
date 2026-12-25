@@ -67,6 +67,9 @@ export function VaultHealthNotice({ scope }: { scope: VaultScope }) {
 
   const sources = sourcesForScope(data?.sources ?? [], scope);
   if (sources.length === 0) return null;
+  // Every external vault off is the normal local-only setup; three "off"
+  // chips on every page load are noise, not a health signal.
+  if (sources.every((source) => source.enabled === false)) return null;
 
   return (
     <div className="vault-health flex flex-wrap items-center gap-2" role="status" aria-label="Verified vault health">

@@ -1009,18 +1009,13 @@ describe('MemoryPage vault health (M2)', () => {
     ...over,
   });
 
-  it('shows a disabled vault with the reason the retrieval path reports', async () => {
+  it('hides the vault chips when every external vault is disabled', async () => {
     routeGets({ vault: { sources: [source({ enabled: false, state: 'DISABLED', reason: 'qmd-disabled' })] } });
     ui();
 
-    const chip = await screen.findByTestId('vault-source-memory-vault');
-    expect(chip).toHaveAttribute('data-vault-state', 'DISABLED');
-    expect(chip).toHaveTextContent(/verified memory vault/i);
-    expect(chip).toHaveTextContent(/off/i);
-    // KM-F7: friendly wording in the badge, raw code only in the tooltip.
-    expect(chip).toHaveTextContent(/external vault not configured/i);
-    expect(chip).not.toHaveTextContent(/qmd-disabled/);
-    expect(chip).toHaveAttribute('title', expect.stringContaining('qmd-disabled'));
+    // Local-only setup: all external vaults off is normal, not a health warning.
+    await waitFor(() => expect(screen.queryByTestId('vault-source-memory-vault')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('vault-health-unavailable')).not.toBeInTheDocument();
   });
 
   it('shows a degraded vault with its real reason code', async () => {

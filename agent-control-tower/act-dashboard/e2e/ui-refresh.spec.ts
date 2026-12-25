@@ -20,7 +20,6 @@ import { test, expect, type Page } from '@playwright/test';
 const ROUTES = [
   '/',
   '/crew',
-  '/providers',
   '/knowledge',
   '/memory',
   '/reports',

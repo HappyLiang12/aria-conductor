@@ -54,7 +54,6 @@ export const NAV_GROUPS = [
       { path: '/memory', view: 'memory', label: 'Memory', icon: Brain },
       { path: '/runs', view: 'runs', label: 'Runs', icon: Layers },
       { path: '/ops', view: 'ops', label: 'Ops', icon: Shield },
-      { path: '/providers', view: 'providers', label: 'Providers', icon: Plug },
     ],
   },
 ];

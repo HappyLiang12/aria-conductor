@@ -73,6 +73,17 @@ describe('SystemConfigPanel run deadline validation', () => {
       expect(mockUpdate).toHaveBeenCalledWith('aria.tasks.deadline-minutes', '60'),
     );
   });
+
+  it('renders one range hint and one apply-timing statement', async () => {
+    renderPanel();
+    await screen.findByLabelText('Run Deadline');
+
+    const description = screen.getByText(/Hard run deadline in minutes/);
+    expect(description).toHaveTextContent('Range: 1–1440 min');
+    expect(description.textContent).not.toMatch(/\(range:/i);
+    expect(screen.getByText(/Changes take effect on the next request/)).toBeInTheDocument();
+    expect(screen.queryByText(/changes take effect immediately/i)).not.toBeInTheDocument();
+  });
 });
 
 // Task 22: the pane names itself for the Configure tab it owns (level-two

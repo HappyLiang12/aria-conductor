@@ -395,10 +395,11 @@ describe('ShellTopBar single row at desktop width (1280px)', () => {
     // Phones still allow the status badge row to drop below the title.
     expect(header).toHaveClass('max-sm:flex-wrap');
 
-    const clock = screen.getByLabelText('Current time');
-    const controls = clock.parentElement as HTMLElement;
+    // The redundant OS wall clock is gone; the right-side controls keep one row.
+    expect(screen.queryByLabelText('Current time')).not.toBeInTheDocument();
+    const controls = screen.getByRole('button', { name: 'Toggle theme' }).parentElement as HTMLElement;
     expect(controls).toHaveClass('flex-nowrap', 'shrink-0');
-    expect(screen.getByRole('button', { name: 'Toggle theme' }).parentElement).toBe(controls);
+    expect(screen.getByTestId('runtime-badge').parentElement).toHaveClass('flex-nowrap');
     expect(screen.getByTestId('ws-indicator').parentElement).toHaveClass('flex-nowrap');
   });
 });

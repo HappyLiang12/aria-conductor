@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigureModal } from '../ConfigureModal';
 import { listAgents, applyFleetRuntime } from '../../api/agents';
 import { listAdkProviders } from '../../api/adk';
-import { listSkills } from '../../api/skills';
 import { createOrcaPairing, getOrcaCapabilities, type OrcaCapabilities } from '../../api/orcaRuntime';
 
 vi.mock('../../api/agents', async () => ({
@@ -15,9 +14,6 @@ vi.mock('../../api/agents', async () => ({
 }));
 vi.mock('../../api/adk', () => ({
   listAdkProviders: vi.fn(),
-}));
-vi.mock('../../api/skills', () => ({
-  listSkills: vi.fn(),
 }));
 vi.mock('../../api/systemConfig', () => ({
   listConfig: vi.fn().mockResolvedValue([]),
@@ -76,7 +72,6 @@ beforeEach(() => {
     updated: 0,
   });
   vi.mocked(listAdkProviders).mockResolvedValue([]);
-  vi.mocked(listSkills).mockResolvedValue([]);
   mockedCapabilities.mockResolvedValue(CAPABILITIES);
 });
 
@@ -149,6 +144,23 @@ describe('ConfigureModal Orca runtime card and discovery catalog', () => {
     await waitFor(() => expect(mockedCapabilities).toHaveBeenCalledWith(true));
     await waitFor(() => expect(screen.queryByTestId('orca-agent-qoder')).not.toBeInTheDocument());
     expect(screen.getByTestId('orca-agent-opencode')).toHaveTextContent('2 models');
+  });
+
+  it('shows a neutral Checking state while capabilities are pending, not unavailable', async () => {
+    let resolve!: (value: OrcaCapabilities) => void;
+    mockedCapabilities.mockReturnValue(new Promise<OrcaCapabilities>((r) => { resolve = r; }));
+    await renderOpenedModal();
+
+    expect(await screen.findByTestId('orca-readiness-badge')).toHaveTextContent('Checking…');
+    expect(screen.getByTestId('orca-readiness-badge')).not.toHaveTextContent('unavailable');
+    expect(screen.getByTestId('orca-version')).toHaveTextContent('Checking…');
+    expect(screen.getByTestId('orca-paired-devices')).toHaveTextContent('Checking…');
+    expect(screen.queryByText('No agents discovered.')).not.toBeInTheDocument();
+
+    resolve(CAPABILITIES);
+    await waitFor(() =>
+      expect(screen.getByTestId('orca-readiness-badge')).toHaveTextContent('ready'),
+    );
   });
 
   it('renders the unavailable state when capabilities cannot be read', async () => {

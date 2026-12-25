@@ -5,7 +5,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ConfigureModal } from '../ConfigureModal';
 import { listAgents, applyFleetRuntime } from '../../api/agents';
 import { listAdkProviders } from '../../api/adk';
-import { listSkills } from '../../api/skills';
 import type { Agent, AdkProviderInfo } from '../../types';
 
 vi.mock('../../api/agents', async () => ({
@@ -15,9 +14,6 @@ vi.mock('../../api/agents', async () => ({
 }));
 vi.mock('../../api/adk', () => ({
   listAdkProviders: vi.fn(),
-}));
-vi.mock('../../api/skills', () => ({
-  listSkills: vi.fn(),
 }));
 vi.mock('../../api/systemConfig', () => ({
   listConfig: vi.fn().mockResolvedValue([]),
@@ -42,7 +38,6 @@ import {
 const mockedAgents = vi.mocked(listAgents);
 const mockedApply = vi.mocked(applyFleetRuntime);
 const mockedProviders = vi.mocked(listAdkProviders);
-const mockedSkills = vi.mocked(listSkills);
 
 function agent(overrides: Partial<Agent>): Agent {
   return {
@@ -294,37 +289,35 @@ async function renderTab(tab: string) {
 describe('ConfigureModal honesty (Task 12)', () => {
   beforeEach(() => {
     mockedAgents.mockResolvedValue([]);
-    mockedSkills.mockResolvedValue([
-      { id: 's-1', name: 'browser-use', category: 'Web', description: 'Drive a browser' },
-    ] as never);
   });
 
-  it('renders skills as a read-only catalog and keeps System Config', async () => {
-    await renderTab('skills');
+  it('removes the read-only Skills tab and keeps the real tabs', async () => {
+    await renderTab('runtime');
 
-    expect(await screen.findByText('browser-use')).toBeInTheDocument();
+    // The read-only catalog carried no editable or enforced permission; the
+    // whole tab is gone rather than kept as a dead surface.
+    expect(screen.queryByRole('tab', { name: /skills/i })).not.toBeInTheDocument();
     expect(
-      screen.getByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
-    ).toBeInTheDocument();
-    // No permission column, select or static RO/USE/RW value may exist.
-    expect(screen.queryByRole('combobox', { name: /permission/i })).not.toBeInTheDocument();
-    expect(screen.queryByText('USE')).not.toBeInTheDocument();
-    expect(screen.getByText('1 skills in the read-only catalog')).toBeInTheDocument();
+      screen.queryByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/skills in the read-only catalog/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /reset to defaults/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /system config/i })).toBeInTheDocument();
+    for (const label of ['LLM Providers', 'System Config', 'Runtime', 'MCP Servers']) {
+      expect(screen.getByRole('tab', { name: label })).toBeInTheDocument();
+    }
   });
 
-  it('opens on the first real tab and offers no reference-only Gates pane', async () => {
-    await renderTab('skills');
+  it('opens on the Runtime tab and offers no reference-only Gates pane', async () => {
+    await renderTab('runtime');
 
-    expect(screen.getByRole('tab', { name: /skills/i, selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /runtime/i, selected: true })).toBeInTheDocument();
     // The disabled, backend-less Approval Gates policy is gone, not merely hidden.
     expect(screen.queryByRole('tab', { name: /approval gates/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
     expect(screen.queryByText(/Reference only — gates are not enforced/)).not.toBeInTheDocument();
   });
 
-  it('defaults to the Skills tab when opened without an explicit tab', async () => {
+  it('defaults to Runtime when opened without an explicit tab', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -335,10 +328,15 @@ describe('ConfigureModal honesty (Task 12)', () => {
 
     const dialog = await screen.findByRole('dialog', { name: /configure/i });
     expect(dialog).toBeVisible();
-    expect(
-      await within(dialog).findByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByRole('tab', { name: /skills/i, selected: true })).toBeInTheDocument();
+    expect(within(dialog).getByRole('tab', { name: /runtime/i, selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /skills/i })).not.toBeInTheDocument();
+  });
+
+  it('redirects a stale skills tab request to Runtime', async () => {
+    await renderTab('skills');
+
+    expect(screen.getByRole('tab', { name: /runtime/i, selected: true })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /skills/i })).not.toBeInTheDocument();
   });
 
   it('keeps the real apply control on Runtime and offers no no-op Reset', async () => {
@@ -519,33 +517,31 @@ describe('ConfigureModal fleet re-read truthfulness (T56 F1)', () => {
 describe('ConfigureModal keyboard contract (Task 22)', () => {
   beforeEach(() => {
     mockedAgents.mockResolvedValue([]);
-    mockedSkills.mockResolvedValue([
-      { id: 's-1', name: 'browser-use', category: 'Web', description: 'Drive a browser' },
-    ] as never);
   });
 
   it('moves tab focus with the arrow keys and selects the pane with Enter', async () => {
-    await renderTab('skills');
+    await renderTab('llm');
 
-    const skills = screen.getByRole('tab', { name: 'Skills' });
     const llm = screen.getByRole('tab', { name: 'LLM Providers' });
+    const config = screen.getByRole('tab', { name: 'System Config' });
     // Roving tabindex: exactly the selected tab is in the Tab order.
-    expect(skills).toHaveAttribute('tabindex', '0');
-    expect(llm).toHaveAttribute('tabindex', '-1');
+    expect(llm).toHaveAttribute('tabindex', '0');
+    expect(config).toHaveAttribute('tabindex', '-1');
 
-    skills.focus();
+    llm.focus();
     await userEvent.keyboard('[ArrowRight]');
-    expect(llm).toHaveFocus();
+    expect(config).toHaveFocus();
     await userEvent.keyboard('{Enter}');
 
-    expect(llm).toHaveAttribute('aria-selected', 'true');
-    expect(skills).toHaveAttribute('aria-selected', 'false');
-    // The embedded settings view names itself for the pane it now owns.
-    expect(await screen.findByRole('heading', { name: 'Model providers', level: 2 })).toBeVisible();
+    expect(config).toHaveAttribute('aria-selected', 'true');
+    expect(llm).toHaveAttribute('aria-selected', 'false');
+    expect(
+      await screen.findByRole('heading', { name: 'System Config', level: 2 }),
+    ).toBeVisible();
   });
 
   it('traps Tab and Shift+Tab within the dialog', async () => {
-    await renderTab('skills');
+    await renderTab('runtime');
 
     const dialog = screen.getByRole('dialog', { name: /configure/i });
     const focusables = Array.from(
@@ -669,26 +665,17 @@ describe('ConfigureModal nested Escape priority (Task 22)', () => {
 describe('ConfigureModal token shell (Wave 2 D5)', () => {
   beforeEach(() => {
     mockedAgents.mockResolvedValue([]);
-    mockedSkills.mockResolvedValue([
-      { id: 's-1', name: 'browser-use', category: 'Web', description: 'Drive a browser' },
-    ] as never);
   });
 
   it('renders the modal on token dialog surfaces with its hooks intact', async () => {
-    await renderTab('skills');
+    await renderTab('runtime');
 
     const dialog = screen.getByRole('dialog', { name: /configure/i });
     expect(dialog).toHaveAttribute('data-slot', 'dialog-content');
     expect(dialog.querySelector('[data-slot="dialog-header"]')).not.toBeNull();
     expect(dialog.querySelector('[data-slot="dialog-footer"]')).not.toBeNull();
     expect(dialog.querySelector('.tabs[role="tablist"]')).not.toBeNull();
-    expect(
-      await screen.findByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
-    ).toHaveClass('configure-reference-note');
-    // The reference note paints before the skills query resolves; wait for the
-    // category badge itself so this cannot race under a loaded test run.
-    expect(await within(dialog).findByText('Web')).toHaveAttribute('data-slot', 'badge');
-    expect(dialog.querySelector('[data-slot="badge"]')).not.toBeNull();
+    expect(within(dialog).getByRole('tab', { name: /runtime/i, selected: true })).toBeInTheDocument();
   });
 });
 
@@ -717,7 +704,6 @@ describe('ConfigureModal MCP Servers tab (W3-B)', () => {
 
   beforeEach(() => {
     mockedAgents.mockResolvedValue([]);
-    mockedSkills.mockResolvedValue([]);
     mockedList.mockResolvedValue([server]);
     mockedCreate.mockResolvedValue({ ...server, id: 'srv-2', name: 'linear' });
     mockedDelete.mockResolvedValue(undefined);

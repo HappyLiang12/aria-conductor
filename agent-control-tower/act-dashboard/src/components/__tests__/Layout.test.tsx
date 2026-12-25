@@ -131,7 +131,7 @@ describe('Layout shell', () => {
   it('renders the page inside the new sidebar shell with the top bar KPIs', async () => {
     renderShell();
 
-    expect(document.querySelectorAll('.rail-btn[data-view]')).toHaveLength(11);
+    expect(document.querySelectorAll('.rail-btn[data-view]')).toHaveLength(10);
     expect(document.querySelector('.top-stack')).not.toBeNull();
     expect(screen.getByTestId('kpi-active-agents')).toBeInTheDocument();
     expect(screen.getByTestId('kpi-running-runs')).toBeInTheDocument();

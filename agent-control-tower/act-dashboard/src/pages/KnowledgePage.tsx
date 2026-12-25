@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown } from 'lucide-react';
 import {
   listKnowledge,
   createKnowledge,
@@ -277,6 +278,7 @@ function SpaceMetrics({ owned }: { owned: ExtendedKnowledgeItem[] }) {
 export function KnowledgePage() {
   const queryClient = useQueryClient();
   const { lastMessage } = useWebSocketContext();
+  const [showFlow, setShowFlow] = useState(false);
 
   // queries
   const { data: itemsRaw, isLoading: loadingItems, error: itemsError } = useQuery({
@@ -622,25 +624,49 @@ export function KnowledgePage() {
         <ErrorNotice presented={presentError(itemsError, 'Failed to load the knowledge library.')} />
       )}
 
-      {/* ---------- 1. Promotion Path ---------- */}
+      {/* ---------- 1. Promotion Path (collapsed by default) ---------- */}
       <section className="panel">
-        <SectionCard title="Promotion Path / governance flow">
-          <div className="knowledge-flow grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            {FLOW_STEPS.map((s) => (
-              <Card
-                key={s.num}
-                size="sm"
-                className="kstep"
-              >
-                <div className="num text-xs leading-[18px] font-medium tracking-normal text-muted-foreground normal-case">
-                  Stage {s.num}
-                </div>
-                <div className="ttl mt-1 text-sm leading-[22px] font-semibold text-foreground">{s.ttl}</div>
-                <div className="desc mt-1 text-xs leading-[18px] text-muted-foreground">{s.desc}</div>
-              </Card>
-            ))}
-          </div>
-        </SectionCard>
+        <div className="rounded-lg border border-border bg-card">
+          <button
+            type="button"
+            className="flex min-h-11 w-full items-center justify-between gap-2 px-4 py-2 text-left text-sm font-semibold text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            aria-expanded={showFlow}
+            aria-controls="knowledge-flow"
+            data-testid="knowledge-how-it-works-toggle"
+            onClick={() => setShowFlow((open) => !open)}
+          >
+            <span>How it works</span>
+            <span className="flex items-center gap-1.5 text-xs leading-[18px] font-normal text-muted-foreground">
+              Promotion path · 4 stages
+              <ChevronDown
+                aria-hidden="true"
+                className={`size-4 transition-transform ${showFlow ? 'rotate-180' : ''}`}
+              />
+            </span>
+          </button>
+          {showFlow && (
+            <div id="knowledge-flow" className="border-t border-border px-4 py-3">
+              <h2 className="mb-2 text-sm leading-[22px] font-semibold text-foreground">
+                Promotion Path / governance flow
+              </h2>
+              <div className="knowledge-flow grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {FLOW_STEPS.map((s) => (
+                  <Card
+                    key={s.num}
+                    size="sm"
+                    className="kstep"
+                  >
+                    <div className="num text-xs leading-[18px] font-medium tracking-normal text-muted-foreground normal-case">
+                      Stage {s.num}
+                    </div>
+                    <div className="ttl mt-1 text-sm leading-[22px] font-semibold text-foreground">{s.ttl}</div>
+                    <div className="desc mt-1 text-xs leading-[18px] text-muted-foreground">{s.desc}</div>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </section>
 
       {/* ---------- 2. Per-Agent Knowledge Spaces ---------- */}
@@ -696,10 +722,6 @@ export function KnowledgePage() {
                       <div className="sub break-words wrap-anywhere text-xs leading-[18px] text-muted-foreground">
                         {agentRoleLabel(a)}
                       </div>
-                    </div>
-                    <div className="rounded-lg bg-muted/50 p-2" title="Retired and rejected items — still listed, never reaching agents">
-                      <b className="block text-sm text-foreground">{retiredCount(owned)}</b>
-                      <span className="text-[10px] tracking-wide text-muted-foreground uppercase">Retired</span>
                     </div>
                   </div>
                   <SpaceMetrics owned={owned} />

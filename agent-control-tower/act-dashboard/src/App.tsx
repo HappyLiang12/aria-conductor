@@ -12,7 +12,6 @@ import { ReportsPage } from './pages/ReportsPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
 import { ScheduledJobsPage } from './pages/ScheduledJobsPage';
 import { RunsPage } from './pages/RunsPage';
-import { ProvidersPage } from './pages/ProvidersPage';
 import NotFoundPage from './pages/NotFoundPage';
 
 /** The Aria surface carries assistant-ui and its registry; load it on demand so
@@ -38,7 +37,7 @@ export default function App() {
             <Route element={<Layout />}>
               <Route path="/" element={<OverviewPage />} />
               <Route path="/crew" element={<CrewPage />} />
-              <Route path="/providers" element={<ProvidersPage />} />
+              <Route path="/providers" element={<Navigate to="/" replace />} />
               <Route path="/knowledge" element={<KnowledgePage />} />
               <Route path="/memory" element={<MemoryPage />} />
               <Route path="/reports" element={<ReportsPage />} />

@@ -390,7 +390,7 @@ export default function OpsPage() {
       {/* ---------- Header ---------- */}
       <PageHeader
         title="Operations"
-        description="Command Surface — approval queue, run history, live activity, and morning briefing in one focused work surface."
+        description="Command Surface — approval queue, run history, live activity, and today's briefing in one focused work surface."
         actions={
           <>
             <Badge
@@ -425,9 +425,19 @@ export default function OpsPage() {
         </div>
       )}
 
-      {/* ---------- Housekeeping + Orca monitor + 2-column ops grid ---------- */}
+      {/* ---------- Housekeeping + diagnostics + 2-column ops grid ---------- */}
       <HousekeepingPanel />
-      <OrcaMonitorPanel />
+      <details
+        className="mb-4 rounded-lg border border-border bg-card"
+        data-testid="ops-advanced-diagnostics"
+      >
+        <summary className="flex min-h-11 cursor-pointer items-center px-4 py-2 text-sm font-semibold text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+          Advanced diagnostics
+        </summary>
+        <div className="border-t border-border p-3">
+          <OrcaMonitorPanel />
+        </div>
+      </details>
       <div className="ops-grid-2 grid grid-cols-1 gap-4 min-[1100px]:grid-cols-2">
         {/* =================== LEFT COLUMN =================== */}
         <div className="flex min-w-0 flex-col gap-4">
@@ -779,7 +789,7 @@ export default function OpsPage() {
             </Card>
           </section>
 
-          {/* ----- Morning Briefing ----- */}
+          {/* ----- Today's Briefing ----- */}
           <section className="panel" aria-labelledby="ops-brief-h">
             <Card className="gap-0">
               <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border">

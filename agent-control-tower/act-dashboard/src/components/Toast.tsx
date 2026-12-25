@@ -129,7 +129,28 @@ function groupForEvent(
     };
   }
   const route = routeForNotificationType(type);
-  return { meta: { key: `${type}::${route ?? ''}`, title: toastMessage(type, payload), route } };
+  const detail = knowledgeDetail(type, payload);
+  return {
+    meta: { key: `${type}::${route ?? ''}`, title: toastMessage(type, payload), route },
+    ...(detail !== undefined ? { detail } : {}),
+  };
+}
+
+/**
+ * Knowledge lifecycle events carry the item name in `payload.name`. The toast
+ * must never be a title-only card: show the item name, or a plain fallback
+ * sentence when a producer omitted it.
+ */
+function knowledgeDetail(
+  type: string,
+  payload: Record<string, unknown> | undefined,
+): string | undefined {
+  if (type !== 'knowledge.approved' && type !== 'knowledge.retired') return undefined;
+  const name = typeof payload?.name === 'string' ? payload.name.trim() : '';
+  if (name) return name;
+  return type === 'knowledge.approved'
+    ? 'A knowledge item was approved.'
+    : 'A knowledge item was retired.';
 }
 
 /** The summary key owning a focused/blurred descendant, or null. */

@@ -440,17 +440,27 @@ describe('KnowledgePage C governance (Task 13)', () => {
       name: 'Knowledge Governance',
     });
     expect(heading.closest('[data-slot="page-header"]')).not.toBeNull();
-    expect(document.querySelectorAll('.kstep')).toHaveLength(4);
-    expect(screen.getByText('Stage 01')).toBeInTheDocument();
-    expect(screen.getByText('Stage 04')).toBeInTheDocument();
+    // The 4-card promotion tutorial is collapsed behind "How it works" so real
+    // knowledge items land above the fold.
+    const toggle = screen.getByRole('button', { name: /how it works/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(document.querySelectorAll('.kstep')).toHaveLength(0);
     for (const title of [
-      'Promotion Path / governance flow',
       'Per-Agent Spaces',
       'Submitted For Review',
       'Unified Knowledge Space',
     ]) {
       expect(screen.getByRole('heading', { level: 2, name: title })).toBeInTheDocument();
     }
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelectorAll('.kstep')).toHaveLength(4);
+    expect(screen.getByText('Stage 01')).toBeInTheDocument();
+    expect(screen.getByText('Stage 04')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Promotion Path / governance flow' }),
+    ).toBeInTheDocument();
   });
 
   it('associates the library search and review note through Field', async () => {
@@ -1011,6 +1021,8 @@ describe('KnowledgePage space totals (L4)', () => {
     expect(byLabel(/total/i)).toMatch(/^3Total/i);
     expect(byLabel(/live/i)).toMatch(/^1Live/i);
     expect(byLabel(/retired/i)).toMatch(/^2Retired/i);
+    // The retired count appears once, in the metrics row — no duplicate badge.
+    expect(within(space).getAllByText(/^Retired$/)).toHaveLength(1);
     expect(screen.getByTestId('space-total-semantics')).toHaveTextContent(
       /total counts every item/i,
     );

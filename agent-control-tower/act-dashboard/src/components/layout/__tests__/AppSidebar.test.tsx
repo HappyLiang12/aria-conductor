@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { AppSidebar } from '../AppSidebar';
 
-const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
+const VIEWS = ['overview', 'crew', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
 
 /** Reads the router location so a link click can be proven, not inferred. */
 function LocationProbe() {
@@ -135,7 +135,7 @@ describe('AppSidebar', () => {
 // button.
 describe('AppSidebar Control Tower grouping (W3-B)', () => {
   const PRIMARY = ['overview', 'aria', 'workflows', 'reports', 'jobs'];
-  const CONTROL = ['crew', 'knowledge', 'memory', 'runs', 'ops', 'providers'];
+  const CONTROL = ['crew', 'knowledge', 'memory', 'runs', 'ops'];
 
   it('keeps the primary group flat and the control group expanded by default', () => {
     renderSidebar('/');

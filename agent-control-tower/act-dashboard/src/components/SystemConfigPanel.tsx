@@ -161,7 +161,7 @@ export function SystemConfigPanel() {
         <h2 className="text-[18px] leading-[26px] font-semibold text-foreground">System Config</h2>
         <p className="text-sm leading-[22px] text-muted-foreground">
           Runtime-configurable settings stored in the database. Changes take effect on the next
-          request or restart — no rebuild required.
+          request — no restart or rebuild required.
         </p>
       </header>
 
@@ -178,7 +178,11 @@ export function SystemConfigPanel() {
             {cat.keys.map((meta) => {
               const val = currentVal(meta.key);
               const dirty = isDirty(meta.key);
-              const desc = configMap[meta.key]?.description ?? '';
+              // Backend descriptions may already carry a "(range: a-b)" hint;
+              // the dedicated range line below renders the authoritative bounds.
+              const desc = (configMap[meta.key]?.description ?? '')
+                .replace(/\s*\(range:\s*[^)]*\)/gi, '')
+                .trim();
               const numVal = Number(val);
               // An out-of-range or fractional value is silently clamped/rejected
               // by the runtime, so it must never look saved. Every key on this

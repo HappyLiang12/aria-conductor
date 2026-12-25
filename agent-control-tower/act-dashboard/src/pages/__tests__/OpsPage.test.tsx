@@ -807,3 +807,36 @@ describe('OpsPage C dense operations (Task 08)', () => {
     expect(badge.parentElement).toHaveClass('flex-[0_0_150px]');
   });
 });
+
+// ---------------------------------------------------------------------------
+// A Workflow Gate ask has no run/agent to resolve its requester through, so
+// it must not borrow the "Unknown agent" fallback used for sparse rows.
+// ---------------------------------------------------------------------------
+describe('OpsPage Workflow Gate requester label', () => {
+  beforeEach(() => {
+    requests.length = 0;
+    localStorage.clear();
+    vi.mocked(listRuns).mockResolvedValue([]);
+    vi.mocked(listAgents).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+    localStorage.clear();
+  });
+
+  it('labels a Workflow Gate ask with no matching run or agent as Workflow gate', async () => {
+    serve([{
+      ...gateAsk(),
+      id: 'a-workflow-gate',
+      runId: 'run-missing',
+      toolName: 'workflow:release:approve-gate',
+    }]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    expect(await within(panel).findByText('Workflow gate')).toBeInTheDocument();
+    expect(within(panel).getByText('WG')).toBeInTheDocument();
+    expect(within(panel).queryByText('Unknown agent')).not.toBeInTheDocument();
+  });
+});

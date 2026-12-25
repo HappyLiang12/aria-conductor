@@ -476,6 +476,8 @@ export default function OpsPage() {
                     {pending.map((a, idx) => {
                       const approvalRun = runMap.get(a.runId);
                       const requester = approvalRun ? agentMap.get(approvalRun.agentId) ?? null : null;
+                      const isWorkflowGate = Boolean(a.contextMarkdown?.trim())
+                        || Boolean(a.toolName?.startsWith('workflow:'));
                       const runId = a.runId?.trim() ? a.runId.trim() : null;
                       const kind = approvalKindOf(a.reason);
                       const permission = nativePermissionOf(a);
@@ -526,9 +528,11 @@ export default function OpsPage() {
                               className="flex size-5 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary"
                               aria-hidden
                             >
-                              {avatarInitials(requester?.name ?? 'AG')}
+                              {avatarInitials(requester?.name ?? (isWorkflowGate ? 'WG' : 'AG'))}
                             </span>
-                            <span className="break-words text-foreground">{requester?.name ?? 'Unknown agent'}</span>
+                            <span className="break-words text-foreground">
+                              {requester?.name ?? (isWorkflowGate ? 'Workflow gate' : 'Unknown agent')}
+                            </span>
                             {runId && (
                               <Link
                                 to={`/runs?run=${encodeURIComponent(runId)}`}

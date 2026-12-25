@@ -719,12 +719,27 @@ Write-Output ("RESULT docker=" + (`$text -match 'CONTAINER_RUNTIME=docker'))
     $out = Invoke-Snippet @"
 & '$ProjectRoot\scripts\stop.ps1' -ProjectRoot '$stopRoot' -SkipContainers
 Write-Output ("RESULT exit=" + `$LASTEXITCODE)
-Write-Output ("RESULT runDirGone=" + (-not (Test-Path '$stopRun')))
+Write-Output ("RESULT runDirPreserved=" + (Test-Path '$stopRun'))
 "@
     Start-Sleep -Seconds 2
     Assert-True "stop.ps1 exits 0" ($out -match "RESULT exit=0") $out
     Assert-True "stop.ps1 terminates the recorded processes" (-not (Get-Process -Id $victim.Id -ErrorAction SilentlyContinue)) $out
-    Assert-True "stop.ps1 removes .run" ($out -match "RESULT runDirGone=True") $out
+    Assert-True "stop.ps1 preserves .run when container cleanup is skipped" ($out -match "RESULT runDirPreserved=True") $out
+
+    $stopCleanRoot = Join-Path $StubDir "stop-clean"
+    $stopCleanRun = Join-Path $stopCleanRoot ".run"
+    New-Item -ItemType Directory -Path $stopCleanRun -Force | Out-Null
+    $victimClean = Start-Process pwsh -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep 300') -PassThru
+    Set-Content -Path (Join-Path $stopCleanRun 'backend.pid') -Value $victimClean.Id
+    $out = Invoke-Snippet @"
+`$env:FAKE_PODMAN_SOCKET = 'unix:///run/user/1000/podman/podman.sock'
+& '$ProjectRoot\scripts\stop.ps1' -ProjectRoot '$stopCleanRoot'
+Write-Output ("RESULT exit=" + `$LASTEXITCODE)
+Write-Output ("RESULT runDirGone=" + (-not (Test-Path '$stopCleanRun')))
+"@ -PathPrepend $FakePodmanDir
+    Start-Sleep -Seconds 2
+    Assert-True "stop.ps1 exits 0 when container cleanup succeeds" ($out -match "RESULT exit=0") $out
+    Assert-True "stop.ps1 removes .run when container cleanup succeeds" ($out -match "RESULT runDirGone=True") $out
 } finally {
     Remove-Item $StubDir -Recurse -Force -ErrorAction SilentlyContinue
 }

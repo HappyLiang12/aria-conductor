@@ -226,11 +226,27 @@ public class WorkflowDefinitionService {
 
     @Transactional
     public WorkflowDefinition publish(String id) {
+        return publishInternal(id, true);
+    }
+
+    /**
+     * Publishes a built-in starter template. The YAML is still structurally validated,
+     * but agent references are not checked so placeholders (inbox/dev/qa) can seed on
+     * boot before those agents exist.
+     */
+    @Transactional
+    public WorkflowDefinition publishStarterTemplate(String id) {
+        return publishInternal(id, false);
+    }
+
+    private WorkflowDefinition publishInternal(String id, boolean validateAgents) {
         WorkflowDefinition definition = requireDraft(id);
         WorkflowSpec spec = parser.parseAndValidate(definition.getDefinitionYaml());
-        List<String> agentErrors = validateAgentReferences(spec);
-        if (!agentErrors.isEmpty()) {
-            throw new WorkflowValidationException(agentErrors);
+        if (validateAgents) {
+            List<String> agentErrors = validateAgentReferences(spec);
+            if (!agentErrors.isEmpty()) {
+                throw new WorkflowValidationException(agentErrors);
+            }
         }
         repository.findFirstBySlugAndStatusOrderByVersionDesc(
                         definition.getSlug(), WorkflowDefinition.Status.ACTIVE)

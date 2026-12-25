@@ -265,6 +265,26 @@ class WorkflowDefinitionServiceTest {
     }
 
     @Test
+    void publishStarterTemplateAcceptsUnknownPlaceholderAgentsWhilePublishStillRejects() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of());
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        WorkflowDefinition starter = withAgents.createDraft("starter-placeholder", "Starter", null,
+                WorkflowDefinition.Category.CUSTOM, agentYaml("inbox"), null);
+        WorkflowDefinition strict = withAgents.createDraft("strict-placeholder", "Strict", null,
+                WorkflowDefinition.Category.CUSTOM, agentYaml("inbox"), null);
+
+        WorkflowDefinition published = withAgents.publishStarterTemplate(starter.getId());
+        assertThat(published.getStatus()).isEqualTo(WorkflowDefinition.Status.ACTIVE);
+
+        assertThatThrownBy(() -> withAgents.publish(strict.getId()))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("inbox");
+        assertThat(strict.getStatus()).isEqualTo(WorkflowDefinition.Status.DRAFT);
+    }
+
+    @Test
     void validateYamlAcceptsAKnownAgentByName() {
         AgentRepository agents = mock(AgentRepository.class);
         when(agents.findAll()).thenReturn(List.of(agent(UUID.randomUUID(), "Worker")));

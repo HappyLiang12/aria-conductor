@@ -306,7 +306,7 @@ public class StarterWorkflowInitializer {
                         && active.getCreatedBy() != WorkflowDefinition.CreatedBy.USER) {
                     definitionService.archive(active.getId());
                 }
-                definitionService.publish(draft.getId());
+                definitionService.publishStarterTemplate(draft.getId());
                 seeded += 1;
             } catch (RuntimeException e) {
                 log.error("starter workflow '{}' could not be seeded: {}",

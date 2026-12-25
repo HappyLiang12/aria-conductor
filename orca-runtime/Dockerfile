@@ -97,6 +97,7 @@ RUN chmod 0644 /app/server.mjs /app/native-detection.mjs /app/contract-smoke.mjs
 
 COPY aria-upload /usr/local/bin/aria-upload
 COPY aria-cli-wrap /usr/local/bin/aria-cli-wrap
+RUN sed -i 's/\r$//' /app/server.mjs /app/native-detection.mjs /app/contract-smoke.mjs /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
 RUN chmod 0755 /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap && \
     chown root:root /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
 

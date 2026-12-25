@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
-import { discoverQoderModels, parseQoderPatEnvFile } from './qoder-models.mjs';
+import { discoverQoderModels, parseQoderPatEnvFile, resolveQoderSettingsModelId } from './qoder-models.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
 const ORCAD_PORT = Number(process.env.ORCAD_PORT || 19477);
@@ -40,6 +40,8 @@ const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
 const QODER_PAT_ENV_FILE = process.env.ORCA_QODER_PAT_ENV_FILE
   || path.join(HOME_DIR, '.qoder', '.pat_env');
+const QODER_SETTINGS_FILE = process.env.ORCA_QODER_SETTINGS_FILE
+  || path.join(HOME_DIR, '.qoder', 'settings.json');
 const QODER_LIST_MODELS_TIMEOUT_MS = parsePositiveMillis(process.env.ORCA_QODER_LIST_MODELS_TIMEOUT_MS, 8000);
 const ASKPASS_PATH = path.join(os.tmpdir(), 'aria-orca-git-askpass.sh');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
@@ -197,6 +199,65 @@ function readQoderPatToken() {
   }
 }
 
+let qoderSettingsLock = Promise.resolve();
+
+function withQoderSettingsLock(fn) {
+  const next = qoderSettingsLock.then(fn, fn);
+  qoderSettingsLock = next.catch(() => {});
+  return next;
+}
+
+export function updateQoderSettingsModel(settingsPath, requestedModel) {
+  if (typeof requestedModel !== 'string' || requestedModel.trim() === '') {
+    return { updated: false, reason: 'empty' };
+  }
+  if (typeof settingsPath !== 'string' || settingsPath.trim() === '') {
+    return { updated: false, reason: 'invalid_path' };
+  }
+  const target = path.resolve(settingsPath);
+  let raw = null;
+  try {
+    raw = fs.readFileSync(target, 'utf8');
+  } catch (error) {
+    if (!error || error.code !== 'ENOENT') {
+      return { updated: false, reason: 'invalid_json' };
+    }
+  }
+  let settings = {};
+  if (raw !== null) {
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return { updated: false, reason: 'invalid_json' };
+    }
+    const obj = asObject(parsed);
+    if (!obj) return { updated: false, reason: 'invalid_json' };
+    settings = obj;
+  }
+  const resolvedId = resolveQoderSettingsModelId(settings, requestedModel);
+  if (!resolvedId) return { updated: false, reason: 'empty' };
+  const existingModel = asObject(settings.model) || {};
+  settings.model = { ...existingModel, name: resolvedId };
+  try {
+    const dir = path.dirname(target);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const temp = path.join(dir, `.settings.json.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    try {
+      fs.writeFileSync(temp, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+      try { fs.chmodSync(temp, 0o600); } catch { /* best-effort permission tightening */ }
+      fs.renameSync(temp, target);
+    } catch (error) {
+      try { fs.rmSync(temp, { force: true }); } catch { /* already gone */ }
+      throw error;
+    }
+  } catch (error) {
+    console.warn(`[qoder] could not update settings file: ${error && error.code ? error.code : 'error'}`);
+    return { updated: false, reason: 'write_failed' };
+  }
+  return { updated: true, modelId: resolvedId };
+}
+
 async function discoverQoderModelsFallback() {
   const env = baseEnv();
   const configured = typeof process.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
@@ -211,6 +272,7 @@ async function discoverQoderModelsFallback() {
     timeoutMs: QODER_LIST_MODELS_TIMEOUT_MS,
     maxBuffer: 256 * 1024,
     token,
+    settingsPath: QODER_SETTINGS_FILE,
   });
 }
 
@@ -751,16 +813,31 @@ function extractArray(value, keys) {
   return null;
 }
 
+function withAgentModelSelectionCapabilities(entry) {
+  const obj = asObject(entry);
+  if (!obj) return entry;
+  const id = String(obj.id || '').trim().toLowerCase();
+  if (id === 'qoder') {
+    return { ...obj, supportsLaunchModelSelection: true, modelSelectionMode: 'settings' };
+  }
+  if (id === 'opencode') {
+    return { ...obj, supportsLaunchModelSelection: true, modelSelectionMode: 'cli' };
+  }
+  return obj;
+}
+
 function normalizeInstalledAgents(data) {
   const list = extractArray(data, ['agents', 'installed', 'items', 'list']);
   if (list) {
     return list
       .map((entry) => {
-        if (typeof entry === 'string') return { id: entry, name: entry };
+        if (typeof entry === 'string') {
+          return withAgentModelSelectionCapabilities({ id: entry, name: entry });
+        }
         const obj = asObject(entry);
         if (!obj) return null;
         const id = firstString([obj.id, obj.agentId, obj.name, obj.kind, obj.slug]);
-        return id ? { ...obj, id } : obj;
+        return withAgentModelSelectionCapabilities(id ? { ...obj, id } : obj);
       })
       .filter(Boolean);
   }
@@ -770,8 +847,8 @@ function normalizeInstalledAgents(data) {
     .filter(([, value]) => asObject(value) || Array.isArray(value))
     .map(([key, value]) => {
       const info = asObject(value);
-      if (!info) return { id: key, models: value };
-      return { ...info, id: firstString([info.id, info.agentId]) || key };
+      if (!info) return withAgentModelSelectionCapabilities({ id: key, models: value });
+      return withAgentModelSelectionCapabilities({ ...info, id: firstString([info.id, info.agentId]) || key });
     });
 }
 
@@ -1468,34 +1545,47 @@ async function launchNativeAgent(session, state, options) {
   const {
     orcaAgentId, orcaModelId, orcaEffort, worktreeSelector, workspace, agentEnv, prompt,
   } = options;
+  const isQoder = String(orcaAgentId || '').trim().toLowerCase() === 'qoder';
   const selector = normalizeWorktreeSelector(worktreeSelector || workspace);
   const timeout = Math.max(5000, Math.min(TURN_TIMEOUT_MS, 120000));
   const secrets = state.secrets || [];
-  let attempt = {
-    model: orcaModelId || null,
-    effort: orcaModelId ? (orcaEffort || null) : null,
+  const run = async () => {
+    if (isQoder && typeof orcaModelId === 'string' && orcaModelId.trim() !== '') {
+      const update = updateQoderSettingsModel(QODER_SETTINGS_FILE, orcaModelId);
+      if (!update.updated) {
+        console.warn(`[qoder] settings model update skipped runId=${session.runId}`
+          + ` reason=${update.reason || 'unknown'}`);
+      }
+    }
+    let attempt = isQoder
+      ? { model: null, effort: null }
+      : { model: orcaModelId || null, effort: orcaModelId ? (orcaEffort || null) : null };
+    let result = null;
+    for (let index = 0; index < 3; index += 1) {
+      const args = buildLaunchArgs({
+        orcaAgentId,
+        selector,
+        orcaModelId: attempt.model,
+        orcaEffort: attempt.effort,
+        prompt,
+      });
+      result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout, secrets });
+      const modelFlagUnsupported = result.errorCode === 'capability_unsupported'
+        || (result.errorCode === 'invalid_argument'
+          && /does not support launch-time model selection|omit --model/i.test(String(result.error || '')));
+      if (result.ok || !modelFlagUnsupported) return result;
+      const next = attempt.effort
+        ? { model: attempt.model, effort: null }
+        : (attempt.model ? { model: null, effort: null } : null);
+      if (!next) return result;
+      const omitted = attempt.effort ? '--effort' : '--model';
+      console.warn(`[session] launch ${result.errorCode} fallback runId=${session.runId}`
+        + ` agent=${orcaAgentId} omitted=${omitted}`);
+      attempt = next;
+    }
+    return result;
   };
-  let result = null;
-  for (let index = 0; index < 3; index += 1) {
-    const args = buildLaunchArgs({
-      orcaAgentId,
-      selector,
-      orcaModelId: attempt.model,
-      orcaEffort: attempt.effort,
-      prompt,
-    });
-    result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout, secrets });
-    if (result.ok || result.errorCode !== 'capability_unsupported') return result;
-    const next = attempt.effort
-      ? { model: attempt.model, effort: null }
-      : (attempt.model ? { model: null, effort: null } : null);
-    if (!next) return result;
-    const omitted = attempt.effort ? '--effort' : '--model';
-    console.warn(`[session] launch capability_unsupported fallback runId=${session.runId}`
-      + ` agent=${orcaAgentId} omitted=${omitted}`);
-    attempt = next;
-  }
-  return result;
+  return isQoder ? withQoderSettingsLock(run) : run();
 }
 
 async function closeNativeTerminal(session) {
@@ -1547,17 +1637,17 @@ async function pollNativeSession(session, state, context) {
         return;
       }
       const entry = await fetchNativeEntry(orcaSessionId, workspace, agentEnv);
-      if (entry) {
-        seenEntry = true;
-        missingPolls = 0;
-      } else {
-        missingPolls += 1;
-      }
       const terminalOnly = Boolean(terminalMode) || Boolean(session.terminalMode)
         || isTerminalOnlyAgent(agentId, entry);
       const readData = await readNativeOutput(
         orcaSessionId, workspace, agentEnv, terminalOnly, state.secrets || [],
       );
+      if (entry || readData) {
+        seenEntry = true;
+        missingPolls = 0;
+      } else {
+        missingPolls += 1;
+      }
       if (readData) applyNativeRead(session, state, readData);
       session.updatedAt = new Date().toISOString();
 
@@ -1762,6 +1852,97 @@ function attachmentWorkspaceHint(materialized) {
   return `[Workspace attachments: ${listed}]`;
 }
 
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const containerGatewayCache = { value: undefined };
+const injectedGatewayCaches = new WeakMap();
+
+function canResolveHostByDns(host) {
+  try {
+    execFileSync(process.execPath, [
+      '-e',
+      'require("node:dns").lookup(process.argv[1], (error) => process.exit(error ? 1 : 0))',
+      host,
+    ], { timeout: 1500, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function containerGatewayCachesFor(options) {
+  const injectedKey = typeof options.resolveHost === 'function'
+    ? options.resolveHost
+    : (typeof options.canResolve === 'function'
+      ? options.canResolve
+      : (options.env && typeof options.env === 'object' && options.env !== process.env ? options.env : null));
+  const isProduction = !options.env && !options.existsSync && !options.canResolve
+    && !options.resolveHost && typeof options.inContainer !== 'boolean';
+  return { injectedKey, isProduction };
+}
+
+function resolveContainerGateway(env, options) {
+  const configured = String(env.ORCA_HOST_GATEWAY || '').trim();
+  if (configured) return configured;
+  const { injectedKey, isProduction } = containerGatewayCachesFor(options);
+  if (isProduction && containerGatewayCache.value !== undefined) {
+    return containerGatewayCache.value;
+  }
+  if (!isProduction && injectedKey && injectedGatewayCaches.has(injectedKey)) {
+    return injectedGatewayCaches.get(injectedKey);
+  }
+  const resolver = typeof options.canResolve === 'function'
+    ? options.canResolve
+    : (typeof options.resolveHost === 'function' ? options.resolveHost : canResolveHostByDns);
+  const check = (host) => {
+    try {
+      return Boolean(resolver(host));
+    } catch {
+      return false;
+    }
+  };
+  let gateway = null;
+  if (check('host.containers.internal')) gateway = 'host.containers.internal';
+  else if (check('host.docker.internal')) gateway = 'host.docker.internal';
+  if (isProduction) containerGatewayCache.value = gateway;
+  else if (injectedKey) injectedGatewayCaches.set(injectedKey, gateway);
+  return gateway;
+}
+
+export function rewriteLoopbackForContainer(baseUrl, options = {}) {
+  if (typeof baseUrl !== 'string' || baseUrl.trim() === '') return baseUrl;
+  const env = options.env || process.env;
+  const existsSync = typeof options.existsSync === 'function' ? options.existsSync : fs.existsSync;
+  let inContainer;
+  if (typeof options.inContainer === 'boolean') {
+    inContainer = options.inContainer;
+  } else {
+    try {
+      inContainer = Boolean(existsSync('/.dockerenv') || existsSync('/run/.containerenv')
+        || String(env.ORCA_HOST_GATEWAY || '').trim());
+    } catch {
+      inContainer = Boolean(String(env.ORCA_HOST_GATEWAY || '').trim());
+    }
+  }
+  if (!inContainer) return baseUrl;
+  const trimmed = baseUrl.trim();
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return baseUrl;
+  }
+  if (!LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase())) return baseUrl;
+  const gateway = resolveContainerGateway(env, options);
+  if (!gateway) return baseUrl;
+  parsed.hostname = gateway;
+  let rewritten = parsed.toString();
+  if (!trimmed.endsWith('/') && parsed.pathname === '/' && !parsed.search && !parsed.hash
+      && rewritten.endsWith('/')) {
+    rewritten = rewritten.slice(0, -1);
+  }
+  return rewritten;
+}
+
 function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers) {
   const config = { $schema: 'https://opencode.ai/config.json' };
   const modelId = llm && typeof llm.model === 'string' && llm.model.trim()
@@ -1770,7 +1951,9 @@ function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServ
     const providerId = 'aria';
     const effectiveModel = modelId || 'default';
     const options = {};
-    if (typeof llm.baseUrl === 'string' && llm.baseUrl.trim()) options.baseURL = llm.baseUrl.trim();
+    if (typeof llm.baseUrl === 'string' && llm.baseUrl.trim()) {
+      options.baseURL = rewriteLoopbackForContainer(llm.baseUrl.trim());
+    }
     if (typeof llm.apiKey === 'string' && llm.apiKey) options.apiKey = llm.apiKey;
     config.model = `${providerId}/${effectiveModel}`;
     config.provider = {

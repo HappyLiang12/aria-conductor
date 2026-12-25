@@ -57,7 +57,12 @@ foreach ($name in @('backend', 'frontend')) {
         continue
     }
 
-    & taskkill /PID $processId /T /F *> $null
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+        & taskkill /PID $processId /T /F *> $null
+    } else {
+        Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
+        $LASTEXITCODE = 0
+    }
     if ($LASTEXITCODE -eq 0 -or -not (Get-Process -Id $processId -ErrorAction SilentlyContinue)) {
         Write-Host "  stopped $name (PID $processId)" -ForegroundColor DarkGray
     } else {
@@ -142,15 +147,52 @@ if ($SkipContainers) {
     }
 
     if ($runtime) {
+        $isWindowsHost = $IsWindows -or $env:OS -eq 'Windows_NT'
         Push-Location $ProjectRoot
         try {
             # `compose stop` (never `down -v`): named volumes orca_qoder, orca_profile,
             # orca_opencode_config, orca_opencode_data and mariadb_data must survive.
-            & $runtime compose stop orca-runtime *> $null
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "  stopped orca-runtime (volumes preserved)" -ForegroundColor DarkGray
+            if ($runtime -eq 'podman') {
+                if ($isWindowsHost -and [string]::IsNullOrWhiteSpace($env:PODMAN_COMPOSE_PROVIDER)) {
+                    $podmanCompose = Get-Command podman-compose -ErrorAction SilentlyContinue
+                    if ($podmanCompose) { $env:PODMAN_COMPOSE_PROVIDER = $podmanCompose.Source }
+                }
+                $podmanNames = (& podman ps --filter name=aria-orca-runtime --format '{{.Names}}' 2>$null) -join "`n"
+                & podman compose stop orca-runtime *> $null
+                $podmanStopExit = $LASTEXITCODE
+                if ($podmanStopExit -eq 0 -and $podmanNames -like '*aria-orca-runtime*') {
+                    Write-Host "  stopped orca-runtime (volumes preserved)" -ForegroundColor DarkGray
+                } else {
+                    # The container may have been started by the Docker Desktop fallback in
+                    # start.ps1; stop it there rather than reporting a phantom success.
+                    $dockerStopped = $false
+                    if (Test-RuntimeCli 'docker') {
+                        $dockerNames = (& docker ps --filter name=aria-orca-runtime --format '{{.Names}}' 2>$null) -join "`n"
+                        if ($dockerNames -like '*aria-orca-runtime*') {
+                            & docker compose stop orca-runtime *> $null
+                            if ($LASTEXITCODE -eq 0) {
+                                Write-Host "  stopped orca-runtime via Docker Desktop fallback (volumes preserved)" -ForegroundColor DarkGray
+                                $dockerStopped = $true
+                            } else {
+                                Write-Host "  WARNING: docker compose stop orca-runtime failed (exit $LASTEXITCODE)" -ForegroundColor Yellow
+                            }
+                        }
+                    }
+                    if (-not $dockerStopped) {
+                        if ($podmanStopExit -ne 0) {
+                            Write-Host "  WARNING: podman compose stop orca-runtime failed (exit $podmanStopExit)" -ForegroundColor Yellow
+                        } else {
+                            Write-Host "  orca-runtime was not running under podman (volumes preserved)" -ForegroundColor DarkGray
+                        }
+                    }
+                }
             } else {
-                Write-Host "  WARNING: $runtime compose stop orca-runtime failed (exit $LASTEXITCODE)" -ForegroundColor Yellow
+                & $runtime compose stop orca-runtime *> $null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "  stopped orca-runtime (volumes preserved)" -ForegroundColor DarkGray
+                } else {
+                    Write-Host "  WARNING: $runtime compose stop orca-runtime failed (exit $LASTEXITCODE)" -ForegroundColor Yellow
+                }
             }
             if ($All) {
                 if ($runtime -eq 'podman') {

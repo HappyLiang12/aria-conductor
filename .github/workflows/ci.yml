@@ -87,6 +87,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build orca-runtime image
         run: docker build -t aria-orca-runtime ./orca-runtime
+      - name: Verify runtime scripts are LF-clean and executable (no CRLF shebang)
+        run: |
+          set -euo pipefail
+          for script in /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap; do
+            if docker run --rm --entrypoint cat aria-orca-runtime "$script" | grep -q $'\r'; then
+              echo "ERROR: $script contains CR bytes" >&2
+              exit 1
+            fi
+            docker run --rm --entrypoint sh aria-orca-runtime -n "$script"
+          done
+          docker run --rm --entrypoint aria-upload aria-orca-runtime --help >/dev/null
+          docker run --rm --entrypoint aria-cli-wrap aria-orca-runtime true
       - name: Real orca-ide CLI contract smoke test (90s timeout)
         run: timeout 90s docker run --rm --entrypoint node aria-orca-runtime /app/contract-smoke.mjs
 

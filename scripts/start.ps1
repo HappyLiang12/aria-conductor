@@ -190,9 +190,26 @@ Write-Phase 3 $phaseTotal "Preparing orca-runtime"
 # multi-arch (linux/amd64 + linux/arm64) and isolated from the control plane.
 Push-Location $ProjectRoot
 try {
+    $isWindowsHost = $IsWindows -or $env:OS -eq 'Windows_NT'
+    # On Windows, `podman compose` may shell out to Docker Desktop's docker-compose.exe,
+    # which cannot talk to the podman machine's npipe socket. Pin the podman-compose
+    # provider when it is available so podman stays a podman stack.
+    if ($isWindowsHost -and $runtime -eq 'podman' -and
+        [string]::IsNullOrWhiteSpace($env:PODMAN_COMPOSE_PROVIDER)) {
+        $podmanCompose = Get-Command podman-compose -ErrorAction SilentlyContinue
+        if ($podmanCompose) { $env:PODMAN_COMPOSE_PROVIDER = $podmanCompose.Source }
+    }
     & $runtime compose up -d orca-runtime | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to start orca-runtime ($runtime compose up -d orca-runtime, exit $LASTEXITCODE)"
+    $composeExit = $LASTEXITCODE
+    if ($composeExit -ne 0 -and $runtime -eq 'podman' -and $isWindowsHost -and (Test-RuntimeCli 'docker')) {
+        Write-Host "      podman compose failed on Windows; falling back to running Docker Desktop. Set CONTAINER_RUNTIME=docker in .env to pin Docker." -ForegroundColor Yellow
+        $runtime = 'docker'
+        $runtimeInfo = @{ Runtime = 'docker'; Mode = 'fallback' }
+        & docker compose up -d orca-runtime | Out-Null
+        $composeExit = $LASTEXITCODE
+    }
+    if ($composeExit -ne 0) {
+        throw "Failed to start orca-runtime ($runtime compose up -d orca-runtime, exit $composeExit)"
     }
 } finally {
     Pop-Location
@@ -234,14 +251,19 @@ $backendArgs = @(
 )
 if ($WithMemoryHub) { $backendArgs += '-WithMemoryHub' }
 if ($WithWeKnora) { $backendArgs += '-WithWeKnora' }
-$backend = Start-Process pwsh -ArgumentList $backendArgs -NoNewWindow -PassThru `
+$startProcessWindowArgs = if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+    @{ WindowStyle = 'Hidden' }
+} else {
+    @{ NoNewWindow = $true }
+}
+$backend = Start-Process pwsh -ArgumentList $backendArgs @startProcessWindowArgs -PassThru `
     -RedirectStandardOutput (Join-Path $RunDir 'backend.log') `
     -RedirectStandardError (Join-Path $RunDir 'backend.err.log')
 Set-Content -Path (Join-Path $RunDir 'backend.pid') -Value $backend.Id
 
 $frontend = Start-Process pwsh -ArgumentList @(
         '-NoProfile', '-File', (Join-Path $PSScriptRoot 'start-frontend.ps1')
-    ) -NoNewWindow -PassThru `
+    ) @startProcessWindowArgs -PassThru `
     -RedirectStandardOutput (Join-Path $RunDir 'frontend.log') `
     -RedirectStandardError (Join-Path $RunDir 'frontend.err.log')
 Set-Content -Path (Join-Path $RunDir 'frontend.pid') -Value $frontend.Id

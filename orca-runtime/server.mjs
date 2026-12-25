@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
@@ -75,13 +76,24 @@ function stripTrailingSlashes(value) {
   return result;
 }
 
-fs.mkdirSync(WORKSPACES_ROOT, { recursive: true });
-fs.mkdirSync(RUNS_ROOT, { recursive: true });
-fs.mkdirSync(path.join(WORKSPACES_ROOT, 'aria-main'), { recursive: true });
-fs.mkdirSync(path.dirname(RUNTIME_CONFIG_PATH), { recursive: true });
+const isMainModule = (() => {
+  try {
+    return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+})();
+const ORCA_DATA_ROOT = process.env.ORCA_USER_DATA_PATH || path.dirname(RUNTIME_CONFIG_PATH);
 
-const OPENCODE_VERSION = detectOpencodeVersion();
-const PLAYWRIGHT_AVAILABLE = detectPlaywright();
+if (isMainModule) {
+  fs.mkdirSync(WORKSPACES_ROOT, { recursive: true });
+  fs.mkdirSync(RUNS_ROOT, { recursive: true });
+  fs.mkdirSync(path.join(WORKSPACES_ROOT, 'aria-main'), { recursive: true });
+  fs.mkdirSync(path.dirname(RUNTIME_CONFIG_PATH), { recursive: true });
+}
+
+const OPENCODE_VERSION = isMainModule ? detectOpencodeVersion() : null;
+const PLAYWRIGHT_AVAILABLE = isMainModule ? detectPlaywright() : false;
 let orcadChild = null;
 let orcadReachable = false;
 let orcadRestartTimer = null;
@@ -213,9 +225,11 @@ function writeAskpassScript() {
   ].join('\n');
   fs.writeFileSync(ASKPASS_PATH, script, { mode: 0o700 });
 }
-writeAskpassScript();
-if (process.env.QODER_PERSONAL_ACCESS_TOKEN) {
-  writeQoderPatEnv(process.env.QODER_PERSONAL_ACCESS_TOKEN);
+if (isMainModule) {
+  writeAskpassScript();
+  if (process.env.QODER_PERSONAL_ACCESS_TOKEN) {
+    writeQoderPatEnv(process.env.QODER_PERSONAL_ACCESS_TOKEN);
+  }
 }
 
 function redactSecrets(text, secrets) {
@@ -236,6 +250,105 @@ function redactSecrets(text, secrets) {
   redacted = redacted.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [REDACTED]');
   redacted = redacted.replace(/\bBasic\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Basic [REDACTED]');
   return redacted;
+}
+
+export function defaultIsPidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return !(error && error.code === 'ESRCH');
+  }
+}
+
+function parseOrcadLock(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return null;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    parsed = null;
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const hostname = typeof parsed.hostname === 'string' && parsed.hostname.trim()
+      ? parsed.hostname.trim()
+      : (typeof parsed.host === 'string' && parsed.host.trim() ? parsed.host.trim() : null);
+    const pidNumber = Number(parsed.pid);
+    const pid = Number.isInteger(pidNumber) && pidNumber > 0 ? pidNumber : null;
+    if (!hostname && pid === null) return null;
+    return { hostname, pid };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const pid = Number(trimmed);
+    if (Number.isInteger(pid) && pid > 0) return { hostname: null, pid };
+    return null;
+  }
+  const pidMatch = trimmed.match(/\bpid["']?\s*[:=]\s*(\d+)\b/i);
+  if (pidMatch) {
+    const pid = Number(pidMatch[1]);
+    if (Number.isInteger(pid) && pid > 0) {
+      const hostMatch = trimmed.match(/\bhost(?:name)?["']?\s*[:=]\s*["']?([^\s"',}]+)/i);
+      const hostname = hostMatch && hostMatch[1].trim() ? hostMatch[1].trim() : null;
+      return { hostname, pid };
+    }
+  }
+  return null;
+}
+
+function removeStaleRuntimeJson(dataRoot, stalePid, isPidAliveFn) {
+  const runtimePath = path.join(dataRoot, 'runtime.json');
+  if (!fs.existsSync(runtimePath)) return false;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(runtimePath, 'utf8'));
+    const rtPid = Number(parsed.pid);
+    if (Number.isInteger(rtPid) && rtPid > 0 && (rtPid === stalePid || !isPidAliveFn(rtPid))) {
+      fs.rmSync(runtimePath, { force: true });
+      return true;
+    }
+  } catch {
+    // unreadable or malformed runtime.json is left untouched
+  }
+  return false;
+}
+
+export function reclaimStaleOrcadLock(
+  dataRoot,
+  currentHostname = os.hostname(),
+  isPidAliveFn = defaultIsPidAlive,
+) {
+  if (!dataRoot) return { reclaimed: false, reason: 'missing' };
+  const lockPath = path.join(dataRoot, 'orcad.lock');
+  if (!fs.existsSync(lockPath)) return { reclaimed: false, reason: 'missing' };
+  let raw;
+  try {
+    raw = fs.readFileSync(lockPath, 'utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return { reclaimed: false, reason: 'missing' };
+    try { fs.rmSync(lockPath, { force: true }); } catch { /* best effort */ }
+    return { reclaimed: true, reason: 'malformed', removedLock: true, removedRuntimeJson: false };
+  }
+  const parsed = parseOrcadLock(raw);
+  if (!parsed) {
+    try { fs.rmSync(lockPath, { force: true }); } catch { /* best effort */ }
+    const removedRuntimeJson = removeStaleRuntimeJson(dataRoot, null, isPidAliveFn);
+    return { reclaimed: true, reason: 'malformed', removedLock: true, removedRuntimeJson };
+  }
+  const foreignHost = Boolean(parsed.hostname) && parsed.hostname !== currentHostname;
+  const deadPid = Number.isInteger(parsed.pid) && parsed.pid > 0 && !isPidAliveFn(parsed.pid);
+  if (!foreignHost && !deadPid) {
+    return { reclaimed: false, reason: 'live', hostname: parsed.hostname, pid: parsed.pid };
+  }
+  try { fs.rmSync(lockPath, { force: true }); } catch { /* best effort */ }
+  const removedRuntimeJson = removeStaleRuntimeJson(dataRoot, parsed.pid, isPidAliveFn);
+  return {
+    reclaimed: true,
+    reason: foreignHost ? 'foreign-hostname' : 'dead-pid',
+    hostname: parsed.hostname,
+    pid: parsed.pid,
+    removedLock: true,
+    removedRuntimeJson,
+  };
 }
 
 function refreshOrcadReachable() {
@@ -268,6 +381,7 @@ function startOrcadSupervisor() {
   if (shuttingDown || orcadChild) return;
   let child;
   try {
+    reclaimStaleOrcadLock(ORCA_DATA_ROOT);
     child = spawn(ORCA_IDE_BIN, ['serve', '--port', String(ORCAD_PORT), '--json'], {
       cwd: HOME_DIR,
       env: baseEnv(),
@@ -278,17 +392,23 @@ function startOrcadSupervisor() {
     return;
   }
   orcadChild = child;
+  let sawLockError = false;
   child.on('error', () => {
     if (orcadChild === child) orcadChild = null;
     scheduleOrcadRestart();
   });
   if (child.stderr) {
-    child.stderr.on('data', () => {
+    child.stderr.on('data', (chunk) => {
+      const text = String(chunk);
+      if (text.includes('orcad_instance_lock_holder_unverifiable') || text.includes('OrcadInstanceLockError')) {
+        sawLockError = true;
+      }
       // stderr may carry diagnostics; never log it verbatim or as a stream.
     });
   }
   child.on('exit', () => {
     if (orcadChild === child) orcadChild = null;
+    if (sawLockError) reclaimStaleOrcadLock(ORCA_DATA_ROOT);
     scheduleOrcadRestart();
   });
 }
@@ -302,9 +422,11 @@ function scheduleOrcadRestart() {
   orcadRestartTimer.unref?.();
 }
 
-refreshOrcadReachable();
-startOrcadSupervisor();
-setInterval(refreshOrcadReachable, 2000).unref?.();
+if (isMainModule) {
+  refreshOrcadReachable();
+  startOrcadSupervisor();
+  setInterval(refreshOrcadReachable, 2000).unref?.();
+}
 
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
@@ -2425,9 +2547,11 @@ function shutdown() {
   setTimeout(() => process.exit(0), 3000).unref?.();
 }
 
-process.on('SIGTERM', shutdown);
-process.on('SIGINT', shutdown);
+if (isMainModule) {
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`orca-runtime control server listening on :${PORT}`);
-});
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`orca-runtime control server listening on :${PORT}`);
+  });
+}

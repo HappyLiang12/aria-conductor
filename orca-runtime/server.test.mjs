@@ -7,6 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { reclaimStaleOrcadLock } from './server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, 'server.mjs');
@@ -2396,4 +2397,105 @@ test('native qoder clean output still redacts the PAT after extraction', async (
   }, 8000, 'qoder clean pat finish');
   assert.equal(finished.json.outputText, 'echo [REDACTED]');
   assert.equal(finished.text.includes(pat), false);
+});
+
+test('reclaimStaleOrcadLock reclaims a foreign-hostname lock and removes stale runtime.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orcad-lock-foreign-'));
+  try {
+    const lockPath = path.join(dir, 'orcad.lock');
+    const runtimePath = path.join(dir, 'runtime.json');
+    fs.writeFileSync(lockPath, JSON.stringify({ hostname: 'other-host', pid: 1234 }));
+    fs.writeFileSync(runtimePath, JSON.stringify({ pid: 1234 }));
+    const result = reclaimStaleOrcadLock(dir, 'this-host', () => true);
+    assert.deepEqual(result, {
+      reclaimed: true,
+      reason: 'foreign-hostname',
+      hostname: 'other-host',
+      pid: 1234,
+      removedLock: true,
+      removedRuntimeJson: true,
+    });
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(fs.existsSync(runtimePath), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reclaimStaleOrcadLock reclaims a dead-PID same-hostname lock', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orcad-lock-dead-'));
+  try {
+    const lockPath = path.join(dir, 'orcad.lock');
+    const runtimePath = path.join(dir, 'runtime.json');
+    fs.writeFileSync(lockPath, JSON.stringify({ hostname: 'this-host', pid: 9999 }));
+    fs.writeFileSync(runtimePath, JSON.stringify({ pid: 9999 }));
+    const result = reclaimStaleOrcadLock(dir, 'this-host', (pid) => pid !== 9999);
+    assert.deepEqual(result, {
+      reclaimed: true,
+      reason: 'dead-pid',
+      hostname: 'this-host',
+      pid: 9999,
+      removedLock: true,
+      removedRuntimeJson: true,
+    });
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(fs.existsSync(runtimePath), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reclaimStaleOrcadLock preserves a live same-hostname lock untouched', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orcad-lock-live-'));
+  try {
+    const lockPath = path.join(dir, 'orcad.lock');
+    const runtimePath = path.join(dir, 'runtime.json');
+    const lockContent = JSON.stringify({ hostname: 'this-host', pid: 4321 });
+    const runtimeContent = JSON.stringify({ pid: 4321 });
+    fs.writeFileSync(lockPath, lockContent);
+    fs.writeFileSync(runtimePath, runtimeContent);
+    const result = reclaimStaleOrcadLock(dir, 'this-host', () => true);
+    assert.deepEqual(result, {
+      reclaimed: false,
+      reason: 'live',
+      hostname: 'this-host',
+      pid: 4321,
+    });
+    assert.equal(fs.readFileSync(lockPath, 'utf8'), lockContent);
+    assert.equal(fs.readFileSync(runtimePath, 'utf8'), runtimeContent);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reclaimStaleOrcadLock is a safe no-op when the lock is missing', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orcad-lock-missing-'));
+  try {
+    const result = reclaimStaleOrcadLock(dir, 'this-host', () => true);
+    assert.deepEqual(result, { reclaimed: false, reason: 'missing' });
+    assert.deepEqual(fs.readdirSync(dir), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('reclaimStaleOrcadLock reclaims a malformed lock and removes a dead runtime.json', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-orcad-lock-malformed-'));
+  try {
+    const lockPath = path.join(dir, 'orcad.lock');
+    const runtimePath = path.join(dir, 'runtime.json');
+    fs.writeFileSync(lockPath, 'not a valid orcad lock');
+    fs.writeFileSync(runtimePath, JSON.stringify({ pid: 5555 }));
+    const result = reclaimStaleOrcadLock(dir, 'this-host', () => false);
+    assert.deepEqual(result, {
+      reclaimed: true,
+      reason: 'malformed',
+      removedLock: true,
+      removedRuntimeJson: true,
+    });
+    assert.equal(fs.existsSync(lockPath), false);
+    assert.equal(fs.existsSync(runtimePath), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

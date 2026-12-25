@@ -53,6 +53,7 @@ const baseAgent: Agent = {
   model: '',
   provider: '',
   healthStatus: 'HEALTHY',
+  lastProbedAt: '2026-01-01T00:00:00Z',
   createdAt: '2026-01-01T00:00:00Z',
 };
 
@@ -312,12 +313,12 @@ describe('AgentCard identity facts (L6)', () => {
     expect(seen.getAttribute('title') ?? '').toMatch(/not a (live )?heartbeat/i);
   });
 
-  it('says Never probed when the API serves no probe timestamp', () => {
+  it('shows Not checked instead of Healthy + Never probed when no probe was recorded', () => {
     render(<AgentCard agent={{ ...baseAgent, lastProbedAt: null }} {...cardProps} />);
 
-    // CREW-F18: one clear phrase instead of "last probed never probed".
-    expect(screen.getByText('Never probed')).toBeInTheDocument();
-    expect(screen.queryByText(/last probed never probed/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Not checked')).toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+    expect(screen.queryByText('Never probed')).not.toBeInTheDocument();
   });
 
   it('keeps Healthy a lifecycle label and dates it in the title', () => {
@@ -434,7 +435,7 @@ describe('AgentCard C identity and honest states (Task 09)', () => {
   it('gives the bulk-select control its own 44px label row', () => {
     render(<AgentCard agent={baseAgent} selected={false} onSelect={() => {}} {...cardProps} />);
 
-    const box = screen.getByLabelText('select Test Agent');
+    const box = screen.getByLabelText('Select Test Agent for bulk retire');
     const row = box.closest('label');
     expect(row).not.toBeNull();
     expect(row!.className).toContain('min-h-11');
@@ -466,7 +467,7 @@ describe('AgentCard selection target (CREW-F18)', () => {
   it('gives the bulk-retire checkbox a full 44px hit target', () => {
     render(<AgentCard agent={baseAgent} onSelect={() => {}} />);
 
-    const checkbox = screen.getByLabelText('select Test Agent');
+    const checkbox = screen.getByLabelText('Select Test Agent for bulk retire');
     const target = checkbox.closest('label') as HTMLElement;
     expect(target).not.toBeNull();
     expect(target.className).toContain('min-h-11');

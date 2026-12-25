@@ -9,9 +9,8 @@ import { apiCall } from './fixtures';
  * about the integration. This version creates a job, asserts it persists, then
  * pauses and resumes it.
  *
- * Not covered: a manual trigger. ScheduledJobController.java:20-52 exposes list,
- * create, update, delete, pause and resume only; no trigger endpoint exists and
- * the page imports no trigger call. There is nothing to assert.
+ * Manual trigger ("Run Now") is exercised by the dashboard unit tests; this spec
+ * covers the persisted schedule lifecycle against the real backend.
  */
 test.describe.configure({ mode: 'serial' });
 

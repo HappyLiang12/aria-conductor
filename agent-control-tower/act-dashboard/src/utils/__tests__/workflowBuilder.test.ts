@@ -48,6 +48,7 @@ describe('workflow starter templates', () => {
     expect(research[0].agent).toBe('agent-live');
     expect(research[1].title).toBeTruthy();
     expect(research[1].report).toBe('research-report');
+    expect(research[1].prompt).toContain('{{nodes.research.output.text}}');
 
     const blank = createTemplateSteps('blank', 'agent-live');
     expect(blank).toHaveLength(1);
@@ -91,6 +92,8 @@ describe('compileWorkflowYaml', () => {
     expect(yaml).toContain('kind: GATE');
     expect(yaml).toContain('prompt: "Approve?"');
     expect(yaml).toContain('    gate:\n      mode: APPROVE_REJECT');
+    expect(yaml).toContain("      - when: decision == 'APPROVED'\n        goto: report");
+    expect(yaml).toContain("      - when: decision == 'REJECTED'\n        goto: END");
     expect(yaml).toContain('next: report');
     expect(yaml).not.toContain('question:');
     expect(yaml).not.toMatch(/^\s{4}mode:/m);
@@ -218,6 +221,44 @@ describe('parseLinearWorkflowToSteps', () => {
       { id: 'report', kind: 'REPORT', title: 'Summary', report: 'summary' },
     ]);
     expect(compileWorkflowYaml(HEADER, parsed ?? [], 'agent-a')).toBe(yaml);
+  });
+
+  it('round-trips a report node prompt into the compiled YAML', () => {
+    const steps: WorkflowBuilderStep[] = [
+      { id: 'research', kind: 'AGENT', agent: 'agent-a', prompt: 'Research {{inputs.request}}' },
+      {
+        id: 'report',
+        kind: 'REPORT',
+        title: 'Research Report',
+        report: 'research-report',
+        prompt: '<h1>Research Report</h1><div>{{nodes.research.output.text}}</div>',
+      },
+    ];
+    const yaml = compileWorkflowYaml(HEADER, steps, 'agent-a');
+    expect(yaml).toContain('report: "research-report"');
+    expect(yaml).toContain('prompt: "<h1>Research Report</h1><div>{{nodes.research.output.text}}</div>"');
+    expect(parseLinearWorkflowToSteps(yaml)).toEqual(steps);
+  });
+
+  it('rejects GATE routes that do not stop on rejection or branch away from the next step', () => {
+    const yaml = `slug: bad
+name: Bad
+category: CUSTOM
+entry: review
+nodes:
+  - id: review
+    kind: GATE
+    prompt: "Ship it?"
+    gate:
+      mode: APPROVE_REJECT
+    routes:
+      - when: decision == 'APPROVED'
+        goto: END
+      - when: decision == 'REJECTED'
+        goto: review
+    next: END
+`;
+    expect(parseLinearWorkflowToSteps(yaml)).toBeNull();
   });
 
   it('parses nested gate mode, node prompt and report fields from YAML', () => {

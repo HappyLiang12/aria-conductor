@@ -80,7 +80,9 @@ export function BoardColumn({
           {column.label}
         </h3>
         <Badge variant="secondary" className="shrink-0 tabular-nums">
-          {column.isGate ? `${items.length} decision${items.length === 1 ? '' : 's'}` : items.length}
+          {column.isGate
+            ? `${items.length} pending · ${results.length} ready`
+            : items.length}
         </Badge>
       </header>
       {column.isGate && items.length + results.length > 0 && batch && (

@@ -4,7 +4,7 @@ import { expectNoPageOverflow, expectPageTitle, setTheme } from './ui-c-helpers'
 const routes = [
   ['/', 'Overview'], ['/crew', 'Crew'], ['/providers', 'Overview'],
   ['/runs', 'Runs'], ['/ops', 'Operations'], ['/knowledge', 'Knowledge Governance'],
-  ['/memory', 'Memory'], ['/reports', 'Generative UI · Agent Report Workspace'],
+  ['/memory', 'Memory'], ['/reports', 'Agent Report Workspace'],
   ['/aria', 'Aria Assistant'], ['/chat', 'Run transcripts'], ['/workflows', 'Workflows'],
   ['/scheduled-jobs', 'Scheduled Jobs'], ['/ui-c-route-not-found', 'Page not found'],
 ] as const;

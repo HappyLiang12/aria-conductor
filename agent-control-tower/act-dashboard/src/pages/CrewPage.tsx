@@ -1378,6 +1378,8 @@ export default function CrewPage() {
                           >
                             <ChoiceControl
                               type="checkbox"
+                              className="cursor-pointer dark:[color-scheme:dark]"
+                              aria-label={`Select skill ${s.name}`}
                               checked={selectedSkills.has(s.id)}
                               onChange={(e) => setSelectedSkills((p) => toggle(p, s.id, e.target.checked))}
                             />

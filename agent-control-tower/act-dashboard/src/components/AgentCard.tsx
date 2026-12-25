@@ -76,12 +76,17 @@ function initialsOf(name: string): string {
  * flag is Unknown (never an optimistic "Active" or "Healthy"), and UNHEALTHY
  * is its own state rather than being folded into Retired (UX-3).
  */
-function healthPresentation(health: AgentHealthStatus | undefined): {
+function healthPresentation(health: AgentHealthStatus | undefined, probed: boolean): {
   label: string;
   className: string;
 } {
   switch (health) {
     case 'HEALTHY':
+      // A HEALTHY flag with no recorded probe is not a measured healthy state:
+      // say "Not checked" instead of claiming Healthy beside "Never probed".
+      if (!probed) {
+        return { label: 'Not checked', className: 'border-border bg-muted text-muted-foreground' };
+      }
       // CREW-F18: same word AgentTeam and the drawer's StatusBadge use
       // ("Healthy") so one lifecycle value never reads two ways.
       return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
@@ -119,7 +124,8 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const displayName = rawName.trim() || 'Unknown agent';
   const role = displayAgentRole(agent, 'Agent');
   const avatarKind = avatarClassFor(role);
-  const health = healthPresentation(agent.healthStatus);
+  const hasProbe = Boolean(agent.lastProbedAt);
+  const health = healthPresentation(agent.healthStatus, hasProbe);
 
   const runCount = telemetry?.runCountToday ?? 0;
   const tokensToday = telemetry?.totalTokensToday ?? 0;
@@ -160,11 +166,11 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   // exactly two honest signals for that — the recorded model (or none) and the
   // last recorded health probe — so those are what the card shows. There is no
   // version or heartbeat field to show, and none is invented.
-  // CREW-F18: "Never probed" instead of the old "last probed never probed".
-  const lastProbedLabel = agent.lastProbedAt ? formatTimestamp(agent.lastProbedAt) : 'Never probed';
-  const lifecycleTitle =
-    `Lifecycle state — set at creation or retire (recorded ${formatTimestamp(agent.createdAt)}), `
-    + 'not a live heartbeat.';
+  const lastProbedLabel = agent.lastProbedAt ? formatTimestamp(agent.lastProbedAt) : null;
+  const lifecycleTitle = health.label === 'Not checked'
+    ? 'No health probe has been recorded for this agent yet.'
+    : `Lifecycle state — set at creation or retire (recorded ${formatTimestamp(agent.createdAt)}), `
+      + 'not a live heartbeat.';
 
   const handleOpen = () => {
     dispatchOpenAgentDrawer(agent.id);
@@ -254,7 +260,8 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           >
             <ChoiceControl
               type="checkbox"
-              aria-label={`select ${displayName}`}
+              className="cursor-pointer dark:[color-scheme:dark]"
+              aria-label={`Select ${displayName} for bulk retire`}
               checked={!!selected}
               onClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => e.stopPropagation()}
@@ -324,12 +331,14 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           </span>
         )}
         {providerLabel && <span className="min-w-0 truncate">{providerLabel}</span>}
-        <span
-          className="ml-auto min-w-0 shrink-0 truncate"
-          title="Last recorded health probe of this agent's core — not a live heartbeat."
-        >
-          {agent.lastProbedAt ? `last probed ${lastProbedLabel}` : lastProbedLabel}
-        </span>
+        {lastProbedLabel && (
+          <span
+            className="ml-auto min-w-0 shrink-0 truncate"
+            title="Last recorded health probe of this agent's core — not a live heartbeat."
+          >
+            last probed {lastProbedLabel}
+          </span>
+        )}
       </div>
     </article>
   );

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAui, useAuiState, type AssistantClient, type MessageState, type ThreadMessageLike } from '@assistant-ui/react';
-import { streamMessage } from '../api/aria';
+import { streamMessage, type StreamError } from '../api/aria';
 import {
   deleteConversation,
   getConversationActiveRun,
@@ -38,6 +38,7 @@ import { AriaThread, activeApprovalSeeds } from '../chat/AriaThread';
 import { PendingApprovalWatcher } from '../components/chat/PendingApprovalWatcher';
 import { StagedProgress } from '../components/aria/StagedProgress';
 import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
+import { sanitizeTechnicalText } from '../utils/reference';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
@@ -153,12 +154,30 @@ function failureCause(source: unknown): string {
  * reply bubble instead of rendering empty: prefer the run's own error message,
  * then the shared plain-language fallback.
  */
+const GENERIC_FAILURE_CAUSES = new Set([
+  'unknown error',
+  'unknown',
+  'error',
+  '原因不明',
+  'n/a',
+  'null',
+  'undefined',
+]);
+const FAILED_TURN_EN_PREFIX = 'This turn failed:';
+
 export function failedRunReplyText(source?: unknown): string {
   let cause = failureCause(source);
   if (cause.startsWith(FAILED_TURN_PREFIX)) {
     cause = cause.slice(FAILED_TURN_PREFIX.length).trim();
   }
-  return cause ? `Run failed — ${cause}` : FAILED_RUN_FALLBACK;
+  if (cause.toLowerCase().startsWith(FAILED_TURN_EN_PREFIX)) {
+    cause = cause.slice(FAILED_TURN_EN_PREFIX.length).trim();
+  }
+  cause = sanitizeTechnicalText(cause);
+  if (!cause || GENERIC_FAILURE_CAUSES.has(cause.toLowerCase())) {
+    return FAILED_RUN_FALLBACK;
+  }
+  return cause.startsWith('Run failed —') ? cause : `Run failed — ${cause}`;
 }
 const FAILED_TOOL_STATUS = new Set(['FAILED', 'DENIED']);
 const RUNNING_TOOL_STATUS = new Set(['PENDING', 'EXECUTING']);
@@ -812,10 +831,43 @@ export default function MainChatPage() {
       // Whether this turn produced any assistant reply yet. A failed run with
       // empty output must still render its error inside the reply bubble.
       let sawReply = false;
+      let sawError = false;
+      let pendingDone: { runId: string; conversationId: string; intent: string } | null = null;
+      let doneTimer: ReturnType<typeof setTimeout> | null = null;
       const skillId = options?.skillId ?? pendingSkillIdRef.current ?? undefined;
       // Consumed by this turn only; a refused send must not leak the skill on.
       pendingSkillIdRef.current = null;
-      return streamMessage(
+
+      const clearDoneTimer = () => {
+        if (doneTimer !== null) {
+          clearTimeout(doneTimer);
+          doneTimer = null;
+        }
+      };
+
+      const flushDone = () => {
+        clearDoneTimer();
+        if (!pendingDone || sawError || cancelledRef.current || signal?.aborted) return;
+        const data = pendingDone;
+        pendingDone = null;
+        if (data.conversationId) adoptRef.current(data.conversationId);
+        callbacks.onDone?.(data);
+      };
+
+      const reportFailure = (errorDetail: unknown) => {
+        if (cancelledRef.current || signal?.aborted) return;
+        clearDoneTimer();
+        pendingDone = null;
+        if (sawError) return;
+        sawError = true;
+        if (!sawReply) {
+          sawReply = true;
+          callbacks.onMessage?.(failedRunReplyText(errorDetail));
+        }
+        callbacks.onError?.(errorDetail as StreamError);
+      };
+
+      const stream = streamMessage(
         targetId,
         text,
         history,
@@ -839,15 +891,19 @@ export default function MainChatPage() {
               sawReply = true;
               callbacks.onMessage?.(failedRunReplyText(done.error));
             }
-            if (data?.conversationId) adoptRef.current(data.conversationId);
-            callbacks.onDone?.(data);
+            // The backend emits `done` before its terminal `error` frame when a
+            // turn fails. Letting the adapter finish on `done` would close the
+            // assistant message before the error arrives, leaving a blank
+            // bubble until reload. Defer completion to the stream tail (or a
+            // short settle window for streams that stay open) so a trailing
+            // error is painted into the same bubble immediately.
+            pendingDone = data;
+            if (doneTimer === null) {
+              doneTimer = setTimeout(flushDone, 400);
+            }
           },
           onError: (errorDetail) => {
-            if (!sawReply) {
-              sawReply = true;
-              callbacks.onMessage?.(failedRunReplyText(errorDetail));
-            }
-            callbacks.onError?.(errorDetail);
+            reportFailure(errorDetail);
           },
         },
         signal,
@@ -858,6 +914,10 @@ export default function MainChatPage() {
           // Read at send time: the choice made for the next turn travels with it.
           approvalMode: approvalModeRef.current,
         },
+      );
+      return stream.then(
+        () => { flushDone(); },
+        (error: unknown) => { reportFailure(error); },
       );
     },
     [],
@@ -1145,7 +1205,7 @@ export default function MainChatPage() {
           (56px + 24px gutter, fixed bottom-right), which otherwise covers the
           send control on narrow viewports. */}
       <section
-        className="mc-main flex min-h-0 min-w-0 flex-col pb-32 [&_.mc-stack]:flex [&_.mc-stack]:min-h-0 [&_.mc-stack]:flex-1 [&_.mc-stack]:flex-col [&_.mc-stack]:gap-3.5 [&_.mc-stack]:overflow-y-auto [&_.mc-stack]:px-4 [&_.mc-stack]:pt-4 [&_.mc-stack]:pb-2 [&_.mc-stack_.ai-msg]:mx-auto [&_.mc-stack_.ai-msg]:w-full [&_.mc-stack_.ai-msg]:max-w-[860px]"
+        className="mc-main flex min-h-0 min-w-0 flex-col overflow-hidden pb-32 max-[900px]:pb-1 [&_.mc-stack]:flex [&_.mc-stack]:min-h-0 [&_.mc-stack]:flex-1 [&_.mc-stack]:flex-col [&_.mc-stack]:gap-3.5 [&_.mc-stack]:overflow-y-auto [&_.mc-stack]:px-4 [&_.mc-stack]:pt-4 [&_.mc-stack]:pb-2 [&_.mc-stack_.ai-msg]:mx-auto [&_.mc-stack_.ai-msg]:w-full [&_.mc-stack_.ai-msg]:max-w-[860px]"
         aria-label="Aria chat"
       >
         <header className="mc-header flex items-center gap-3 border-b border-border px-4 py-1.5">
@@ -1207,8 +1267,8 @@ export default function MainChatPage() {
                one axis, and it fills the transcript height instead of leaving
                the top half dead. */
             <div className="mc-stack" aria-live="polite" aria-relevant="additions">
-              <div className="mc-empty mx-auto flex w-full max-w-[760px] flex-1 flex-col py-6">
-                <div className="my-auto w-full self-center rounded-2xl border border-border bg-card p-6 sm:p-8">
+              <div className="mc-empty mx-auto flex w-full max-w-[760px] flex-1 flex-col py-6 max-[900px]:py-1">
+                <div className="my-auto w-full self-center rounded-2xl border border-border bg-card p-6 max-[900px]:p-4 sm:p-8">
                   <div className="ai-empty-eyebrow font-mono text-xs leading-4 tracking-[0.28em] text-primary uppercase">— operator copilot</div>
                   <h2 className="ai-empty-title mt-2 font-sans text-lg leading-7 font-semibold text-foreground">Ask Aria anything.</h2>
                   <p className="ai-empty-sub mt-1 max-w-[620px] text-sm leading-[22px] text-muted-foreground">
@@ -1244,7 +1304,7 @@ export default function MainChatPage() {
             textarea that remounts under the operator's first keystrokes drops
             them, leaving Send disabled over an empty box. The page owns the
             draft and sends through `auiRef`, so it needs no provider scope. */}
-        <div className="mc-compose-wrap mx-auto w-full max-w-[860px]">
+        <div className="mc-compose-wrap relative z-10 mx-auto w-full max-w-[860px] shrink-0">
           <PendingMemoryStrip />
           {/* The `.ai-compose*` hooks are kept for the chat E2E and the panel
               parity; the token utilities are the only paint. */}

@@ -3,16 +3,16 @@ import type { AgentHealthStatus } from '../types';
 import { Badge } from './ui/badge';
 
 const LABEL: Record<AgentHealthStatus, string> = {
-  HEALTHY: 'Registered',
+  HEALTHY: 'Healthy',
   DEGRADED: 'Degraded',
   UNHEALTHY: 'Unhealthy',
   RETIRED: 'Retired',
 };
 
 const TONE: Record<AgentHealthStatus, string> = {
-  HEALTHY: 'border-border bg-muted text-muted-foreground',
-  DEGRADED: 'border-warning/30 bg-warning/10 text-warning',
-  UNHEALTHY: 'border-destructive/30 bg-destructive/10 text-destructive',
+  HEALTHY: 'border-success bg-success-surface text-success',
+  DEGRADED: 'border-warning bg-warning-surface text-warning',
+  UNHEALTHY: 'border-destructive bg-destructive-surface text-destructive',
   RETIRED: 'border-border bg-muted text-muted-foreground',
 };
 

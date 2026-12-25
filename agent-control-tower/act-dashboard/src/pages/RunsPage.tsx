@@ -82,7 +82,9 @@ function reportedTokenCount(run: { totalTokensUsed: number | null; usageState?: 
 }
 
 /** Token label for an Orca-managed run whose runtime reported no usable usage. */
-const ORCA_MANAGED_TOKEN_LABEL = '— (Orca managed)';
+const ORCA_MANAGED_TOKEN_LABEL = '—';
+const ORCA_MANAGED_TOKEN_TITLE =
+  'Orca manages this run’s accounting, so token usage is not reported per run.';
 
 function isOrcaManagedRun(run: { orcaSessionId?: string | null; coreId?: string | null }): boolean {
   return Boolean(run.orcaSessionId) || (run.coreId ?? '').toLowerCase() === 'orca';
@@ -119,6 +121,15 @@ function runTokenText(run: {
   coreId?: string | null;
 }): string {
   return orcaManagedTokenLabel(run) ?? tokenUsageText(reportedTokenCount(run));
+}
+
+function runTokenTitle(run: {
+  totalTokensUsed: number | null;
+  usageState?: string;
+  orcaSessionId?: string | null;
+  coreId?: string | null;
+}): string | undefined {
+  return orcaManagedTokenLabel(run) ? ORCA_MANAGED_TOKEN_TITLE : undefined;
 }
 
 /** Human label for a section id or degraded/dropped code; never an empty string. */
@@ -666,7 +677,12 @@ export function RunsPage() {
                       <td className={TD_CLASS}><RuntimeBadge core={runtimeOf(run).coreId} mode={runtimeOf(run).executionMode} /></td>
                       <td className={TD_CLASS} data-testid="run-status"><StatusBadge status={run.status} /></td>
                       <td className={`${TD_CLASS} tabular-nums text-foreground`}>{run.iterationCount}</td>
-                      <td className={`${TD_CLASS} tabular-nums text-foreground`}>{runTokenCell(run)}</td>
+                      <td
+                        className={`${TD_CLASS} tabular-nums text-foreground`}
+                        title={runTokenTitle(run)}
+                      >
+                        {runTokenCell(run)}
+                      </td>
                       <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{getDuration(run)}</td>
                       <td className={`${TD_CLASS} action-cell`}>
@@ -801,7 +817,9 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
             </div>
             <div className="detail-info-item flex items-center justify-between gap-2">
               <span className="text-muted-foreground">Tokens Used</span>
-              <strong className="font-medium text-foreground">{runTokenText(run)}</strong>
+              <strong className="font-medium text-foreground" title={runTokenTitle(run)}>
+                {runTokenText(run)}
+              </strong>
             </div>
             {run.orcaSessionId && (
               <div className="detail-info-item flex items-center justify-between gap-2">

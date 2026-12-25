@@ -32,3 +32,8 @@ export async function resumeJob(id: string): Promise<ScheduledJob> {
   const { data } = await client.patch<ScheduledJob>(`/api/v1/aria/jobs/${id}/resume`);
   return data;
 }
+
+export async function triggerJob(id: string): Promise<ScheduledJob> {
+  const { data } = await client.post<ScheduledJob>(`/api/v1/aria/jobs/${id}/trigger`);
+  return data;
+}

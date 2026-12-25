@@ -26,6 +26,7 @@ function definition(over: Partial<WorkflowDefinition> = {}): WorkflowDefinition 
 function renderCatalog(overrides: {
   definitions?: WorkflowDefinition[];
   onDelete?: (definition: WorkflowDefinition) => void;
+  onPublish?: (definition: WorkflowDefinition) => void;
 } = {}) {
   const props = {
     definitions: overrides.definitions ?? [],
@@ -38,6 +39,7 @@ function renderCatalog(overrides: {
     onNew: vi.fn(),
     onEdit: vi.fn(),
     onRun: vi.fn(),
+    ...(overrides.onPublish ? { onPublish: overrides.onPublish } : {}),
     ...(overrides.onDelete ? { onDelete: overrides.onDelete } : {}),
   };
   render(<WorkflowDefinitionCatalog {...props} />);
@@ -59,15 +61,18 @@ describe('WorkflowDefinitionCatalog — ACTIVE definitions', () => {
     expect(props.onRun).not.toHaveBeenCalled();
   });
 
-  it('keeps Edit YAML on a DRAFT card and never offers Run', () => {
-    const props = renderCatalog({
-      definitions: [definition({ id: 'def-draft', status: 'DRAFT' })],
-    });
+  it('offers Edit Workflow and Publish on a DRAFT card and never offers Run', async () => {
+    const draft = definition({ id: 'def-draft', status: 'DRAFT' });
+    const onPublish = vi.fn();
+    renderCatalog({ definitions: [draft], onPublish });
 
-    expect(screen.getByRole('button', { name: 'Edit YAML' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Workflow' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit YAML' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Run' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Inspect YAML' })).not.toBeInTheDocument();
-    expect(props.onEdit).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(onPublish).toHaveBeenCalledWith(draft);
   });
 
   it('offers a Delete action that reports the definition to the caller', async () => {

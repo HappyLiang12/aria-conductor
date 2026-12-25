@@ -329,7 +329,7 @@ describe('WorkflowsPage', () => {
     renderPage();
     await screen.findByText('Quote to Order v2');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Edit YAML' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Edit Workflow' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit quote-to-order-next' });
 
     await userEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
@@ -346,6 +346,15 @@ describe('WorkflowsPage', () => {
     await waitFor(() => expect(mockArchiveDefinition).toHaveBeenCalledWith('def-draft'));
     expect(mockArchiveDefinition).toHaveBeenCalledTimes(1);
     expect(mockArchiveDefinition).not.toHaveBeenCalledWith('def-active');
+  });
+
+  it('publishes a DRAFT directly from its catalog card', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order v2');
+    const card = screen.getByTestId('definition-card-def-draft');
+
+    await userEvent.click(within(card).getByRole('button', { name: 'Publish' }));
+    await waitFor(() => expect(mockPublishDefinition).toHaveBeenCalledWith('def-draft'));
   });
 
   it('deletes an ACTIVE definition only after confirmation and passes force=true', async () => {

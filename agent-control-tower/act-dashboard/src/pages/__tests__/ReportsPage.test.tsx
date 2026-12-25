@@ -271,9 +271,10 @@ describe('ReportsPage C migration (Task 15)', () => {
 
     const heading = screen.getByRole('heading', {
       level: 1,
-      name: 'Generative UI · Agent Report Workspace',
+      name: 'Agent Report Workspace',
     });
-    expect(heading.textContent).toBe('Generative UI · Agent Report Workspace');
+    expect(heading.textContent).toBe('Agent Report Workspace');
+    expect(screen.queryByText(/Generative UI|dossier|sandboxed iframe/i)).not.toBeInTheDocument();
     // C3.3 page title 26/32 — characterization of the frozen PageHeader.
     expect(heading).toHaveClass('text-[26px]', 'leading-8');
   });

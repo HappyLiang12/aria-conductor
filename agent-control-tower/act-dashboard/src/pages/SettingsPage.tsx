@@ -236,8 +236,8 @@ export function SettingsPage() {
             data-testid="model-provider-scope"
             className="mt-1 max-w-2xl text-sm leading-[22px] text-muted-foreground"
           >
-            Used for platform LLM calls (reports, Aria). They are not agent cores: Qoder and
-            OpenCode run the agents, and their health is the <strong>Agent cores</strong> badge
+            Used for platform LLM calls (reports, Aria). They are not agent cores: Orca runs
+            the agents, and its health is the <strong>Agent cores</strong> badge
             in the header. The fleet runtime is applied on the Runtime tab.
           </p>
         </div>

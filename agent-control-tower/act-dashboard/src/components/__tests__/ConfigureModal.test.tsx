@@ -706,7 +706,7 @@ describe('ConfigureModal MCP Servers tab (W3-B)', () => {
     endpointUrl: 'https://mcp.github.example/mcp',
     transport: 'STREAMABLE_HTTP',
     authHeaderName: 'Authorization',
-    authSecretEncrypted: '***',
+    hasAuthSecret: true,
     enabled: true,
     healthStatus: 'UNKNOWN',
     discoveredToolsJson: null,

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Code2, Download, ExternalLink, Eye, Maximize2, Minimize2 } from 'lucide-react';
 import { cn } from 'cn';
 import { artifactContentUrl } from '../api/artifacts';
 import type { WorkflowArtifact } from '../api/dynamicWorkflows';
+import { safeHttpUrl } from '../utils/safeHttpUrl';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 
@@ -44,14 +45,36 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
   const [showSource, setShowSource] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const fullscreenTriggerRef = useRef<HTMLButtonElement>(null);
+  const exitFullscreenRef = useRef<HTMLButtonElement>(null);
+  const wasFullscreenRef = useRef(false);
   const kind = (artifact.kind || 'TEXT').toUpperCase();
   const contentUrl = artifactContentUrl(artifact.id);
+  const safeLinkUrl = kind === 'LINK' ? safeHttpUrl(artifact.storageUri) : null;
   const size = formatSize(artifact.sizeBytes);
   const isSandboxed = kind === 'HTML' || kind === 'REPORT';
   const isTextual = kind === 'JSON' || kind === 'TEXT' || kind === 'FILE';
   const frameSource = artifact.inlineContent
     ? { srcDoc: artifact.inlineContent }
     : { src: contentUrl };
+
+  useEffect(() => {
+    if (fullscreen) {
+      wasFullscreenRef.current = true;
+      exitFullscreenRef.current?.focus();
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          setFullscreen(false);
+        }
+      };
+      document.addEventListener('keydown', onKeyDown);
+      return () => document.removeEventListener('keydown', onKeyDown);
+    }
+    if (wasFullscreenRef.current) {
+      wasFullscreenRef.current = false;
+      fullscreenTriggerRef.current?.focus();
+    }
+  }, [fullscreen]);
 
   return (
     <figure
@@ -137,6 +160,7 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
                   {expanded ? 'Collapse preview' : 'Expand full height'}
                 </Button>
                 <Button
+                  ref={fullscreenTriggerRef}
                   type="button"
                   variant="outline"
                   size="sm"
@@ -170,6 +194,7 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
                   {artifact.name}
                 </span>
                 <Button
+                  ref={exitFullscreenRef}
                   type="button"
                   variant="outline"
                   size="sm"
@@ -193,15 +218,22 @@ export function ArtifactPreview({ artifact, className, mediaClassName }: Artifac
       )}
 
       {kind === 'LINK' && (
-        <a
-          href={artifact.storageUri}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm font-medium text-primary hover:bg-primary/10"
-        >
-          <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
-          <span className="min-w-0 truncate">{artifact.storageUri}</span>
-        </a>
+        safeLinkUrl ? (
+          <a
+            href={safeLinkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-2 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm font-medium text-primary hover:bg-primary/10"
+          >
+            <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+            <span className="min-w-0 truncate">{artifact.storageUri}</span>
+          </a>
+        ) : (
+          <span className="flex items-center gap-2 rounded-md border border-border bg-muted/30 p-3 text-sm font-medium text-muted-foreground">
+            <ExternalLink aria-hidden="true" className="size-4 shrink-0" />
+            <span className="min-w-0 truncate">{artifact.storageUri}</span>
+          </span>
+        )
       )}
 
       {isTextual && (

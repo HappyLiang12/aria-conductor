@@ -30,7 +30,7 @@ function renderInline(md: string): string {
     .replace(
       /\[([^\]]+)\]\(([^)\s]+)\)/g,
       (_m, text: string, url: string) =>
-        `<a href="${url}" target="_blank" rel="noopener">${text}</a>`,
+        `<a href="${url}" target="_blank" rel="noopener noreferrer">${text}</a>`,
     );
   return out.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => `<code>${codes[Number(i)]}</code>`);
 }

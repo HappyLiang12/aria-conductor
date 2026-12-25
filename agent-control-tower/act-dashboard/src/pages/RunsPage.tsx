@@ -25,6 +25,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Badge } from '../components/ui/badge';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
+import { stripCliStartupBanner } from '../utils/trajectoryPreview';
 import { runRef, sanitizeTechnicalText } from '../utils/reference';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { CopyReferenceButton } from '../components/TechnicalReference';
@@ -561,9 +562,11 @@ export function RunsPage() {
 
       {filteredRuns.length > 0 && (
         <SectionCard title="Run History" count={filteredRuns.length}>
-          <p className="mb-2 text-xs leading-[18px] text-muted-foreground sm:hidden">
-            Swipe table horizontally for actions →
-          </p>
+          {!narrowRuns && (
+            <p className="mb-2 text-xs leading-[18px] text-muted-foreground sm:hidden">
+              Swipe table horizontally for actions →
+            </p>
+          )}
           {narrowRuns ? (
             <div className="space-y-2" data-testid="run-cards">
               {pagedRuns.map((run) => (
@@ -740,6 +743,7 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
   const [trajCollapsed, setTrajCollapsed] = useState(false);
   const [toolsCollapsed, setToolsCollapsed] = useState(false);
   const [manifestCollapsed, setManifestCollapsed] = useState(false);
+  const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const { data: trajectory, isLoading: trajLoading, error: trajError } = useQuery({
     queryKey: ['run-trajectory', runId],
     queryFn: () => getRunTrajectory(runId),
@@ -850,22 +854,54 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
           {!trajLoading && !trajError && (!trajectory || trajectory.length === 0) && <div className="empty-mini text-xs text-muted-foreground">No trajectory was recorded for this run.</div>}
           {trajectory && trajectory.length > 0 && (
             <div className="trajectory-list min-w-0 space-y-2">
-              {trajectory.map((turn) => (
-                <div key={turn.id} className={`trajectory-turn turn-${turn.role} min-w-0 rounded-lg border border-border bg-card p-2.5 text-sm leading-[22px]`}>
-                  <div className="turn-header flex items-center gap-2 text-xs leading-[18px] text-muted-foreground">
-                    <span className="turn-role font-semibold uppercase">{turn.role}</span>
-                    <span className="turn-number tabular-nums">#{turn.turnNumber}</span>
-                    <span className="turn-tokens ml-auto tabular-nums">
-                      {orcaManagedTokenLabel(run)
-                        ?? (reportedTokenCount(run) === null
-                          ? 'tokens not reported'
-                          : `${turn.inputTokens + turn.outputTokens} tokens`)}
-                    </span>
+              {trajectory.map((turn) => {
+                const rawContent = turn.content;
+                const previewSource = turn.role.toUpperCase() === 'ASSISTANT'
+                  ? stripCliStartupBanner(rawContent)
+                  : rawContent;
+                const preview = previewSource.length > 200
+                  ? `${previewSource.slice(0, 200)}...`
+                  : previewSource;
+                const expanded = Boolean(expandedTurns[turn.id]);
+                const canToggle = rawContent !== preview;
+                const toolCallsText = turn.toolCalls
+                  ? `${turn.toolCalls.slice(0, 150)}${turn.toolCalls.length > 150 ? '...' : ''}`
+                  : null;
+                return (
+                  <div key={turn.id} className={`trajectory-turn turn-${turn.role} min-w-0 rounded-lg border border-border bg-card p-2.5 text-sm leading-[22px]`}>
+                    <div className="turn-header flex items-center gap-2 text-xs leading-[18px] text-muted-foreground">
+                      <span className="turn-role font-semibold uppercase">{turn.role}</span>
+                      <span className="turn-number tabular-nums">#{turn.turnNumber}</span>
+                      <span className="turn-tokens ml-auto tabular-nums">
+                        {orcaManagedTokenLabel(run)
+                          ?? (reportedTokenCount(run) === null
+                            ? 'tokens not reported'
+                            : `${turn.inputTokens + turn.outputTokens} tokens`)}
+                      </span>
+                    </div>
+                    <div className="turn-content mt-1 break-words text-foreground">
+                      {expanded ? rawContent : preview}
+                    </div>
+                    {canToggle && (
+                      <button
+                        type="button"
+                        className="mt-1 rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                        onClick={() => setExpandedTurns((current) => ({
+                          ...current,
+                          [turn.id]: !current[turn.id],
+                        }))}
+                      >
+                        {expanded ? 'Show less' : 'Show more'}
+                      </button>
+                    )}
+                    {toolCallsText && (
+                      <div className="turn-tools mt-1 font-mono text-[11px] text-muted-foreground">
+                        {toolCallsText}
+                      </div>
+                    )}
                   </div>
-                  <div className="turn-content mt-1 break-words text-foreground">{turn.content.slice(0, 200)}{turn.content.length > 200 ? '...' : ''}</div>
-                  {turn.toolCalls && <div className="turn-tools mt-1 font-mono text-[11px] text-muted-foreground">{turn.toolCalls.slice(0, 150)}...</div>}
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           </>)}

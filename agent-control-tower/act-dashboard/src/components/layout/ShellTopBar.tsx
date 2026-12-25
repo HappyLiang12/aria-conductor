@@ -185,7 +185,7 @@ export function ShellTopBar() {
   // they count different inventories, so the badge now names its own and points
   // at the other one.
   const providerBadgeTitle =
-    'Health of the agent cores that run agents (Qoder, OpenCode). '
+    'Health of the agent runtime that runs agents (Orca). '
     + 'Model providers for platform LLM calls are configured in Configure → LLM Providers.';
 
   // What each verdict rests on: the menu lists the probes behind the badge.

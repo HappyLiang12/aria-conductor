@@ -495,6 +495,37 @@ describe('DecisionQueue structured gate context (V92)', () => {
     );
   });
 
+  it('renders structured gate links as text when their scheme is unsafe', () => {
+    renderQueue({
+      rows: [structuredGate({
+        gateContext: {
+          title: 'Unsafe links',
+          links: [
+            { label: 'Safe docs', url: 'https://docs.example.test/guide' },
+            { label: 'JS link', url: 'javascript:alert(1)' },
+            { label: 'Data link', url: 'data:text/html,<script>alert(1)</script>' },
+            { label: 'VBS link', url: 'vbscript:msgbox(1)' },
+          ],
+        },
+      })],
+      count: 1,
+    });
+
+    const links = screen.getByTestId('decision-links-gate-structured');
+    const safe = screen.getByRole('link', { name: 'Safe docs' });
+    expect(safe).toHaveAttribute('href', 'https://docs.example.test/guide');
+    expect(safe).toHaveAttribute('target', '_blank');
+    expect(safe).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(links).toContainElement(safe);
+
+    for (const label of ['JS link', 'Data link', 'VBS link']) {
+      const element = screen.getByText(label);
+      expect(element.closest('a')).toBeNull();
+      expect(element.tagName).toBe('SPAN');
+    }
+    expect(links.querySelectorAll('a')).toHaveLength(1);
+  });
+
   it('uses the configured action labels and sends them through decide', async () => {
     const onDecide = vi.fn();
     renderQueue({ rows: [structuredGate()], count: 1, onDecide });

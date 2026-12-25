@@ -19,6 +19,7 @@ import { Textarea } from './ui/textarea';
 import { Field } from './ui/field';
 import { sanitizeTechnicalText } from '../utils/reference';
 import { parseSelectOptions } from '../utils/selectOptions';
+import { safeHttpUrl } from '../utils/safeHttpUrl';
 
 export interface DecisionActionError {
   id: string;
@@ -393,11 +394,12 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
           )}
           {gate && gate.links.length > 0 && (
             <div className="flex flex-wrap gap-2" data-testid={`decision-links-${row.id}`}>
-              {gate.links.map((link, index) => (
-                link.url ? (
+              {gate.links.map((link, index) => {
+                const safeUrl = safeHttpUrl(link.url);
+                return safeUrl ? (
                   <a
-                    key={`${index}-${link.url}`}
-                    href={link.url}
+                    key={`${index}-${safeUrl}`}
+                    href={safeUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-border px-2.5 text-[13px] leading-5 font-medium text-foreground hover:bg-muted"
@@ -412,8 +414,8 @@ function Row({ row, busy, error, onActivate, onDecide, onAnswer }: {
                   >
                     {link.label}
                   </span>
-                )
-              ))}
+                );
+              })}
             </div>
           )}
           {gate && gate.metrics.length > 0 && (

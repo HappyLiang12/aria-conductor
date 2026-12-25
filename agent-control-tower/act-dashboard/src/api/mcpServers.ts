@@ -10,7 +10,7 @@ export interface RemoteMcpServer {
   endpointUrl: string;
   transport: RemoteMcpTransport;
   authHeaderName: string | null;
-  authSecretEncrypted: string | null;
+  hasAuthSecret: boolean;
   enabled: boolean;
   healthStatus: RemoteMcpHealth;
   discoveredToolsJson: string | null;

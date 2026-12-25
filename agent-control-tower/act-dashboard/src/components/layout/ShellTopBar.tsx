@@ -200,6 +200,16 @@ export function ShellTopBar() {
           : providersFailed && providers === undefined
             ? 'Provider health unknown'
             : 'Checking agent cores…';
+  const providerCompactText =
+    providerBadgeState === 'healthy'
+      ? `${healthyProviders}/${providers?.length ?? 0} cores`
+      : providerBadgeState === 'unavailable'
+        ? 'cores unavailable'
+        : providerBadgeState === 'empty'
+          ? 'no probes'
+          : providersFailed && providers === undefined
+            ? 'health unknown'
+            : 'checking cores…';
   // M1 (live QA): Configure → LLM Providers said "No LLM providers configured"
   // under a header that said "2 of 2 Providers Healthy". Both were true, but
   // they count different inventories, so the badge now names its own and points
@@ -242,14 +252,14 @@ export function ShellTopBar() {
   return (
     <header className="flex flex-nowrap items-center gap-x-1.5 border-b border-border bg-background px-2 py-1.5 max-sm:flex-wrap">
       <SidebarTrigger />
-      <div className="flex min-w-0 flex-col leading-tight">
-        <span className="truncate text-sm font-semibold text-foreground">Aria Conductor</span>
+      <div className="flex shrink-0 flex-col leading-tight">
+        <span className="whitespace-nowrap text-sm font-semibold text-foreground">Aria Conductor</span>
         <span className="hidden truncate text-xs text-muted-foreground sm:inline">Local</span>
       </div>
 
       {/* SHELL-F14: on phones the status badges move to their own single-line,
           horizontally scrollable row instead of wrapping the header to 3 rows. */}
-      <div className="ml-1.5 flex min-w-0 flex-nowrap items-center gap-1 max-sm:order-last max-sm:ml-0 max-sm:basis-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-0.5">
+      <div className="ml-1.5 flex shrink-0 flex-nowrap items-center gap-1 max-sm:order-last max-sm:ml-0 max-sm:basis-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-0.5">
         <Badge
           variant="outline"
           data-testid="runtime-badge"
@@ -279,11 +289,13 @@ export function ShellTopBar() {
                 size="sm"
                 className="shrink-0 gap-1.5 whitespace-nowrap text-xs"
                 title={providerBadgeTitle}
+                aria-label={providerBadgeText}
               />
             }
           >
             <span className={`size-1.5 rounded-full ${providerBadgeDot}`} aria-hidden="true" />
-            {providerBadgeText}
+            <span className="hidden 2xl:inline">{providerBadgeText}</span>
+            <span className="2xl:hidden">{providerCompactText}</span>
             <ChevronDown aria-hidden="true" className="size-3 opacity-60" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-64">

@@ -257,11 +257,18 @@ describe('Toast', () => {
     expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '1');
   });
 
-  it('requires manual dismissal instead of expiring a summary', () => {
+  it('auto-dismisses an informational summary after six seconds', () => {
     renderToast();
     emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
-    act(() => vi.advanceTimersByTime(60_000));
+    act(() => vi.advanceTimersByTime(5999));
     expect(screen.getByText('Run Completed')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
+  });
+
+  it('still lets the operator dismiss an informational summary before it expires', () => {
+    renderToast();
+    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss Run Completed' }));
     expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
   });
@@ -410,9 +417,10 @@ describe('Toast', () => {
 });
 
 // ---------------------------------------------------------------------------
-// UX-01: summaries are manual and bounded. No expiry timers and no countdown;
-// finite groups keyed by semantic kind + destination; focus-safe bursts; an
-// explicit "More notifications" disclosure; dismiss is local, not mark-read.
+// UX-01: summaries are manual and bounded. Finite groups keyed by semantic kind
+// + destination; informative groups auto-dismiss after 6s (paused on hover/focus),
+// failures stay until dismissed; focus-safe bursts; an explicit "More notifications"
+// disclosure; dismiss is local, not mark-read.
 // ---------------------------------------------------------------------------
 
 describe('Toast summaries (UX-01)', () => {
@@ -425,20 +433,55 @@ describe('Toast summaries (UX-01)', () => {
     vi.useRealTimers();
   });
 
-  it('is a polite live region and never expires a summary on its own', () => {
+  it('is a polite live region and keeps a failure summary until dismissed', () => {
     renderToast();
-    emit({ type: 'approval.requested', payload: { n: 1 }, timestamp: 't1' });
+    emit({ type: 'run.failed', payload: { runId: 'r-keep' }, timestamp: 't1' });
     const stack = screen.getByRole('status');
     expect(stack).toHaveAttribute('aria-live', 'polite');
-    expect(screen.getByText('Approval Needed')).toBeInTheDocument();
+    expect(screen.getByText('Run Failed')).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(10 * 60_000);
     });
 
-    // No timer, no countdown: only the operator's Dismiss clears a summary.
-    expect(screen.getByText('Approval Needed')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Dismiss Approval Needed' })).toBeInTheDocument();
+    // Failures do not self-expire: only the operator's Dismiss clears one.
+    expect(screen.getByText('Run Failed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss Run Failed' }));
+    expect(screen.queryByText('Run Failed')).not.toBeInTheDocument();
+  });
+
+  it('pauses auto-dismiss while hovered and resumes the remaining time on leave', () => {
+    renderToast();
+    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
+    const stack = screen.getByRole('status');
+
+    fireEvent.mouseEnter(stack);
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.getByText('Run Completed')).toBeInTheDocument();
+
+    fireEvent.mouseLeave(stack);
+    act(() => vi.advanceTimersByTime(5999));
+    expect(screen.getByText('Run Completed')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
+  });
+
+  it('pauses auto-dismiss while focused and resumes on blur', () => {
+    renderToast();
+    emit({ type: 'run.completed', payload: { status: 'COMPLETED' }, timestamp: 't1' });
+    const view = screen.getByRole('button', { name: 'View' });
+
+    act(() => {
+      view.focus();
+    });
+    act(() => vi.advanceTimersByTime(10_000));
+    expect(screen.getByText('Run Completed')).toBeInTheDocument();
+
+    act(() => {
+      view.blur();
+    });
+    act(() => vi.advanceTimersByTime(6000));
+    expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
   });
 
   it('aggregates a hundred same-kind events into one counted summary', () => {

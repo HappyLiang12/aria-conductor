@@ -771,15 +771,17 @@ describe('WorkflowsPage guided workflow builder', () => {
     const stepThree = within(dialog).getByTestId('workflow-step-2');
     await userEvent.selectOptions(within(stepThree).getByLabelText('Step 3 kind'), 'GATE');
     await userEvent.type(await within(stepThree).findByLabelText('Step 3 question'), 'Approve the report?');
-    await userEvent.selectOptions(within(stepThree).getByLabelText('Step 3 mode'), 'DECISION');
+    await userEvent.selectOptions(within(stepThree).getByLabelText('Step 3 mode'), 'SELECT_OPTION');
 
     await userEvent.click(within(stepThree).getByRole('button', { name: 'Move up' }));
 
     await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-yaml'));
     const yamlTextarea = within(dialog).getByLabelText('Definition YAML') as HTMLTextAreaElement;
     const yaml = yamlTextarea.value;
-    expect(yaml).toContain('question: "Approve the report?"');
-    expect(yaml).toContain('mode: DECISION');
+    expect(yaml).toContain('prompt: "Approve the report?"');
+    expect(yaml).toContain('gate:');
+    expect(yaml).toContain('mode: SELECT_OPTION');
+    expect(yaml).not.toContain('question:');
     expect(yaml.indexOf('id: step-3')).toBeGreaterThan(-1);
     expect(yaml.indexOf('id: step-3')).toBeLessThan(yaml.indexOf('id: report'));
 

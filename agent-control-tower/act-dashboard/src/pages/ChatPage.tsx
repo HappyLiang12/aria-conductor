@@ -364,6 +364,18 @@ export default function ChatPage() {
             title="Run transcripts"
             description="Operator and agent transcript for each run"
           />
+          <div
+            data-testid="chat-aria-guidance"
+            className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs leading-[18px] text-muted-foreground"
+          >
+            <span>Run transcripts are audited run records. To chat with Aria directly, open the Aria Assistant.</span>
+            <Link
+              to="/aria"
+              className={buttonVariants({ variant: 'default', size: 'sm' })}
+            >
+              Open Aria Assistant
+            </Link>
+          </div>
         </div>
 
         {/* Wave 2 D2: the pane switch is driven by token breakpoint utilities.
@@ -418,14 +430,6 @@ export default function ChatPage() {
                         : 'Clear the search to see every conversation.'
                     }
                   />
-                  {threads.length === 0 && (
-                    <Link
-                      to="/aria"
-                      className={buttonVariants({ variant: 'default', size: 'sm' })}
-                    >
-                      Open Aria Assistant
-                    </Link>
-                  )}
                 </div>
               )}
               {filteredThreads.map((t) => (

@@ -327,6 +327,15 @@ describe('ChatPage run conversations (Task 9)', () => {
     expect(cta).toHaveAttribute('href', '/aria');
   });
 
+  it('keeps the Aria assistant guidance link visible when transcripts exist', async () => {
+    renderChat();
+
+    const cta = await screen.findByRole('link', { name: /open aria assistant/i });
+    expect(cta).toHaveAttribute('href', '/aria');
+    expect(screen.getByTestId('chat-aria-guidance')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Run transcripts' })).toBeInTheDocument();
+  });
+
   // ARIA-F8: an Aria-assistant run without a conversationId is a deleted-conversation
   // ghost; active Aria conversations and non-Aria runs stay in the list.
   it('hides detached Aria-assistant runs while keeping active and non-Aria runs', async () => {

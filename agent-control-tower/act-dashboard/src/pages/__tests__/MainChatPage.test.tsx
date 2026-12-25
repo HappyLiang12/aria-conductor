@@ -926,3 +926,50 @@ describe('toSeedMessages tool rows', () => {
     expect(messages[1].content).toBe('orphan output');
   });
 });
+
+describe('failed run reply visibility', () => {
+  it('shows the actual errorMessage when a failed run has empty output', () => {
+    const messages = toSeedMessages([
+      { role: 'user', content: 'Run it', timestamp: '2026-11-20T10:00:00Z', runId: 'run-fail' },
+      {
+        role: 'assistant',
+        content: '',
+        timestamp: '2026-11-20T10:00:01Z',
+        runId: 'run-fail',
+        error: true,
+        errorMessage: 'Workspace upload failed',
+      } as never,
+    ]);
+
+    expect(messages[1].role).toBe('assistant');
+    expect(messages[1].content).toBe('Run failed — Workspace upload failed');
+  });
+
+  it('falls back to plain-language guidance when a failed run has no error detail', () => {
+    const messages = toSeedMessages([
+      {
+        role: 'assistant',
+        content: '',
+        timestamp: '2026-11-20T10:00:01Z',
+        runId: 'run-fail',
+        error: true,
+      },
+    ]);
+
+    expect(messages[0].content).toBe('Run failed — check Operations or provider settings.');
+  });
+
+  it('normalizes a persisted failed-turn error message into the reply bubble', () => {
+    const messages = toSeedMessages([
+      {
+        role: 'assistant',
+        content: '回合執行失敗：provider down',
+        timestamp: '2026-11-20T10:00:01Z',
+        runId: 'run-fail',
+        error: true,
+      },
+    ]);
+
+    expect(messages[0].content).toBe('Run failed — provider down');
+  });
+});

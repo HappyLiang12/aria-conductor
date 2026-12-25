@@ -168,11 +168,11 @@ const SKILLS = [
   },
 ];
 
-function renderPanel() {
+function renderPanel(initialEntries: string[] = ['/']) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={initialEntries}>
         <AriaPanel />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -3175,5 +3175,11 @@ describe('AriaPanel token surface', () => {
     // control keeps a 32px desktop target (the global coarse rule raises it).
     expect(screen.getByRole('button', { name: 'Attach files' })).toHaveClass('size-8');
     expect(document.querySelector('.ai-header-title')).toHaveClass('text-lg', 'leading-[26px]');
+  });
+
+  it('hides the floating Aria launcher on the main Aria Assistant route', () => {
+    renderPanel(['/aria']);
+
+    expect(screen.queryByRole('button', { name: /Aria panel/ })).not.toBeInTheDocument();
   });
 });

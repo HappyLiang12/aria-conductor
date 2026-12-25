@@ -89,6 +89,51 @@ class CoreCredentialServiceTest {
     }
 
     @Test
+    void tryResolveValueReturnsTheStoredCredentialWithoutThrowing() {
+        org.mockito.ArgumentCaptor<CoreCredential> saved =
+                org.mockito.ArgumentCaptor.forClass(CoreCredential.class);
+        service.put(CoreCredentialService.QODER_CORE_ID, SECRET);
+        verify(repository).save(saved.capture());
+        when(repository.findById(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.of(saved.getValue()));
+
+        assertThat(service.tryResolveValue("qoder")).contains(SECRET);
+        assertThat(service.tryResolve("qoder:operator"))
+                .get()
+                .satisfies(bundle -> {
+                    assertThat(bundle.reference()).isEqualTo("qoder:operator");
+                    assertThat(bundle.environment())
+                            .containsEntry(CoreCredentialService.QODER_ENVIRONMENT_VARIABLE, SECRET);
+                });
+    }
+
+    @Test
+    void tryResolveValueReturnsEmptyWhenMissingUnsupportedBlankOrUnreadable() {
+        when(repository.findById(CoreCredentialService.QODER_CORE_ID)).thenReturn(Optional.empty());
+        assertThat(service.tryResolveValue("qoder")).isEmpty();
+        assertThat(service.tryResolve("qoder:operator")).isEmpty();
+        assertThat(service.tryResolve(null)).isEmpty();
+        assertThat(service.tryResolve("  ")).isEmpty();
+        assertThat(service.tryResolveValue("opencode")).isEmpty();
+        assertThat(service.tryResolveValue(null)).isEmpty();
+        assertThat(service.tryResolveValue("  ")).isEmpty();
+
+        CoreCredential blank = CoreCredential.builder()
+                .coreId("qoder")
+                .environmentVariable(CoreCredentialService.QODER_ENVIRONMENT_VARIABLE)
+                .value("   ")
+                .build();
+        when(repository.findById(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.of(blank));
+        assertThat(service.tryResolveValue("qoder")).isEmpty();
+
+        when(repository.findById(CoreCredentialService.QODER_CORE_ID))
+                .thenThrow(new IllegalStateException("credential store unavailable"));
+        assertThat(service.tryResolveValue("qoder")).isEmpty();
+        assertThat(service.tryResolve("qoder:operator")).isEmpty();
+    }
+
+    @Test
     void deleteRemovesTheRow() {
         service.put(CoreCredentialService.QODER_CORE_ID, SECRET);
 

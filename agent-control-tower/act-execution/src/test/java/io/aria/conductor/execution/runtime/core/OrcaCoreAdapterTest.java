@@ -12,6 +12,7 @@ import io.aria.conductor.common.model.WorkflowNodeRun;
 import io.aria.conductor.common.repository.WorkflowNodeRunRepository;
 import io.aria.conductor.common.runtime.ExecutionMode;
 import io.aria.conductor.execution.adk.TaskExecutionException;
+import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.git.GitTokenSource;
 import io.aria.conductor.execution.llm.LlmProperties;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolver;
@@ -40,9 +41,11 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -339,6 +342,148 @@ class OrcaCoreAdapterTest {
                                 equalTo("Bearer adp-secret-123456"))));
     }
 
+    @Test
+    void qoderLaunchPrefersThePersonalAccessTokenFromTheCredentialBundle() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        when(credentialService.tryResolveValue(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.of("pat-from-service-1234"));
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle("qoder:operator", Map.of(
+                        CoreCredentialService.QODER_ENVIRONMENT_VARIABLE, "pat-from-bundle-1234")));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.env.QODER_PERSONAL_ACCESS_TOKEN",
+                                equalTo("pat-from-bundle-1234"))));
+        verify(credentialService, never()).tryResolveValue(any());
+    }
+
+    @Test
+    void qoderLaunchFallsBackToTheCoreCredentialServiceWhenUnconfigured() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        when(credentialService.tryResolveValue(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.of("pat-from-service-1234"));
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.env.QODER_PERSONAL_ACCESS_TOKEN",
+                                equalTo("pat-from-service-1234"))));
+    }
+
+    @Test
+    void qoderLaunchWithoutAConfiguredCredentialDoesNotThrowAndOmitsTheToken() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        when(credentialService.tryResolveValue(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.empty());
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        assertThatCode(() -> withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle(null, Map.of()))).doesNotThrowAnyException();
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle(null, Map.of()));
+
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(notMatching("(?s).*QODER_PERSONAL_ACCESS_TOKEN.*")));
+        assertThat(adapter.open(handle(UUID.randomUUID()), spec(runId, "qoder"), null)).isNotNull();
+    }
+
+    @Test
+    void qoderTokenResolutionErrorsNeverBreakOpen() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        when(credentialService.tryResolveValue(CoreCredentialService.QODER_CORE_ID))
+                .thenThrow(new IllegalStateException("credential read failed"));
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        assertThatCode(() -> withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle(null, Map.of()))).doesNotThrowAnyException();
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "qoder"),
+                new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(notMatching("(?s).*QODER_PERSONAL_ACCESS_TOKEN.*")));
+    }
+
+    @Test
+    void nonQoderAgentWithoutACredentialBundleDoesNotResolveOrForwardAToken() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        when(credentialService.tryResolveValue(CoreCredentialService.QODER_CORE_ID))
+                .thenReturn(Optional.of("pat-should-not-be-used"));
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "opencode"),
+                new SecretBundle(null, Map.of()));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(notMatching("(?s).*QODER_PERSONAL_ACCESS_TOKEN.*")));
+        verify(credentialService, never()).tryResolveValue(any());
+    }
+
+    @Test
+    void nonQoderAgentStillForwardsATokenProvidedInTheCredentialBundle() {
+        CoreCredentialService credentialService = mock(CoreCredentialService.class);
+        OrcaCoreAdapter withCredentials = adapterWithCredentials(credentialService);
+        UUID runId = UUID.randomUUID();
+        stubCompletedSession(runId);
+
+        CoreSession session = withCredentials.open(handle(runId), spec(runId, "opencode"),
+                new SecretBundle("qoder:operator", Map.of(
+                        CoreCredentialService.QODER_ENVIRONMENT_VARIABLE, "pat-from-bundle-5678")));
+        session.prompt(new CoreTask("", List.of(), "work"), event -> { },
+                Instant.now().plusSeconds(30)).toCompletableFuture().join();
+
+        com.github.tomakehurst.wiremock.client.WireMock.verify(
+                postRequestedFor(urlEqualTo("/api/v1/sessions"))
+                        .withRequestBody(matchingJsonPath("$.env.QODER_PERSONAL_ACCESS_TOKEN",
+                                equalTo("pat-from-bundle-5678"))));
+        verify(credentialService, never()).tryResolveValue(any());
+    }
+
+    private OrcaCoreAdapter adapterWithCredentials(CoreCredentialService credentialService) {
+        return new OrcaCoreAdapter(client, properties, providers, llmProperties, tokenSource,
+                toolCalls, workflowNodeRuns, java.time.Clock.systemUTC(), null, null,
+                credentialService);
+    }
+
+    private void stubCompletedSession(UUID runId) {
+        stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
+                .withStatus(202).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"RUNNING\"}")));
+        stubFor(get(urlEqualTo("/api/v1/sessions/" + runId)).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"runId\":\"" + runId + "\",\"status\":\"COMPLETED\","
+                        + "\"outputText\":\"ok\"}")));
+    }
+
     private static RuntimeHandle handle(UUID runId) {
         return new RuntimeHandle(runId, ExecutionMode.HOST, "orca-" + runId,
                 "orca-" + runId, URI.create("http://localhost:19478"));
@@ -352,5 +497,12 @@ class OrcaCoreAdapterTest {
             UUID agentId) {
         return new io.aria.conductor.execution.runtime.ExecutionSpec(runId, agentId, "orca",
                 ExecutionMode.HOST, null, null, null, Instant.now().plusSeconds(3600));
+    }
+
+    private static io.aria.conductor.execution.runtime.ExecutionSpec spec(UUID runId,
+            String orcaAgentId) {
+        return new io.aria.conductor.execution.runtime.ExecutionSpec(runId, UUID.randomUUID(),
+                "orca", ExecutionMode.HOST, null, null, null,
+                Instant.now().plusSeconds(3600), orcaAgentId, null, null, null);
     }
 }

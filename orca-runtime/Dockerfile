@@ -91,15 +91,21 @@ RUN groupadd -r orca && useradd -m -r -g orca -d /home/orca -s /bin/bash orca &&
 
 COPY server.mjs /app/server.mjs
 COPY native-detection.mjs /app/native-detection.mjs
+COPY qoder-models.mjs /app/qoder-models.mjs
 COPY contract-smoke.mjs /app/contract-smoke.mjs
-RUN chmod 0644 /app/server.mjs /app/native-detection.mjs /app/contract-smoke.mjs && \
-    chown orca:orca /app/server.mjs /app/native-detection.mjs /app/contract-smoke.mjs
+RUN chmod 0644 /app/server.mjs /app/native-detection.mjs /app/qoder-models.mjs /app/contract-smoke.mjs && \
+    chown orca:orca /app/server.mjs /app/native-detection.mjs /app/qoder-models.mjs /app/contract-smoke.mjs
 
 COPY aria-upload /usr/local/bin/aria-upload
 COPY aria-cli-wrap /usr/local/bin/aria-cli-wrap
-RUN sed -i 's/\r$//' /app/server.mjs /app/native-detection.mjs /app/contract-smoke.mjs /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
+RUN sed -i 's/\r$//' /app/server.mjs /app/native-detection.mjs /app/qoder-models.mjs /app/contract-smoke.mjs /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
 RUN chmod 0755 /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap && \
     chown root:root /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
+
+RUN touch /home/orca/.profile && \
+    (grep -qxF '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' /home/orca/.profile \
+        || printf '%s\n' '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' >> /home/orca/.profile) && \
+    chown orca:orca /home/orca/.profile
 
 USER orca
 WORKDIR /app

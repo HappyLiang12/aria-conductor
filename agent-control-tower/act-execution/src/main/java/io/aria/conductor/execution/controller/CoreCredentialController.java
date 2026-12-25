@@ -57,11 +57,13 @@ public class CoreCredentialController {
             String testUnavailableReason) {
 
         /**
-         * Why a real save-time test is unavailable without the run-owned bridge. Evidence: the
-         * pinned Qoder core only consumes the token when it starts a run-owned core, so validating
-         * it means dispatching a run -- not a token-only check.
+         * Why a real save-time test is unavailable without the run-owned core runtime. Evidence:
+         * the pinned Qoder CLI only consumes the token when it starts a run-owned core, so
+         * validating it means dispatching a run -- not a token-only check. An unauthenticated
+         * qodercli answers "Not Login Please Auth" (auth rejected), which the failed run reports
+         * with the marker below.
          */
-        static final String NO_PROBE_REASON = "Save-time validation is unavailable: the pinned Qoder core"
+        static final String NO_PROBE_REASON = "Save-time validation is unavailable: the pinned Qoder CLI"
                 + " only validates the token when it starts a run-owned core, which requires"
                 + " dispatching a run. A rejected saved credential is reported on the next run"
                 + " with the marker " + CoreCredentialService.CREDENTIAL_REJECTED_MARKER + ".";
@@ -77,7 +79,7 @@ public class CoreCredentialController {
     private final CredentialProbe probe;
     private final Duration testTimeout;
 
-    /** Production wiring: no probe exists until the core bridge supplies one. */
+    /** Production wiring: no probe exists until the Orca runtime supplies one. */
     @Autowired
     public CoreCredentialController(CoreCredentialService credentials,
             ObjectProvider<CredentialProbe> credentialProbe) {
@@ -156,8 +158,9 @@ public class CoreCredentialController {
         if (probe == null) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(
                     "tested", false,
-                    "reason", "The bounded Qoder credential test requires the run-owned core bridge,"
-                            + " which is not wired in this component; no model call was made."));
+                    "reason", "The bounded Qoder credential test requires the run-owned core"
+                            + " (Orca/qodercli), which is not wired in this component;"
+                            + " no model call was made."));
         }
         SecretBundle credential = credentials.resolve(CoreCredentialService.QODER_CREDENTIAL_REFERENCE);
         CredentialProbe.CredentialTestOutcome outcome = probe.test(credential, testTimeout);

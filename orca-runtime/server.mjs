@@ -1943,6 +1943,19 @@ export function rewriteLoopbackForContainer(baseUrl, options = {}) {
   return rewritten;
 }
 
+const NATIVE_SYSTEM_CONTEXT_LIMIT = 16000;
+
+export function composeNativePrompt(systemPrompt, prompt) {
+  const userTask = typeof prompt === 'string' ? prompt : '';
+  const systemContext = typeof systemPrompt === 'string' ? systemPrompt : '';
+  if (systemContext.trim() === '') return userTask;
+  const inlineContext = systemContext.length > NATIVE_SYSTEM_CONTEXT_LIMIT
+    ? `${systemContext.slice(0, NATIVE_SYSTEM_CONTEXT_LIMIT)}`
+      + '\n\n[System context truncated at 16000 characters; full context is in .aria-system-prompt.md in the workspace.]'
+    : systemContext;
+  return `System Context (Aria Conductor Policy, Memory & Knowledge):\n${inlineContext}\n\nUser Task:\n${userTask}`;
+}
+
 function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers) {
   const config = { $schema: 'https://opencode.ai/config.json' };
   const modelId = llm && typeof llm.model === 'string' && llm.model.trim()
@@ -2484,6 +2497,16 @@ async function handleStartSession(req, res) {
   }
 
   if (nativeMode) {
+    if (typeof systemPrompt === 'string' && systemPrompt.trim() !== '') {
+      fs.writeFileSync(path.join(workspace, '.aria-system-prompt.md'), systemPrompt, { mode: 0o600 });
+    }
+    if (orcaAgentId === 'opencode') {
+      try {
+        writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
+      } catch (error) {
+        console.warn(`[session] could not write opencode config runId=${runId}`);
+      }
+    }
     const launch = await launchNativeAgent(session, state, {
       orcaAgentId,
       orcaModelId,
@@ -2491,7 +2514,7 @@ async function handleStartSession(req, res) {
       worktreeSelector,
       workspace,
       agentEnv,
-      prompt,
+      prompt: composeNativePrompt(systemPrompt, prompt),
     });
     if (!launch.ok || !launch.data) {
       const detail = launch.error ? `orca-ide agent launch failed: ${launch.error}` : 'orca-ide agent launch returned no session';

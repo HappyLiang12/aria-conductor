@@ -237,6 +237,34 @@ class WorkflowDefinitionServiceTest {
     }
 
     @Test
+    void publishRejectsAnUnknownAgentReferenceNamingTheAgent() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of(agent(UUID.randomUUID(), "worker")));
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+        WorkflowDefinition draft = withAgents.createDraft("agent-publish", "Agent Publish", null,
+                WorkflowDefinition.Category.CUSTOM, agentYaml("ghost"), null);
+
+        assertThatThrownBy(() -> withAgents.publish(draft.getId()))
+                .isInstanceOf(WorkflowValidationException.class)
+                .hasMessageContaining("ghost")
+                .hasMessageContaining("worker");
+        assertThat(draft.getStatus()).isEqualTo(WorkflowDefinition.Status.DRAFT);
+    }
+
+    @Test
+    void publishSucceedsWithAKnownAgentReference() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of(agent(UUID.randomUUID(), "worker")));
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+        WorkflowDefinition draft = withAgents.createDraft("agent-publish-ok", "Agent Publish OK", null,
+                WorkflowDefinition.Category.CUSTOM, agentYaml("worker"), null);
+
+        WorkflowDefinition published = withAgents.publish(draft.getId());
+
+        assertThat(published.getStatus()).isEqualTo(WorkflowDefinition.Status.ACTIVE);
+    }
+
+    @Test
     void validateYamlAcceptsAKnownAgentByName() {
         AgentRepository agents = mock(AgentRepository.class);
         when(agents.findAll()).thenReturn(List.of(agent(UUID.randomUUID(), "Worker")));

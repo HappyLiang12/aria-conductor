@@ -22,38 +22,13 @@ async function navigateTo(page: Page, view: string) {
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 
 // ─────────────────────────────────────────────────────────────────────
-test('ADK providers: Providers page renders provider table + Per-Agent Backends', async ({ page }) => {
-  await page.goto('/');
+test('ADK providers: /providers redirects cleanly to Overview and leaves the nav', async ({ page }) => {
+  await page.goto('/providers');
   await page.waitForLoadState('networkidle');
   await expect(page.locator('.rail')).toBeVisible({ timeout: 15_000 });
-
-  await navigateTo(page, 'providers');
-
-  // Provider inventory table — assert structure + the Default-marker semantics,
-  // not exact table contents: a shared/dirty DB can surface extra rows and the
-  // health column varies with what is running locally.
-  const providerTable = page.locator('.data-table').first();
-  await expect(providerTable).toBeVisible({ timeout: 15_000 });
-
-  // The single supported core renders with its Orca display name.
-  const orcaRow = providerTable.locator('tbody tr').filter({ hasText: 'Orca' }).first();
-  await expect(orcaRow).toBeVisible({ timeout: 15_000 });
-  await expect(orcaRow).toContainText('orca');
-
-  // Legacy cores are not part of the W1 inventory.
-  await expect(providerTable.locator('tbody tr', { hasText: 'OpenCode' })).toHaveCount(0);
-  await expect(providerTable.locator('tbody tr', { hasText: 'Qoder' })).toHaveCount(0);
-
-  // Exactly ONE row carries the Default badge and it is the Orca core.
-  const defaultRow = providerTable.locator('tbody tr').filter({
-    has: page.locator('span.type-badge', { hasText: /^Default$/ }),
-  });
-  await expect(defaultRow).toHaveCount(1);
-  await expect(defaultRow.first()).toContainText('Orca');
-
-  // Per-Agent Backends block exists (agent list may be empty on fresh db)
-  await expect(page.locator('.card', { hasText: 'Per-Agent Backends' })).toBeVisible();
-  await page.screenshot({ path: 'e2e/screenshots/ap-01-providers-page.png' });
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Overview');
+  await expect(page.locator('.rail-btn[data-view="providers"]')).toHaveCount(0);
 });
 
 // ─────────────────────────────────────────────────────────────────────

@@ -52,10 +52,14 @@ test.describe('Issue #13: Conversation ID Display in Aria UI', () => {
     expect(clipboardText).toBe(fullConversationId);
 
     const copyBtn = page.locator('.ai-copy-btn');
-    await expect(copyBtn).toHaveText('✓');
+    await expect(copyBtn).toHaveAttribute('data-copied', 'true');
+    await expect(copyBtn.locator('svg')).toBeVisible();
+    await expect(copyBtn).not.toContainText('📋');
 
     await page.waitForTimeout(2100);
-    await expect(copyBtn).toHaveText('📋');
+    await expect(copyBtn).toHaveAttribute('data-copied', 'false');
+    await expect(copyBtn.locator('svg')).toBeVisible();
+    await expect(copyBtn).not.toContainText('📋');
   });
 
   test('should clear conversation and create new conversation ID', async ({ page }) => {

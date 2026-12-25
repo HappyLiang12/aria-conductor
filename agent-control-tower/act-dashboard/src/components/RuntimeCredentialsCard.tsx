@@ -17,6 +17,7 @@ import { Card } from './ui/card';
 import { Field } from './ui/field';
 import { Input } from './ui/input';
 import { formatTimestamp } from '../utils/formatTime';
+import { getOrcaCapabilities, orcaAgentIdOf, type OrcaCapabilities } from '../api/orcaRuntime';
 
 /**
  * Managed Qoder runtime credential (plain core credential surface) — masked
@@ -116,6 +117,63 @@ function usageLine(outcome: CredentialTestOutcome): string {
   return `Provider usage: ${parts.join(' · ')}`;
 }
 
+
+function qoderEntryAvailable(entry: Record<string, unknown>): boolean {
+  for (const key of ['available', 'authenticated', 'ready', 'enabled', 'loggedIn', 'logged_in', 'configured']) {
+    const value = entry[key];
+    if (value === false) return false;
+    if (typeof value === 'string'
+      && /unavailable|unauthenticated|not.?configured|logged.?out|disabled|error/i.test(value)) {
+      return false;
+    }
+  }
+  for (const key of ['status', 'state']) {
+    const value = entry[key];
+    if (typeof value === 'string'
+      && /unavailable|unauthenticated|not.?configured|logged.?out|disabled|error|fail/i.test(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The Orca runtime may already authenticate Qoder itself. When it reports the
+ * qoder agent as available/authenticated, an empty local credential store is
+ * not a "not configured" warning — it is simply optional here.
+ */
+function orcaReportsQoderAvailable(capabilities: OrcaCapabilities | undefined): boolean {
+  if (!capabilities || capabilities.ok === false) return false;
+  const record = capabilities as Record<string, unknown>;
+  for (const key of ['qoderAvailable', 'qoderAuthenticated']) {
+    if (record[key] === true) return true;
+    if (record[key] === false) return false;
+  }
+  const topQoder = record.qoder;
+  if (topQoder === true) return true;
+  if (topQoder === false) return false;
+  if (topQoder && typeof topQoder === 'object' && !Array.isArray(topQoder)) {
+    return qoderEntryAvailable(topQoder as Record<string, unknown>);
+  }
+  const agents = Array.isArray(capabilities.agents) ? capabilities.agents : [];
+  const match = agents.find((agent) => {
+    const id = orcaAgentIdOf(agent);
+    if (id && id.toLowerCase() === 'qoder') return true;
+    if (agent && typeof agent === 'object') {
+      const obj = agent as Record<string, unknown>;
+      return ['name', 'kind', 'slug', 'agentId', 'id'].some(
+        (key) => typeof obj[key] === 'string' && (obj[key] as string).trim().toLowerCase() === 'qoder',
+      );
+    }
+    return false;
+  });
+  if (!match) return false;
+  if (typeof match === 'object' && match !== null) {
+    return qoderEntryAvailable(match as Record<string, unknown>);
+  }
+  return true;
+}
+
 export function RuntimeCredentialsCard() {
   const queryClient = useQueryClient();
   const [secret, setSecret] = useState('');
@@ -178,6 +236,18 @@ export function RuntimeCredentialsCard() {
 
   const metadata = metadataQuery.data;
   const testUnavailable = metadata ? testUnavailableReason(metadata) : null;
+  const capabilitiesQuery = useQuery({
+    queryKey: ['orca-capabilities'],
+    queryFn: () => getOrcaCapabilities(false),
+    enabled: metadata !== undefined && metadata.configured === false,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const checkingOrca = metadata !== undefined
+    && metadata.configured === false
+    && capabilitiesQuery.isPending;
+  const orcaQoderAvailable = orcaReportsQoderAvailable(capabilitiesQuery.data);
+  const showTestButton = metadata?.testSupported !== false;
 
   return (
     <Card
@@ -236,6 +306,30 @@ export function RuntimeCredentialsCard() {
                   updated {formatTimestamp(metadata.updatedAt)}
                 </span>
               </>
+            ) : checkingOrca ? (
+              <>
+                <Badge
+                  variant="outline"
+                  className="rounded-sm border-border bg-muted px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground"
+                >
+                  Checking runtime…
+                </Badge>
+                <span className="text-xs leading-[18px] text-muted-foreground">
+                  Checking whether the Orca runtime already provides Qoder.
+                </span>
+              </>
+            ) : orcaQoderAvailable ? (
+              <>
+                <Badge
+                  variant="outline"
+                  className="rounded-sm border-success/40 bg-success/10 px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-success"
+                >
+                  Available via Orca runtime
+                </Badge>
+                <span className="text-xs leading-[18px] text-muted-foreground">
+                  The Orca runtime reports Qoder as available; storing a credential here is optional.
+                </span>
+              </>
             ) : (
               <>
                 <Badge
@@ -280,28 +374,30 @@ export function RuntimeCredentialsCard() {
               <Button type="submit" disabled={save.isPending}>
                 {save.isPending ? 'Storing…' : 'Save credential'}
               </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={test.isPending || testUnavailable !== null}
-                aria-describedby={testUnavailable ? TEST_UNAVAILABLE_NOTE_ID : undefined}
-                title={
-                  testUnavailable
-                    ? 'Disabled: save-time validation is unavailable — only a dispatched run verifies '
-                      + 'this credential. The note above the buttons states the exact limitation.'
-                    : undefined
-                }
-                onClick={() => {
-                  setNotice(null);
-                  setError(null);
-                  // A fresh test start clears the previous outcome so a stale
-                  // result is never read as this call's result.
-                  test.reset();
-                  test.mutate();
-                }}
-              >
-                {test.isPending ? 'Testing…' : 'Test credential'}
-              </Button>
+              {showTestButton && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={test.isPending || testUnavailable !== null}
+                  aria-describedby={testUnavailable ? TEST_UNAVAILABLE_NOTE_ID : undefined}
+                  title={
+                    testUnavailable
+                      ? 'Disabled: save-time validation is unavailable — only a dispatched run verifies '
+                        + 'this credential. The note above the buttons states the exact limitation.'
+                      : undefined
+                  }
+                  onClick={() => {
+                    setNotice(null);
+                    setError(null);
+                    // A fresh test start clears the previous outcome so a stale
+                    // result is never read as this call's result.
+                    test.reset();
+                    test.mutate();
+                  }}
+                >
+                  {test.isPending ? 'Testing…' : 'Test credential'}
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="destructive"

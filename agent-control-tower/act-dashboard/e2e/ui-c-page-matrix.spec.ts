@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { expectNoPageOverflow, expectPageTitle, setTheme } from './ui-c-helpers';
 
 const routes = [
-  ['/', 'Overview'], ['/crew', 'Crew'], ['/providers', 'Agent Providers'],
+  ['/', 'Overview'], ['/crew', 'Crew'], ['/providers', 'Overview'],
   ['/runs', 'Runs'], ['/ops', 'Operations'], ['/knowledge', 'Knowledge Governance'],
   ['/memory', 'Memory'], ['/reports', 'Generative UI · Agent Report Workspace'],
   ['/aria', 'Aria Assistant'], ['/chat', 'Run transcripts'], ['/workflows', 'Workflows'],

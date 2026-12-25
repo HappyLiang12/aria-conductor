@@ -1,3 +1,5 @@
+import { Check, Copy } from 'lucide-react';
+
 /**
  * The panel header: identity, the conversation id with its copy control, Clear,
  * expand-into-main-chat and close. Presentational — every action is a callback
@@ -27,7 +29,7 @@ export function AriaPanelHeader({
   onClose: () => void;
 }) {
   return (
-    <header className="ai-header relative flex min-w-0 items-center gap-2 border-b border-border bg-card bg-none px-3 pt-3 pb-2 sm:gap-3 sm:px-4 sm:pt-4 sm:pb-3">
+    <header className="ai-header relative flex min-w-0 flex-wrap items-center gap-2 border-b border-border bg-card bg-none px-3 pt-3 pb-2 sm:gap-3 sm:px-4 sm:pt-4 sm:pb-3">
       <div className="ai-header-stripe absolute inset-y-0 left-0 w-[3px] bg-primary bg-none" aria-hidden="true" />
       <div
         className="ai-avatar hidden size-9 shrink-0 sm:flex items-center justify-center rounded-full bg-none bg-primary text-sm font-semibold text-primary-foreground font-sans not-italic"
@@ -35,11 +37,11 @@ export function AriaPanelHeader({
       >
         <span>A</span>
       </div>
-      <div className="ai-header-text min-w-0 flex-1">
+      <div className="ai-header-text min-w-[9rem] flex-1 sm:min-w-[12rem]">
         <div className="ai-header-title truncate text-lg leading-[26px] font-semibold font-sans not-italic text-card-foreground">Aria</div>
-        <div className="ai-header-sub mt-0.5 hidden items-center gap-1.5 truncate text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground sm:flex">
-          <span className="ai-pulse-dot inline-block size-1.5 rounded-full bg-primary" aria-hidden="true" />
-          {loading ? 'Connecting…' : 'Personal Assistant · always on'}
+        <div className="ai-header-sub mt-0.5 hidden items-center gap-1.5 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground sm:flex">
+          <span className="ai-pulse-dot inline-block size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" />
+          <span className="truncate">{loading ? 'Connecting…' : 'Personal Assistant · always on'}</span>
         </div>
       </div>
       <div className="ai-session-info hidden items-center gap-1.5 sm:flex">
@@ -55,8 +57,9 @@ export function AriaPanelHeader({
           onClick={onCopyConversationId}
           aria-label="Copy conversation ID"
           title="Copy conversation ID to clipboard"
+          data-copied={copied ? 'true' : 'false'}
         >
-          {copied ? '✓' : '📋'}
+          {copied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
         </button>
         <button
           type="button"

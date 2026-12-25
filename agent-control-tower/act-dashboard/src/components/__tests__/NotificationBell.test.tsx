@@ -218,6 +218,32 @@ describe('NotificationBell load failures', () => {
   });
 });
 
+describe('NotificationBell error reason sanitation', () => {
+  it('extracts the human message from a full JSON error body', async () => {
+    await openDropdown([notification({
+      id: 'n-json',
+      title: 'Run failed',
+      body: '{"name":"APIError","data":{"message":"Provider quota exceeded"}}',
+    })]);
+
+    expect(await screen.findByText('Provider quota exceeded')).toBeInTheDocument();
+    expect(screen.queryByText(/\{"name"/)).not.toBeInTheDocument();
+  });
+
+  it('never leaks a truncated JSON error blob', async () => {
+    await openDropdown([notification({
+      id: 'n-trunc',
+      title: 'Run failed',
+      body: '{"name":"APIError","data":{',
+    })]);
+
+    const row = (await screen.findByText('Run failed')).closest('.notif-item') as HTMLElement;
+    expect(row).toHaveTextContent(/provider error was reported/i);
+    expect(row.textContent).not.toContain('{"name"');
+    expect(row.textContent).not.toContain('APIError');
+  });
+});
+
 describe('NotificationBell approval.expired rendering', () => {
   it('renders the expiry icon and keeps the feed intact', async () => {
     const expired = notification({

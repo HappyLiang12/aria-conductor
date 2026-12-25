@@ -3,7 +3,7 @@ import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileNav } from '../MobileNav';
 
-const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
+const VIEWS = ['overview', 'crew', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
 
 /** jsdom's setup never matches a media query, so the shell defaults to desktop. */
 function matchMobile() {
@@ -80,7 +80,7 @@ describe('MobileNav', () => {
     render(
       <MemoryRouter initialEntries={['/ops']}>
         <MobileNav />
-        <Link to="/providers">go-providers</Link>
+        <Link to="/runs">go-runs</Link>
       </MemoryRouter>,
     );
 
@@ -94,10 +94,10 @@ describe('MobileNav', () => {
     });
 
     scrollIntoView.mockClear();
-    fireEvent.click(screen.getByRole('link', { name: 'go-providers' }));
-    const providers = await screen.findByRole('link', { name: /^Providers$/i });
-    await waitFor(() => expect(providers).toHaveAttribute('aria-current', 'page'));
+    fireEvent.click(screen.getByRole('link', { name: 'go-runs' }));
+    const runs = await screen.findByRole('link', { name: /^Runs$/i });
+    await waitFor(() => expect(runs).toHaveAttribute('aria-current', 'page'));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    expect(scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1]).toBe(providers);
+    expect(scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1]).toBe(runs);
   });
 });

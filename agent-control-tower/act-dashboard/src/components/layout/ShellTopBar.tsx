@@ -7,7 +7,6 @@ import { getAdkProviderHealth, listAdkProviders } from '../../api/adk';
 import { listAgents } from '../../api/agents';
 import type { AdkProviderInfo, DashboardSummary } from '../../types';
 import { queryPhase, type QueryPhase } from '../../utils/queryState';
-import { formatClock } from '../../utils/formatTime';
 import { runtimeLabel as formatRuntime } from '../../utils/runtimeLabel';
 import { effectiveRuntimeOf } from '../../utils/runtimeComposition';
 import { NotificationBell } from '../NotificationBell';
@@ -88,7 +87,6 @@ function Kpi({ testId, label, value, title, to }: {
 }
 
 export function ShellTopBar() {
-  const [now, setNow] = useState<Date>(() => new Date());
   const { isConnected } = useWebSocketContext();
   // M5: read the persisted theme so the choice survives a refresh.
   const [isLight, setIsLight] = useState<boolean>(() => {
@@ -127,11 +125,6 @@ export function ShellTopBar() {
       refetchInterval: 15_000,
     })),
   });
-
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   // M5: apply the persisted theme on mount (avoids resetting to dark on refresh).
   useEffect(() => {
@@ -334,9 +327,6 @@ export function ShellTopBar() {
       </div>
 
       <div className="flex shrink-0 flex-nowrap items-center gap-1 pl-1.5 max-sm:ml-auto">
-        <Badge variant="ghost" className="hidden font-normal text-muted-foreground tabular-nums sm:inline-flex" aria-label="Current time">
-          {formatClock(now, true)}
-        </Badge>
         <NotificationBell />
         <Button
           variant="ghost"

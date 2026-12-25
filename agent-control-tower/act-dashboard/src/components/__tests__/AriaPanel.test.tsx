@@ -3105,17 +3105,18 @@ describe('AriaPanel token surface', () => {
     const dialog = screen.getByRole('dialog', { name: 'Aria assistant' });
     const fab = screen.getByRole('button', { name: 'Close Aria panel' });
 
-    expect(fab).toHaveClass('fixed', 'right-6', 'bottom-6', 'size-14');
+    // Compact 44px launcher pinned to the corner (lower intrusion over row
+    // actions such as /memory Retire and /chat Send).
+    expect(fab).toHaveClass('fixed', 'right-4', 'bottom-4', 'size-11');
     expect(dialog).toHaveClass('right-6', 'bottom-24');
 
     const fabTop = renderedPx(fab, /^bottom-/) + renderedPx(fab, /^size-/);
     const panelBottom = renderedPx(dialog, /^bottom-/);
     expect(panelBottom - fabTop).toBeGreaterThanOrEqual(16);
 
-    // Narrow (<=768px) offsets: both sides move, the 16px gap must survive.
-    const fabTopNarrow = renderedPx(fab, /^max-\[768px\]:bottom-/) + renderedPx(fab, /^size-/);
+    // Narrow (<=768px) panel offset still clears the launcher.
     const panelBottomNarrow = renderedPx(dialog, /^max-\[768px\]:bottom-/);
-    expect(panelBottomNarrow - fabTopNarrow).toBeGreaterThanOrEqual(16);
+    expect(panelBottomNarrow - fabTop).toBeGreaterThanOrEqual(16);
 
     // The Send control is inside the cleared panel, never under the launcher.
     expect(within(dialog).getByRole('button', { name: 'Send message' })).toBeInTheDocument();
@@ -3175,6 +3176,19 @@ describe('AriaPanel token surface', () => {
     // control keeps a 32px desktop target (the global coarse rule raises it).
     expect(screen.getByRole('button', { name: 'Attach files' })).toHaveClass('size-8');
     expect(document.querySelector('.ai-header-title')).toHaveClass('text-lg', 'leading-[26px]');
+  });
+
+  it('wraps the header so the identity line is not crushed and uses a Lucide copy icon', async () => {
+    renderPanel();
+    await openPanel();
+
+    const header = document.querySelector('.ai-header') as HTMLElement;
+    expect(header).toHaveClass('flex-wrap');
+    const text = document.querySelector('.ai-header-text') as HTMLElement;
+    expect(text).toHaveClass('min-w-[9rem]', 'sm:min-w-[12rem]');
+    expect(text).not.toHaveTextContent(/Personal A$/);
+    expect(screen.getByRole('button', { name: 'Copy conversation ID' })).toBeInTheDocument();
+    expect(screen.queryByText('📋')).not.toBeInTheDocument();
   });
 
   it('hides the floating Aria launcher on the main Aria Assistant route', () => {

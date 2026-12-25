@@ -707,6 +707,16 @@ describe('OpsPage C dense operations (Task 08)', () => {
     expect(label.parentElement).not.toHaveTextContent('0');
   });
 
+  it('tucks the Orca monitor dump inside a collapsed Advanced diagnostics disclosure', () => {
+    ui();
+
+    const details = screen.getByTestId('ops-advanced-diagnostics');
+    expect(details.tagName).toBe('DETAILS');
+    expect(details).not.toHaveAttribute('open');
+    expect(within(details).getByText('Advanced diagnostics')).toBeInTheDocument();
+    expect(within(details).getByTestId('orca-monitor-panel')).toBeInTheDocument();
+  });
+
   it('wraps a long approval request and keeps the complete value', async () => {
     const longReason =
       'Approval requested for workflow '

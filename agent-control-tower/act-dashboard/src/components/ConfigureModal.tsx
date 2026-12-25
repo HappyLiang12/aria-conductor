@@ -4,10 +4,8 @@ import { RefreshCw, X } from 'lucide-react';
 import { SettingsPage } from '../pages/SettingsPage';
 import { SystemConfigPanel } from './SystemConfigPanel';
 import { RuntimeCredentialsCard } from './RuntimeCredentialsCard';
-import { LiveCredentialsCard } from './LiveCredentialsCard';
 import { GitCredentialCard } from './GitCredentialCard';
 import { ConfirmDialog } from './ConfirmDialog';
-import { listSkills } from '../api/skills';
 import { applyFleetRuntime, listAgents } from '../api/agents';
 import { listAdkProviders } from '../api/adk';
 import {
@@ -39,30 +37,20 @@ import { Select } from './ui/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs';
 import type { ExecutionMode } from '../types';
 
-interface SkillRow {
-  name: string;
-  category: string;
-  description: string;
+// Skills are not a Configure section: the old read-only catalog carried no
+// editable or enforced permission, so it was removed rather than kept as a
+// dead tab. Stale callers that still pass 'skills' land on Runtime.
+function resolveConfigureTab(tab: string): string {
+  return tab === 'skills' ? 'runtime' : tab;
 }
 
-// B2: Skills are loaded from the backend skill registry (GET /api/v1/skills), not hardcoded.
-// The registry has no permission field — the UI must not invent one (Task 12).
-
-export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string } = {}) {
+export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string } = {}) {
   const [open, setOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [activeTab, setActiveTab] = useState<string>(() => resolveConfigureTab(initialTab));
   const modalRef = useRef<HTMLDivElement>(null);
   // The durable opener a close returns focus to. Captured before focus moves
   // into the modal, never overwritten by a control inside the modal.
   const openerRef = useRef<HTMLElement | null>(null);
-
-  // B2: Skills tab is backed by the real skill registry (GET /api/v1/skills), not hardcoded data.
-  const { data: realSkills } = useQuery({ queryKey: ['skills'], queryFn: () => listSkills(), enabled: open });
-  const skills: SkillRow[] = (realSkills ?? []).map((s) => ({
-    name: s.name,
-    category: s.category ?? 'General',
-    description: s.description ?? '',
-  }));
 
   const close = useCallback(() => setOpen(false), []);
 
@@ -81,7 +69,7 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
       }
       setOpen(true);
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
-      if (tab) setActiveTab(tab);
+      if (tab) setActiveTab(resolveConfigureTab(tab));
     };
     window.addEventListener('act:open-configure', handler);
     return () => window.removeEventListener('act:open-configure', handler);
@@ -232,9 +220,6 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
             aria-label="Configure sections"
             className="tabs group-data-horizontal/tabs:h-auto min-h-8 w-full shrink-0 flex-wrap justify-start gap-1 rounded-none bg-transparent px-3.5 pt-2.5"
           >
-            <TabsTrigger value="skills" className={CONFIGURE_TAB_CLASS}>
-              Skills
-            </TabsTrigger>
             <TabsTrigger value="llm" className={CONFIGURE_TAB_CLASS}>
               LLM Providers
             </TabsTrigger>
@@ -250,12 +235,6 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
           </TabsList>
 
           <TabsContent
-            value="skills"
-            className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
-          >
-            <SkillsPane skills={skills} />
-          </TabsContent>
-          <TabsContent
             value="llm"
             className="tab-body m-0 min-h-0 flex-1 overflow-y-auto px-5 py-4.5"
           >
@@ -265,9 +244,6 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
                   provider config; the card carries its own top-margin
                   separation (matching the modal's margin-based block spacing). */}
               <RuntimeCredentialsCard />
-              {/* Phase 3.2: the DashScope pair the Aria live session runs with;
-                  it sits with the provider config for the same reason. */}
-              <LiveCredentialsCard />
             </div>
           </TabsContent>
           <TabsContent
@@ -301,15 +277,13 @@ export function ConfigureModal({ initialTab = 'skills' }: { initialTab?: string 
           data-slot="dialog-footer"
         >
           <div className="info text-xs leading-[18px] text-muted-foreground">
-            {activeTab === 'skills'
-              ? `${skills.length} skills in the read-only catalog`
-              : activeTab === 'llm'
+            {activeTab === 'llm'
               ? 'Configure model providers for platform LLM calls, and the one-time Qoder runtime credential'
               : activeTab === 'runtime'
               ? 'One runtime for the whole fleet - applying updates every agent'
               : activeTab === 'mcp'
               ? 'Register remote MCP servers - tools are discovered on health check'
-              : 'Runtime settings stored in the database — changes take effect immediately'}
+              : 'Runtime settings stored in the database — changes take effect on the next request'}
           </div>
           <div className="actions flex gap-2">
             <Button type="button" onClick={close}>
@@ -343,59 +317,6 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
 // desktop control height; the label is the accessible name (no glyph prefix).
 const CONFIGURE_TAB_CLASS =
   'h-auto min-h-11 flex-none rounded-t-md px-3.5 py-2 text-[13px] leading-5 font-medium whitespace-nowrap sm:min-h-8';
-
-interface SkillsPaneProps {
-  skills: SkillRow[];
-}
-
-function SkillsPane({ skills }: SkillsPaneProps) {
-  return (
-    <>
-      <div className="configure-reference-note mb-3 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
-        Read-only catalog. No skill permission is editable or enforced in this build.
-      </div>
-
-      {/* `.skill-table` stays the E2E hook; the grid paint it used to carry is
-          superseded by the real table so headers and rows are announced. */}
-      <div className="skill-table block! overflow-x-auto rounded-md border border-border">
-        <table className="w-full border-collapse text-sm">
-          <thead>
-            <tr className="bg-muted/40">
-              <th className={SKILL_TH_CLASS}>Skill</th>
-              <th className={SKILL_TH_CLASS}>Category</th>
-            </tr>
-          </thead>
-          <tbody>
-            {skills.map((sk) => (
-              <tr key={sk.name} className="border-t border-border">
-                <td className={`${SKILL_TD_CLASS} align-top`}>
-                  <div className="font-semibold text-foreground">
-                    <code className="font-mono text-[13px]">{sk.name}</code>
-                  </div>
-                  <div className="mt-0.5 text-xs leading-[18px] font-normal text-muted-foreground">
-                    {sk.description}
-                  </div>
-                </td>
-                <td className={`${SKILL_TD_CLASS} align-top`}>
-                  <Badge
-                    variant="outline"
-                    className="skill-tag rounded-sm! border-border! bg-muted! text-muted-foreground!"
-                  >
-                    {sk.category}
-                  </Badge>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
-const SKILL_TH_CLASS =
-  'px-3 py-2 text-left text-xs leading-[18px] font-medium text-muted-foreground';
-const SKILL_TD_CLASS = 'px-3 py-2.5 text-xs leading-[18px] text-foreground';
 
 export default ConfigureModal;
 
@@ -727,7 +648,8 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
     retry: false,
   });
   const capabilities = capabilitiesQuery.data;
-  const ready = capabilities?.ok === true;
+  const capabilitiesLoading = capabilitiesQuery.isLoading || capabilitiesQuery.isPending;
+  const ready = !capabilitiesLoading && capabilities?.ok === true;
 
   const pairMutation = useMutation({
     mutationFn: (mobile: boolean) => createOrcaPairing({ mobile }),
@@ -759,10 +681,10 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
             Orca Runtime &amp; Pairing
           </h3>
           <Badge
-            variant={ready ? 'secondary' : 'destructive'}
+            variant={capabilitiesLoading ? 'outline' : ready ? 'secondary' : 'destructive'}
             data-testid="orca-readiness-badge"
           >
-            {ready ? 'ready' : 'unavailable'}
+            {capabilitiesLoading ? 'Checking…' : ready ? 'ready' : 'unavailable'}
           </Badge>
         </div>
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -772,7 +694,7 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
               className="font-mono text-sm leading-[22px] text-foreground"
               data-testid="orca-version"
             >
-              {capabilities?.orcaVersion ?? '—'}
+              {capabilitiesLoading ? 'Checking…' : capabilities?.orcaVersion ?? '—'}
             </div>
           </div>
           <div className="rounded-sm border border-border bg-muted/20 px-2.5 py-2">
@@ -781,7 +703,7 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
               className="text-sm leading-[22px] font-semibold tabular-nums text-foreground"
               data-testid="orca-paired-devices"
             >
-              {capabilities?.pairedDeviceCount ?? '—'}
+              {capabilitiesLoading ? 'Checking…' : capabilities?.pairedDeviceCount ?? '—'}
             </div>
           </div>
         </div>
@@ -872,12 +794,12 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
             The Orca runtime reported unavailable — discovery may be incomplete.
           </p>
         )}
-        {capabilitiesQuery.isLoading && (
+        {capabilitiesLoading && (
           <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
-            Loading discovered agents…
+            Checking discovered agents…
           </p>
         )}
-        {!capabilitiesQuery.isLoading && discoveredAgents.length === 0 && (
+        {!capabilitiesLoading && discoveredAgents.length === 0 && (
           <p className="mt-2 text-xs leading-[18px] text-muted-foreground">
             {capabilitiesQuery.isError ? 'Discovery unavailable.' : 'No agents discovered.'}
           </p>

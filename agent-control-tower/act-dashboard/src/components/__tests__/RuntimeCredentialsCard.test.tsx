@@ -11,6 +11,10 @@ vi.mock('../../api/runtimeCredentials', () => ({
   deleteQoderCredential: vi.fn(),
   testQoderCredential: vi.fn(),
 }));
+vi.mock('../../api/orcaRuntime', async () => ({
+  ...(await vi.importActual<typeof import('../../api/orcaRuntime')>('../../api/orcaRuntime')),
+  getOrcaCapabilities: vi.fn(),
+}));
 
 import {
   getQoderCredential,
@@ -18,11 +22,13 @@ import {
   deleteQoderCredential,
   testQoderCredential,
 } from '../../api/runtimeCredentials';
+import { getOrcaCapabilities } from '../../api/orcaRuntime';
 
 const mockedGet = vi.mocked(getQoderCredential);
 const mockedPut = vi.mocked(putQoderCredential);
 const mockedDelete = vi.mocked(deleteQoderCredential);
 const mockedTest = vi.mocked(testQoderCredential);
+const mockedCapabilities = vi.mocked(getOrcaCapabilities);
 
 /**
  * The reason the backend serves on `testUnavailableReason` when no probe is
@@ -102,6 +108,7 @@ describe('RuntimeCredentialsCard', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedGet.mockResolvedValue(CONFIGURED);
+    mockedCapabilities.mockResolvedValue({ ok: true, agents: [] });
   });
 
   it('renders the fixed mask and never the stored secret', async () => {
@@ -175,7 +182,7 @@ describe('RuntimeCredentialsCard', () => {
 
   // The operator must learn that save-time validation is impossible BEFORE
   // pressing Save, from the reason the backend served — not after a run fails.
-  it('shows the backend\'s testUnavailableReason before any save', async () => {
+  it('shows the backend\'s testUnavailableReason before any save and hides the dead test button', async () => {
     mockedGet.mockResolvedValue({
       ...CONFIGURED,
       testSupported: false,
@@ -185,7 +192,7 @@ describe('RuntimeCredentialsCard', () => {
 
     const reason = await screen.findByTestId('credential-test-unavailable');
     expect(reason).toHaveTextContent(BACKEND_SERVED_REASON);
-    expect(screen.getByRole('button', { name: 'Test credential' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Test credential' })).not.toBeInTheDocument();
     expect(mockedPut).not.toHaveBeenCalled();
     expect(mockedTest).not.toHaveBeenCalled();
   });
@@ -202,15 +209,13 @@ describe('RuntimeCredentialsCard', () => {
     expect(screen.getByRole('button', { name: 'Test credential' })).toBeEnabled();
   });
 
-  // L5 (live QA): a disabled "Test credential" with no button-specific reason
-  // made the control look broken. The paragraph above the buttons already
-  // explains the limitation; the button itself must point at it, and describe
-  // itself as disabled for that reason.
+  // L5 (live QA): when a probe IS wired but nothing is stored, the test button
+  // stays disabled and points at the note above explaining why.
   it('gives the disabled credential test its own reason, pointing at the note above', async () => {
     mockedGet.mockResolvedValue({
-      ...CONFIGURED,
-      testSupported: false,
-      testUnavailableReason: BACKEND_SERVED_REASON,
+      ...UNCONFIGURED,
+      testSupported: true,
+      testUnavailableReason: null,
     });
     ui();
 
@@ -342,7 +347,7 @@ describe('RuntimeCredentialsCard', () => {
     ui();
     await screen.findByText('••••••••');
 
-    expect(screen.getByRole('button', { name: 'Test credential' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Test credential' })).not.toBeInTheDocument();
     expect(screen.getByTestId('credential-test-unavailable')).toHaveTextContent(
       BACKEND_SERVED_REASON,
     );
@@ -356,17 +361,54 @@ describe('RuntimeCredentialsCard', () => {
   // reason takes over once a credential exists but cannot be probed (next
   // test), and a wired probe still offers the test (positive control below).
   it('does not offer the bounded test before a credential is stored, and says why', async () => {
+    mockedCapabilities.mockResolvedValue({ ok: true, agents: [] });
     mockedGet.mockResolvedValue(UNCONFIGURED);
     ui();
     await screen.findByText('Not configured');
 
-    expect(screen.getByRole('button', { name: 'Test credential' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Test credential' })).not.toBeInTheDocument();
     const reason = screen.getByTestId('credential-test-unavailable');
     expect(reason).toHaveTextContent(NO_STORED_CREDENTIAL_TEST_REASON);
     // The served probe explanation is real, but it is not the next action.
     expect(reason).not.toHaveTextContent(BACKEND_SERVED_REASON);
     expect(reason).not.toHaveTextContent(/session\/new/);
     expect(mockedTest).not.toHaveBeenCalled();
+  });
+
+  it('shows a neutral Checking state while Orca capabilities are pending', async () => {
+    mockedCapabilities.mockReturnValue(new Promise(() => {}));
+    mockedGet.mockResolvedValue(UNCONFIGURED);
+    ui();
+
+    expect(await screen.findByText('Checking runtime…')).toBeInTheDocument();
+    expect(screen.queryByText('Not configured')).not.toBeInTheDocument();
+  });
+
+  it('shows Available via Orca runtime instead of Not configured when Orca already has qoder', async () => {
+    mockedCapabilities.mockResolvedValue({
+      ok: true,
+      agents: [{ id: 'qoder', name: 'Qoder', authenticated: true }],
+    });
+    mockedGet.mockResolvedValue(UNCONFIGURED);
+    ui();
+
+    expect(await screen.findByText('Available via Orca runtime')).toBeInTheDocument();
+    expect(screen.queryByText('Not configured')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Qoder runs fail admission until an operator stores the runtime credential.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the Not configured warning when an Orca qoder entry reports unavailable', async () => {
+    mockedCapabilities.mockResolvedValue({
+      ok: true,
+      agents: [{ id: 'qoder', name: 'Qoder', available: false }],
+    });
+    mockedGet.mockResolvedValue(UNCONFIGURED);
+    ui();
+
+    expect(await screen.findByText('Not configured')).toBeInTheDocument();
+    expect(screen.queryByText('Available via Orca runtime')).not.toBeInTheDocument();
   });
 
   it('surfaces a read rejection verbatim from the backend', async () => {
@@ -434,6 +476,7 @@ describe('RuntimeCredentialsCard token surface (Wave 2 D5)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedGet.mockResolvedValue(CONFIGURED);
+    mockedCapabilities.mockResolvedValue({ ok: true, agents: [] });
   });
 
   it('renders the editor on a token card surface with its hooks intact', async () => {
@@ -453,6 +496,7 @@ describe('RuntimeCredentialsCard configuration anatomy (Task 22)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockedGet.mockResolvedValue(CONFIGURED);
+    mockedCapabilities.mockResolvedValue({ ok: true, agents: [] });
   });
 
   it('names the credential section and associates its masked field', async () => {

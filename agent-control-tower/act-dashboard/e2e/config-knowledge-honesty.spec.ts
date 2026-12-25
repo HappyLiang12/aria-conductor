@@ -36,10 +36,6 @@ const KNOWLEDGE = [
   },
 ];
 
-const SKILLS = [
-  { id: 's-1', name: 'browser-use', category: 'Web', description: 'Drive a browser' },
-];
-
 async function stubWebSocket(page: Page) {
   await page.routeWebSocket(/\/ws\/events/, (ws) => {
     ws.onMessage((message) => {
@@ -56,7 +52,6 @@ async function stubApi(page: Page) {
       route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
     if (pathname === '/api/v1/agents') return json(state.agents);
-    if (pathname === '/api/v1/skills') return json(SKILLS);
     if (pathname === '/api/v1/knowledge') return json(KNOWLEDGE);
     if (pathname === '/api/v1/system-config') return json([]);
     if (pathname === '/api/v1/llm-providers') return json([]);
@@ -78,24 +73,20 @@ async function stubApi(page: Page) {
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.describe('configure honesty', () => {
-  test('Skills is a read-only catalog with no invented permission control', async ({ page }) => {
+  test('the read-only unenforced Skills tab is removed from Configure', async ({ page }) => {
     await stubWebSocket(page);
     await stubApi(page);
     await page.goto('/');
 
     await page.getByRole('button', { name: 'Open configuration' }).click();
-    await page.getByRole('tab', { name: /Skills/ }).click();
-
-    await expect(page.getByText('browser-use')).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Skills/ })).toHaveCount(0);
     await expect(
       page.getByText('Read-only catalog. No skill permission is editable or enforced in this build.'),
-    ).toBeVisible();
-    await expect(page.getByText('1 skills in the read-only catalog')).toBeVisible();
+    ).toHaveCount(0);
+    await expect(page.locator('.skill-table')).toHaveCount(0);
 
     // No permission column, value or control may exist.
     await expect(page.getByRole('columnheader', { name: 'Permission' })).toHaveCount(0);
-    await expect(page.locator('.skill-table select')).toHaveCount(0);
-    await expect(page.locator('.skill-table .lvl')).toHaveCount(0);
     await expect(page.locator('.modal .tab-body').getByText('USE', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Reset to defaults' })).toHaveCount(0);
   });
@@ -106,7 +97,8 @@ test.describe('configure honesty', () => {
     await page.goto('/');
 
     await page.getByRole('button', { name: 'Open configuration' }).click();
-    await expect(page.getByRole('tab', { name: /Skills/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Runtime/ })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Skills/ })).toHaveCount(0);
     await expect(page.getByRole('tab', { name: /Approval Gates/ })).toHaveCount(0);
     await expect(page.getByRole('switch')).toHaveCount(0);
     await expect(page.getByText(/Reference only — gates are not enforced/)).toHaveCount(0);

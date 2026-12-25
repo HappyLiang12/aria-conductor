@@ -131,14 +131,17 @@ test.describe('C Configure keyboard and embedded Settings', () => {
 
     const dialog = page.getByRole('dialog', { name: /Configure/ });
     await expect(dialog).toBeVisible();
-    const skills = dialog.getByRole('tab', { name: 'Skills', exact: true });
-    await skills.focus();
-    await page.keyboard.press('ArrowRight');
-    const llm = dialog.getByRole('tab', { name: 'LLM Providers', exact: true });
-    await expect(llm).toBeFocused();
+    // Runtime is the default tab; the removed read-only Skills tab has no entry.
+    await expect(dialog.getByRole('tab', { name: 'Skills', exact: true })).toHaveCount(0);
+    const runtime = dialog.getByRole('tab', { name: 'Runtime', exact: true });
+    await expect(runtime).toHaveAttribute('aria-selected', 'true');
+    await runtime.focus();
+    await page.keyboard.press('ArrowLeft');
+    const config = dialog.getByRole('tab', { name: 'System Config', exact: true });
+    await expect(config).toBeFocused();
     await page.keyboard.press('Enter');
-    await expect(llm).toHaveAttribute('aria-selected', 'true');
-    await expect(dialog.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible();
+    await expect(config).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog.getByRole('heading', { name: 'System Config', level: 2 })).toBeVisible();
 
     await dialog.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(dialog).toBeHidden();

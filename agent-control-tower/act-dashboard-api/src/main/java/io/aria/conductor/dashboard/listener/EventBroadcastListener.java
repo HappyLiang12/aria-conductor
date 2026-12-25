@@ -19,6 +19,7 @@ import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.event.RunProgressEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
+import io.aria.conductor.common.event.WorkflowRunStatusEvent;
 import io.aria.conductor.common.event.AuditLogEvent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.RunProgressEventEntity;
@@ -323,6 +324,18 @@ public class EventBroadcastListener {
                 "fromStatus", event.getFromStatus(),
                 "toStatus", event.getToStatus()
         ));
+    }
+
+    @EventListener
+    public void onWorkflowRunStatus(WorkflowRunStatusEvent event) {
+        Map<String, Object> data = new HashMap<>();
+        data.put("runId", event.getRunId());
+        data.put("definitionSlug", event.getDefinitionSlug());
+        data.put("status", event.getStatus());
+        if (event.getErrorMessage() != null) {
+            data.put("errorMessage", event.getErrorMessage());
+        }
+        broadcast("workflow.run.updated", data);
     }
 
     @EventListener

@@ -288,7 +288,8 @@ public class MemoryMentionExtractor {
         DISPLAY_NAME(1),
         ALIAS(2),
         FOCUS(3),
-        NEIGHBOUR(4);
+        FACT_MATCH(4),
+        NEIGHBOUR(5);
 
         private final int rank;
 

@@ -20,6 +20,7 @@ import io.aria.conductor.common.event.RunIterationEvent;
 import io.aria.conductor.common.event.RunProgressEvent;
 import io.aria.conductor.common.event.RunStartedEvent;
 import io.aria.conductor.common.event.RunWaitingForInputEvent;
+import io.aria.conductor.common.event.WorkflowRunStatusEvent;
 import io.aria.conductor.common.model.ApprovalStatus;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalMode;
@@ -665,6 +666,32 @@ class EventBroadcastListenerTest {
         assertThat(toolCalls.get(0)).containsEntry("name", "web_search");
         assertThat((String) toolCalls.get(0).get("arguments")).hasSize(503).endsWith("...");
         assertThat((String) toolCalls.get(0).get("result")).hasSize(503).endsWith("...");
+    }
+
+    @Test
+    void onWorkflowRunStatus_broadcastsRunIdSlugAndStatus() {
+        listener.onWorkflowRunStatus(new WorkflowRunStatusEvent(this, "wf-run-1", "deploy",
+                "COMPLETED", "RUNNING", null));
+
+        WsBroadcastEvent event = captureBroadcast();
+        assertThat(event.type()).isEqualTo("workflow.run.updated");
+        assertThat(event.data()).containsEntry("runId", "wf-run-1")
+                .containsEntry("definitionSlug", "deploy")
+                .containsEntry("status", "COMPLETED");
+        assertThat(event.data()).doesNotContainKey("errorMessage");
+    }
+
+    @Test
+    void onWorkflowRunStatus_includesErrorMessageWhenPresent() {
+        listener.onWorkflowRunStatus(new WorkflowRunStatusEvent(this, "wf-run-2", "deploy",
+                "FAILED", "RUNNING", "upstream unavailable"));
+
+        WsBroadcastEvent event = captureBroadcast();
+        assertThat(event.type()).isEqualTo("workflow.run.updated");
+        assertThat(event.data()).containsEntry("runId", "wf-run-2")
+                .containsEntry("definitionSlug", "deploy")
+                .containsEntry("status", "FAILED")
+                .containsEntry("errorMessage", "upstream unavailable");
     }
 
     @Test

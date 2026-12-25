@@ -398,16 +398,56 @@ public class KnowledgeService {
             if (itemSensitivity.ordinal() > maxSensitivity.ordinal()) {
                 continue;
             }
+            String body = currentVersionBody(item);
+            String content = body == null || body.isBlank()
+                    ? clippedDescription(item)
+                    : combinedBody(item.getDescription(), body);
             sections.add(new ContextSection(
                     "knowledge:" + item.getId(),
                     item.getName(),
-                    clippedDescription(item),
+                    content,
                     itemSensitivity,
                     List.of(item.getId().toString()),
                     false,
                     null));
         }
         return sections;
+    }
+
+    /**
+     * Reads the approved item's current version body, preferring the stored file and falling
+     * back to the version row's content. A missing version or unreadable file yields null so
+     * the caller can fall back to the item description.
+     */
+    private String currentVersionBody(KnowledgeItem item) {
+        String version = item.getCurrentVersion();
+        KnowledgeVersion kv = versionRepository
+                .findByKnowledgeItemIdAndVersion(item.getId(), version)
+                .orElse(null);
+        String fileContent = null;
+        try {
+            java.util.Optional<String> stored = fileService.readContent(
+                    item.getType(), item.getName(), version);
+            fileContent = stored != null ? stored.orElse(null) : null;
+        } catch (RuntimeException e) {
+            log.warn("Could not read stored content for knowledge item {}@{}: {}",
+                    item.getId(), version, e.getMessage());
+        }
+        if (fileContent != null && !fileContent.isBlank()) {
+            return fileContent;
+        }
+        return kv != null ? kv.getContent() : null;
+    }
+
+    private static String combinedBody(String description, String body) {
+        String combined = body;
+        if (description != null && !description.isBlank() && !body.contains(description)) {
+            combined = description + "\n\n" + body;
+        }
+        if (combined.length() > 1500) {
+            combined = combined.substring(0, 1500) + "... [truncated]";
+        }
+        return combined;
     }
 
     /**

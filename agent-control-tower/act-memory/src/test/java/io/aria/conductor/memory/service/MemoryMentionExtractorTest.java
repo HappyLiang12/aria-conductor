@@ -266,9 +266,10 @@ class MemoryMentionExtractorTest {
     @Test
     void theMentionSourceRankingOrderIsPinned() {
         assertThat(MentionSource.values()).extracting(MentionSource::name)
-                .containsExactly("CANONICAL_KEY", "DISPLAY_NAME", "ALIAS", "FOCUS", "NEIGHBOUR");
+                .containsExactly("CANONICAL_KEY", "DISPLAY_NAME", "ALIAS", "FOCUS",
+                        "FACT_MATCH", "NEIGHBOUR");
         assertThat(MentionSource.values()).extracting(MentionSource::rank)
-                .containsExactly(0, 1, 2, 3, 4);
+                .containsExactly(0, 1, 2, 3, 4, 5);
     }
 
     @Test

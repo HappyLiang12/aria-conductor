@@ -37,6 +37,14 @@ public interface MemoryFactRepository extends JpaRepository<MemoryFact, UUID> {
             Collection<UUID> entityIds, FactStatus status, Instant at);
 
     /**
+     * Recall fact lexical pass: one bounded page of currently-valid facts in one status,
+     * newest first. Fact keys and values have no index of their own, so recall matches them
+     * against this page instead of scanning the whole fact table on the prompt hot path.
+     */
+    List<MemoryFact> findByStatusAndValidFromLessThanEqualAndValidToIsNullOrderByUpdatedAtDesc(
+            FactStatus status, Instant at, Pageable page);
+
+    /**
      * Entity detail: the whole value history of one entity, newest {@code valid_from}
      * first, regardless of status or closure.
      */

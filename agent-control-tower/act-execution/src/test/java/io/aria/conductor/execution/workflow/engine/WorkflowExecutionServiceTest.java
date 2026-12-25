@@ -8,6 +8,7 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.agent.service.RunService;
 import io.aria.conductor.common.event.ApprovalDecidedEvent;
 import io.aria.conductor.common.event.RunCompletedEvent;
+import io.aria.conductor.common.event.WorkflowRunStatusEvent;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalStatus;
@@ -34,6 +35,7 @@ import io.aria.conductor.execution.workflow.dsl.WorkflowYamlParser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -71,6 +73,7 @@ class WorkflowExecutionServiceTest {
     private RunRepository agentRunRepository;
     private WorkflowExecutionService service;
     private ObjectMapper mapper;
+    private ApplicationEventPublisher eventPublisher;
 
     private final Map<String, WorkflowDefinition> definitions = new LinkedHashMap<>();
     private final Map<String, WorkflowRun> runs = new LinkedHashMap<>();
@@ -96,6 +99,7 @@ class WorkflowExecutionServiceTest {
         runService = mock(RunService.class);
         agentRepository = mock(AgentRepository.class);
         agentRunRepository = mock(RunRepository.class);
+        eventPublisher = mock(ApplicationEventPublisher.class);
 
         when(definitionRepository.save(any())).thenAnswer(invocation -> {
             WorkflowDefinition definition = invocation.getArgument(0);
@@ -237,7 +241,7 @@ class WorkflowExecutionServiceTest {
                 new WorkflowDefinitionService(definitionRepository, new WorkflowYamlParser(), mapper),
                 toolPort, artifactService, new InlineWorkflowReportPort(), runService,
                 agentRepository, agentRunRepository, new TemplateInterpolator(mapper),
-                new RouteEvaluator(mapper), mapper, decisionLessonRepository);
+                new RouteEvaluator(mapper), mapper, decisionLessonRepository, eventPublisher);
     }
 
     @Test
@@ -1426,6 +1430,134 @@ class WorkflowExecutionServiceTest {
         assertThatThrownBy(() -> service.startRun("def-input", Map.of(), "USER", "t"))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("customer");
+    }
+
+    @Test
+    void startGateDecisionAndCompletionPublishRunStatusEvents() {
+        seedDefinition("def-status-gate", "status-gate", """
+                slug: status-gate
+                name: Status Gate
+                category: CUSTOM
+                entry: review
+                nodes:
+                  - id: review
+                    kind: GATE
+                    gate:
+                      mode: APPROVE_REJECT
+                    routes:
+                      - when: decision == 'APPROVED'
+                        goto: END
+                """);
+
+        WorkflowRun run = service.startRun("def-status-gate", Map.of(), "USER", "t");
+
+        List<WorkflowRunStatusEvent> started = statusEventsFor(run.getId());
+        assertThat(started).extracting(WorkflowRunStatusEvent::getStatus)
+                .containsExactly("RUNNING", "WAITING_DECISION");
+        assertThat(started).extracting(WorkflowRunStatusEvent::getPreviousStatus)
+                .containsExactly(null, "RUNNING");
+
+        Approval approval = approvals.values().stream()
+                .filter(candidate -> candidate.getStatus() == ApprovalStatus.PENDING)
+                .findFirst().orElseThrow();
+        approval.setStatus(ApprovalStatus.APPROVED);
+        service.onApprovalDecided(new ApprovalDecidedEvent(this, approval.getId(),
+                ApprovalStatus.APPROVED));
+
+        List<WorkflowRunStatusEvent> all = statusEventsFor(run.getId());
+        assertThat(all).extracting(WorkflowRunStatusEvent::getStatus)
+                .containsExactly("RUNNING", "WAITING_DECISION", "RUNNING", "COMPLETED");
+        assertThat(all).extracting(WorkflowRunStatusEvent::getPreviousStatus)
+                .containsExactly(null, "RUNNING", "WAITING_DECISION", "RUNNING");
+        assertThat(all).allSatisfy(event ->
+                assertThat(event.getDefinitionSlug()).isEqualTo("status-gate"));
+    }
+
+    @Test
+    void failedRunPublishesStatusWithErrorMessage() {
+        seedDefinition("def-status-fail", "status-fail", """
+                slug: status-fail
+                name: Status Fail
+                category: CUSTOM
+                entry: work
+                nodes:
+                  - id: work
+                    kind: TOOL
+                    tool: get_time
+                    next: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any()))
+                .thenThrow(new IllegalStateException("upstream unavailable"));
+
+        WorkflowRun run = service.startRun("def-status-fail", Map.of(), "USER", "t");
+
+        List<WorkflowRunStatusEvent> published = statusEventsFor(run.getId());
+        assertThat(published).extracting(WorkflowRunStatusEvent::getStatus)
+                .containsExactly("RUNNING", "FAILED");
+        assertThat(published).extracting(WorkflowRunStatusEvent::getPreviousStatus)
+                .containsExactly(null, "RUNNING");
+        assertThat(published.get(1).getErrorMessage()).contains("upstream unavailable");
+    }
+
+    @Test
+    void cancelledRunPublishesCancelledStatus() {
+        seedDefinition("def-status-cancel", "status-cancel", """
+                slug: status-cancel
+                name: Status Cancel
+                category: CUSTOM
+                entry: review
+                nodes:
+                  - id: review
+                    kind: GATE
+                    gate:
+                      mode: APPROVE_REJECT
+                    next: END
+                """);
+
+        WorkflowRun run = service.startRun("def-status-cancel", Map.of(), "USER", "t");
+        service.cancelRun(run.getId());
+
+        List<WorkflowRunStatusEvent> published = statusEventsFor(run.getId());
+        assertThat(published).extracting(WorkflowRunStatusEvent::getStatus)
+                .containsExactly("RUNNING", "WAITING_DECISION", "CANCELLED");
+        assertThat(published).extracting(WorkflowRunStatusEvent::getPreviousStatus)
+                .containsExactly(null, "RUNNING", "WAITING_DECISION");
+    }
+
+    @Test
+    void resumeFromNodePublishesRunningTransition() {
+        seedDefinition("def-status-resume", "status-resume", """
+                slug: status-resume
+                name: Status Resume
+                category: CUSTOM
+                entry: work
+                nodes:
+                  - id: work
+                    kind: TOOL
+                    tool: get_time
+                    next: END
+                """);
+        when(toolPort.invokeTool(eq("get_time"), any()))
+                .thenThrow(new IllegalStateException("upstream unavailable"))
+                .thenReturn("{\"ok\":true}");
+
+        WorkflowRun run = service.startRun("def-status-resume", Map.of(), "USER", "t");
+        service.resumeFromNode(run.getId(), "work");
+
+        List<WorkflowRunStatusEvent> published = statusEventsFor(run.getId());
+        assertThat(published).extracting(WorkflowRunStatusEvent::getStatus)
+                .containsExactly("RUNNING", "FAILED", "RUNNING", "COMPLETED");
+        assertThat(published).extracting(WorkflowRunStatusEvent::getPreviousStatus)
+                .containsExactly(null, "RUNNING", "FAILED", "RUNNING");
+    }
+
+    private List<WorkflowRunStatusEvent> statusEventsFor(String runId) {
+        ArgumentCaptor<WorkflowRunStatusEvent> captor =
+                ArgumentCaptor.forClass(WorkflowRunStatusEvent.class);
+        verify(eventPublisher, org.mockito.Mockito.atLeastOnce()).publishEvent(captor.capture());
+        return captor.getAllValues().stream()
+                .filter(event -> runId.equals(event.getRunId()))
+                .toList();
     }
 
     private Approval denyPendingApproval() {

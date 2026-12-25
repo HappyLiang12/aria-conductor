@@ -2,10 +2,14 @@ package io.aria.conductor.execution.workflow.engine;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aria.conductor.agent.repository.AgentRepository;
+import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowRun;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
 import io.aria.conductor.common.repository.WorkflowRunRepository;
+import io.aria.conductor.execution.workflow.dsl.NodeKind;
+import io.aria.conductor.execution.workflow.dsl.NodeSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowParseException;
 import io.aria.conductor.execution.workflow.dsl.WorkflowSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidationException;
@@ -34,23 +38,34 @@ public class WorkflowDefinitionService {
     private final WorkflowYamlParser parser;
     private final ObjectMapper mapper;
     private final WorkflowRunRepository runRepository;
+    private final AgentRepository agentRepository;
 
     @Autowired
     public WorkflowDefinitionService(WorkflowDefinitionRepository repository,
                                      WorkflowYamlParser parser,
                                      ObjectMapper mapper,
-                                     WorkflowRunRepository runRepository) {
+                                     WorkflowRunRepository runRepository,
+                                     AgentRepository agentRepository) {
         this.repository = repository;
         this.parser = parser;
         this.mapper = mapper;
         this.runRepository = runRepository;
+        this.agentRepository = agentRepository;
     }
 
     /** Backwards-compatible constructor for callers that never delete published revisions. */
     public WorkflowDefinitionService(WorkflowDefinitionRepository repository,
                                      WorkflowYamlParser parser,
+                                     ObjectMapper mapper,
+                                     WorkflowRunRepository runRepository) {
+        this(repository, parser, mapper, runRepository, null);
+    }
+
+    /** Backwards-compatible constructor for tests without run or agent lookups. */
+    public WorkflowDefinitionService(WorkflowDefinitionRepository repository,
+                                     WorkflowYamlParser parser,
                                      ObjectMapper mapper) {
-        this(repository, parser, mapper, null);
+        this(repository, parser, mapper, null, null);
     }
 
     @Transactional
@@ -142,13 +157,71 @@ public class WorkflowDefinitionService {
 
     public ValidationResult validateYaml(String yaml) {
         try {
-            parser.parseAndValidate(yaml);
+            WorkflowSpec spec = parser.parseAndValidate(yaml);
+            List<String> agentErrors = validateAgentReferences(spec);
+            if (!agentErrors.isEmpty()) {
+                return new ValidationResult(false, agentErrors);
+            }
             return new ValidationResult(true, List.of());
         } catch (WorkflowValidationException e) {
             return new ValidationResult(false, e.errors());
         } catch (WorkflowParseException e) {
             return new ValidationResult(false, List.of(e.getMessage()));
         }
+    }
+
+    private List<String> validateAgentReferences(WorkflowSpec spec) {
+        if (agentRepository == null || spec == null || spec.nodes() == null) {
+            return List.of();
+        }
+        List<NodeSpec> agentNodes = new ArrayList<>();
+        for (NodeSpec node : spec.nodes()) {
+            if (node == null || node.kind() != NodeKind.AGENT) {
+                continue;
+            }
+            String ref = node.agent();
+            if (ref == null || ref.isBlank() || ref.contains("{{")) {
+                continue;
+            }
+            agentNodes.add(node);
+        }
+        if (agentNodes.isEmpty()) {
+            return List.of();
+        }
+        List<Agent> availableAgents = agentRepository.findAll();
+        if (availableAgents == null) {
+            availableAgents = List.of();
+        }
+        List<String> errors = new ArrayList<>();
+        for (NodeSpec node : agentNodes) {
+            String ref = node.agent().trim();
+            boolean known = availableAgents.stream()
+                    .anyMatch(agent -> matchesAgent(agent, ref));
+            if (!known) {
+                String available = availableAgents.stream()
+                        .filter(agent -> agent != null && agent.getName() != null
+                                && !agent.getName().isBlank())
+                        .map(Agent::getName)
+                        .distinct()
+                        .collect(Collectors.joining(", "));
+                if (available.isEmpty()) {
+                    available = "none";
+                }
+                errors.add("unknown agent '" + ref + "' in node '" + node.id()
+                        + "'. Available agents: " + available);
+            }
+        }
+        return errors;
+    }
+
+    private static boolean matchesAgent(Agent agent, String ref) {
+        if (agent == null) {
+            return false;
+        }
+        if (agent.getId() != null && agent.getId().toString().equalsIgnoreCase(ref)) {
+            return true;
+        }
+        return agent.getName() != null && agent.getName().equalsIgnoreCase(ref);
     }
 
     @Transactional

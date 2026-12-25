@@ -692,8 +692,29 @@ class ApprovalControllerTest extends WebMvcTestBase {
         verifyNoInteractions(approvalGate);
     }
 
+    @Test
+    void decideApproval_missingBody_returns400WithRequiredFieldError() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(post("/api/v1/approvals/" + id + "/decide")
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Field 'approved' (boolean) is required"));
+        verifyNoInteractions(approvalGate, permissionCoordinator);
+    }
+
+    @Test
+    void decideApproval_nullApproved_returns400WithRequiredFieldError() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(post("/api/v1/approvals/" + id + "/decide")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"no approved field\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Field 'approved' (boolean) is required"));
+        verifyNoInteractions(approvalGate, permissionCoordinator);
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"", "not-json", "{\"approved\":"})
+    @ValueSource(strings = {"not-json", "{\"approved\":"})
     void decideApproval_malformedBody_returns400WithoutTouchingGate(String body) throws Exception {
         mvc.perform(post("/api/v1/approvals/" + UUID.randomUUID() + "/decide")
                         .contentType(MediaType.APPLICATION_JSON)

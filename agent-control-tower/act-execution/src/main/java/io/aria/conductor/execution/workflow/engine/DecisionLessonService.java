@@ -90,8 +90,33 @@ public class DecisionLessonService {
                 .status(STATUS_CANDIDATE)
                 .hitCount(1)
                 .build());
+        lesson = autoVerify(lesson);
         evolve(normalizedDomain);
         return lesson;
+    }
+
+    /**
+     * Immediately verifies a recorded lesson and promotes it into governed memory when the
+     * promotion port is available. The decision path must never fail because memory is
+     * absent or unavailable, so the lesson stays CANDIDATE in those cases.
+     */
+    private DecisionLesson autoVerify(DecisionLesson lesson) {
+        if (promotionPort.isEmpty()) {
+            return lesson;
+        }
+        try {
+            Optional<UUID> factId = promotionPort.get().promoteVerifiedLesson(lesson);
+            if (factId != null) {
+                factId.ifPresent(id -> lesson.setMemoryFactId(id.toString()));
+            }
+            lesson.setStatus(STATUS_VERIFIED);
+            lesson.setUpdatedAt(Instant.now());
+            return lessons.save(lesson);
+        } catch (RuntimeException e) {
+            log.warn("lesson {} could not be auto-verified and promoted to memory: {}",
+                    lesson.getId(), e.getMessage());
+            return lesson;
+        }
     }
 
     /** Marks the lesson VERIFIED and promotes it into governed memory when available. */

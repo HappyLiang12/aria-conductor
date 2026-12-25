@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
@@ -19,7 +20,11 @@ import java.util.regex.Pattern;
 public class KnowledgeFileService {
 
     private static final Logger log = LoggerFactory.getLogger(KnowledgeFileService.class);
-    private static final Pattern SAFE_SEGMENT = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
+    private static final Pattern SAFE_VERSION = Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$");
+    private static final Pattern WINDOWS_RESERVED_NAME =
+            Pattern.compile("^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", Pattern.CASE_INSENSITIVE);
+    private static final int MAX_NAME_LENGTH = 128;
+    private static final String ILLEGAL_NAME_CHARS = "/\\:*?\"<>|";
 
     private final Path basePath;
 
@@ -72,27 +77,77 @@ public class KnowledgeFileService {
         if (type == null) {
             throw new IllegalArgumentException("knowledge type is required");
         }
-        validateSegment("name", name);
-        validateSegment("version", version);
+        validateName(name);
+        validateVersion(version);
         String extension = getExtension(type);
         Path root = basePath.toAbsolutePath().normalize();
-        Path resolved = root.resolve(type.name().toLowerCase(Locale.ROOT))
-                .resolve(name)
+        Path typeRoot = root.resolve(type.name().toLowerCase(Locale.ROOT));
+        Path resolved = typeRoot.resolve(name)
                 .resolve(version + extension)
                 .normalize();
-        if (!resolved.startsWith(root)) {
+        if (!resolved.startsWith(root)
+                || root.relativize(resolved).getNameCount() != 3
+                || !resolved.getParent().getParent().equals(typeRoot)) {
             throw new IllegalArgumentException("knowledge path escapes the storage root");
         }
         return resolved;
     }
 
-    private static void validateSegment(String field, String value) {
-        if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("knowledge " + field + " is required");
+    private static void validateName(String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("knowledge name is required");
         }
-        if (value.contains("..") || !SAFE_SEGMENT.matcher(value).matches()) {
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new IllegalArgumentException("knowledge name is too long: " + name);
+        }
+        if (!name.equals(name.trim())
+                || name.contains("..")
+                || name.startsWith(".")
+                || name.startsWith("-")
+                || name.endsWith(".")
+                || containsIllegalNameChar(name)
+                || isWindowsReservedName(name)) {
             throw new IllegalArgumentException(
-                    "knowledge " + field + " contains invalid characters: " + value);
+                    "knowledge name contains invalid characters: " + name);
+        }
+        Path segment;
+        try {
+            segment = Paths.get(name);
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException(
+                    "knowledge name contains invalid characters: " + name, e);
+        }
+        if (segment.isAbsolute()
+                || segment.getNameCount() != 1
+                || !segment.getFileName().toString().equals(name)) {
+            throw new IllegalArgumentException(
+                    "knowledge name contains invalid characters: " + name);
+        }
+    }
+
+    private static boolean containsIllegalNameChar(String name) {
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c == '\u0000' || Character.isISOControl(c) || ILLEGAL_NAME_CHARS.indexOf(c) >= 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isWindowsReservedName(String name) {
+        int dot = name.indexOf('.');
+        String stem = dot >= 0 ? name.substring(0, dot) : name;
+        return WINDOWS_RESERVED_NAME.matcher(stem.trim()).matches();
+    }
+
+    private static void validateVersion(String version) {
+        if (version == null || version.isBlank()) {
+            throw new IllegalArgumentException("knowledge version is required");
+        }
+        if (version.contains("..") || !SAFE_VERSION.matcher(version).matches()) {
+            throw new IllegalArgumentException(
+                    "knowledge version contains invalid characters: " + version);
         }
     }
 

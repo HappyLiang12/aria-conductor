@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -114,7 +115,31 @@ class KnowledgeControllerTest extends WebMvcTestBase {
                 Arguments.of("blank content", Map.of("name", "n", "type", "SKILL", "content", ""), "content"),
                 Arguments.of("traversal name", Map.of("name", "../evil", "type", "SKILL", "content", "c"), "name"),
                 Arguments.of("slash name", Map.of("name", "a/b", "type", "SKILL", "content", "c"), "name"),
-                Arguments.of("space name", Map.of("name", "bad name", "type", "SKILL", "content", "c"), "name"));
+                Arguments.of("colon name", Map.of("name", "C:evil", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("second colon name", Map.of("name", "a:b", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("star name", Map.of("name", "foo*", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("trailing dot name", Map.of("name", "foo.", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("leading space name", Map.of("name", " leading", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("trailing space name", Map.of("name", "trailing ", "type", "SKILL", "content", "c"), "name"),
+                Arguments.of("dot name", Map.of("name", ".", "type", "SKILL", "content", "c"), "name"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"summarise-{{topic}}", "QA regression title", "部署規範 v1"})
+    void submitKnowledge_humanReadableName_isAccepted(String name) throws Exception {
+        UUID id = UUID.randomUUID();
+        when(knowledgeService.submitKnowledge(any(CreateKnowledgeRequest.class), any()))
+                .thenReturn(itemResponse(id).name(name).build());
+
+        mvc.perform(post("/api/v1/knowledge")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json(Map.of("name", name, "type", "PROMPT", "content", "c"))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.name").value(name));
+
+        ArgumentCaptor<CreateKnowledgeRequest> captor = ArgumentCaptor.forClass(CreateKnowledgeRequest.class);
+        verify(knowledgeService).submitKnowledge(captor.capture(), any());
+        assertThat(captor.getValue().getName()).isEqualTo(name);
     }
 
     @ParameterizedTest(name = "{0}")
@@ -540,7 +565,13 @@ class KnowledgeControllerTest extends WebMvcTestBase {
                 Arguments.of("traversal targetName",
                         "{\"targetType\":\"WORKFLOW\",\"targetName\":\"../evil\"}"),
                 Arguments.of("slash targetName",
-                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"a/b\"}"));
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"a/b\"}"),
+                Arguments.of("colon targetName",
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"C:evil\"}"),
+                Arguments.of("trailing dot targetName",
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\"foo.\"}"),
+                Arguments.of("dot targetName",
+                        "{\"targetType\":\"WORKFLOW\",\"targetName\":\".\"}"));
     }
 
     @ParameterizedTest(name = "{0}")

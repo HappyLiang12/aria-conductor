@@ -12,6 +12,7 @@ import io.aria.conductor.memory.model.MemoryRelation;
 import io.aria.conductor.memory.repository.MemoryEntityRepository;
 import io.aria.conductor.memory.repository.MemoryFactRepository;
 import io.aria.conductor.memory.repository.MemoryRelationRepository;
+import io.aria.conductor.memory.service.MemoryMentionExtractor.MentionSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -23,6 +24,7 @@ import org.springframework.data.domain.Pageable;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -497,6 +499,143 @@ class MemoryRecallServiceTest {
                 .containsExactly("timezone");
     }
 
+    // ---------------------------------------------------------------- fact lexical recall
+
+    @Test
+    void factKeyLexicalMatchRecallsItsOwnerWithoutANameInTheQuery() {
+        MemoryEntity owner = entity("entity-profile-1", "Ops Profile", "PROJECT",
+                MemoryOrigin.OPERATOR, null);
+        MemoryFact preference = fact(owner.getId(), "summary_preference", "concise bullet points",
+                MemoryOrigin.OPERATOR, RECENT);
+        when(entities.findByCanonicalKeyInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of());
+        stubUniverse();
+        stubFactUniverse(preference);
+        when(entities.findByIdInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of(owner));
+        when(facts.findByEntityIdInAndStatusAndValidFromLessThanEqualAndValidToIsNull(
+                anyCollection(), eq(FactStatus.ACTIVE), any()))
+                .thenReturn(List.of(preference));
+
+        RecallResult result = recall.recall(query("summary preferences"));
+
+        assertThat(result.entities()).extracting(view -> view.id())
+                .containsExactly(owner.getId().toString());
+        assertThat(result.facts()).extracting(view -> view.factKey())
+                .containsExactly("summary_preference");
+        ArgumentCaptor<Pageable> page = ArgumentCaptor.forClass(Pageable.class);
+        verify(facts).findByStatusAndValidFromLessThanEqualAndValidToIsNullOrderByUpdatedAtDesc(
+                eq(FactStatus.ACTIVE), any(Instant.class), page.capture());
+        assertThat(page.getValue().getPageSize())
+                .as("the fact lexical universe is one bounded page")
+                .isEqualTo(MemoryRecallService.LEXICAL_UNIVERSE_LIMIT);
+        verify(entities, never()).findAll();
+    }
+
+    @Test
+    void bracketedAndIdentifierTokensMatchAFactValueExactly() {
+        MemoryEntity owner = entity("entity-mem", "Ops Profile", "PROJECT",
+                MemoryOrigin.OPERATOR, null);
+        MemoryFact reference = fact(owner.getId(), "reference",
+                "See [MEM-PREF-9921] for details", MemoryOrigin.OPERATOR, RECENT);
+        when(entities.findByCanonicalKeyInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of());
+        stubUniverse();
+        stubFactUniverse(reference);
+        when(entities.findByIdInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of(owner));
+        when(facts.findByEntityIdInAndStatusAndValidFromLessThanEqualAndValidToIsNull(
+                anyCollection(), eq(FactStatus.ACTIVE), any()))
+                .thenReturn(List.of(reference));
+
+        for (String queryText : List.of("[MEM-PREF-9921]", "MEM-PREF-9921")) {
+            RecallResult result = recall.recall(query(queryText));
+
+            assertThat(result.entities()).extracting(view -> view.id())
+                    .containsExactly(owner.getId().toString());
+            assertThat(result.facts()).extracting(view -> view.factKey())
+                    .containsExactly("reference");
+        }
+    }
+
+    @Test
+    void factLexicalPassRespectsTheSensitivityCeilingForBothFactsAndOwners() {
+        MemoryEntity factOwner = entity("fact-owner", "Owner A", "PROJECT",
+                MemoryOrigin.OPERATOR, null);
+        MemoryEntity secretOwner = entity("secret-owner", "Secret Owner", "PROJECT",
+                MemoryOrigin.OPERATOR, null);
+        secretOwner.setSensitivity(Sensitivity.CONFIDENTIAL);
+        MemoryFact restricted = fact(factOwner.getId(), "salary_policy", "top secret",
+                MemoryOrigin.OPERATOR, RECENT);
+        restricted.setSensitivity(Sensitivity.RESTRICTED);
+        MemoryFact open = fact(secretOwner.getId(), "secret_plan", "internal value",
+                MemoryOrigin.OPERATOR, RECENT);
+        when(entities.findByCanonicalKeyInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of());
+        stubUniverse();
+        stubFactUniverse(restricted, open);
+        when(entities.findByIdInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenAnswer(invocation -> {
+                    Collection<UUID> ids = invocation.getArgument(0);
+                    List<MemoryEntity> loaded = new ArrayList<>();
+                    if (ids.contains(factOwner.getId())) {
+                        loaded.add(factOwner);
+                    }
+                    if (ids.contains(secretOwner.getId())) {
+                        loaded.add(secretOwner);
+                    }
+                    return loaded;
+                });
+        when(facts.findByEntityIdInAndStatusAndValidFromLessThanEqualAndValidToIsNull(
+                anyCollection(), eq(FactStatus.ACTIVE), any()))
+                .thenReturn(List.of(restricted));
+
+        RecallResult internal = recall.recall(query("salary policy secret plan"));
+
+        assertThat(internal.entities()).isEmpty();
+        assertThat(internal.facts()).isEmpty();
+
+        RecallResult restrictedCeiling = recall.recall(
+                new RecallQuery("salary policy", Sensitivity.RESTRICTED, null));
+
+        assertThat(restrictedCeiling.entities()).extracting(view -> view.id())
+                .containsExactly(factOwner.getId().toString());
+        assertThat(restrictedCeiling.facts()).extracting(view -> view.factKey())
+                .containsExactly("salary_policy");
+    }
+
+    @Test
+    void factMatchRanksBelowAliasAndAboveNeighbour() {
+        assertThat(MentionSource.ALIAS.rank()).isLessThan(MentionSource.FACT_MATCH.rank());
+        assertThat(MentionSource.FACT_MATCH.rank()).isLessThan(MentionSource.NEIGHBOUR.rank());
+
+        MemoryEntity aliasOwner = entity("alias-1", "Alias Holder", "PERSON",
+                MemoryOrigin.OPERATOR, "{\"aliases\":[\"dashboard\"]}");
+        MemoryEntity factOwner = entity("fact-1", "Fact Holder", "PROJECT",
+                MemoryOrigin.RUN, null);
+        MemoryFact aliasFact = fact(aliasOwner.getId(), "editor", "vim",
+                MemoryOrigin.OPERATOR, RECENT);
+        MemoryFact valueFact = fact(factOwner.getId(), "reference", "see [MEM-PREF-9921]",
+                MemoryOrigin.RUN, OLD);
+        when(entities.findByCanonicalKeyInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of());
+        stubUniverse(aliasOwner);
+        stubFactUniverse(valueFact);
+        when(entities.findByIdInAndStatus(anyCollection(), eq(EntityStatus.ACTIVE)))
+                .thenReturn(List.of(factOwner));
+        when(facts.findByEntityIdInAndStatusAndValidFromLessThanEqualAndValidToIsNull(
+                anyCollection(), eq(FactStatus.ACTIVE), any()))
+                .thenReturn(List.of(aliasFact, valueFact));
+
+        RecallResult result = recall.recall(query("dashboard [MEM-PREF-9921]"));
+
+        assertThat(result.entities()).extracting(view -> view.id())
+                .as("an alias mention outranks a fact match")
+                .containsExactly(aliasOwner.getId().toString(), factOwner.getId().toString());
+        assertThat(result.facts()).extracting(view -> view.factKey())
+                .containsExactly("editor", "reference");
+    }
+
     // ---------------------------------------------------------------- fixtures
 
     private void stubUniverse(MemoryEntity... rows) {
@@ -506,6 +645,12 @@ class MemoryRecallServiceTest {
 
     private static RecallQuery query(String text) {
         return new RecallQuery(text, Sensitivity.INTERNAL, null);
+    }
+
+    private void stubFactUniverse(MemoryFact... rows) {
+        when(facts.findByStatusAndValidFromLessThanEqualAndValidToIsNullOrderByUpdatedAtDesc(
+                eq(FactStatus.ACTIVE), any(Instant.class), any(Pageable.class)))
+                .thenReturn(List.of(rows));
     }
 
     private static MemoryEntity operatorEntity() {

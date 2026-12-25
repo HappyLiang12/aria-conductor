@@ -11,6 +11,7 @@ import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.agent.service.RunService;
 import io.aria.conductor.common.event.ApprovalDecidedEvent;
 import io.aria.conductor.common.event.RunCompletedEvent;
+import io.aria.conductor.common.event.WorkflowRunStatusEvent;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.Approval;
 import io.aria.conductor.common.model.ApprovalSource;
@@ -46,6 +47,8 @@ import io.aria.conductor.execution.workflow.dsl.ParallelSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowSpec;
 import io.aria.conductor.execution.workflow.dsl.WorkflowValidator;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -124,7 +127,9 @@ public class WorkflowExecutionService {
     private final RouteEvaluator routeEvaluator;
     private final ObjectMapper mapper;
     private final DecisionLessonRepository lessonRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
+    @Autowired
     public WorkflowExecutionService(WorkflowDefinitionRepository definitionRepository,
                                     WorkflowRunRepository runRepository,
                                     WorkflowNodeRunRepository nodeRunRepository,
@@ -141,7 +146,8 @@ public class WorkflowExecutionService {
                                     TemplateInterpolator interpolator,
                                     RouteEvaluator routeEvaluator,
                                     ObjectMapper mapper,
-                                    DecisionLessonRepository lessonRepository) {
+                                    DecisionLessonRepository lessonRepository,
+                                    ApplicationEventPublisher eventPublisher) {
         this.definitionRepository = definitionRepository;
         this.runRepository = runRepository;
         this.nodeRunRepository = nodeRunRepository;
@@ -159,6 +165,31 @@ public class WorkflowExecutionService {
         this.routeEvaluator = routeEvaluator;
         this.mapper = mapper;
         this.lessonRepository = lessonRepository;
+        this.eventPublisher = eventPublisher;
+    }
+
+    /** Backwards-compatible constructor for callers that do not publish status events. */
+    public WorkflowExecutionService(WorkflowDefinitionRepository definitionRepository,
+                                    WorkflowRunRepository runRepository,
+                                    WorkflowNodeRunRepository nodeRunRepository,
+                                    WorkflowArtifactRepository artifactRepository,
+                                    WorkflowEventRepository eventRepository,
+                                    ApprovalRepository approvalRepository,
+                                    WorkflowDefinitionService definitionService,
+                                    ToolInvocationPort toolInvocationPort,
+                                    ArtifactService artifactService,
+                                    WorkflowReportPort reportPort,
+                                    RunService runService,
+                                    AgentRepository agentRepository,
+                                    RunRepository agentRunRepository,
+                                    TemplateInterpolator interpolator,
+                                    RouteEvaluator routeEvaluator,
+                                    ObjectMapper mapper,
+                                    DecisionLessonRepository lessonRepository) {
+        this(definitionRepository, runRepository, nodeRunRepository, artifactRepository,
+                eventRepository, approvalRepository, definitionService, toolInvocationPort,
+                artifactService, reportPort, runService, agentRepository, agentRunRepository,
+                interpolator, routeEvaluator, mapper, lessonRepository, null);
     }
 
     // ------------------------------------------------------------------ public API
@@ -226,6 +257,7 @@ public class WorkflowExecutionService {
         nodeRun.setInputsSnapshotJson(write(buildContext(run, nodeRun)));
         nodeRunRepository.save(nodeRun);
 
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_RUNNING);
         run.setFailureBriefJson(null);
         run.setCompletedAt(null);
@@ -233,6 +265,7 @@ public class WorkflowExecutionService {
         runRepository.save(run);
         appendEvent(runId, nodeRun.getId(), "NODE_RESUMED", ACTOR_OPERATOR,
                 Map.of("nodeId", nodeId, "attempt", nodeRun.getAttempt()));
+        publishStatusChange(run, previousStatus, null);
 
         WorkflowSpec spec = specOf(run);
         NodeSpec node = nodeById(spec, nodeId);
@@ -282,6 +315,7 @@ public class WorkflowExecutionService {
                 .resumedFromNodeId(fromNodeId)
                 .build();
         fork = runRepository.save(fork);
+        publishStatusChange(fork, null, null);
 
         Map<String, String> clonedNodeRunIds = new HashMap<>();
         Map<String, Object> attempts = new LinkedHashMap<>();
@@ -380,11 +414,13 @@ public class WorkflowExecutionService {
                 nodeRunRepository.save(nodeRun);
             }
         }
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_CANCELLED);
         run.setCompletedAt(Instant.now());
         updateActive(run, List.of());
         runRepository.save(run);
         appendEvent(runId, null, "WORKFLOW_CANCELLED", ACTOR_OPERATOR, Map.of());
+        publishStatusChange(run, previousStatus, null);
         return run;
     }
 
@@ -427,10 +463,12 @@ public class WorkflowExecutionService {
         nodeRun.setDurationMs(durationMillis(nodeRun));
         nodeRunRepository.save(nodeRun);
 
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_RUNNING);
         updateActive(run, List.of());
         runRepository.save(run);
         appendEvent(run.getId(), nodeRun.getId(), "GATE_DECIDED", ACTOR_OPERATOR, output);
+        publishStatusChange(run, previousStatus, null);
 
         if (resumeParallelIfAwaiting(run, spec, nodeRun, outputJson)) {
             return;
@@ -490,6 +528,7 @@ public class WorkflowExecutionService {
                 .parentNodeRunId(parentNodeRunId)
                 .build();
         run = runRepository.save(run);
+        publishStatusChange(run, null, null);
         updateActive(run, List.of(spec.entry()));
         appendEvent(run.getId(), null, "WORKFLOW_STARTED", actorOf(run), Map.of(
                 "definitionSlug", definition.getSlug(),
@@ -591,9 +630,11 @@ public class WorkflowExecutionService {
         nodeRun.setAgentRunId(response.getId().toString());
         nodeRun.setStatus(NODE_RUNNING);
         nodeRunRepository.save(nodeRun);
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_RUNNING);
         updateActive(run, List.of(node.id()));
         runRepository.save(run);
+        publishStatusChange(run, previousStatus, null);
         appendEvent(run.getId(), nodeRun.getId(), "AGENT_DISPATCHED", actorOf(run), Map.of(
                 "agentId", agent.getId().toString(),
                 "agentRunId", response.getId().toString()));
@@ -636,9 +677,11 @@ public class WorkflowExecutionService {
         nodeRun.setApprovalId(approval.getId().toString());
         nodeRun.setStatus(NODE_WAITING_DECISION);
         nodeRunRepository.save(nodeRun);
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_WAITING_DECISION);
         updateActive(run, List.of(node.id()));
         runRepository.save(run);
+        publishStatusChange(run, previousStatus, null);
         appendEvent(run.getId(), nodeRun.getId(), "GATE_OPENED", actorOf(run), Map.of(
                 "approvalId", approval.getId().toString(),
                 "mode", gate == null || gate.mode() == null ? "APPROVE_REJECT" : gate.mode().name(),
@@ -928,11 +971,13 @@ public class WorkflowExecutionService {
     }
 
     private void completeRun(WorkflowRun run) {
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_COMPLETED);
         run.setCompletedAt(Instant.now());
         updateActive(run, List.of());
         runRepository.save(run);
         appendEvent(run.getId(), null, "WORKFLOW_COMPLETED", actorOf(run), Map.of());
+        publishStatusChange(run, previousStatus, null);
         notifyParent(run);
     }
 
@@ -955,6 +1000,7 @@ public class WorkflowExecutionService {
                     "nodeId", nodeRun.getNodeId(), "errorCode", errorCode,
                     "errorSummary", errorSummary == null ? "" : errorSummary));
         }
+        String previousStatus = run.getStatus();
         run.setStatus(RUN_FAILED);
         run.setFailureBriefJson(write(buildFailureBrief(
                 run, failedNodeId, errorCode, errorSummary, suggestedActions)));
@@ -964,6 +1010,7 @@ public class WorkflowExecutionService {
         appendEvent(run.getId(), nodeRun == null ? null : nodeRun.getId(), "WORKFLOW_FAILED",
                 actorOf(run), Map.of("errorCode", errorCode,
                         "errorSummary", errorSummary == null ? "" : errorSummary));
+        publishStatusChange(run, previousStatus, errorSummary);
         notifyParent(run);
     }
 
@@ -1514,6 +1561,17 @@ public class WorkflowExecutionService {
 
     private void updateActive(WorkflowRun run, List<String> activeIds) {
         run.setActiveNodeIdsJson(write(activeIds));
+    }
+
+    private void publishStatusChange(WorkflowRun run, String previousStatus, String errorMessage) {
+        if (eventPublisher == null || run == null || run.getStatus() == null) {
+            return;
+        }
+        if (previousStatus != null && previousStatus.equals(run.getStatus())) {
+            return;
+        }
+        eventPublisher.publishEvent(new WorkflowRunStatusEvent(this, run.getId(),
+                run.getDefinitionSlug(), run.getStatus(), previousStatus, errorMessage));
     }
 
     private void appendEvent(String runId, String nodeRunId, String eventType, String actor,

@@ -191,19 +191,24 @@ public class ApprovalController {
     @PostMapping("/{id}/decide")
     public ResponseEntity<Map<String, Object>> decideApproval(
             @PathVariable UUID id,
-            @RequestBody DecideApprovalRequest body) {
-        log.info("Approval decision: id={}, approved={}", id, body.approved());
+            @RequestBody(required = false) DecideApprovalRequest body) {
+        if (body == null || body.approved() == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "Field 'approved' (boolean) is required"));
+        }
+        boolean approved = body.approved();
+        log.info("Approval decision: id={}, approved={}", id, approved);
 
         try {
             if (permissionCoordinator.isNativePermissionRequest(id)) {
                 permissionCoordinator.decide(id,
-                        body.approved() ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY);
+                        approved ? PermissionChoice.ALLOW_ONCE : PermissionChoice.DENY);
             } else {
-                approvalGate.decideApproval(id, body.approved(), body.reason());
+                approvalGate.decideApproval(id, approved, body.reason());
             }
             return ResponseEntity.ok(Map.of(
                     "approvalId", id,
-                    "approved", body.approved(),
+                    "approved", approved,
                     "status", "processed"
             ));
         } catch (IllegalArgumentException e) {
@@ -283,5 +288,5 @@ public class ApprovalController {
 
     public record AnswerRequest(String answer, Boolean approved, String reason) {}
 
-    public record DecideApprovalRequest(boolean approved, String reason) {}
+    public record DecideApprovalRequest(Boolean approved, String reason) {}
 }

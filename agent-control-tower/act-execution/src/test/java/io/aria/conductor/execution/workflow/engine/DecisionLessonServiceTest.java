@@ -46,15 +46,18 @@ class DecisionLessonServiceTest {
     }
 
     @Test
-    void recordsACandidateDistilledFromTheOperatorComment() {
+    void recordsAndAutoVerifiesALessonDistilledFromTheOperatorComment() {
         UUID approvalId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
+        UUID factId = UUID.randomUUID();
         when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of());
+        when(promotionPort.promoteVerifiedLesson(any())).thenReturn(Optional.of(factId));
 
         DecisionLesson lesson = service.recordFromDecision(approvalId, runId, "homelab-uat",
                 "DENIED", "Never merge without a passing QA run");
 
-        assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
+        assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_VERIFIED);
+        assertThat(lesson.getMemoryFactId()).isEqualTo(factId.toString());
         assertThat(lesson.getRuleSummary()).isEqualTo("Never merge without a passing QA run");
         assertThat(lesson.getUserDecision()).isEqualTo("DENIED");
         assertThat(lesson.getUserComment()).isEqualTo("Never merge without a passing QA run");
@@ -156,6 +159,33 @@ class DecisionLessonServiceTest {
         service.recordFromDecision(UUID.randomUUID(), null, "homelab-uat", "DENIED", "Kept rule");
 
         verify(definitionService, never()).createDraft(any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void recordFromDecisionStaysCandidateWhenThePromotionPortIsAbsent() {
+        DecisionLessonService withoutMemory = new DecisionLessonService(lessons, definitions,
+                definitionService, Optional.empty(), new ObjectMapper());
+        when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of());
+
+        DecisionLesson lesson = withoutMemory.recordFromDecision(UUID.randomUUID(), null,
+                "homelab-uat", "DENIED", "Keep the rule");
+
+        assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
+        assertThat(lesson.getMemoryFactId()).isNull();
+        verify(promotionPort, never()).promoteVerifiedLesson(any());
+    }
+
+    @Test
+    void recordFromDecisionStaysCandidateWhenPromotionFails() {
+        when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of());
+        when(promotionPort.promoteVerifiedLesson(any()))
+                .thenThrow(new RuntimeException("memory unavailable"));
+
+        DecisionLesson lesson = service.recordFromDecision(UUID.randomUUID(), null,
+                "homelab-uat", "DENIED", "Keep the rule");
+
+        assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
+        assertThat(lesson.getMemoryFactId()).isNull();
     }
 
     @Test

@@ -1,6 +1,9 @@
 package io.aria.conductor.execution.workflow.engine;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.aria.conductor.agent.repository.AgentRepository;
+import io.aria.conductor.common.model.Agent;
+import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.model.WorkflowRun;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
@@ -21,6 +24,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class WorkflowDefinitionServiceTest {
@@ -229,6 +234,107 @@ class WorkflowDefinitionServiceTest {
         assertThat(service.listAll(null, null)).hasSize(2);
         assertThatThrownBy(() -> service.listAll("NOPE", null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void validateYamlAcceptsAKnownAgentByName() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of(agent(UUID.randomUUID(), "Worker")));
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        var result = withAgents.validateYaml(agentYaml("worker"));
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void validateYamlAcceptsAKnownAgentByUuidString() {
+        UUID agentId = UUID.randomUUID();
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of(agent(agentId, "worker")));
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        var result = withAgents.validateYaml(agentYaml(agentId.toString()));
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void validateYamlSkipsTemplateAgentExpressions() {
+        AgentRepository agents = mock(AgentRepository.class);
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        var result = withAgents.validateYaml(agentYaml("\"{{inputs.agent}}\""));
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.errors()).isEmpty();
+        verify(agents, never()).findAll();
+    }
+
+    @Test
+    void validateYamlRejectsUnknownAgentsAndListsAvailableNames() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of(
+                agent(UUID.randomUUID(), "worker"),
+                agent(UUID.randomUUID(), "qa")));
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        var result = withAgents.validateYaml(agentYaml("ghost"));
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors()).hasSize(1);
+        assertThat(result.errors().get(0)).contains("ghost")
+                .contains("worker")
+                .contains("qa");
+    }
+
+    @Test
+    void validateYamlReportsNoneWhenNoAgentsAreAvailable() {
+        AgentRepository agents = mock(AgentRepository.class);
+        when(agents.findAll()).thenReturn(List.of());
+        WorkflowDefinitionService withAgents = serviceWithAgents(agents);
+
+        var result = withAgents.validateYaml(agentYaml("ghost"));
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.errors().get(0)).contains("ghost").contains("none");
+    }
+
+    @Test
+    void validateYamlStillPassesWithTheBackwardCompatibleConstructor() {
+        var result = service.validateYaml(agentYaml("ghost"));
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.errors()).isEmpty();
+    }
+
+    private WorkflowDefinitionService serviceWithAgents(AgentRepository agents) {
+        return new WorkflowDefinitionService(repository, new WorkflowYamlParser(),
+                new ObjectMapper(), runRepository, agents);
+    }
+
+    private static Agent agent(UUID id, String name) {
+        return Agent.builder()
+                .id(id)
+                .name(name)
+                .healthStatus(HealthStatus.HEALTHY)
+                .build();
+    }
+
+    private static String agentYaml(String agentRef) {
+        return """
+                slug: agent-check
+                name: Agent Check
+                category: CUSTOM
+                entry: a
+                nodes:
+                  - id: a
+                    kind: AGENT
+                    agent: %s
+                    next: END
+                """.formatted(agentRef);
     }
 
     private static String yaml(String slug) {

@@ -20,13 +20,17 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Deterministic recall (spec §8.4): lexical mention extraction, one hop of ACTIVE
@@ -57,6 +61,10 @@ public class MemoryRecallService {
      */
     static final int LEXICAL_UNIVERSE_LIMIT = 200;
 
+    private static final Pattern QUERY_TOKEN = Pattern.compile("[a-z0-9]+");
+    private static final Pattern BRACKETED_TOKEN = Pattern.compile("\\[[^\\]\\s]+\\]");
+    private static final Pattern IDENTIFIER_TOKEN = Pattern.compile("[a-z0-9]+(?:[-_][a-z0-9]+)+");
+
     private final MemoryEntityRepository entities;
     private final MemoryFactRepository facts;
     private final MemoryRelationRepository relations;
@@ -75,7 +83,8 @@ public class MemoryRecallService {
     public RecallResult recall(RecallQuery query) {
         RecallQuery request = query == null ? new RecallQuery("", null, null) : query;
         Set<String> candidateKeys = extractor.candidateKeys(request.text(), request.focusRef());
-        if (candidateKeys.isEmpty()) {
+        boolean hasQueryText = hasText(request.text()) || hasText(request.focusRef());
+        if (candidateKeys.isEmpty() && !hasQueryText) {
             return RecallResult.empty();
         }
         Sensitivity ceiling = request.maxSensitivity();
@@ -84,10 +93,12 @@ public class MemoryRecallService {
         Map<UUID, Ranked> matched = new LinkedHashMap<>();
         // The exact query is authoritative: the repository matched the canonical key, so
         // the row is a canonical-key mention even if the text also matches elsewhere.
-        for (MemoryEntity entity : safe(entities.findByCanonicalKeyInAndStatus(candidateKeys, EntityStatus.ACTIVE))) {
-            if (eligible(entity, ceiling)) {
-                matched.putIfAbsent(entity.getId(),
-                        new Ranked(entity, MentionSource.CANONICAL_KEY.rank(), 0));
+        if (!candidateKeys.isEmpty()) {
+            for (MemoryEntity entity : safe(entities.findByCanonicalKeyInAndStatus(candidateKeys, EntityStatus.ACTIVE))) {
+                if (eligible(entity, ceiling)) {
+                    matched.putIfAbsent(entity.getId(),
+                            new Ranked(entity, MentionSource.CANONICAL_KEY.rank(), 0));
+                }
             }
         }
         // Display names and aliases have no indexed lookup, so recall matches them against
@@ -102,6 +113,7 @@ public class MemoryRecallService {
                         (left, right) -> left.mentionRank() <= right.mentionRank() ? left : right);
             }
         }
+        matchFacts(request, ceiling, now, matched);
 
         List<Ranked> ordered = new ArrayList<>(matched.values());
         ordered.sort(entityOrder());
@@ -136,6 +148,137 @@ public class MemoryRecallService {
                 .map(ranked -> MemoryEntityView.from(ranked.entity()))
                 .toList();
         return new RecallResult(entityViews, factViews, truncated);
+    }
+
+    /**
+     * Fact key/value lexical pass: one bounded page of currently-valid ACTIVE facts,
+     * filtered by the sensitivity ceiling, is matched against the query's tokens and
+     * identifier-like fragments. Owners not already matched are loaded in one bounded
+     * query and ranked as FACT_MATCH mentions.
+     */
+    private void matchFacts(RecallQuery request, Sensitivity ceiling, Instant now,
+                            Map<UUID, Ranked> matched) {
+        List<MemoryFact> factUniverse = safe(facts
+                .findByStatusAndValidFromLessThanEqualAndValidToIsNullOrderByUpdatedAtDesc(
+                        FactStatus.ACTIVE, now, PageRequest.of(0, LEXICAL_UNIVERSE_LIMIT)));
+        if (factUniverse.isEmpty()) {
+            return;
+        }
+        QueryTokens queryTokens = queryTokens(request.text(), request.focusRef());
+        List<UUID> ownerIds = new ArrayList<>();
+        Set<UUID> owners = new LinkedHashSet<>();
+        for (MemoryFact fact : factUniverse) {
+            if (fact == null || fact.getEntityId() == null) {
+                continue;
+            }
+            if (matched.containsKey(fact.getEntityId())) {
+                continue;
+            }
+            if (!belowCeiling(fact.getSensitivity(), ceiling)) {
+                continue;
+            }
+            if (!matchesFact(fact, queryTokens)) {
+                continue;
+            }
+            if (owners.add(fact.getEntityId())) {
+                ownerIds.add(fact.getEntityId());
+            }
+        }
+        if (ownerIds.isEmpty()) {
+            return;
+        }
+        for (MemoryEntity owner : safe(entities.findByIdInAndStatus(ownerIds, EntityStatus.ACTIVE))) {
+            if (eligible(owner, ceiling)) {
+                matched.merge(owner.getId(), new Ranked(owner, MentionSource.FACT_MATCH.rank(), 0),
+                        (left, right) -> left.mentionRank() <= right.mentionRank() ? left : right);
+            }
+        }
+    }
+
+    private static boolean matchesFact(MemoryFact fact, QueryTokens query) {
+        if (query.tokens().isEmpty() && query.exact().isEmpty()) {
+            return false;
+        }
+        return matchesFactKey(fact.getFactKey(), query) || matchesFactValue(fact.getValueText(), query);
+    }
+
+    private static boolean matchesFactKey(String factKey, QueryTokens query) {
+        if (!hasText(factKey) || query.tokens().isEmpty()) {
+            return false;
+        }
+        String lowerKey = factKey.toLowerCase(Locale.ROOT);
+        String normalizedKey = lowerKey.replaceAll("[^a-z0-9]+", " ").trim();
+        if (normalizedKey.isEmpty()) {
+            return false;
+        }
+        for (String exact : query.exact()) {
+            if (lowerKey.contains(exact) || normalizedKey.contains(exact)) {
+                return true;
+            }
+        }
+        for (String keyToken : Arrays.asList(normalizedKey.split("\\s+"))) {
+            boolean matched = false;
+            for (String queryToken : query.tokens()) {
+                if (tokensEquivalent(keyToken, queryToken)) {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean matchesFactValue(String value, QueryTokens query) {
+        if (!hasText(value) || query.exact().isEmpty()) {
+            return false;
+        }
+        String lowerValue = value.toLowerCase(Locale.ROOT);
+        for (String exact : query.exact()) {
+            if (lowerValue.contains(exact)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean tokensEquivalent(String left, String right) {
+        if (left.equals(right)) {
+            return true;
+        }
+        if (left.length() >= 4 && right.startsWith(left)) {
+            return true;
+        }
+        return right.length() >= 4 && left.startsWith(right);
+    }
+
+    private static QueryTokens queryTokens(String text, String focusRef) {
+        String combined = ((text == null ? "" : text) + " "
+                + (focusRef == null ? "" : focusRef)).toLowerCase(Locale.ROOT);
+        Set<String> tokens = new LinkedHashSet<>();
+        Matcher tokenMatcher = QUERY_TOKEN.matcher(combined);
+        while (tokenMatcher.find()) {
+            tokens.add(tokenMatcher.group());
+        }
+        Set<String> exact = new LinkedHashSet<>();
+        Matcher bracketed = BRACKETED_TOKEN.matcher(combined);
+        while (bracketed.find()) {
+            exact.add(bracketed.group());
+        }
+        Matcher identifier = IDENTIFIER_TOKEN.matcher(combined);
+        while (identifier.find()) {
+            exact.add(identifier.group());
+        }
+        return new QueryTokens(List.copyOf(tokens), List.copyOf(exact));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private record QueryTokens(List<String> tokens, List<String> exact) {
     }
 
     /**

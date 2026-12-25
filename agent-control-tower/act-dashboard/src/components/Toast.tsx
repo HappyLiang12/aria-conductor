@@ -19,8 +19,6 @@ interface ToastGroup {
   count: number;
   /** Known destination opened by the View action, when one exists. */
   route: string | null;
-  /** Informational summaries expire; failure summaries stay until dismissed. */
-  autoDismiss: boolean;
   /** Latest text that arrived while the group held focus; applied on blur. */
   pending?: { title?: string; detail?: string };
 }
@@ -31,15 +29,8 @@ interface GroupMeta {
   route: string | null;
 }
 
-interface GroupTimer {
-  timeout: ReturnType<typeof setTimeout> | null;
-  startedAt: number;
-  remaining: number;
-}
-
 /** Visible summary groups; the rest stay behind an explicit disclosure. */
 const MAX_VISIBLE_GROUPS = 3;
-const AUTO_DISMISS_MS = 6000;
 /** Unknown fine-grained notification kinds share one finite summary. */
 const OTHER_NOTIFICATIONS_KEY = 'other::';
 const OTHER_NOTIFICATIONS_TITLE = 'Other notifications';
@@ -151,11 +142,9 @@ function groupKeyFromTarget(target: EventTarget | null): string | null {
  * Notification summaries (UX-01).
  *
  * Lifecycle contract:
- * - informational summaries auto-dismiss after 6s (paused while hovered or
- *   focused); failure summaries stay until dismissed or cleared;
- * - the operator can also dismiss a summary explicitly, and dismissing clears
- *   the local summary only — persisted notifications stay read/unread in the
- *   notification centre;
+ * - browser-only, no OS notification and no countdown: summaries never expire;
+ *   the operator dismisses one explicitly and that clears the local summary
+ *   only — persisted notifications stay read/unread in the notification centre;
  * - one bounded summary per semantic kind + known destination: ordinary events
  *   key on `event.type`, `aria.notification` keys on the fine-grained
  *   `payload.type` (never `resourceType`), unknown fine-grained kinds share one
@@ -177,96 +166,28 @@ export function Toast() {
   // renders, so grouping must read the current summaries without waiting.
   const groupsRef = useRef<ToastGroup[]>([]);
   const focusedKeyRef = useRef<string | null>(null);
-  const hoveredRef = useRef(false);
-  const timersRef = useRef(new Map<string, GroupTimer>());
   const { subscribe } = useWebSocketContext();
   const shownIds = useRef(new Set<string>());
   const recentFailuresRef = useRef(new Map<string, number>());
   const moreId = useId();
   const navigate = useNavigate();
 
-  const dismissGroup = useCallback((key: string) => {
-    const timer = timersRef.current.get(key);
-    if (timer?.timeout !== null && timer?.timeout !== undefined) clearTimeout(timer.timeout);
-    timersRef.current.delete(key);
-    if (focusedKeyRef.current === key) focusedKeyRef.current = null;
-    const next = groupsRef.current.filter((g) => g.key !== key);
-    if (next.length === 0) hoveredRef.current = false;
-    groupsRef.current = next;
-    setGroups(next);
-  }, []);
-
-  const armGroupTimer = useCallback((key: string, delay: number) => {
-    const existing = timersRef.current.get(key);
-    if (existing?.timeout !== null && existing?.timeout !== undefined) clearTimeout(existing.timeout);
-    if (delay <= 0) {
-      timersRef.current.delete(key);
-      dismissGroup(key);
-      return;
-    }
-    const startedAt = Date.now();
-    const timeout = setTimeout(() => {
-      const current = timersRef.current.get(key);
-      if (!current) return;
-      if (hoveredRef.current || focusedKeyRef.current === key) {
-        current.timeout = null;
-        current.remaining = 0;
-        return;
-      }
-      timersRef.current.delete(key);
-      dismissGroup(key);
-    }, delay);
-    timersRef.current.set(key, { timeout, startedAt, remaining: delay });
-  }, [dismissGroup]);
-
-  const pauseGroupTimer = useCallback((key: string) => {
-    const entry = timersRef.current.get(key);
-    if (!entry || entry.timeout === null) return;
-    clearTimeout(entry.timeout);
-    const elapsed = Date.now() - entry.startedAt;
-    entry.remaining = Math.max(0, entry.remaining - elapsed);
-    entry.timeout = null;
-  }, []);
-
-  const resumeGroupTimer = useCallback((key: string) => {
-    const entry = timersRef.current.get(key);
-    if (!entry || entry.timeout !== null) return;
-    if (hoveredRef.current || focusedKeyRef.current === key) return;
-    const group = groupsRef.current.find((g) => g.key === key);
-    if (!group || !group.autoDismiss) {
-      timersRef.current.delete(key);
-      return;
-    }
-    armGroupTimer(key, entry.remaining);
-  }, [armGroupTimer]);
-
-  const pauseAllTimers = useCallback(() => {
-    for (const key of Array.from(timersRef.current.keys())) pauseGroupTimer(key);
-  }, [pauseGroupTimer]);
-
-  const resumeAllTimers = useCallback(() => {
-    for (const key of Array.from(timersRef.current.keys())) resumeGroupTimer(key);
-  }, [resumeGroupTimer]);
-
-  const mergeGroup = useCallback((meta: GroupMeta, detail: string | undefined, autoDismiss: boolean) => {
+  const mergeGroup = useCallback((meta: GroupMeta, detail?: string) => {
     const current = groupsRef.current;
     const idx = current.findIndex((g) => g.key === meta.key);
     let next: ToastGroup[];
-    let effectiveAutoDismiss = autoDismiss;
 
     if (idx === -1) {
-      next = [...current, { ...meta, detail, count: 1, autoDismiss }];
+      next = [...current, { ...meta, detail, count: 1 }];
     } else {
       const existing = current[idx];
       const focused = focusedKeyRef.current === existing.key;
-      effectiveAutoDismiss = existing.autoDismiss && autoDismiss;
       next = current.slice();
       if (focused) {
         // Keep the focused group's text and controls stable; aggregate the
         // count now and hold the latest text until focus leaves this group.
         next[idx] = {
           ...existing,
-          autoDismiss: effectiveAutoDismiss,
           count: existing.count + 1,
           pending:
             detail !== undefined
@@ -276,48 +197,25 @@ export function Toast() {
       } else if (detail !== undefined) {
         // aria.notification updates the latest safe secondary line only; an
         // ordinary event of the same kind owns the primary event message.
-        next[idx] = {
-          ...existing,
-          autoDismiss: effectiveAutoDismiss,
-          count: existing.count + 1,
-          detail,
-        };
+        next[idx] = { ...existing, count: existing.count + 1, detail };
       } else {
-        next[idx] = {
-          ...existing,
-          autoDismiss: effectiveAutoDismiss,
-          count: existing.count + 1,
-          title: meta.title,
-        };
+        next[idx] = { ...existing, count: existing.count + 1, title: meta.title };
       }
     }
 
     groupsRef.current = next;
     setGroups(next);
+  }, []);
 
-    const previous = timersRef.current.get(meta.key);
-    if (previous?.timeout !== null && previous?.timeout !== undefined) clearTimeout(previous.timeout);
-    timersRef.current.delete(meta.key);
-    if (effectiveAutoDismiss) {
-      if (hoveredRef.current || focusedKeyRef.current === meta.key) {
-        timersRef.current.set(meta.key, {
-          timeout: null,
-          startedAt: Date.now(),
-          remaining: AUTO_DISMISS_MS,
-        });
-      } else {
-        armGroupTimer(meta.key, AUTO_DISMISS_MS);
-      }
-    }
-  }, [armGroupTimer]);
+  const dismissGroup = useCallback((key: string) => {
+    if (focusedKeyRef.current === key) focusedKeyRef.current = null;
+    const next = groupsRef.current.filter((g) => g.key !== key);
+    groupsRef.current = next;
+    setGroups(next);
+  }, []);
 
   const clearAll = useCallback(() => {
-    for (const timer of timersRef.current.values()) {
-      if (timer.timeout !== null) clearTimeout(timer.timeout);
-    }
-    timersRef.current.clear();
     focusedKeyRef.current = null;
-    hoveredRef.current = false;
     groupsRef.current = [];
     setGroups([]);
     setExpanded(false);
@@ -343,10 +241,7 @@ export function Toast() {
 
   const onFocusCapture = (e: FocusEvent<HTMLDivElement>) => {
     const key = groupKeyFromTarget(e.target);
-    if (key !== null) {
-      focusedKeyRef.current = key;
-      pauseGroupTimer(key);
-    }
+    if (key !== null) focusedKeyRef.current = key;
   };
 
   const onBlurCapture = (e: FocusEvent<HTMLDivElement>) => {
@@ -358,15 +253,7 @@ export function Toast() {
     if (nextTarget instanceof Node && groupEl?.contains(nextTarget)) return;
     focusedKeyRef.current = null;
     applyPending(key);
-    resumeGroupTimer(key);
   };
-
-  useEffect(() => () => {
-    for (const timer of timersRef.current.values()) {
-      if (timer.timeout !== null) clearTimeout(timer.timeout);
-    }
-    timersRef.current.clear();
-  }, []);
 
   // Consume every frame via subscribe: run lifecycle frames arrive in bursts
   // (run.started / kanban.* / run.completed within milliseconds) and reading
@@ -402,7 +289,7 @@ export function Toast() {
           if (activeFailure || recent.has(failure)) return;
           recent.set(failure, now);
         }
-        mergeGroup(meta, detail, failure === null);
+        mergeGroup(meta, detail);
       } catch {
         // Silently ignore malformed events.
       }
@@ -474,14 +361,6 @@ export function Toast() {
       className="toast-container pointer-events-none fixed bottom-4 left-4 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-start gap-2 sm:bottom-6 sm:left-6"
       role="status"
       aria-live="polite"
-      onMouseEnter={() => {
-        hoveredRef.current = true;
-        pauseAllTimers();
-      }}
-      onMouseLeave={() => {
-        hoveredRef.current = false;
-        resumeAllTimers();
-      }}
       onFocusCapture={onFocusCapture}
       onBlurCapture={onBlurCapture}
     >

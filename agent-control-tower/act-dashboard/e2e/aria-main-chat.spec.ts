@@ -72,7 +72,7 @@ test.describe('Aria main chat', () => {
     await stubAriaSurface(page);
     await page.goto('/');
 
-    await page.getByRole('link', { name: 'Aria' }).click();
+    await page.getByRole('link', { name: 'Aria Assistant' }).click();
     await expect(page).toHaveURL(/\/aria(\?conversationId=conv-e2e)?$/);
 
     await expect(page.locator('.mc-header-title')).toHaveText('Deploy the crew');

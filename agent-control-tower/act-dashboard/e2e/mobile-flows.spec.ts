@@ -196,12 +196,11 @@ test.describe('mobile flows', () => {
         run('2222bbbb-0000', 'Review the launch'),
       ],
     });
-    await page.goto('/');
-    await page.getByRole('link', { name: 'Chat' }).click();
+    await page.goto('/chat');
 
     const shell = page.getByTestId('chat-shell');
     await expect(shell).toHaveAttribute('data-mobile-pane', 'list');
-    await expect(page.getByRole('heading', { name: 'Run conversations' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Run transcripts' })).toBeVisible();
 
     // Threads are named by agent · goal; the run id is never visible copy.
     await page.getByRole('button', { name: /Aria · Review the launch/ }).click();

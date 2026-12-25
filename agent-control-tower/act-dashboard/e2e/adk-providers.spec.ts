@@ -68,7 +68,8 @@ test('ADK providers: Crew create form renders the Orca core option', async ({ pa
   await page.getByRole('button', { name: '+ Add Agent' }).click();
   await expect(page.locator('.mini-dialog.open')).toBeVisible({ timeout: 5_000 });
 
-  // Agent core dropdown is rendered dynamically from the providers API
+  // Agent core dropdown lives inside the Advanced settings disclosure
+  await page.getByRole('button', { name: 'Advanced settings' }).click();
   const coreSelect = page.locator('#add-agent-core');
   await expect(coreSelect).toBeVisible({ timeout: 10_000 });
 

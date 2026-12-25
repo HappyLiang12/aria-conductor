@@ -5,7 +5,7 @@ const routes = [
   ['/', 'Overview'], ['/crew', 'Crew'], ['/providers', 'Agent Providers'],
   ['/runs', 'Runs'], ['/ops', 'Operations'], ['/knowledge', 'Knowledge Governance'],
   ['/memory', 'Memory'], ['/reports', 'Generative UI · Agent Report Workspace'],
-  ['/aria', 'Aria Assistant'], ['/chat', 'Run conversations'], ['/workflows', 'Workflows'],
+  ['/aria', 'Aria Assistant'], ['/chat', 'Run transcripts'], ['/workflows', 'Workflows'],
   ['/scheduled-jobs', 'Scheduled Jobs'], ['/ui-c-route-not-found', 'Page not found'],
 ] as const;
 

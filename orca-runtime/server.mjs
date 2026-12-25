@@ -6,7 +6,8 @@ import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure } from './native-detection.mjs';
+import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
+import { discoverQoderModels, parseQoderPatEnvFile } from './qoder-models.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
 const ORCAD_PORT = Number(process.env.ORCAD_PORT || 19477);
@@ -17,6 +18,7 @@ const ALLOW_INSECURE_LOCAL = process.env.ORCA_ALLOW_INSECURE_LOCAL === 'true';
 const MAX_SESSIONS = parsePositiveMillis(process.env.ORCA_MAX_SESSIONS, 200);
 const MISSING_ENTRY_POLLS = 5;
 const OPENCODE_BIN = process.env.OPENCODE_BIN || 'opencode';
+const QODERCLI_BIN = process.env.QODERCLI_BIN || 'qodercli';
 const ORCA_IDE_BIN = process.env.ORCA_IDE_BIN || 'orca-ide';
 const ORCA_PAIRING_ADDRESS = process.env.ORCA_PAIRING_ADDRESS || '';
 const CAPABILITIES_TTL_MS = parsePositiveMillis(process.env.ORCA_CAPABILITIES_TTL_MS, 60000);
@@ -35,6 +37,9 @@ const PROTECTED_ENDPOINTS = new Set(['/capabilities', '/pair', '/monitor']);
 const HOME_DIR = process.env.HOME || os.homedir();
 const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
+const QODER_PAT_ENV_FILE = process.env.ORCA_QODER_PAT_ENV_FILE
+  || path.join(HOME_DIR, '.qoder', '.pat_env');
+const QODER_LIST_MODELS_TIMEOUT_MS = parsePositiveMillis(process.env.ORCA_QODER_LIST_MODELS_TIMEOUT_MS, 8000);
 const ASKPASS_PATH = path.join(os.tmpdir(), 'aria-orca-git-askpass.sh');
 const MAX_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -124,10 +129,77 @@ function baseEnv() {
     LANG: process.env.LANG || 'C.UTF-8',
     TZ: process.env.TZ || 'UTC',
   };
-  for (const name of ['PLAYWRIGHT_BROWSERS_PATH', 'NODE_PATH', 'TMPDIR', 'SSL_CERT_FILE', 'ORCA_USER_DATA_PATH']) {
+  for (const name of ['PLAYWRIGHT_BROWSERS_PATH', 'NODE_PATH', 'TMPDIR', 'SSL_CERT_FILE', 'ORCA_USER_DATA_PATH', 'QODER_PERSONAL_ACCESS_TOKEN']) {
     if (process.env[name]) env[name] = process.env[name];
   }
   return env;
+}
+
+function shellSingleQuote(value) {
+  return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
+function writeQoderPatEnv(token) {
+  if (typeof token !== 'string' || token.length === 0) return false;
+  try {
+    const target = path.resolve(QODER_PAT_ENV_FILE);
+    if (target === WORKSPACES_ROOT || target.startsWith(WORKSPACES_ROOT + path.sep)) {
+      console.warn('[qoder] refusing to write the PAT env file inside a workspace');
+      return false;
+    }
+    const content = `export QODER_PERSONAL_ACCESS_TOKEN=${shellSingleQuote(token)}\n`;
+    try {
+      if (fs.readFileSync(target, 'utf8') === content) {
+        try { fs.chmodSync(target, 0o600); } catch { /* best-effort permission tightening */ }
+        return true;
+      }
+    } catch {
+      // missing or unreadable: fall through to the atomic write
+    }
+    const dir = path.dirname(target);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const temp = path.join(dir, `.pat_env.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+    try {
+      fs.writeFileSync(temp, content, { mode: 0o600 });
+      try { fs.chmodSync(temp, 0o600); } catch { /* best-effort permission tightening */ }
+      fs.renameSync(temp, target);
+    } catch (error) {
+      try { fs.rmSync(temp, { force: true }); } catch { /* already gone */ }
+      throw error;
+    }
+    return true;
+  } catch (error) {
+    console.warn(`[qoder] could not write PAT env file: ${error && error.code ? error.code : 'error'}`);
+    return false;
+  }
+}
+
+function readQoderPatToken() {
+  try {
+    const target = path.resolve(QODER_PAT_ENV_FILE);
+    const stat = fs.statSync(target);
+    if (!stat.isFile() || stat.size > 8192) return null;
+    return parseQoderPatEnvFile(fs.readFileSync(target, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function discoverQoderModelsFallback() {
+  const env = baseEnv();
+  const configured = typeof process.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+    && process.env.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
+    ? process.env.QODER_PERSONAL_ACCESS_TOKEN.trim()
+    : null;
+  const token = configured || readQoderPatToken();
+  if (token) env.QODER_PERSONAL_ACCESS_TOKEN = token;
+  return discoverQoderModels({
+    bin: QODERCLI_BIN,
+    env,
+    timeoutMs: QODER_LIST_MODELS_TIMEOUT_MS,
+    maxBuffer: 256 * 1024,
+    token,
+  });
 }
 
 function writeAskpassScript() {
@@ -142,6 +214,9 @@ function writeAskpassScript() {
   fs.writeFileSync(ASKPASS_PATH, script, { mode: 0o700 });
 }
 writeAskpassScript();
+if (process.env.QODER_PERSONAL_ACCESS_TOKEN) {
+  writeQoderPatEnv(process.env.QODER_PERSONAL_ACCESS_TOKEN);
+}
 
 function redactSecrets(text, secrets) {
   if (!text) return text;
@@ -676,6 +751,14 @@ async function collectModelsByAgent(agentIds, options = {}) {
       if (values.length > 0) modelsByAgent[agentId] = values[0];
     }
   }
+  if (agentIds.some((id) => String(id || '').trim().toLowerCase() === 'qoder')
+      && !agentHasModels(modelsByAgent, 'qoder')) {
+    const fallback = await discoverQoderModelsFallback();
+    modelsByAgent.qoder = fallback;
+    if (fallback.length > 0) {
+      anySuccess = true;
+    }
+  }
   if (anySuccess) {
     modelsCache = { data: modelsByAgent, at: Date.now() };
   }
@@ -1134,7 +1217,13 @@ function extractNativeUsage(data) {
 function applyNativeRead(session, state, readData) {
   if (!readData) return;
   const text = extractNativeReadText(readData);
-  if (text) session.outputText = redactSecrets(text, state.secrets || []);
+  if (text) {
+    session.rawOutputText = text;
+    session.outputText = redactSecrets(
+      extractAssistantOutputForAgent(session.agentId, text),
+      state.secrets || [],
+    );
+  }
   for (const entry of collectNativeToolEntries(readData)) {
     recordToolCall(state, session, {
       ...entry,
@@ -1144,6 +1233,14 @@ function applyNativeRead(session, state, readData) {
   }
   const usage = extractNativeUsage(readData);
   if (usage) session.tokenUsage = usage;
+}
+
+function isQoderAgent(agentId) {
+  return String(agentId || '').trim().toLowerCase() === 'qoder';
+}
+
+function extractAssistantOutputForAgent(agentId, text) {
+  return isQoderAgent(agentId) ? extractQoderAssistantOutput(text) : text;
 }
 
 function nativeStatusFromObjects(entry, readData) {
@@ -1342,7 +1439,7 @@ async function pollNativeSession(session, state, context) {
       if (readData) applyNativeRead(session, state, readData);
       session.updatedAt = new Date().toISOString();
 
-      const currentOutput = session.outputText || '';
+      const currentOutput = session.rawOutputText || session.outputText || '';
       const isOpenCode = String(agentId || '').trim().toLowerCase() === 'opencode';
       if (terminalOnly || isOpenCode) {
         const authError = detectTerminalAuthFailure(currentOutput, agentId);
@@ -1612,6 +1709,15 @@ function buildAgentEnv(providedEnv, secrets, uploadContext) {
     if (uploadContext.workflowRunId) env.ARIA_WORKFLOW_RUN_ID = uploadContext.workflowRunId;
     if (uploadContext.nodeRunId) env.ARIA_NODE_RUN_ID = uploadContext.nodeRunId;
   }
+  const qoderPat = typeof source.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+    && source.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
+    ? source.QODER_PERSONAL_ACCESS_TOKEN.trim()
+    : null;
+  if (qoderPat) env.QODER_PERSONAL_ACCESS_TOKEN = qoderPat;
+  if (env.QODER_PERSONAL_ACCESS_TOKEN
+      && !secrets.includes(env.QODER_PERSONAL_ACCESS_TOKEN)) {
+    secrets.push(env.QODER_PERSONAL_ACCESS_TOKEN);
+  }
   return env;
 }
 
@@ -1867,7 +1973,11 @@ function finalizeSession(session, state, code, signal, stderrText) {
     return;
   }
   const joined = state.textParts.join('\n');
-  session.outputText = redactSecrets(joined || state.rawTextLines.join('\n'), state.secrets || []);
+  const rawOutput = joined || state.rawTextLines.join('\n');
+  session.outputText = redactSecrets(
+    extractAssistantOutputForAgent(session.agentId, rawOutput),
+    state.secrets || [],
+  );
   if (state.usage) session.tokenUsage = state.usage;
   const errorText = (state.errors || []).map((entry, index, all) =>
     all.length > 1 ? `[error ${index + 1}] ${entry}` : entry).join('; ');
@@ -2005,6 +2115,7 @@ async function handleStartSession(req, res) {
     persistent,
     persistentFolder: persistent ? persistentFolder : null,
     mode: nativeMode ? 'orca-native' : 'opencode',
+    agentId: orcaAgentId || null,
     orcaSessionId: null,
     terminalMode: false,
     terminalHandle: null,
@@ -2024,6 +2135,9 @@ async function handleStartSession(req, res) {
   logSessionStart(session);
 
   const agentEnv = buildAgentEnv(body.env, state.secrets, { apiUrl, workflowRunId, nodeRunId });
+  if (agentEnv.QODER_PERSONAL_ACCESS_TOKEN) {
+    writeQoderPatEnv(agentEnv.QODER_PERSONAL_ACCESS_TOKEN);
+  }
   session.agentEnv = agentEnv;
   try {
     await ensureRepository(workspace, repoUrl, baseBranch, agentEnv, state.secrets);

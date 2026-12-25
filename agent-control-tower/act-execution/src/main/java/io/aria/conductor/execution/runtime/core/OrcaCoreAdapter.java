@@ -8,6 +8,7 @@ import io.aria.conductor.common.model.WorkflowNodeRun;
 import io.aria.conductor.common.repository.WorkflowNodeRunRepository;
 import io.aria.conductor.common.runtime.CoreIds;
 import io.aria.conductor.common.runtime.ExecutionMode;
+import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.git.GitTokenSource;
 import io.aria.conductor.execution.llm.LlmProperties;
 import io.aria.conductor.execution.mcp.registry.RemoteMcpForwardingResolver;
@@ -26,6 +27,7 @@ import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.time.Clock;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -57,6 +59,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
     private final ToolCallRepository toolCallRepository;
     private final WorkflowNodeRunRepository workflowNodeRuns;
     private final RemoteMcpForwardingResolver remoteMcpResolver;
+    private final CoreCredentialService coreCredentials;
     private final Clock clock;
     private final RunRepository runRepository;
     private final AtomicReference<HealthCache> healthCache = new AtomicReference<>();
@@ -105,6 +108,16 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
             WorkflowNodeRunRepository workflowNodeRuns, Clock clock,
             RemoteMcpForwardingResolver remoteMcpResolver, RunRepository runRepository) {
+        this(client, properties, llmProviders, llmProperties, gitTokenSource, toolCallRepository,
+                workflowNodeRuns, clock, remoteMcpResolver, runRepository, null);
+    }
+
+    public OrcaCoreAdapter(OrcaHttpClient client, OrcaProperties properties,
+            LlmProviderRepository llmProviders, LlmProperties llmProperties,
+            GitTokenSource gitTokenSource, ToolCallRepository toolCallRepository,
+            WorkflowNodeRunRepository workflowNodeRuns, Clock clock,
+            RemoteMcpForwardingResolver remoteMcpResolver, RunRepository runRepository,
+            CoreCredentialService coreCredentials) {
         this.client = Objects.requireNonNull(client, "client");
         this.properties = properties == null ? new OrcaProperties() : properties;
         this.llmProviders = llmProviders;
@@ -113,6 +126,7 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         this.toolCallRepository = toolCallRepository;
         this.workflowNodeRuns = workflowNodeRuns;
         this.remoteMcpResolver = remoteMcpResolver;
+        this.coreCredentials = coreCredentials;
         this.clock = clock == null ? Clock.systemUTC() : clock;
         this.runRepository = runRepository;
     }
@@ -163,7 +177,11 @@ public final class OrcaCoreAdapter implements CoreAdapter {
         Objects.requireNonNull(handle, "handle");
         Objects.requireNonNull(spec, "spec");
         OrcaHttpClient.LlmConfig llm = resolveLlm();
-        Map<String, String> env = OrcaHttpClient.gitEnv(resolveGitToken());
+        Map<String, String> env = new LinkedHashMap<>(OrcaHttpClient.gitEnv(resolveGitToken()));
+        String qoderToken = resolveQoderToken(spec, credentials);
+        if (qoderToken != null) {
+            env.put(CoreCredentialService.QODER_ENVIRONMENT_VARIABLE, qoderToken);
+        }
         String persistentFolder = persistentFolderFor(spec);
         String baseBranch = spec.settings() == null ? null
                 : blankToNull(spec.settings().workspaceBaseRef());
@@ -279,6 +297,38 @@ public final class OrcaCoreAdapter implements CoreAdapter {
             return token == null || token.isBlank() ? null : token.trim();
         } catch (RuntimeException e) {
             log.debug("Could not resolve the git credential for an Orca launch: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Resolves the optional Qoder personal access token for a launch: the frozen credential
+     * bundle wins, then the stored platform credential when the lookup service is wired.
+     * Unconfigured launches stay interactive-login capable instead of failing open().
+     */
+    private String resolveQoderToken(ExecutionSpec spec, SecretBundle credentials) {
+        boolean qoderAgent = "qoder".equalsIgnoreCase(blankToNull(spec.orcaAgentId()));
+        Map<String, String> credentialEnv = credentials == null ? Map.of() : credentials.environment();
+        boolean credentialHasPat = credentialEnv
+                .containsKey(CoreCredentialService.QODER_ENVIRONMENT_VARIABLE);
+        if (!qoderAgent && !credentialHasPat) {
+            return null;
+        }
+        String fromBundle = blankToNull(
+                credentialEnv.get(CoreCredentialService.QODER_ENVIRONMENT_VARIABLE));
+        if (fromBundle != null) {
+            return fromBundle;
+        }
+        if (coreCredentials == null) {
+            return null;
+        }
+        try {
+            return coreCredentials.tryResolveValue(CoreCredentialService.QODER_CORE_ID)
+                    .map(OrcaCoreAdapter::blankToNull)
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            log.debug("Could not resolve the stored Qoder credential for an Orca launch: {}",
+                    e.getMessage());
             return null;
         }
     }

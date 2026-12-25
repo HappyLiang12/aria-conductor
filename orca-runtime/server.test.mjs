@@ -80,6 +80,9 @@ function main() {
     }
     if (agent === 'qoder') {
       if (FLAGS.FAKE_QODER_MODELS === 'fail') fail('models boom');
+      if (FLAGS.FAKE_QODER_MODELS === 'empty') {
+        print({ ok: true, result: { agent: 'qoder', origin: 'probe', models: [] } });
+      }
       print({ ok: true, result: { agent: 'qoder', origin: 'probe', models: [{ id: 'qoder-efficient' }] } });
     }
     print({ ok: true, result: { agent, origin: 'probe', models: [{ id: 'oc-model-1' }] } });
@@ -137,6 +140,9 @@ function main() {
     fail('not found');
   }
   if (args[0] === 'agent' && args[1] === 'launch') {
+    if (process.env.QODER_PERSONAL_ACCESS_TOKEN) {
+      try { fs.writeFileSync(path.join(__FAKE_STATE__, 'qoder-pat-env'), '1'); } catch {}
+    }
     const worktree = valueAfter('--worktree');
     if (!validWorktreeSelector(worktree)) {
       failJson('invalid_argument', 'worktree requires a selector prefix');
@@ -277,7 +283,7 @@ if (args[0] === '--version') {
   process.stdout.write('99.0.0\\n');
   process.exit(0);
 }
-const report = { args };
+const report = { args, hasQoderPat: Boolean(process.env.QODER_PERSONAL_ACCESS_TOKEN) };
 try {
   const file = path.resolve(process.cwd(), '.aria-run-env.json');
   const raw = fs.readFileSync(file, 'utf8');
@@ -289,6 +295,23 @@ try {
 if (args.includes('stay-alive')) {
   setInterval(() => {}, 1000);
   return;
+}
+if (args.includes('emit-qoder-pat')) {
+  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || 'missing-pat';
+  process.stdout.write(JSON.stringify({ type: 'text', text: 'leaked ' + pat }) + '\\n');
+  process.stdout.write(JSON.stringify({
+    type: 'tool',
+    toolName: 'bash',
+    arguments: { command: 'echo ' + pat },
+    result: 'result ' + pat,
+    status: 'completed',
+  }) + '\\n');
+  process.exit(0);
+}
+if (args.includes('fail-qoder-pat')) {
+  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || 'missing-pat';
+  process.stderr.write('failure ' + pat + '\\n');
+  process.exit(1);
 }
 if (args.includes('emit-secret-events')) {
   process.stdout.write(JSON.stringify({
@@ -305,6 +328,36 @@ if (args.includes('emit-secret-events')) {
   process.exit(0);
 }
 process.stdout.write(JSON.stringify({ type: 'text', text: JSON.stringify(report) }) + '\\n');
+process.exit(0);
+`;
+
+const FAKE_QODERCLI = `#!/usr/bin/env node
+const fs = require('fs');
+
+const FLAGS = __FAKE_FLAGS__;
+const args = process.argv.slice(2);
+const logFile = __FAKE_QODERCLI_LOG__;
+if (logFile) {
+  fs.appendFileSync(logFile, JSON.stringify({
+    args,
+    hasPat: Boolean(process.env.QODER_PERSONAL_ACCESS_TOKEN),
+  }) + '\\n');
+}
+if (FLAGS.FAKE_QODERCLI_HANG === '1') {
+  setTimeout(() => {}, 60000);
+  return;
+}
+if (FLAGS.FAKE_QODERCLI_FAIL === '1') {
+  process.stderr.write('qodercli list models failed\\n');
+  process.exit(1);
+}
+if (args[0] === '--list-models') {
+  const out = FLAGS.FAKE_QODERCLI_OUTPUT !== undefined
+    ? FLAGS.FAKE_QODERCLI_OUTPUT
+    : 'qoder-efficient\\nqoder-performance\\n';
+  process.stdout.write(out);
+  process.exit(0);
+}
 process.exit(0);
 `;
 
@@ -356,11 +409,16 @@ async function startRuntime(t, options = {}) {
     if (key.startsWith('FAKE_')) fakeFlags[key] = value;
   }
   const fakeOrcaIde = FAKE_ORCA_IDE
-    .replace('__FAKE_FLAGS__', () => JSON.stringify(fakeFlags))
-    .replace('__FAKE_LOG__', () => JSON.stringify(logPath))
-    .replace('__FAKE_STATE__', () => JSON.stringify(stateDir));
+    .replaceAll('__FAKE_FLAGS__', () => JSON.stringify(fakeFlags))
+    .replaceAll('__FAKE_LOG__', () => JSON.stringify(logPath))
+    .replaceAll('__FAKE_STATE__', () => JSON.stringify(stateDir));
   fs.writeFileSync(path.join(fakeBin, 'orca-ide'), fakeOrcaIde, { mode: 0o755 });
   fs.writeFileSync(path.join(fakeBin, 'opencode'), FAKE_OPENCODE, { mode: 0o755 });
+  const qoderCliLogPath = path.join(root, 'fake-qodercli.log');
+  const fakeQoderCli = FAKE_QODERCLI
+    .replaceAll('__FAKE_FLAGS__', () => JSON.stringify(fakeFlags))
+    .replaceAll('__FAKE_QODERCLI_LOG__', () => JSON.stringify(qoderCliLogPath));
+  fs.writeFileSync(path.join(fakeBin, 'qodercli'), fakeQoderCli, { mode: 0o755 });
 
   const port = await freePort();
   const token = options.token === undefined ? 'bridge-secret' : options.token;
@@ -373,6 +431,7 @@ async function startRuntime(t, options = {}) {
     ORCA_RUNTIME_CONFIG: runtimeConfig,
     ORCA_IDE_BIN: path.join(fakeBin, 'orca-ide'),
     OPENCODE_BIN: path.join(fakeBin, 'opencode'),
+    QODERCLI_BIN: path.join(fakeBin, 'qodercli'),
     ORCA_BRIDGE_TOKEN: token,
     ORCA_NATIVE_POLL_MS: '25',
     FAKE_ORCA_LOG: logPath,
@@ -441,6 +500,14 @@ async function startRuntime(t, options = {}) {
       .map((line) => JSON.parse(line));
   };
 
+  const readQoderCliLog = () => {
+    if (!fs.existsSync(qoderCliLogPath)) return [];
+    return fs.readFileSync(qoderCliLogPath, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim() !== '')
+      .map((line) => JSON.parse(line));
+  };
+
   const workspaceFor = (runId, persistentFolder) => persistentFolder
     ? path.join(workspacesRoot, persistentFolder)
     : path.join(workspacesRoot, 'runs', runId);
@@ -453,8 +520,10 @@ async function startRuntime(t, options = {}) {
     home,
     stateDir,
     logPath,
+    qoderCliLogPath,
     request,
     readLog,
+    readQoderCliLog,
     workspaceFor,
     child,
     logs: () => ({ stdout, stderr }),
@@ -2011,4 +2080,320 @@ test('detectQoderTrustPrompt ignores quoted or prose mentions of trust folder', 
   assert.equal(detectQoderTrustPrompt('The UI shows "Trust folder" in the docs', 'qoder'), false);
   assert.equal(detectQoderTrustPrompt('Trust folder', 'qoder'), true);
   assert.equal(detectQoderTrustPrompt('Do you trust the files in this folder?', 'qoder'), true);
+});
+
+test('extractQoderAssistantOutput returns clean replies and strips TUI chrome, ANSI, logo, tips, footer and composer', async () => {
+  const { extractQoderAssistantOutput } = await import('./native-detection.mjs');
+  assert.equal(typeof extractQoderAssistantOutput, 'function');
+  assert.equal(extractQoderAssistantOutput(QODER_SCREEN_TRANSCRIPT), 'PROBE-SCREEN-OK-1234');
+
+  const ESC = String.fromCharCode(27);
+  const multiline = [
+    `${ESC}[1m   ██████   Qoder CLI v1.2.2${ESC}[0m`,
+    '   ██      ██  Tips for getting started',
+    'Tips for getting started',
+    'Qoder CLI v1.2.2',
+    '╭─ Tips for getting started ─╮',
+    '│ 1. Use AGENTS.md files    │',
+    '╰───────────────────────────╯',
+    '> Prompt text',
+    'Thinking',
+    '│ hidden thinking line',
+    `${ESC}[32m  ▪ First line${ESC}[0m`,
+    '  second line',
+    '    third line',
+    '',
+    '▪ Second reply',
+    '  still second',
+    '? for shortcuts',
+    'esc to interrupt',
+    'ctrl+p commands',
+    '↑/↓ navigate · Enter select · Esc back',
+    'YOLO Shift+Tab to Auto Mode    23 skills',
+    'DeepSeek-Flash (DeepSeek) Model · Max · 1M context · ctx ░░░░ 2% · /tmp/run',
+    '*   Type your message or @path/to/file',
+    'Type your message or @path/to/file',
+  ].join('\n');
+  assert.equal(
+    extractQoderAssistantOutput(multiline),
+    'First line\nsecond line\nthird line\n\nSecond reply\nstill second',
+  );
+
+  const flushed = '▪ alone\n? for shortcuts\nafter chrome is ignored';
+  assert.equal(extractQoderAssistantOutput(flushed), 'alone');
+
+  const raw = `${ESC}[31mno qoder reply here${ESC}[0m`;
+  assert.equal(extractQoderAssistantOutput(raw), raw);
+  assert.equal(extractQoderAssistantOutput('plain text\nsecond line'), 'plain text\nsecond line');
+  assert.equal(extractQoderAssistantOutput(''), '');
+  assert.equal(extractQoderAssistantOutput(null), '');
+  assert.equal(extractQoderAssistantOutput(undefined), '');
+  assert.equal(extractQoderAssistantOutput(123), '');
+  assert.equal(extractQoderAssistantOutput({ text: '▪ reply' }), '');
+});
+
+test('GET /capabilities falls back to qodercli --list-models when orca-ide reports no qoder models', async (t) => {
+  const ESC = String.fromCharCode(27);
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_QODER_MODELS: 'empty',
+      FAKE_QODERCLI_OUTPUT: `${ESC}[32mQoder CLI v1.2.5${ESC}[0m\nAvailable models:\n╭─ Tips ─╮\nqoder-efficient\nqoder-efficient\nqoder-performance\n`,
+    },
+  });
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.json.modelsByAgent.qoder, [
+    { id: 'qoder-efficient', label: 'qoder-efficient' },
+    { id: 'qoder-performance', label: 'qoder-performance' },
+  ]);
+  assert.equal(response.text.includes('Tips'), false);
+  const calls = runtime.readQoderCliLog();
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, ['--list-models']);
+});
+
+test('GET /capabilities does not invoke the qodercli fallback when orca-ide returns qoder models', async (t) => {
+  const runtime = await startRuntime(t);
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.json.modelsByAgent.qoder, [{ id: 'qoder-efficient' }]);
+  assert.equal(runtime.readQoderCliLog().length, 0);
+});
+
+test('GET /capabilities returns empty qoder models when the qodercli fallback fails or times out', async (t) => {
+  const failing = await startRuntime(t, {
+    env: { FAKE_QODER_MODELS: 'empty', FAKE_QODERCLI_FAIL: '1' },
+  });
+  const failed = await failing.request('GET', '/capabilities');
+  assert.equal(failed.status, 200);
+  assert.deepEqual(failed.json.modelsByAgent.qoder, []);
+  assert.equal(failing.readQoderCliLog().length, 1);
+
+  const hanging = await startRuntime(t, {
+    env: {
+      FAKE_QODER_MODELS: 'empty',
+      FAKE_QODERCLI_HANG: '1',
+      ORCA_QODER_LIST_MODELS_TIMEOUT_MS: '250',
+    },
+  });
+  const startedAt = Date.now();
+  const timedOut = await hanging.request('GET', '/capabilities');
+  assert.equal(timedOut.status, 200);
+  assert.deepEqual(timedOut.json.modelsByAgent.qoder, []);
+  assert.ok(Date.now() - startedAt < 4000, 'fallback must be bounded by its timeout');
+});
+
+test('qoder model fallback uses the .pat_env token and keeps the exec function injectable', async (t) => {
+  const q = String.fromCharCode(39);
+  const bs = String.fromCharCode(92);
+  const quotePat = (value) => q + String(value).split(q).join(q + bs + q + q) + q;
+  const token = "qoder'pat-file-1234";
+  const runtime = await startRuntime(t, { env: { FAKE_QODER_MODELS: 'empty' } });
+  const qoderDir = path.join(runtime.home, '.qoder');
+  fs.mkdirSync(qoderDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(qoderDir, '.pat_env'),
+    `export QODER_PERSONAL_ACCESS_TOKEN=${quotePat(token)}\n`,
+    { mode: 0o600 },
+  );
+  const response = await runtime.request('GET', '/capabilities');
+  assert.equal(response.status, 200);
+  assert.equal(response.text.includes(token), false);
+  const calls = runtime.readQoderCliLog();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].hasPat, true);
+
+  const { discoverQoderModels } = await import('./qoder-models.mjs');
+  const execCalls = [];
+  const execOk = (bin, args, options, callback) => {
+    execCalls.push({ bin, args, options });
+    callback(null, '\u001b[36mQoder CLI\u001b[0m\nAvailable models:\nmodel-a\nmodel-a\nmodel-b\n', '');
+  };
+  const models = await discoverQoderModels({
+    bin: 'qodercli', env: { PATH: '/usr/bin' }, timeoutMs: 8000, maxBuffer: 4096, token: null, exec: execOk,
+  });
+  assert.deepEqual(models, [
+    { id: 'model-a', label: 'model-a' },
+    { id: 'model-b', label: 'model-b' },
+  ]);
+  assert.equal(execCalls.length, 1);
+  assert.equal(execCalls[0].bin, 'qodercli');
+  assert.deepEqual(execCalls[0].args, ['--list-models']);
+  assert.equal(execCalls[0].options.timeout <= 8000, true);
+
+  const failedModels = await discoverQoderModels({
+    bin: 'qodercli', env: {}, timeoutMs: 8000, maxBuffer: 4096, token: null,
+    exec: (bin, args, options, callback) => callback(new Error('boom'), '', ''),
+  });
+  assert.deepEqual(failedModels, []);
+  const thrownModels = await discoverQoderModels({
+    bin: 'qodercli', env: {}, timeoutMs: 8000, maxBuffer: 4096, token: null,
+    exec: () => { throw new Error('sync boom'); },
+  });
+  assert.deepEqual(thrownModels, []);
+  const secretModels = await discoverQoderModels({
+    bin: 'qodercli', env: {}, timeoutMs: 8000, maxBuffer: 4096, token: 'secret-token-1234',
+    exec: (bin, args, options, callback) => callback(null, 'secret-token-1234\nmodel-c\n', ''),
+  });
+  assert.deepEqual(secretModels, [{ id: 'model-c', label: 'model-c' }]);
+});
+
+test('Qoder PAT is forwarded to the agent env, written to a 0600 .pat_env file and redacted from responses', async (t) => {
+  const q = String.fromCharCode(39);
+  const bs = String.fromCharCode(92);
+  const quotePat = (value) => q + String(value).split(q).join(q + bs + q + q) + q;
+  const pat = "pat'secret-value-1234";
+  const runtime = await startRuntime(t);
+  const runId = 'run-qoder-pat-env';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'hello',
+    env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'pat env session completion');
+  const report = JSON.parse(finished.outputText);
+  assert.equal(report.hasQoderPat, true);
+  assert.equal(finished.outputText.includes(pat), false);
+
+  const patFile = path.join(runtime.home, '.qoder', '.pat_env');
+  assert.equal(fs.existsSync(patFile), true);
+  assert.equal(
+    fs.readFileSync(patFile, 'utf8'),
+    `export QODER_PERSONAL_ACCESS_TOKEN=${quotePat(pat)}\n`,
+  );
+  assert.equal(fs.statSync(patFile).mode & 0o777, 0o600);
+
+  const logs = runtime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(pat), false);
+});
+
+test('Qoder PAT is redacted from session outputText, toolCalls, errors and server logs', async (t) => {
+  const pat = 'qoder-pat-redact-1234';
+  const runtime = await startRuntime(t);
+  const leakRun = 'run-qoder-pat-leak';
+  await runtime.request('POST', '/api/v1/sessions', {
+    runId: leakRun, prompt: 'emit-qoder-pat', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+  });
+  const leaked = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${leakRun}`);
+    return response.json && response.json.status === 'COMPLETED' ? response : null;
+  }, 8000, 'pat leak session completion');
+  assert.equal(leaked.text.includes(pat), false);
+  assert.match(leaked.json.outputText, /\[REDACTED\]/);
+  assert.equal(leaked.json.toolCalls.length, 1);
+  assert.match(String(leaked.json.toolCalls[0].arguments), /\[REDACTED\]/);
+  assert.match(String(leaked.json.toolCalls[0].result), /\[REDACTED\]/);
+
+  const failRun = 'run-qoder-pat-fail';
+  await runtime.request('POST', '/api/v1/sessions', {
+    runId: failRun, prompt: 'fail-qoder-pat', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+  });
+  const failed = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${failRun}`);
+    return response.json && response.json.status === 'FAILED' ? response : null;
+  }, 8000, 'pat fail session');
+  assert.equal(failed.text.includes(pat), false);
+  assert.match(failed.json.errorMessage, /\[REDACTED\]/);
+
+  const logs = runtime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(pat), false);
+});
+
+test('native qoder launch receives QODER_PERSONAL_ACCESS_TOKEN in the agent env', async (t) => {
+  const pat = 'qoder-native-pat-1234';
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-pat',
+      FAKE_NATIVE_COMPLETE_AFTER: '2',
+      FAKE_AGENT_ID: 'qoder',
+    },
+  });
+  const runId = 'run-qoder-native-pat';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId, prompt: 'qoder task', orcaAgentId: 'qoder', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+  });
+  assert.equal(started.status, 202);
+  await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder pat native completion');
+  assert.equal(fs.existsSync(path.join(runtime.stateDir, 'qoder-pat-env')), true);
+  const patFile = path.join(runtime.home, '.qoder', '.pat_env');
+  assert.equal(fs.statSync(patFile).mode & 0o777, 0o600);
+  assert.equal(fs.readFileSync(patFile, 'utf8').includes(pat), true);
+});
+
+test('container QODER_PERSONAL_ACCESS_TOKEN is passed through baseEnv and redacted', async (t) => {
+  const pat = 'qoder-container-pat-1234';
+  const runtime = await startRuntime(t, { env: { QODER_PERSONAL_ACCESS_TOKEN: pat } });
+  const runId = 'run-qoder-container-pat';
+  await runtime.request('POST', '/api/v1/sessions', { runId, prompt: 'hello' });
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response : null;
+  }, 8000, 'container pat completion');
+  assert.equal(finished.text.includes(pat), false);
+  assert.equal(JSON.parse(finished.json.outputText).hasQoderPat, true);
+  const logs = runtime.logs();
+  assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(pat), false);
+});
+
+test('native qoder TUI exposes only the clean assistant reply in the session output', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-clean',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_SCREEN_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-clean';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'Output exactly PROBE-SCREEN-OK-1234 and nothing else.',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder clean output finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.equal(finished.outputText, 'PROBE-SCREEN-OK-1234');
+});
+
+test('native qoder clean output still redacts the PAT after extraction', async (t) => {
+  const pat = 'qoder-clean-pat-1234';
+  const transcript = [
+    '> output the token',
+    `▪ echo ${pat}`,
+    '? for shortcuts',
+  ].join('\n');
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-clean-pat',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([transcript]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-clean-pat';
+  await runtime.request('POST', '/api/v1/sessions', {
+    runId, prompt: 'qoder task', orcaAgentId: 'qoder', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+  });
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response : null;
+  }, 8000, 'qoder clean pat finish');
+  assert.equal(finished.json.outputText, 'echo [REDACTED]');
+  assert.equal(finished.text.includes(pat), false);
 });

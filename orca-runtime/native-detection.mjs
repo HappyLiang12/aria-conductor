@@ -13,6 +13,14 @@ const QODER_TRUST_FOLDER_RE = /^(?:[^\p{L}\p{N}"'`>]*\s*)?(?:\d+\.\s*)?trust fol
 const QODER_RESPONSE_LINE_RE = /^\s*▪\s+\S/;
 const QODER_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|\besc\s+to\s+interrupt\b|^\s*(?:thinking|working|generating|running)\b|\b(?:thinking|working|generating|running)\s*(?:…|\.\.\.)/i;
 
+const ANSI_ESCAPE_RE = /(?:\u001b\][^\u0007]*(?:\u0007|\u001b\\))|(?:\u001b\[[0-?]*[ -/]*[@-~])/g;
+const QODER_CHROME_RE = /[╭╮╰╯│─█▀▄]/u;
+const QODER_LOGO_RE = /^(?:Qoder CLI\b|Tips for getting started\b)/i;
+const QODER_SHORTCUT_RE = /\?\s*for shortcuts|\besc\s+to\s+interrupt\b|\bctrl\s*\+|[↑↓]\s*\/\s*[↑↓]/iu;
+const QODER_STATUS_RE = /\bYOLO\b|Shift\+Tab to Auto Mode|\bModel\s*·|\bctx\b|Signed in Personal Access Token/iu;
+const QODER_COMPOSER_RE = /^\s*>\s*\S|^\s*>\s*$|^\s*\*\s+Type your message\b|^\s*Type your message or @path\/to\/file\b/iu;
+const QODER_THINKING_RE = /^Thinking$/i;
+
 export function detectTerminalAuthFailure(text) {
   if (!hasTerminalAuthBanner(text)) return null;
   return 'Qoder CLI is not authenticated (Not Login Please Auth). Sign in to qodercli inside the Orca runtime before launching.';
@@ -67,4 +75,53 @@ export function detectQoderTurnComplete(text, agentId) {
     if (QODER_ACTIVE_RE.test(lines[i])) return false;
   }
   return true;
+}
+
+function isQoderChromeLine(line) {
+  const trimmed = line.trim();
+  return QODER_CHROME_RE.test(line)
+    || QODER_LOGO_RE.test(trimmed)
+    || QODER_SHORTCUT_RE.test(trimmed)
+    || QODER_STATUS_RE.test(trimmed)
+    || QODER_COMPOSER_RE.test(line)
+    || QODER_THINKING_RE.test(trimmed);
+}
+
+export function extractQoderAssistantOutput(text) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  const cleaned = text.replace(ANSI_ESCAPE_RE, '');
+  const replies = [];
+  let current = null;
+  const flush = () => {
+    if (current) {
+      replies.push(current.join('\n'));
+      current = null;
+    }
+  };
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine.replace(/\s+$/, '');
+    if (current) {
+      if (!line.trim()) {
+        flush();
+        continue;
+      }
+      if (QODER_RESPONSE_LINE_RE.test(line)) {
+        flush();
+        current = [line.replace(/^\s*▪\s+/u, '').trim()];
+        continue;
+      }
+      if (isQoderChromeLine(line)) {
+        flush();
+        continue;
+      }
+      current.push(line.trim());
+      continue;
+    }
+    if (QODER_RESPONSE_LINE_RE.test(line)) {
+      current = [line.replace(/^\s*▪\s+/u, '').trim()];
+    }
+  }
+  flush();
+  if (replies.length === 0) return text;
+  return replies.join('\n\n');
 }

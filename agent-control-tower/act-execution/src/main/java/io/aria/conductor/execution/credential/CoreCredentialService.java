@@ -12,6 +12,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Plain credential store for core launches. The run binding freezes the
@@ -33,9 +34,9 @@ public class CoreCredentialService {
 
     /**
      * Stable marker that tells a rejected saved credential from a transport failure (T53 F3).
-     * The Qoder bridge exits on {@code E_AUTH_REQUIRED} at {@code session/new}, so the
-     * control-secret handshake only ever sees a closed port; the run failure text carries this
-     * marker when the run-owned core log shows that rejection, and the credential view names it
+     * Under the current Orca/qodercli runtime, an unauthenticated qodercli answers
+     * {@code Not Login Please Auth} (auth rejected); the run failure text carries this marker
+     * when the run-owned core output shows that rejection, and the credential view names it
      * as the symptom a save cannot pre-empt. It is one constant so the two surfaces cannot drift.
      * Additive only: the REST error envelope's closed {@code errorType} set is untouched.
      */
@@ -74,6 +75,35 @@ public class CoreCredentialService {
                                 + " already works here.",
                         "RUNTIME_CREDENTIAL_NOT_CONFIGURED", ErrorSurface.LLM_PROVIDERS));
         return new SecretBundle(credentialRef, Map.of(row.getEnvironmentVariable(), row.getValue()));
+    }
+
+    /**
+     * Non-throwing lookup for launch paths where the credential is optional: returns the
+     * stored value for a supported core, or empty when unconfigured, blank, unsupported or
+     * unreadable. Never throws and never logs the value.
+     */
+    public Optional<String> tryResolveValue(String coreId) {
+        if (coreId == null || coreId.isBlank() || !QODER_CORE_ID.equals(coreId)) {
+            return Optional.empty();
+        }
+        try {
+            return credentials.findById(coreId)
+                    .map(CoreCredential::getValue)
+                    .map(String::trim)
+                    .filter(value -> !value.isBlank());
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /** Non-throwing variant of {@link #resolve(String)} for optional launch credentials. */
+    public Optional<SecretBundle> tryResolve(String credentialRef) {
+        if (credentialRef == null || credentialRef.isBlank()) {
+            return Optional.empty();
+        }
+        return tryResolveValue(coreIdOf(credentialRef))
+                .map(value -> new SecretBundle(credentialRef,
+                        Map.of(QODER_ENVIRONMENT_VARIABLE, value)));
     }
 
     public MaskedMetadata put(String coreId, String value) {

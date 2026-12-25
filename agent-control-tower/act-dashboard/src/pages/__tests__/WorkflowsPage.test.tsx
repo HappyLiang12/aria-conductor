@@ -59,6 +59,19 @@ vi.mock('../../api/approvals', () => approvalsApi);
 const mockApproveApproval = approvalsApi.approveApproval as Mock;
 const mockRejectApproval = approvalsApi.rejectApproval as Mock;
 
+const agentsApi = vi.hoisted(() => ({
+  listAgents: vi.fn(),
+}));
+
+vi.mock('../../api/agents', () => agentsApi);
+
+const mockListAgents = agentsApi.listAgents as Mock;
+
+const LIVE_AGENTS = [
+  { id: 'agent-live', name: 'Live Agent', role: 'engineer' },
+  { id: 'agent-reviewer', name: 'Reviewer', role: 'reviewer' },
+];
+
 const ACTIVE_DEF: WorkflowDefinition = {
   id: 'def-active',
   slug: 'quote-to-order',
@@ -250,6 +263,7 @@ function runRow(runId: string) {
 describe('WorkflowsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListAgents.mockResolvedValue(LIVE_AGENTS);
     mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
     mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
     mockListRuns.mockResolvedValue([RUN]);
@@ -615,6 +629,7 @@ const WAITING_NO_APPROVAL_DETAIL: WorkflowRunDetail = {
 describe('WorkflowsPage gate approval in the node inspector', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListAgents.mockResolvedValue(LIVE_AGENTS);
     mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
     mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
     mockListRuns.mockResolvedValue([WAITING_RUN]);
@@ -701,5 +716,215 @@ describe('WorkflowsPage gate approval in the node inspector', () => {
     expect(within(inspector).queryByLabelText('Decision note')).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     expect(within(inspector).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+  });
+});
+
+describe('WorkflowsPage guided workflow builder', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListAgents.mockResolvedValue(LIVE_AGENTS);
+    mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
+    mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
+    mockListRuns.mockResolvedValue([RUN]);
+    mockGetRunDetail.mockResolvedValue(DETAIL);
+    mockValidateYaml.mockResolvedValue({ valid: true, errors: [] });
+    mockCreateDefinition.mockResolvedValue(DRAFT_DEF);
+  });
+
+  async function openNewBuilder() {
+    renderPage();
+    await screen.findByText('Quote to Order');
+    await userEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    return screen.findByRole('dialog', { name: 'New workflow' });
+  }
+
+  it('defaults new workflows to Guided Steps populated with real live agents', async () => {
+    const dialog = await openNewBuilder();
+
+    const guided = within(dialog).getByTestId('workflow-editor-tab-guided');
+    const yamlTab = within(dialog).getByTestId('workflow-editor-tab-yaml');
+    expect(guided).toHaveAttribute('role', 'tab');
+    expect(yamlTab).toHaveAttribute('role', 'tab');
+    expect(guided).toHaveAttribute('aria-selected', 'true');
+    expect(yamlTab).toHaveAttribute('aria-selected', 'false');
+    expect(within(dialog).getByRole('tablist')).toBeInTheDocument();
+
+    expect(within(dialog).getByRole('button', { name: 'Dev Review Pipeline' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Research & Report' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Blank Step' })).toBeInTheDocument();
+
+    const agentSelect = await within(dialog).findByLabelText('Step 1 agent');
+    expect(agentSelect).toHaveValue('agent-live');
+    expect(within(agentSelect).getByRole('option', { name: 'Live Agent' })).toBeInTheDocument();
+    expect(within(agentSelect).getByRole('option', { name: 'Reviewer' })).toBeInTheDocument();
+    expect(within(agentSelect).queryByRole('option', { name: /pa-specialist/i })).not.toBeInTheDocument();
+  });
+
+  it('switches templates, adds/reorders/removes steps and keeps YAML in sync', async () => {
+    const dialog = await openNewBuilder();
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Research & Report' }));
+    expect(await within(dialog).findByLabelText('Step 1 agent')).toHaveValue('agent-live');
+    expect(within(dialog).getByLabelText('Step 2 kind')).toHaveValue('REPORT');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Add step' }));
+    const stepThree = within(dialog).getByTestId('workflow-step-2');
+    await userEvent.selectOptions(within(stepThree).getByLabelText('Step 3 kind'), 'GATE');
+    await userEvent.type(await within(stepThree).findByLabelText('Step 3 question'), 'Approve the report?');
+    await userEvent.selectOptions(within(stepThree).getByLabelText('Step 3 mode'), 'DECISION');
+
+    await userEvent.click(within(stepThree).getByRole('button', { name: 'Move up' }));
+
+    await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-yaml'));
+    const yamlTextarea = within(dialog).getByLabelText('Definition YAML') as HTMLTextAreaElement;
+    const yaml = yamlTextarea.value;
+    expect(yaml).toContain('question: "Approve the report?"');
+    expect(yaml).toContain('mode: DECISION');
+    expect(yaml.indexOf('id: step-3')).toBeGreaterThan(-1);
+    expect(yaml.indexOf('id: step-3')).toBeLessThan(yaml.indexOf('id: report'));
+
+    await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-guided'));
+    expect(await within(dialog).findByTestId('workflow-editor-tab-guided'))
+      .toHaveAttribute('aria-selected', 'true');
+
+    const middleCard = within(dialog).getByTestId('workflow-step-1');
+    await userEvent.click(within(middleCard).getByRole('button', { name: 'Remove' }));
+    expect(within(dialog).queryByTestId('workflow-step-2')).not.toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-yaml'));
+    const afterRemove = (within(dialog).getByLabelText('Definition YAML') as HTMLTextAreaElement).value;
+    expect(afterRemove).not.toContain('id: step-3');
+    expect(afterRemove).toContain('id: report');
+  });
+
+  it('keeps slug, name and category synced both ways with the YAML header', async () => {
+    const dialog = await openNewBuilder();
+
+    await userEvent.type(within(dialog).getByLabelText('Slug'), 'dev-flow');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Dev Flow');
+    await userEvent.selectOptions(within(dialog).getByLabelText('Category'), 'DEV');
+
+    await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-yaml'));
+    const yamlTextarea = within(dialog).getByLabelText('Definition YAML') as HTMLTextAreaElement;
+    expect(yamlTextarea.value).toContain('slug: dev-flow');
+    expect(yamlTextarea.value).toContain('name: Dev Flow');
+    expect(yamlTextarea.value).toContain('category: DEV');
+
+    const rawYaml = `slug: raw-slug
+name: Raw Name
+category: HOMELAB
+entry: step-1
+inputs:
+  - name: request
+    type: STRING
+    required: true
+nodes:
+  - id: step-1
+    kind: AGENT
+    agent: agent-live
+    prompt: "Handle {{inputs.request}}"
+    next: END
+`;
+    fireEvent.change(yamlTextarea, { target: { value: rawYaml } });
+
+    expect(within(dialog).getByLabelText('Slug')).toHaveValue('raw-slug');
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('Raw Name');
+    expect(within(dialog).getByLabelText('Category')).toHaveValue('HOMELAB');
+  });
+
+  it('shows an inline reason next to disabled Create draft / Publish buttons', async () => {
+    const dialog = await openNewBuilder();
+
+    const create = within(dialog).getByRole('button', { name: 'Create draft' });
+    const publish = within(dialog).getByRole('button', { name: 'Publish' });
+    expect(create).toBeDisabled();
+    expect(publish).toBeDisabled();
+    expect(within(dialog).getByTestId('workflow-submit-disabled-reason'))
+      .toHaveTextContent('Enter a slug and name to continue');
+
+    await userEvent.type(within(dialog).getByLabelText('Slug'), 'my-flow');
+    expect(within(dialog).getByTestId('workflow-submit-disabled-reason'))
+      .toHaveTextContent('Enter a name to continue');
+
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'My Flow');
+    expect(within(dialog).queryByTestId('workflow-submit-disabled-reason')).not.toBeInTheDocument();
+    expect(create).toBeEnabled();
+  });
+
+  it('stays in YAML mode and shows a notice for advanced non-linear YAML', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+    await userEvent.click(screen.getByRole('button', { name: 'Inspect YAML' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Inspect quote-to-order' });
+
+    expect(within(dialog).getByTestId('workflow-editor-tab-yaml')).toHaveAttribute('aria-selected', 'true');
+    await userEvent.click(within(dialog).getByTestId('workflow-editor-tab-guided'));
+    expect(within(dialog).getByTestId('workflow-editor-tab-yaml')).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).getByTestId('workflow-guided-notice')).toHaveTextContent(/advanced features/i);
+  });
+});
+
+describe('WorkflowsPage pending decision banner', () => {
+  const PROMPT_DETAIL: WorkflowRunDetail = {
+    ...WAITING_DETAIL,
+    nodeRuns: [
+      NODE_RUNS[0],
+      {
+        ...WAITING_GATE_NODE,
+        inputsSnapshotJson: JSON.stringify({ prompt: 'Approve the release?' }),
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListAgents.mockResolvedValue(LIVE_AGENTS);
+    mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
+    mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
+    mockListRuns.mockResolvedValue([WAITING_RUN]);
+    mockGetRunDetail.mockResolvedValue(PROMPT_DETAIL);
+    mockApproveApproval.mockResolvedValue({
+      approvalId: 'approval-gate-1',
+      approved: true,
+      status: 'processed',
+    });
+    mockRejectApproval.mockResolvedValue({
+      approvalId: 'approval-gate-1',
+      approved: false,
+      status: 'processed',
+    });
+  });
+
+  it('shows the Pending Decision banner at the top and approves without selecting a DAG node', async () => {
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    const inspector = await screen.findByTestId('workflow-run-inspector');
+    const banner = await within(inspector).findByTestId('pending-decision-banner');
+    expect(within(banner).getByText('Pending Decision')).toBeInTheDocument();
+    expect(within(banner).getByText('Approve the release?')).toBeInTheDocument();
+    expect(within(banner).getByRole('link', { name: 'Open in Decision Queue' }))
+      .toHaveAttribute('href', '/');
+
+    const dag = await within(inspector).findByTestId('workflow-dag');
+    expect(banner.compareDocumentPosition(dag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await userEvent.type(within(banner).getByLabelText('Decision note'), 'Ship it');
+    await userEvent.click(within(banner).getByRole('button', { name: 'Approve' }));
+    await waitFor(() => expect(mockApproveApproval).toHaveBeenCalledWith('approval-gate-1', 'Ship it'));
+  });
+
+  it('rejects from the banner and falls back to the node id when no prompt is present', async () => {
+    mockGetRunDetail.mockResolvedValue(WAITING_NO_APPROVAL_DETAIL);
+    renderPage();
+    await userEvent.click(await runRow('run-1'));
+
+    const banner = await screen.findByTestId('pending-decision-banner');
+    expect(within(banner).getByTestId('pending-decision-prompt')).toHaveTextContent('review');
+    expect(within(banner).getByText(/loaded separately/i)).toBeInTheDocument();
+    expect(within(banner).getByRole('link', { name: 'Open in Decision Queue' }))
+      .toHaveAttribute('href', '/');
+    expect(within(banner).queryByLabelText('Decision note')).not.toBeInTheDocument();
+    expect(within(banner).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
   });
 });

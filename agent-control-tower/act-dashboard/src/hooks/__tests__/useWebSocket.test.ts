@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { StrictMode } from 'react';
 import { renderHook, act } from '@testing-library/react';
 import { useWebSocket } from '../useWebSocket';
 
@@ -341,6 +342,76 @@ describe('useWebSocket', () => {
         ws.onmessage?.({ data: frame('MESSAGE', {}, JSON.stringify({ type: 'run.completed', payload: {} })) });
       });
       expect(result.current.lastMessage?.type).toBe('run.completed');
+    });
+  });
+
+  describe('shared single socket per URL', () => {
+    it('re-adopts the connecting socket on a mount -> unmount -> mount remount', () => {
+      const first = renderHook(() => useWebSocket('ws://t/ws'));
+      const ws = lastSocket();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+
+      first.unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.CONNECTING);
+      expect(FakeWebSocket.instances).toHaveLength(1);
+
+      const second = renderHook(() => useWebSocket('ws://t/ws'));
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      expect(lastSocket()).toBe(ws);
+
+      handshake(ws);
+      expect(second.result.current.isConnected).toBe(true);
+
+      second.unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+      act(() => {
+        vi.advanceTimersByTime(60000);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    it('opens only one socket under React StrictMode double-mount', () => {
+      const { result, unmount } = renderHook(
+        () => useWebSocket('ws://t/ws'),
+        { wrapper: StrictMode },
+      );
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      const ws = lastSocket();
+
+      handshake(ws);
+      expect(result.current.isConnected).toBe(true);
+
+      unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+      act(() => {
+        vi.advanceTimersByTime(60000);
+      });
+      expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    it('shares one socket across concurrent mounts of the same URL', () => {
+      const first = renderHook(() => useWebSocket('ws://t/ws'));
+      const second = renderHook(() => useWebSocket('ws://t/ws'));
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      const ws = lastSocket();
+
+      handshake(ws);
+      expect(first.result.current.isConnected).toBe(true);
+      expect(second.result.current.isConnected).toBe(true);
+
+      act(() => {
+        ws.onmessage?.({
+          data: frame('MESSAGE', {}, JSON.stringify({ type: 'run.progress', payload: { seq: 1 } })),
+        });
+      });
+      expect(first.result.current.lastMessage?.type).toBe('run.progress');
+      expect(second.result.current.lastMessage?.type).toBe('run.progress');
+
+      first.unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.OPEN);
+      second.unmount();
+      expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+      expect(FakeWebSocket.instances).toHaveLength(1);
     });
   });
 });

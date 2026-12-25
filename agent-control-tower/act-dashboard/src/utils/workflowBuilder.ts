@@ -2,6 +2,13 @@ import type { WorkflowCategory, WorkflowValidationResult } from '../api/dynamicW
 
 export type BuilderStepKind = 'AGENT' | 'GATE' | 'REPORT';
 export type WorkflowTemplateId = 'dev-review' | 'research-report' | 'blank';
+export type GateMode = 'APPROVE_REJECT' | 'SELECT_OPTION' | 'INPUT_FORM';
+
+export const GATE_MODES: readonly GateMode[] = [
+  'APPROVE_REJECT',
+  'SELECT_OPTION',
+  'INPUT_FORM',
+];
 
 export interface WorkflowBuilderHeader {
   slug: string;
@@ -17,6 +24,8 @@ export interface WorkflowBuilderStep {
   question?: string;
   mode?: string;
   title?: string;
+  report?: string;
+  /** Legacy field kept for reading older drafts; never serialized. */
   template?: string;
 }
 
@@ -46,6 +55,14 @@ export const WORKFLOW_STARTER_TEMPLATES: WorkflowStarterTemplate[] = [
 
 const WORKFLOW_CATEGORIES: WorkflowCategory[] = ['PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
 const FALLBACK_AGENT = 'default-agent';
+export const DEFAULT_REPORT_SLUG = 'research-report';
+
+export function normalizeGateMode(value: string | undefined): GateMode {
+  const raw = (value ?? '').trim().toUpperCase();
+  if (raw === 'SELECT_OPTION' || raw === 'DECISION') return 'SELECT_OPTION';
+  if (raw === 'INPUT_FORM') return 'INPUT_FORM';
+  return 'APPROVE_REJECT';
+}
 
 function resolvedAgent(value: string | undefined, defaultAgent?: string): string {
   return value?.trim() || defaultAgent?.trim() || FALLBACK_AGENT;
@@ -65,7 +82,7 @@ function templateSteps(templateId: WorkflowTemplateId, agent: string): WorkflowB
           id: 'review',
           kind: 'GATE',
           question: 'Approve the implementation?',
-          mode: 'APPROVAL',
+          mode: 'APPROVE_REJECT',
         },
         {
           id: 'finalize',
@@ -86,7 +103,7 @@ function templateSteps(templateId: WorkflowTemplateId, agent: string): WorkflowB
           id: 'report',
           kind: 'REPORT',
           title: 'Research Report',
-          template: '<h1>Research Report</h1><p>{{inputs.request}}</p>',
+          report: 'research-report',
         },
       ];
     case 'blank':
@@ -164,13 +181,13 @@ export function compileWorkflowYaml(
       lines.push(`    prompt: ${quoteYamlString(step.prompt ?? '')}`);
     } else if (step.kind === 'GATE') {
       const question = step.question ?? step.prompt ?? 'Approve this step?';
-      const mode = step.mode?.trim() || 'APPROVAL';
-      lines.push(`    question: ${quoteYamlString(question)}`);
       lines.push(`    prompt: ${quoteYamlString(question)}`);
-      lines.push(`    mode: ${yamlToken(mode)}`);
+      lines.push('    gate:');
+      lines.push(`      mode: ${normalizeGateMode(step.mode)}`);
     } else if (step.kind === 'REPORT') {
+      const report = step.report?.trim() || DEFAULT_REPORT_SLUG;
       lines.push(`    title: ${quoteYamlString(step.title ?? 'Report')}`);
-      lines.push(`    template: ${quoteYamlString(step.template ?? '')}`);
+      lines.push(`    report: ${quoteYamlString(report)}`);
     }
     lines.push(`    next: ${yamlToken(next)}`);
   });
@@ -434,19 +451,25 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
         });
       } else if (kind === 'GATE') {
         const gate = isMapping(raw.gate) ? raw.gate : {};
-        const prompt = stringField(raw.prompt);
-        const question = stringField(raw.question) ?? prompt ?? stringField(gate.question) ?? '';
-        const mode = stringField(raw.mode) ?? stringField(gate.mode) ?? 'APPROVAL';
-        const step: WorkflowBuilderStep = { id, kind: 'GATE', question, mode };
-        if (prompt !== undefined) step.prompt = prompt;
-        steps.push(step);
+        const prompt = stringField(raw.prompt)
+          ?? stringField(raw.question)
+          ?? stringField(gate.prompt)
+          ?? stringField(gate.question)
+          ?? '';
+        const mode = normalizeGateMode(
+          stringField(gate.mode) ?? stringField(raw.mode),
+        );
+        steps.push({ id, kind: 'GATE', question: prompt, prompt, mode });
       } else if (kind === 'REPORT') {
+        const report = stringField(raw.report)
+          ?? stringField(raw.prompt)
+          ?? stringField(raw.template)
+          ?? DEFAULT_REPORT_SLUG;
         steps.push({
           id,
           kind: 'REPORT',
           title: stringField(raw.title) ?? '',
-          template: stringField(raw.template) ?? stringField(raw.prompt)
-            ?? stringField(raw.report) ?? '',
+          report,
         });
       } else {
         return null;

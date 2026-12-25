@@ -47,7 +47,7 @@ describe('workflow starter templates', () => {
     expect(research.map((step) => step.kind)).toEqual(['AGENT', 'REPORT']);
     expect(research[0].agent).toBe('agent-live');
     expect(research[1].title).toBeTruthy();
-    expect(research[1].template).toBeTruthy();
+    expect(research[1].report).toBe('research-report');
 
     const blank = createTemplateSteps('blank', 'agent-live');
     expect(blank).toHaveLength(1);
@@ -68,7 +68,7 @@ describe('compileWorkflowYaml', () => {
     const steps: WorkflowBuilderStep[] = [
       { id: 'research', kind: 'AGENT', agent: 'agent-a', prompt: 'Research {{inputs.request}}' },
       { id: 'review', kind: 'GATE', question: 'Approve?', mode: 'APPROVAL' },
-      { id: 'report', kind: 'REPORT', title: 'Summary', template: '<h1>Done</h1>' },
+      { id: 'report', kind: 'REPORT', title: 'Summary', report: 'my-summary' },
     ];
     const yaml = compileWorkflowYaml(HEADER, steps, 'fallback-agent');
 
@@ -89,15 +89,41 @@ describe('compileWorkflowYaml', () => {
 
     expect(yaml).toContain('- id: review');
     expect(yaml).toContain('kind: GATE');
-    expect(yaml).toContain('question: "Approve?"');
-    expect(yaml).toContain('mode: APPROVAL');
+    expect(yaml).toContain('prompt: "Approve?"');
+    expect(yaml).toContain('    gate:\n      mode: APPROVE_REJECT');
     expect(yaml).toContain('next: report');
+    expect(yaml).not.toContain('question:');
+    expect(yaml).not.toMatch(/^\s{4}mode:/m);
+    expect(yaml).not.toContain('mode: APPROVAL');
 
     expect(yaml).toContain('- id: report');
     expect(yaml).toContain('kind: REPORT');
     expect(yaml).toContain('title: "Summary"');
-    expect(yaml).toContain('template: "<h1>Done</h1>"');
+    expect(yaml).toContain('report: "my-summary"');
+    expect(yaml).not.toContain('template:');
     expect(yaml).toContain('next: END');
+  });
+
+  it('supports every backend gate mode and defaults a report slug', () => {
+    for (const [input, expected] of [
+      ['APPROVE_REJECT', 'APPROVE_REJECT'],
+      ['SELECT_OPTION', 'SELECT_OPTION'],
+      ['INPUT_FORM', 'INPUT_FORM'],
+      ['APPROVAL', 'APPROVE_REJECT'],
+    ] as const) {
+      const yaml = compileWorkflowYaml(HEADER, [
+        { id: 'gate', kind: 'GATE', question: 'Choose', mode: input },
+      ], 'agent-a');
+      expect(yaml).toContain(`      mode: ${expected}`);
+      expect(yaml).not.toContain('question:');
+      expect(yaml).not.toMatch(/^\s{4}mode:/m);
+    }
+
+    const reportYaml = compileWorkflowYaml(HEADER, [
+      { id: 'report', kind: 'REPORT', title: 'Report' },
+    ], 'agent-a');
+    expect(reportYaml).toContain('report: "research-report"');
+    expect(reportYaml).not.toContain('template:');
   });
 
   it('escapes backslashes and double quotes in compiled YAML strings', () => {
@@ -175,14 +201,52 @@ describe('parseLinearWorkflowToSteps', () => {
   it('round-trips a compiled linear workflow', () => {
     const steps: WorkflowBuilderStep[] = [
       { id: 'research', kind: 'AGENT', agent: 'agent-a', prompt: 'Say "hi"' },
-      { id: 'review', kind: 'GATE', question: 'Approve?', mode: 'REVIEW' },
-      { id: 'report', kind: 'REPORT', title: 'Summary', template: '<p>Done</p>' },
+      { id: 'review', kind: 'GATE', question: 'Approve?', mode: 'SELECT_OPTION' },
+      { id: 'report', kind: 'REPORT', title: 'Summary', report: 'summary' },
     ];
-    const parsed = parseLinearWorkflowToSteps(compileWorkflowYaml(HEADER, steps, 'agent-a'));
+    const yaml = compileWorkflowYaml(HEADER, steps, 'agent-a');
+    const parsed = parseLinearWorkflowToSteps(yaml);
     expect(parsed).toEqual([
       { id: 'research', kind: 'AGENT', agent: 'agent-a', prompt: 'Say "hi"' },
-      { id: 'review', kind: 'GATE', question: 'Approve?', prompt: 'Approve?', mode: 'REVIEW' },
-      { id: 'report', kind: 'REPORT', title: 'Summary', template: '<p>Done</p>' },
+      {
+        id: 'review',
+        kind: 'GATE',
+        question: 'Approve?',
+        prompt: 'Approve?',
+        mode: 'SELECT_OPTION',
+      },
+      { id: 'report', kind: 'REPORT', title: 'Summary', report: 'summary' },
+    ]);
+    expect(compileWorkflowYaml(HEADER, parsed ?? [], 'agent-a')).toBe(yaml);
+  });
+
+  it('parses nested gate mode, node prompt and report fields from YAML', () => {
+    const yaml = `slug: direct
+name: Direct
+category: CUSTOM
+entry: review
+nodes:
+  - id: review
+    kind: GATE
+    prompt: "Ship it?"
+    gate:
+      mode: APPROVE_REJECT
+    next: report
+  - id: report
+    kind: REPORT
+    title: "Ship report"
+    report: "ship-report"
+    next: END
+`;
+    expect(parseLinearWorkflowToSteps(yaml)).toEqual([
+      {
+        id: 'review',
+        kind: 'GATE',
+        question: 'Ship it?',
+        prompt: 'Ship it?',
+        mode: 'APPROVE_REJECT',
+      },
+      { id: 'report', kind: 'REPORT', title: 'Ship report', report: 'ship-report' },
     ]);
   });
 

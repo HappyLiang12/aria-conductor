@@ -19,11 +19,14 @@ import type {
   WorkflowValidationResult,
 } from '../../api/dynamicWorkflows';
 import {
+  DEFAULT_REPORT_SLUG,
+  GATE_MODES,
   WORKFLOW_STARTER_TEMPLATES,
   compileWorkflowYaml,
   createTemplateSteps,
   extractYamlHeader,
   getSubmitDisabledReason,
+  normalizeGateMode,
   parseLinearWorkflowToSteps,
   syncYamlHeader,
   type BuilderStepKind,
@@ -54,7 +57,7 @@ export interface WorkflowDefinitionEditorProps {
 }
 
 const CATEGORIES: WorkflowCategory[] = ['PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
-const GATE_MODE_OPTIONS = ['APPROVAL', 'DECISION', 'REVIEW'];
+const GATE_MODE_OPTIONS = GATE_MODES;
 
 /**
  * Authoring drawer for one YAML revision: validate the pasted document against
@@ -233,14 +236,14 @@ export function WorkflowDefinitionEditor({
         id: current.id,
         kind: 'GATE',
         question: current.question ?? current.prompt ?? 'Approve this step?',
-        mode: current.mode ?? 'APPROVAL',
+        mode: normalizeGateMode(current.mode),
       };
     } else {
       next = {
         id: current.id,
         kind: 'REPORT',
         title: current.title ?? 'Report',
-        template: current.template ?? '',
+        report: current.report ?? DEFAULT_REPORT_SLUG,
       };
     }
     commitSteps(steps.map((step, stepIndex) => (stepIndex === index ? next : step)));
@@ -364,7 +367,7 @@ export function WorkflowDefinitionEditor({
         {steps.map((step, index) => {
           const agentValue = step.agent?.trim() || defaultAgent;
           const agentKnown = agents.some((agent) => agent.id === agentValue);
-          const modeValue = step.mode?.trim() || 'APPROVAL';
+          const modeValue = normalizeGateMode(step.mode);
           const modeKnown = GATE_MODE_OPTIONS.includes(modeValue);
           return (
             <li
@@ -502,15 +505,14 @@ export function WorkflowDefinitionEditor({
                         />
                       )}
                     </Field>
-                    <Field label={`Step ${index + 1} template`}>
+                    <Field label={`Step ${index + 1} report`}>
                       {(control) => (
-                        <Textarea
+                        <Input
                           {...control}
-                          rows={2}
-                          value={step.template ?? ''}
+                          value={step.report ?? ''}
                           readOnly={readOnly}
-                          placeholder="<h1>{{inputs.request}}</h1>"
-                          onChange={(event) => updateStep(index, { template: event.target.value })}
+                          placeholder={DEFAULT_REPORT_SLUG}
+                          onChange={(event) => updateStep(index, { report: event.target.value })}
                         />
                       )}
                     </Field>

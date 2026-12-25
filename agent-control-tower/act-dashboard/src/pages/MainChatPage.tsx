@@ -134,6 +134,32 @@ function historyRows(messages: readonly MessageState[]): ChatHistoryRow[] {
 
 /** The persisted row's tool-call marker; the sidebar parser reads the same prefix. */
 const TOOL_CALL_PREFIX = 'tool_call:';
+const FAILED_RUN_FALLBACK = 'Run failed — check Operations or provider settings.';
+const FAILED_TURN_PREFIX = '回合執行失敗：';
+
+function failureCause(source: unknown): string {
+  if (typeof source === 'string') return source.trim();
+  if (!source || typeof source !== 'object') return '';
+  const record = source as Record<string, unknown>;
+  for (const key of ['reason', 'message', 'error']) {
+    const value = record[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+/**
+ * A failed run with no output must still say something inside the assistant
+ * reply bubble instead of rendering empty: prefer the run's own error message,
+ * then the shared plain-language fallback.
+ */
+export function failedRunReplyText(source?: unknown): string {
+  let cause = failureCause(source);
+  if (cause.startsWith(FAILED_TURN_PREFIX)) {
+    cause = cause.slice(FAILED_TURN_PREFIX.length).trim();
+  }
+  return cause ? `Run failed — ${cause}` : FAILED_RUN_FALLBACK;
+}
 const FAILED_TOOL_STATUS = new Set(['FAILED', 'DENIED']);
 const RUNNING_TOOL_STATUS = new Set(['PENDING', 'EXECUTING']);
 
@@ -227,7 +253,15 @@ export function toSeedMessages(entries: TimelineEntry[]): ThreadMessageLike[] {
     createdAt: new Date(entry.timestamp),
     isError: entry.error === true,
     runId: entry.runId,
-    parts: [{ type: 'text', text: entry.content ?? '' }],
+    parts: [{
+      type: 'text',
+      text: entry.error
+        ? failedRunReplyText(
+            entry.content?.trim()
+            || (entry as TimelineEntry & { errorMessage?: unknown }).errorMessage,
+          )
+        : (entry.content ?? ''),
+    }],
   });
 
   entries.forEach((entry, index) => {
@@ -775,6 +809,9 @@ export default function MainChatPage() {
     (targetId, text, history, callbacks, signal, options) => {
       // A new turn is not a stopped one: the close-tail check must start clear.
       cancelledRef.current = false;
+      // Whether this turn produced any assistant reply yet. A failed run with
+      // empty output must still render its error inside the reply bubble.
+      let sawReply = false;
       const skillId = options?.skillId ?? pendingSkillIdRef.current ?? undefined;
       // Consumed by this turn only; a refused send must not leak the skill on.
       pendingSkillIdRef.current = null;
@@ -792,12 +829,25 @@ export default function MainChatPage() {
             callbacks.onThinking?.(runId);
           },
           onMessage: (content) => {
+            if (content.trim()) sawReply = true;
             setFinalReceived(true);
             callbacks.onMessage?.(content);
           },
           onDone: (data) => {
+            const done = data as (typeof data & { error?: unknown }) | undefined;
+            if (!sawReply && typeof done?.error === 'string' && done.error.trim()) {
+              sawReply = true;
+              callbacks.onMessage?.(failedRunReplyText(done.error));
+            }
             if (data?.conversationId) adoptRef.current(data.conversationId);
             callbacks.onDone?.(data);
+          },
+          onError: (errorDetail) => {
+            if (!sawReply) {
+              sawReply = true;
+              callbacks.onMessage?.(failedRunReplyText(errorDetail));
+            }
+            callbacks.onError?.(errorDetail);
           },
         },
         signal,

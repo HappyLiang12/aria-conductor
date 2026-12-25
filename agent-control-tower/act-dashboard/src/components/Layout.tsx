@@ -144,7 +144,7 @@ export function Layout() {
             <MobileNav />
             <ConnectionBanner />
           </div>
-          <div className={`content min-w-0 max-w-full overflow-x-clip${fullHeightChat ? '' : ' pb-24'}`}>
+          <div className={`content min-w-0 max-w-full overflow-x-clip${fullHeightChat ? '' : ' pb-20'}`}>
             <Outlet />
           </div>
         </SidebarInset>

@@ -147,14 +147,14 @@ describe('Layout shell', () => {
     renderShell();
     await screen.findByText('page body');
 
-    expect(document.querySelector('.content')).toHaveClass('pb-24');
+    expect(document.querySelector('.content')).toHaveClass('pb-20');
   });
 
   it('does not add document scroll padding to the full-height Aria chat', async () => {
     renderShell(vi.fn(() => ({ unsubscribe: vi.fn() })), '/aria');
     await screen.findByText('aria body');
 
-    expect(document.querySelector('.content')).not.toHaveClass('pb-24');
+    expect(document.querySelector('.content')).not.toHaveClass('pb-20');
   });
 
   it('subscribes to ambient events exactly once', async () => {

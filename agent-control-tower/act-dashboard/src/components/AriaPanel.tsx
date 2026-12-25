@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { streamMessage } from '../api/aria';
 import type { MemoryProposalSignal, StreamError } from '../api/aria';
 import { listApprovals, getApproval } from '../api/approvals';
@@ -937,6 +937,8 @@ export function AriaPanel() {
   const closePanel = useCallback(() => setOpen(false), []);
 
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const onMainChat = pathname === '/aria';
   const openMainChat = useCallback(() => {
     setOpen(false);
     navigate(conversationId ? `/aria?conversationId=${encodeURIComponent(conversationId)}` : '/aria');
@@ -1553,7 +1555,7 @@ export function AriaPanel() {
 
   return (
     <>
-      <AriaFab open={open} onToggle={togglePanel} />
+      {!onMainChat && <AriaFab open={open} onToggle={togglePanel} />}
 
       {open && (
         <section

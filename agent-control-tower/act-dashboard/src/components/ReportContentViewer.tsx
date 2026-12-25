@@ -1,4 +1,4 @@
-import { MarkdownViewer } from './MarkdownViewer';
+import { HtmlViewer, MarkdownViewer } from './MarkdownViewer';
 
 interface Props {
   content?: string;
@@ -13,6 +13,17 @@ interface Props {
 //    instead of showing raw `##` / `-` symbols.
 function looksLikeHtmlDocument(content: string): boolean {
   return /<!doctype\s+html|<\s*html[\s>]|<\s*body[\s>]/i.test(content);
+}
+
+/**
+ * A workflow REPORT node's prompt is sanitized HTML written as a fragment
+ * (`<h1>…</h1><p>…</p><div>…</div>`) with no document wrapper. Treat a leading
+ * structural block tag as HTML so its markup renders instead of showing as
+ * escaped markdown text; prose markdown stays on the markdown path.
+ */
+function looksLikeHtmlFragment(content: string): boolean {
+  return /^<(?:h[1-6]|p|div|section|article|table|ul|ol|dl|blockquote|pre|header|footer|main|figure|hr)\b/i
+    .test(content.trim());
 }
 
 /**
@@ -53,6 +64,8 @@ export function extractCleanHtml(content: string): string {
  */
 export function ReportContentViewer({ content, title }: Props) {
   const body = extractCleanHtml(content ?? '');
+  const isDocument = looksLikeHtmlDocument(body);
+  const isFragment = !isDocument && looksLikeHtmlFragment(body);
 
   return (
     <div
@@ -61,7 +74,7 @@ export function ReportContentViewer({ content, title }: Props) {
       role="region"
       aria-label="Report body (read-only)"
     >
-      {looksLikeHtmlDocument(body) ? (
+      {isDocument ? (
         <iframe
           className="report-frame block h-[560px] w-full max-w-full rounded-lg border-0 bg-background"
           title={title}
@@ -70,7 +83,11 @@ export function ReportContentViewer({ content, title }: Props) {
         />
       ) : (
         <div className="report-markdown-body h-[560px] max-w-full min-w-0 overflow-auto rounded-lg bg-card p-6 text-sm leading-relaxed text-card-foreground">
-          <MarkdownViewer content={body || '_Loading report…_'} />
+          {isFragment ? (
+            <HtmlViewer content={body} />
+          ) : (
+            <MarkdownViewer content={body || '_Loading report…_'} />
+          )}
         </div>
       )}
     </div>

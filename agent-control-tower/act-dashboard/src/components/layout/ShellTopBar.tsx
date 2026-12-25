@@ -202,7 +202,7 @@ export function ShellTopBar() {
           ? 'no probes'
           : providersFailed && providers === undefined
             ? 'health unknown'
-            : 'checking cores…';
+            : 'checking…';
   // M1 (live QA): Configure → LLM Providers said "No LLM providers configured"
   // under a header that said "2 of 2 Providers Healthy". Both were true, but
   // they count different inventories, so the badge now names its own and points

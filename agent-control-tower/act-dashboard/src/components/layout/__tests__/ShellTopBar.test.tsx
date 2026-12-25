@@ -129,6 +129,13 @@ describe('ShellTopBar health signals', () => {
     expect(document.body.textContent).not.toContain('Agent cores healthy');
   });
 
+  it('uses the short cold-load compact label below 2xl', async () => {
+    mockedGetAdkProviderHealth.mockReturnValue(pendingProbe());
+    renderShellTopBar();
+    expect(await screen.findByText('checking…')).toBeInTheDocument();
+    expect(screen.queryByText('checking cores…')).not.toBeInTheDocument();
+  });
+
   it('claims neither health nor failure while the provider list is still pending', async () => {
     mockedListAdkProviders.mockReturnValue(new Promise<AdkProviderInfo[]>(() => {}));
     mockedGetAdkProviderHealth.mockReturnValue(pendingProbe());

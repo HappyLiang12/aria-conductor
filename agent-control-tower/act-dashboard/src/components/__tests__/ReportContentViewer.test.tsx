@@ -31,6 +31,24 @@ describe('ReportContentViewer', () => {
     expect(frame?.getAttribute('srcDoc')).toContain('Weekly Report');
   });
 
+  it('renders a sanitized HTML fragment as real headings and paragraphs', () => {
+    const fragment =
+      '<h1>Research Report</h1><p>Key findings from the research step.</p>' +
+      '<div><script>window.__reportX = 1</script><p>Detail</p></div>';
+    const { container } = render(
+      <ReportContentViewer content={fragment} title="Research Report" />,
+    );
+
+    expect(container.querySelector('h1')?.textContent).toBe('Research Report');
+    expect(container.querySelectorAll('p')).toHaveLength(2);
+    expect(container.querySelector('.spec-review-markdown div p')?.textContent).toBe('Detail');
+    // Real elements, not escaped angle-bracket text.
+    expect(container.textContent).not.toContain('<h1>');
+    expect(container.textContent).not.toContain('<p>');
+    expect(container.textContent).not.toContain('<div>');
+    expect(container.querySelector('script')).toBeNull();
+  });
+
   it('strips a prose preamble and fence, rendering only the embedded HTML document', () => {
     const content =
       'Sure, here is the report you asked for:\n\n```html\n' +

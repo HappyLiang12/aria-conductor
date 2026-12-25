@@ -545,7 +545,7 @@ export default function KanbanBoard() {
               screens, five from lg up — so the DONE lane never clips off the
               right edge at 1280px; the outer scroller still handles narrow
               viewports and every column can shrink (min-w-0). */}
-          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3' : 'grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5'}>
+          <div className={narrow ? 'kanban-mobile-list flex min-w-0 flex-col gap-3 max-[768px]:pb-16' : 'grid min-w-0 grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5'}>
             {visibleColumns.map((col) => {
               const columnItems = grouped[col.key] ?? [];
               // REVIEW is a decision lane: only cards with an open ask need a

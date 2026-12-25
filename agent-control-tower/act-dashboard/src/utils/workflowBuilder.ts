@@ -188,8 +188,6 @@ export function compileWorkflowYaml(
       lines.push('    routes:');
       lines.push("      - when: decision == 'APPROVED'");
       lines.push(`        goto: ${yamlToken(next)}`);
-      lines.push("      - when: decision == 'REJECTED'");
-      lines.push('        goto: END');
     } else if (step.kind === 'REPORT') {
       const report = step.report?.trim() || DEFAULT_REPORT_SLUG;
       lines.push(`    title: ${quoteYamlString(step.title ?? 'Report')}`);
@@ -494,8 +492,8 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
                 ? (stringField((rawNodes[rawIndex + 1] as Record<string, unknown>).id) ?? '').trim()
                 : '')
               : 'END';
-            if (!targets.APPROVED || !targets.REJECTED) return null;
-            if (targets.REJECTED.toUpperCase() !== 'END') return null;
+            if (!targets.APPROVED) return null;
+            if (targets.REJECTED !== undefined && targets.REJECTED.toUpperCase() !== 'END') return null;
             if (targets.APPROVED !== expectedNext) return null;
             const nodeNext = (stringField(raw.next) ?? '').trim();
             if (nodeNext !== expectedNext) return null;

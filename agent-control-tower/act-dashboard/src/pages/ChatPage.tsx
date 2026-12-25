@@ -17,6 +17,7 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { apiErrorMessage } from '../api/operatorSession';
 import { formatTimestamp } from '../utils/formatTime';
+import { sortByRecentActivity } from '../utils/conversationOrder';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import type { Run, Agent, SessionTrajectory } from '../types';
 
@@ -212,13 +213,15 @@ export default function ChatPage() {
 
   const filteredThreads = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return threads;
-    return threads.filter(
-      (t) =>
-        t.title.toLowerCase().includes(q) ||
-        t.participants.join(' ').toLowerCase().includes(q) ||
-        t.lastMessage.toLowerCase().includes(q),
-    );
+    const matched = !q
+      ? threads
+      : threads.filter(
+          (t) =>
+            t.title.toLowerCase().includes(q) ||
+            t.participants.join(' ').toLowerCase().includes(q) ||
+            t.lastMessage.toLowerCase().includes(q),
+        );
+    return sortByRecentActivity(matched);
   }, [threads, search]);
 
   // Auto-select first thread once data arrives

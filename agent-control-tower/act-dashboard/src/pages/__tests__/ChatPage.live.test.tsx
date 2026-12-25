@@ -98,4 +98,20 @@ describe('ChatPage WS live updates (S4)', () => {
     expect(spy.mock.calls.filter((c) => JSON.stringify(c[0]?.queryKey) === JSON.stringify(['runs'])))
       .toHaveLength(0);
   });
+
+  it('orders the thread list newest-first by last activity', async () => {
+    runsData = [
+      { ...run('r-old', 'COMPLETED'), createdAt: '2026-08-01T06:00:00Z', completedAt: '2026-08-01T07:00:00Z' },
+      { ...run('r-bad', 'COMPLETED'), createdAt: 'not-a-date', completedAt: null },
+      { ...run('r-new', 'COMPLETED'), createdAt: '2026-08-03T06:00:00Z', completedAt: '2026-08-03T07:00:00Z' },
+      { ...run('r-mid', 'COMPLETED'), createdAt: '2026-08-02T06:00:00Z', completedAt: null },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    ui(qc);
+
+    await waitFor(() => expect(document.querySelectorAll('[data-thread-id]')).toHaveLength(4));
+    const ids = Array.from(document.querySelectorAll('[data-thread-id]'))
+      .map((node) => node.getAttribute('data-thread-id'));
+    expect(ids).toEqual(['r-new', 'r-mid', 'r-old', 'r-bad']);
+  });
 });

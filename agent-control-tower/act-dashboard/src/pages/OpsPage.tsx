@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
@@ -28,6 +29,7 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardHeader } from '../components/ui/card';
+import { Input } from '../components/ui/input';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
 import { sanitizeTechnicalText } from '../utils/reference';
 import type { Approval, Run, ActivityEvent, Agent, RunStatus } from '../types';
@@ -144,6 +146,33 @@ function approvalKindOf(reason: string | null | undefined): { label: string; bad
   return { label: 'Action', badge: 'border-border bg-muted text-muted-foreground' };
 }
 
+const APPROVAL_PROMPT_MAX = 160;
+
+function firstMeaningfulLine(markdown: string | null | undefined): string | null {
+  if (!markdown) return null;
+  for (const raw of markdown.split(/\r?\n/)) {
+    const cleaned = raw.replace(/^\s*#+\s*/, '').replace(/\s+#+\s*$/, '').trim();
+    if (cleaned) return cleaned;
+  }
+  return null;
+}
+
+function truncatePrompt(text: string, max = APPROVAL_PROMPT_MAX): string {
+  if (text.length <= max) return text;
+  return `${text.slice(0, max - 1)}…`;
+}
+
+/** Gate question/prompt from the richest metadata the ask carries. */
+function approvalPromptOf(approval: Approval): string | null {
+  const contextLine = firstMeaningfulLine(approval.contextMd);
+  if (contextLine) return truncatePrompt(sanitizeTechnicalText(contextLine));
+  const content = approval.content?.trim();
+  if (content) return truncatePrompt(sanitizeTechnicalText(content));
+  const reason = approval.reason?.trim();
+  if (reason) return truncatePrompt(sanitizeTechnicalText(reason));
+  return null;
+}
+
 /** Dot paint for one activity event; text carries the same meaning beside it. */
 function eventDotOf(eventType: string): string {
   const t = eventType.toLowerCase();
@@ -170,6 +199,7 @@ export default function OpsPage() {
   const [now, setNow] = useState<Date>(new Date());
   const [toast, setToast] = useState<{ kind: 'ok' | 'info' | 'err'; msg: string } | null>(null);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
 
   // Heartbeat for "generated at" + relative timestamps.
   useEffect(() => {
@@ -229,7 +259,7 @@ export default function OpsPage() {
 
   /* ---------- Mutations ---------- */
   const approveM = useMutation({
-    mutationFn: (id: string) => approveApproval(id),
+    mutationFn: ({ id, note }: { id: string; note?: string }) => approveApproval(id, note),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['ops', 'approvals'] });
       setToast({ kind: 'ok', msg: 'Approval granted — agent unblocked.' });
@@ -240,13 +270,13 @@ export default function OpsPage() {
   });
 
   const rejectM = useMutation({
-    mutationFn: (id: string) => rejectApproval(id),
+    mutationFn: ({ id, note }: { id: string; note?: string }) => rejectApproval(id, note),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['ops', 'approvals'] });
-      setToast({ kind: 'ok', msg: 'Approval denied.' });
+      setToast({ kind: 'ok', msg: 'Approval rejected.' });
     },
     onError: (err: unknown) => {
-      setToast({ kind: 'err', msg: sanitizeTechnicalText(apiErrorMessage(err, 'Deny failed.')) });
+      setToast({ kind: 'err', msg: sanitizeTechnicalText(apiErrorMessage(err, 'Reject failed.')) });
     },
   });
 
@@ -446,8 +476,11 @@ export default function OpsPage() {
                     {pending.map((a, idx) => {
                       const approvalRun = runMap.get(a.runId);
                       const requester = approvalRun ? agentMap.get(approvalRun.agentId) ?? null : null;
+                      const runId = a.runId?.trim() ? a.runId.trim() : null;
                       const kind = approvalKindOf(a.reason);
                       const permission = nativePermissionOf(a);
+                      const prompt = permission ? null : approvalPromptOf(a);
+                      const note = decisionNotes[a.id] ?? '';
                       const ageMs = Date.now() - new Date(a.requestedAt).getTime();
                       const stale = ageMs > 5 * 60_000;
                       const busy = approveM.isPending || rejectM.isPending;
@@ -482,8 +515,8 @@ export default function OpsPage() {
                           <div className="break-words wrap-anywhere text-[14px] leading-[22px] font-semibold text-foreground">
                             {permission
                               ? nativePermissionSummary(permission)
-                              : a.reason?.trim()
-                                ? sanitizeTechnicalText(a.reason)
+                              : prompt
+                                ? prompt
                                 : a.toolCallId
                                   ? 'Tool call requires sign-off'
                                   : 'Approval requires sign-off'}
@@ -496,6 +529,14 @@ export default function OpsPage() {
                               {avatarInitials(requester?.name ?? 'AG')}
                             </span>
                             <span className="break-words text-foreground">{requester?.name ?? 'Unknown agent'}</span>
+                            {runId && (
+                              <Link
+                                to={`/runs?run=${encodeURIComponent(runId)}`}
+                                className="ml-auto rounded-sm text-primary underline-offset-3 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                              >
+                                View run
+                              </Link>
+                            )}
                           </div>
 
                           {permission && (
@@ -510,28 +551,46 @@ export default function OpsPage() {
                               continue) or finalize the run from there.
                             </div>
                           ) : (
-                            <div className="flex gap-2">
-                              <Button
-                                className="flex-1"
-                                size="sm"
+                            <div className="flex flex-col gap-2">
+                              <Input
+                                aria-label="Decision note"
+                                placeholder="Optional decision note"
+                                value={note}
                                 disabled={busy}
-                                onClick={() => approveM.mutate(a.id)}
-                              >
-                                {approveM.isPending && approveM.variables === a.id
-                                  ? 'Approving…'
-                                  : 'Approve'}
-                              </Button>
-                              <Button
-                                className="flex-1"
-                                variant="destructive"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => rejectM.mutate(a.id)}
-                              >
-                                {rejectM.isPending && rejectM.variables === a.id
-                                  ? 'Denying…'
-                                  : 'Deny'}
-                              </Button>
+                                onChange={(event) => {
+                                  const value = event.target.value;
+                                  setDecisionNotes((prev) => ({ ...prev, [a.id]: value }));
+                                }}
+                              />
+                              <div className="flex gap-2">
+                                <Button
+                                  className="flex-1"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => approveM.mutate({
+                                    id: a.id,
+                                    note: note.trim() || undefined,
+                                  })}
+                                >
+                                  {approveM.isPending && approveM.variables?.id === a.id
+                                    ? 'Approving…'
+                                    : 'Approve'}
+                                </Button>
+                                <Button
+                                  className="flex-1"
+                                  variant="destructive"
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() => rejectM.mutate({
+                                    id: a.id,
+                                    note: note.trim() || undefined,
+                                  })}
+                                >
+                                  {rejectM.isPending && rejectM.variables?.id === a.id
+                                    ? 'Rejecting…'
+                                    : 'Reject'}
+                                </Button>
+                              </div>
                             </div>
                           )}
                         </div>

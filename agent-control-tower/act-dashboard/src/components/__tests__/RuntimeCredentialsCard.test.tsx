@@ -30,9 +30,10 @@ const mockedTest = vi.mocked(testQoderCredential);
  * render THIS text, not invent one.
  */
 const BACKEND_SERVED_REASON =
-  'Save-time validation is unavailable: the pinned Qoder core only validates the token when it '
-  + 'opens an ACP session (session/new), which requires starting a run-owned core. A rejected '
-  + 'saved credential is reported on the next run with the marker E_CREDENTIAL_REJECTED.';
+  'Save-time validation is unavailable: the credential is only verified when a Qoder run starts '
+  + 'in orca-runtime. The token is stored encrypted and forwarded to orca-runtime as '
+  + 'QODER_PERSONAL_ACCESS_TOKEN on Qoder runs; a rejected credential fails the run with '
+  + 'E_CREDENTIAL_REJECTED.';
 
 /**
  * Masked metadata with one deliberate deviation from the backend contract:
@@ -78,9 +79,10 @@ const NOT_WIRED_REASON =
 
 /** The local fallback for a backend older than the T53 contract (no field). */
 const NO_PROBE_FALLBACK_REASON =
-  'No credential probe is wired in this build: the bounded test needs the run-owned core '
-  + 'bridge, so the dashboard cannot make that call. To verify the token, dispatch a Qoder '
-  + 'run — a rejected credential fails it with E_CREDENTIAL_REJECTED at session/new.';
+  'No credential probe is wired in this build, so the dashboard cannot make that call. '
+  + 'The Qoder personal access token is stored encrypted and forwarded to orca-runtime as '
+  + 'QODER_PERSONAL_ACCESS_TOKEN on Qoder runs; to verify it, dispatch a Qoder run — a rejected '
+  + 'credential fails the run with E_CREDENTIAL_REJECTED when the Qoder run starts in orca-runtime.';
 
 const NO_STORED_CREDENTIAL_TEST_REASON =
   'The bounded credential test needs a stored credential — save one first.';
@@ -107,7 +109,20 @@ describe('RuntimeCredentialsCard', () => {
     expect(await screen.findByText('••••••••')).toBeInTheDocument();
     expect(screen.queryByText('fixture-secret-value')).not.toBeInTheDocument();
     expect(screen.getByText('Configured')).toBeInTheDocument();
-    expect(screen.getByText('QODER_PERSONAL_ACCESS_TOKEN')).toBeInTheDocument();
+    expect(screen.getAllByText('QODER_PERSONAL_ACCESS_TOKEN').length).toBeGreaterThan(0);
+  });
+
+  it('describes encrypted storage and orca-runtime forwarding without stale ACP copy', async () => {
+    ui();
+    await screen.findByText('••••••••');
+
+    const card = screen.getByTestId('runtime-credentials-card');
+    expect(card).toHaveTextContent(/stored encrypted/i);
+    expect(card).toHaveTextContent(/orca-runtime/);
+    expect(card).toHaveTextContent(/QODER_PERSONAL_ACCESS_TOKEN/);
+    expect(card).not.toHaveTextContent(/session\/new/i);
+    expect(card).not.toHaveTextContent(/ACP session/i);
+    expect(card).not.toHaveTextContent(/run-owned core/i);
   });
 
   it('stores a replacement without echoing it anywhere', async () => {
@@ -127,9 +142,9 @@ describe('RuntimeCredentialsCard', () => {
   });
 
   // T54 F3: `testSupported:false` means a bad token cannot be caught at save
-  // time (the live bar's credential was stored correctly and rejected by the
-  // core at session/new). The save outcome must say "stored, not verified" and
-  // name the action that verifies it — never imply the token works.
+  // time (the live bar's credential was stored correctly and rejected when the
+  // Qoder run started in orca-runtime). The save outcome must say "stored, not
+  // verified" and name the action that verifies it — never imply the token works.
   it('says a stored credential was not validated, and what verifies it', async () => {
     const UNPROBEABLE = {
       ...CONFIGURED,

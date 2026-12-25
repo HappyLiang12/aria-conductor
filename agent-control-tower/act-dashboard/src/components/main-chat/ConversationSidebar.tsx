@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { ConversationListItem } from '../../api/ariaConversations';
 import { Card } from '../ui/card';
 import { Button } from '../ui/button';
 import { StateNotice } from '../StateNotice';
+import { sortByRecentActivity } from '../../utils/conversationOrder';
 
 interface Props {
   items: ConversationListItem[];
@@ -28,6 +29,7 @@ interface Props {
 export function ConversationSidebar({
   items, activeId, loading, error, disabled, onNew, onSelect, onDelete, onRename,
 }: Props) {
+  const orderedItems = useMemo(() => sortByRecentActivity(items), [items]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -70,11 +72,11 @@ export function ConversationSidebar({
         )}
         {loading ? (
           <div className="mc-sidebar-empty px-1 py-1.5 text-xs leading-[18px] text-muted-foreground">Loading…</div>
-        ) : items.length === 0 ? (
+        ) : orderedItems.length === 0 ? (
           <div className="mc-sidebar-empty px-1 py-1.5 text-xs leading-[18px] text-muted-foreground">No conversations yet.</div>
         ) : (
           <ul className="mc-conversation-list flex list-none flex-col gap-0.5 p-0">
-            {items.map((item) => {
+            {orderedItems.map((item) => {
               const active = item.conversationId === activeId;
               const editing = editingId === item.conversationId;
               return (

@@ -134,7 +134,7 @@ export function StartRunDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl" data-testid="start-run-dialog">
+      <DialogContent className="bg-card sm:max-w-xl" data-testid="start-run-dialog">
         <DialogHeader>
           <DialogTitle>Run {definition?.name ?? 'workflow'}</DialogTitle>
           <DialogDescription>

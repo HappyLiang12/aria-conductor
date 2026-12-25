@@ -240,6 +240,23 @@ describe('ShellTopBar KPI honesty', () => {
     });
   });
 
+  it('links the Decisions KPI to the Ops decision queue while other KPIs stay plain', async () => {
+    mockSummary({ pendingDecisions: 3 });
+    renderShellTopBar();
+
+    const decisions = screen.getByTestId('kpi-decisions');
+    await waitFor(() => expect(decisions).toHaveTextContent('3'));
+    expect(decisions.tagName).toBe('A');
+    expect(decisions).toHaveAttribute('href', '/ops');
+    expect(decisions).toHaveAccessibleName('Decisions: 3 pending — open Decision Queue');
+    expect(decisions.className).toContain('hover:');
+    expect(decisions.className).toContain('focus-visible:');
+
+    expect(screen.getByTestId('kpi-active-agents').tagName).toBe('DIV');
+    expect(screen.getByTestId('kpi-running-runs').tagName).toBe('DIV');
+    expect(screen.getByTestId('kpi-tokens').tagName).toBe('DIV');
+  });
+
   it('labels the token KPI with retained-record scope, not a daily window', async () => {
     renderShellTopBar();
     await waitFor(() => expect(screen.getByText('Recorded tokens')).toBeInTheDocument());

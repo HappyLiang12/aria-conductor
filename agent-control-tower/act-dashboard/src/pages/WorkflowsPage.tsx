@@ -23,6 +23,7 @@ import type {
   WorkflowDefinitionStatus,
   WorkflowRunStatus,
 } from '../api/dynamicWorkflows';
+import { approveApproval, rejectApproval } from '../api/approvals';
 import { queryKeys } from '../api/queryKeys';
 import { queryPhase } from '../utils/queryState';
 import { PageFrame } from '../components/layout/PageFrame';
@@ -217,6 +218,25 @@ export function WorkflowsPage() {
     },
   });
 
+  const invalidateAfterDecision = () => {
+    invalidateRuns();
+    queryClient.invalidateQueries({ queryKey: queryKeys.workflowRun(selectedRunId ?? 'none') });
+    queryClient.invalidateQueries({ queryKey: queryKeys.approvals });
+    queryClient.invalidateQueries({ queryKey: queryKeys.summary });
+  };
+
+  const approveApprovalMutation = useMutation({
+    mutationFn: ({ approvalId, note }: { approvalId: string; note?: string }) =>
+      approveApproval(approvalId, note),
+    onSuccess: invalidateAfterDecision,
+  });
+
+  const rejectApprovalMutation = useMutation({
+    mutationFn: ({ approvalId, note }: { approvalId: string; note?: string }) =>
+      rejectApproval(approvalId, note),
+    onSuccess: invalidateAfterDecision,
+  });
+
   const openNewEditor = () => {
     setEditingDefinition(null);
     setEditorOpen(true);
@@ -237,6 +257,13 @@ export function WorkflowsPage() {
   const actionError = errorMessage(resumeMutation.error)
     ?? errorMessage(replayMutation.error)
     ?? errorMessage(cancelMutation.error);
+  const approvalError = errorMessage(approveApprovalMutation.error)
+    ?? errorMessage(rejectApprovalMutation.error);
+  const approvalPending = approveApprovalMutation.isPending
+    ? 'approve'
+    : rejectApprovalMutation.isPending
+      ? 'reject'
+      : null;
   const deleteError = errorMessage(deleteMutation.error);
 
   return (
@@ -330,6 +357,16 @@ export function WorkflowsPage() {
               replayBusy={replayMutation.isPending}
               cancelBusy={cancelMutation.isPending}
               actionError={actionError}
+              onApproveApproval={(approvalId, note) => {
+                rejectApprovalMutation.reset();
+                approveApprovalMutation.mutate({ approvalId, note });
+              }}
+              onRejectApproval={(approvalId, note) => {
+                approveApprovalMutation.reset();
+                rejectApprovalMutation.mutate({ approvalId, note });
+              }}
+              approvalPending={approvalPending}
+              approvalError={approvalError}
             />
           ) : detailQuery.isPending && selectedRunId ? (
             <EmptyState icon={Workflow} title="Loading run…" compact />

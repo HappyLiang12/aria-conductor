@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 import { render, screen, waitFor, within, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { WorkflowsPage } from '../WorkflowsPage';
 import type {
   WorkflowDefinition,
@@ -47,6 +48,16 @@ const mockGetRunDetail = api.getRunDetail as Mock;
 const mockResumeNode = api.resumeNode as Mock;
 const mockReplayFromStage = api.replayFromStage as Mock;
 const mockCancelRun = api.cancelRun as Mock;
+
+const approvalsApi = vi.hoisted(() => ({
+  approveApproval: vi.fn(),
+  rejectApproval: vi.fn(),
+}));
+
+vi.mock('../../api/approvals', () => approvalsApi);
+
+const mockApproveApproval = approvalsApi.approveApproval as Mock;
+const mockRejectApproval = approvalsApi.rejectApproval as Mock;
 
 const ACTIVE_DEF: WorkflowDefinition = {
   id: 'def-active',
@@ -222,11 +233,14 @@ function renderPage(queryDefaults: {
   const queryClient = new QueryClient({
     defaultOptions: { queries: queryDefaults, mutations: { retry: false } },
   });
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
-      <WorkflowsPage />
+      <MemoryRouter initialEntries={['/workflows']}>
+        <WorkflowsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
+  return { ...result, queryClient };
 }
 
 function runRow(runId: string) {
@@ -439,6 +453,28 @@ describe('WorkflowsPage', () => {
     expect(mockGetRunDetail).toHaveBeenCalledWith('run-1');
   });
 
+  it('renders the new workflow editor on an opaque surface with no alpha background', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+
+    await userEvent.click(screen.getByRole('button', { name: 'New workflow' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
+
+    expect(dialog).toHaveClass('bg-card');
+    expect(dialog.className).not.toMatch(/(?:bg-(?:card|background|popover))\/\d+/);
+  });
+
+  it('renders the start-run dialog on an opaque surface with no alpha background', async () => {
+    renderPage();
+    await screen.findByText('Quote to Order');
+
+    await userEvent.click(screen.getByRole('button', { name: 'Run' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Run Quote to Order' });
+
+    expect(dialog).toHaveClass('bg-card');
+    expect(dialog.className).not.toMatch(/(?:bg-(?:card|background|popover))\/\d+/);
+  });
+
   it('toggles DAG and Kanban and inspects the selected node', async () => {
     renderPage();
     await userEvent.click(await runRow('run-1'));
@@ -552,5 +588,118 @@ describe('WorkflowsPage', () => {
     const inspector = screen.getByTestId('workflow-run-inspector');
     expect(await within(inspector).findByText('Original run')).toBeInTheDocument();
     expect(mockGetRunDetail).toHaveBeenCalledWith('run-0');
+  });
+});
+
+const WAITING_RUN: WorkflowRun = { ...RUN, status: 'WAITING_DECISION', completedAt: null };
+const WAITING_GATE_NODE: WorkflowRunDetail['nodeRuns'][number] = {
+  ...NODE_RUNS[1],
+  id: 'nr-review-gate',
+  nodeId: 'review',
+  kind: 'GATE',
+  status: 'WAITING_DECISION',
+  approvalId: 'approval-gate-1',
+  errorCode: null,
+  errorSummary: null,
+  completedAt: null,
+};
+const WAITING_DETAIL: WorkflowRunDetail = {
+  ...detailFor(WAITING_RUN),
+  nodeRuns: [NODE_RUNS[0], WAITING_GATE_NODE],
+};
+const WAITING_NO_APPROVAL_DETAIL: WorkflowRunDetail = {
+  ...WAITING_DETAIL,
+  nodeRuns: [NODE_RUNS[0], { ...WAITING_GATE_NODE, approvalId: null }],
+};
+
+describe('WorkflowsPage gate approval in the node inspector', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockListDefinitions.mockResolvedValue([ACTIVE_DEF, DRAFT_DEF]);
+    mockGetDefinition.mockResolvedValue(ACTIVE_DEF);
+    mockListRuns.mockResolvedValue([WAITING_RUN]);
+    mockGetRunDetail.mockResolvedValue(WAITING_DETAIL);
+    mockValidateYaml.mockResolvedValue({ valid: true, errors: [] });
+    mockResumeNode.mockResolvedValue({ ...WAITING_RUN, status: 'RUNNING' });
+    mockReplayFromStage.mockResolvedValue(FORK_RUN);
+    mockCancelRun.mockResolvedValue({ ...WAITING_RUN, status: 'CANCELLED' });
+    mockApproveApproval.mockResolvedValue({
+      approvalId: 'approval-gate-1',
+      approved: true,
+      status: 'processed',
+    });
+    mockRejectApproval.mockResolvedValue({
+      approvalId: 'approval-gate-1',
+      approved: false,
+      status: 'processed',
+    });
+  });
+
+  async function openWaitingGate() {
+    const result = renderPage();
+    await userEvent.click(await runRow('run-1'));
+    await screen.findByTestId('dag-node-review');
+    await userEvent.click(screen.getByTestId('dag-node-review'));
+    const inspector = await screen.findByTestId('node-inspector');
+    return { ...result, inspector };
+  }
+
+  it('approves a WAITING_DECISION gate from the node inspector with an optional note', async () => {
+    const { inspector, queryClient } = await openWaitingGate();
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    expect(within(inspector).getByRole('link', { name: 'Open in Decision Queue' }))
+      .toHaveAttribute('href', '/');
+    await userEvent.type(within(inspector).getByLabelText('Decision note'), 'Ship it');
+    await userEvent.click(within(inspector).getByRole('button', { name: 'Approve' }));
+
+    await waitFor(() =>
+      expect(mockApproveApproval).toHaveBeenCalledWith('approval-gate-1', 'Ship it'),
+    );
+    await waitFor(() => {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['approvals'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['dashboard-summary'] });
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['workflow-runs'] });
+    });
+  });
+
+  it('rejects a WAITING_DECISION gate from the node inspector with an optional note', async () => {
+    const { inspector } = await openWaitingGate();
+
+    await userEvent.type(within(inspector).getByLabelText('Decision note'), 'Needs changes');
+    await userEvent.click(within(inspector).getByRole('button', { name: 'Reject' }));
+
+    await waitFor(() =>
+      expect(mockRejectApproval).toHaveBeenCalledWith('approval-gate-1', 'Needs changes'),
+    );
+  });
+
+  it('shows the decision error and disables the controls while the decision is pending', async () => {
+    let reject: ((reason?: unknown) => void) | undefined;
+    mockApproveApproval.mockReturnValueOnce(new Promise((_, rej) => {
+      reject = rej;
+    }));
+    const { inspector } = await openWaitingGate();
+
+    await userEvent.click(within(inspector).getByRole('button', { name: 'Approve' }));
+
+    expect(within(inspector).getByRole('button', { name: 'Approving…' })).toBeDisabled();
+    expect(within(inspector).getByRole('button', { name: 'Reject' })).toBeDisabled();
+
+    reject?.({ response: { data: { message: 'Gate approval refused by policy' } } });
+    expect(await within(inspector).findByText('Gate approval refused by policy')).toBeInTheDocument();
+    expect(within(inspector).getByRole('button', { name: 'Approve' })).toBeEnabled();
+  });
+
+  it('offers only the Decision Queue link when a WAITING_DECISION node has no approvalId', async () => {
+    mockGetRunDetail.mockResolvedValue(WAITING_NO_APPROVAL_DETAIL);
+    const { inspector } = await openWaitingGate();
+
+    expect(within(inspector).getByRole('link', { name: 'Open in Decision Queue' }))
+      .toHaveAttribute('href', '/');
+    expect(within(inspector).getByText(/loaded separately/i)).toBeInTheDocument();
+    expect(within(inspector).queryByLabelText('Decision note')).not.toBeInTheDocument();
+    expect(within(inspector).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(within(inspector).queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
   });
 });

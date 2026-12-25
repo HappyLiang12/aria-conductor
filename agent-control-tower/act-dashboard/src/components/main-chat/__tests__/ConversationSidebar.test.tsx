@@ -87,3 +87,20 @@ describe('ConversationSidebar inline rename (F-04)', () => {
       .toBeDisabled();
   });
 });
+
+describe('ConversationSidebar ordering', () => {
+  it('lists conversations newest-first and sinks unparseable dates to the bottom', () => {
+    renderSidebar({
+      items: [
+        { conversationId: 'c-old', title: 'Old', lastMessageAt: '2026-11-01T10:00:00Z', runCount: 1 },
+        { conversationId: 'c-bad', title: 'Undated', lastMessageAt: 'not-a-date', runCount: 1 },
+        { conversationId: 'c-new', title: 'Newest', lastMessageAt: '2026-11-21T10:00:00Z', runCount: 1 },
+        { conversationId: 'c-mid', title: 'Middle', lastMessageAt: '2026-11-10T10:00:00Z', runCount: 1 },
+      ],
+    });
+
+    const titles = Array.from(document.querySelectorAll('.mc-conversation-open'))
+      .map((node) => node.textContent?.trim());
+    expect(titles).toEqual(['Newest', 'Middle', 'Old', 'Undated']);
+  });
+});

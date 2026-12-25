@@ -131,6 +131,40 @@ describe('RunsPage Orca metadata and token display', () => {
     expect(within(actionsCell).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 
+  it('wraps actions and switches the detail pane to xl columns so 1280px viewports do not overflow', async () => {
+    mockedListRuns.mockResolvedValue([runFixture() as never]);
+    ui();
+
+    const row = (await screen.findByTestId('run-row-r-orca')) as HTMLElement;
+    const table = row.closest('table') as HTMLElement;
+    expect(table.className).toContain('min-w-[880px]');
+    expect(table.className).not.toContain('min-w-[1040px]');
+
+    const cells = within(row).getAllByRole('cell');
+    const actions = cells[7].querySelector('div') as HTMLElement;
+    expect(actions.className).toContain('flex-wrap');
+    expect(actions.className).toContain('justify-end');
+    expect(actions.className).not.toContain('flex-nowrap');
+    expect(actions.className).not.toContain('whitespace-nowrap');
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
+    const grid = await waitFor(() => {
+      const el = document.querySelector('.detail-columns') as HTMLElement | null;
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    expect(grid.className).toContain('xl:grid-cols-');
+    expect(grid.className).not.toContain('lg:grid-cols-');
+    expect(grid.className).toContain('min-w-0');
+    expect(grid.className).toContain('max-w-full');
+
+    const panel = grid.closest('.run-detail-panel') as HTMLElement;
+    expect(panel.className).toContain('min-w-0');
+    expect(panel.className).toContain('max-w-full');
+    const detailCell = panel.closest('td');
+    expect(detailCell?.className).toContain('min-w-0');
+  });
+
   it('keeps the existing not-reported wording for runs with no Orca session', async () => {
     mockedListRuns.mockResolvedValue([
       runFixture({

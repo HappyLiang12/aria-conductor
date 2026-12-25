@@ -127,7 +127,7 @@ export function WorkflowDefinitionEditor({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] w-[min(92vw,64rem)] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto sm:max-w-3xl" data-testid="workflow-editor">
+      <DialogContent className="max-h-[90vh] w-[min(92vw,64rem)] max-w-[calc(100vw-2rem)] overflow-x-hidden overflow-y-auto bg-card sm:max-w-3xl" data-testid="workflow-editor">
         <DialogHeader>
           <DialogTitle>
             {definition
@@ -297,7 +297,7 @@ export function WorkflowDefinitionEditor({
       >
         <DialogContent
           showCloseButton={false}
-          className="max-h-[85vh] w-[min(92vw,28rem)] max-w-[calc(100vw-2rem)] overflow-y-auto"
+          className="max-h-[85vh] w-[min(92vw,28rem)] max-w-[calc(100vw-2rem)] overflow-y-auto bg-card"
           data-testid="workflow-archive-confirm"
         >
           <DialogHeader>

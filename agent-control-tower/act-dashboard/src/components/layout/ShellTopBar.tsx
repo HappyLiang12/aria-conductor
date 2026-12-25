@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { ChevronDown, Moon, Sun } from 'lucide-react';
 import { getSummary } from '../../api/dashboard';
@@ -47,22 +48,41 @@ function kpiTitle(phase: QueryPhase): string | undefined {
   return undefined;
 }
 
-function Kpi({ testId, label, value, title }: {
+function Kpi({ testId, label, value, title, to }: {
   testId: string;
   label: string;
   value: string;
   title?: string;
+  to?: string;
 }) {
+  const content = (
+    <>
+      <span className="truncate text-sm font-semibold tabular-nums text-foreground">{value}</span>
+      <span className="truncate text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        {label}
+      </span>
+    </>
+  );
+  if (to) {
+    return (
+      <Link
+        to={to}
+        data-testid={testId}
+        title={title}
+        aria-label={`${label}: ${value} pending — open Decision Queue`}
+        className="flex min-w-0 flex-col rounded-sm px-2.5 leading-tight hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        {content}
+      </Link>
+    );
+  }
   return (
     <div
       data-testid={testId}
       title={title}
       className="flex min-w-0 flex-col px-2.5 leading-tight"
     >
-      <span className="truncate text-sm font-semibold tabular-nums text-foreground">{value}</span>
-      <span className="truncate text-xs font-medium tracking-wide text-muted-foreground uppercase">
-        {label}
-      </span>
+      {content}
     </div>
   );
 }
@@ -292,7 +312,7 @@ export function ShellTopBar() {
       <div className="ml-auto hidden items-center gap-1 md:flex">
         <Kpi testId="kpi-active-agents" label="Agents" value={kpiValue(summaryPhase, activeAgents)} title={kpiDetail} />
         <Kpi testId="kpi-running-runs" label="Running Runs" value={kpiValue(summaryPhase, runningRuns)} title={kpiDetail} />
-        <Kpi testId="kpi-decisions" label="Decisions" value={kpiValue(summaryPhase, pendingDecisions)} title={kpiDetail} />
+        <Kpi testId="kpi-decisions" label="Decisions" value={kpiValue(summaryPhase, pendingDecisions)} title={kpiDetail} to="/ops" />
         <Kpi
           testId="kpi-tokens"
           label="Recorded tokens"

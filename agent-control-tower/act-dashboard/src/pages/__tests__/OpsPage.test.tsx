@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import OpsPage from '../OpsPage';
@@ -99,7 +100,9 @@ function ui() {
   });
   return render(
     <QueryClientProvider client={qc}>
-      <OpsPage />
+      <MemoryRouter initialEntries={['/ops']}>
+        <OpsPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -170,7 +173,7 @@ describe('OpsPage normalized native asks (Task 15 fix round 1)', () => {
     await screen.findByText('Task-level approval');
 
     const card = document.querySelector('[data-approval-id="a-gate"]') as HTMLElement;
-    await userEvent.click(within(card).getByRole('button', { name: /deny/i }));
+    await userEvent.click(within(card).getByRole('button', { name: /reject/i }));
 
     await waitFor(() =>
       expect(requests.some((r) => r.url === '/api/v1/approvals/a-gate/decide')).toBe(true),
@@ -268,12 +271,12 @@ describe('OpsPage operator refusals (Task 37)', () => {
     expect(screen.queryByText(/Approve failed/)).not.toBeInTheDocument();
   });
 
-  it('shows the backend text for a failed deny', async () => {
+  it('shows the backend text for a failed reject', async () => {
     serveDecideFailure([gateAsk()], 401, 'OPS_RAW_SERVER_TEXT');
     ui();
 
     const panel = await screen.findByRole('region', { name: /pending approvals/i });
-    await userEvent.click(await within(panel).findByRole('button', { name: /deny/i }));
+    await userEvent.click(await within(panel).findByRole('button', { name: /reject/i }));
 
     expect(await screen.findByText('OPS_RAW_SERVER_TEXT')).toBeInTheDocument();
   });
@@ -391,6 +394,156 @@ describe('OpsPage token surfaces (Wave 2 B4)', () => {
       expect(heading.closest('[data-slot="card"]')).not.toBeNull();
     }
     expect(window.document.querySelector('.ops-grid-2')).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// UX polish: the pending approval row surfaces real metadata (gate prompt,
+// requesting agent, run permalink), accepts an optional decision note, and
+// uses Reject wording rather than Deny.
+// ---------------------------------------------------------------------------
+describe('OpsPage pending approval polish', () => {
+  beforeEach(() => {
+    requests.length = 0;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    client.defaults.adapter = originalAdapter;
+    localStorage.clear();
+  });
+
+  function approvalCard(id: string): HTMLElement {
+    return document.querySelector(`[data-approval-id="${id}"]`) as HTMLElement;
+  }
+
+  it('shows the first meaningful contextMd line stripped of markdown headings', async () => {
+    serve([{
+      ...gateAsk(),
+      reason: 'Task-level approval',
+      contextMd: '\n## Approve this deployment?\n\nRisk details here',
+    }]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    expect(await within(panel).findByText('Approve this deployment?')).toBeInTheDocument();
+    expect(within(panel).queryByText('Task-level approval')).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/Risk details here/)).not.toBeInTheDocument();
+  });
+
+  it('truncates an overlong gate context line at about 160 characters', async () => {
+    const longLine = `# ${'Approve '.repeat(30).trim()}`;
+    serve([{ ...gateAsk(), contextMd: longLine }]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    const title = await within(panel).findByText(/^Approve Approve/);
+    expect(title.textContent!.length).toBeLessThanOrEqual(161);
+    expect(title.textContent).toMatch(/…$/);
+  });
+
+  it('uses content when contextMd is absent, before falling back to generic text', async () => {
+    serve([{ ...gateAsk(), reason: '', content: 'Allow writing the report to disk?' }]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    expect(await within(panel).findByText('Allow writing the report to disk?')).toBeInTheDocument();
+  });
+
+  it('names the requesting agent through the run and links to the run permalink', async () => {
+    const { listRuns } = await import('../../api/runs');
+    const { listAgents } = await import('../../api/agents');
+    vi.mocked(listRuns).mockResolvedValueOnce([
+      { id: 'run-abc', agentId: 'agent-aria', status: 'WAITING_INPUT', createdAt: NATIVE_ASK_EXPIRES_AT } as never,
+    ]);
+    vi.mocked(listAgents).mockResolvedValueOnce([
+      { id: 'agent-aria', name: 'Aria', role: 'assistant', healthStatus: 'HEALTHY', createdAt: NATIVE_ASK_EXPIRES_AT } as never,
+    ]);
+    serve([gateAsk()]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    expect(await within(panel).findByText('Aria')).toBeInTheDocument();
+    const link = within(panel).getByRole('link', { name: 'View run' });
+    expect(link).toHaveAttribute('href', '/runs?run=run-abc');
+  });
+
+  it('sends the optional Decision note as the decision reason and rejects with Reject wording', async () => {
+    serve([gateAsk()]);
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    await within(panel).findByText('Task-level approval');
+    const card = approvalCard('a-gate');
+    expect(within(card).getByRole('button', { name: 'Reject' })).toBeInTheDocument();
+
+    await userEvent.type(within(card).getByLabelText('Decision note'), 'Needs a second look');
+    await userEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+
+    await waitFor(() => {
+      const decide = requests.find(
+        (r) => r.method === 'post' && r.url === '/api/v1/approvals/a-gate/decide',
+      );
+      expect(decide).toBeTruthy();
+      expect(JSON.parse(String(decide!.data))).toEqual({
+        approved: false,
+        reason: 'Needs a second look',
+      });
+    });
+    expect(await screen.findByText('Approval rejected.')).toBeInTheDocument();
+  });
+
+  it('disables decisions and labels the in-flight reject as Rejecting…', async () => {
+    let release: (() => void) | undefined;
+    client.defaults.adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
+      requests.push(config);
+      if (config.method === 'get' && config.url === '/api/v1/approvals') {
+        return { data: [gateAsk()], status: 200, statusText: 'OK', headers: {}, config };
+      }
+      if (config.method === 'post' && config.url === '/api/v1/approvals/a-gate/decide') {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return {
+          data: { approvalId: 'a-gate', approved: false, status: 'processed' },
+          status: 200,
+          statusText: 'OK',
+          headers: {},
+          config,
+        };
+      }
+      throw new Error(`unexpected request: ${config.method} ${config.url}`);
+    };
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    await within(panel).findByText('Task-level approval');
+    const card = approvalCard('a-gate');
+    await userEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+
+    expect(await within(card).findByRole('button', { name: 'Rejecting…' })).toBeDisabled();
+    expect(within(card).getByRole('button', { name: 'Approve' })).toBeDisabled();
+
+    release?.();
+    expect(await screen.findByText('Approval rejected.')).toBeInTheDocument();
+  });
+
+  it('falls back to Reject failed. when a reject fails without a server message', async () => {
+    client.defaults.adapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
+      requests.push(config);
+      if (config.method === 'get' && config.url === '/api/v1/approvals') {
+        return { data: [gateAsk()], status: 200, statusText: 'OK', headers: {}, config };
+      }
+      throw new Error('network down');
+    };
+    ui();
+
+    const panel = await screen.findByRole('region', { name: /pending approvals/i });
+    await within(panel).findByText('Task-level approval');
+    const card = approvalCard('a-gate');
+    await userEvent.click(within(card).getByRole('button', { name: 'Reject' }));
+
+    expect(await screen.findByText('Reject failed.')).toBeInTheDocument();
   });
 });
 

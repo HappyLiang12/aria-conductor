@@ -936,9 +936,12 @@ function isTerminalOnlyAgent(agentId, entry) {
 }
 
 async function readNativeOutput(sessionId, workspace, agentEnv, terminalOnly, secrets = []) {
+  const terminalScreen = ['terminal', 'read', '--terminal', sessionId, '--screen', '--json'];
+  const terminalPlain = ['terminal', 'read', '--terminal', sessionId, '--json'];
+  const agentRead = ['agent', 'read', '--id', sessionId, '--json'];
   const commands = terminalOnly
-    ? [['terminal', 'read', '--terminal', sessionId, '--json'], ['agent', 'read', '--id', sessionId, '--json']]
-    : [['agent', 'read', '--id', sessionId, '--json'], ['terminal', 'read', '--terminal', sessionId, '--json']];
+    ? [terminalScreen, terminalPlain, agentRead]
+    : [agentRead, terminalScreen, terminalPlain];
   for (const args of commands) {
     const result = await runOrcaIde(args, { cwd: workspace, env: agentEnv, timeout: 10000, secrets });
     if (result.ok) return result.data;

@@ -53,6 +53,8 @@ adk:
   default-provider: ${ADK_DEFAULT_PROVIDER:orca}
 
 aria:
+  security:
+    allow-loopback-urls: ${ARIA_ALLOW_LOOPBACK_URLS:true}
   mcp:
     debug: true
 

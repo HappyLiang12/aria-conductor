@@ -122,7 +122,7 @@ class CoreExecutionServiceTest {
         final Deque<StopProof> proofs = new ArrayDeque<>();
         final Deque<ControlAck> pauseAcks = new ArrayDeque<>();
         final Deque<ControlAck> resumeAcks = new ArrayDeque<>();
-        final List<StopProof> stopProofs = new ArrayList<>();
+        final List<StopProof> stopProofs = new CopyOnWriteArrayList<>();
         int launchCalls;
         boolean destroyed;
         Runnable duringStopWriters;
@@ -941,7 +941,10 @@ class CoreExecutionServiceTest {
                 new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
         // The frozen deadline elapses while the prompt is in flight: the timer target fires now.
-        session.duringPrompt = scheduler::fireDeadline;
+        session.duringPrompt = () -> {
+            scheduler.fireDeadline();
+            awaitRuntimeState("CANCELLED/BACKEND_SUSPEND", Duration.ofSeconds(5));
+        };
 
         CoreResult result = service.execute(spec(), adapter, task());
 
@@ -1043,6 +1046,33 @@ class CoreExecutionServiceTest {
         assertThat(runtimes.find(RUN).orElseThrow().finalized()).isTrue();
     }
 
+    @Test
+    void aSessionTimeoutBeforeTheTurnDeadlineIsAFailureNotADeadline() {
+        ManualDeadlineScheduler scheduler = new ManualDeadlineScheduler();
+        service = new CoreExecutionService(new ExecutionBackendRegistry(List.of(backend)), workspaces,
+                new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
+                CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
+        session.promptFailure = new TaskExecutionException(TaskExecutionException.Cause.TIMEOUT,
+                "transient upstream timeout before the deadline");
+
+        assertThatThrownBy(() -> service.execute(spec(), adapter, task()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("transient upstream timeout");
+        assertThat(binding.getRuntimeState()).isEqualTo("FAILED/BACKEND_SUSPEND");
+        assertThat(coordinator.consumeTerminationFailure(RUN)).isNull();
+    }
+
+    @Test
+    void bindingWritesMonitorIsRemovedAfterRunFinalization() throws Exception {
+        service.execute(spec(), adapter, task());
+
+        java.lang.reflect.Field field = CoreExecutionService.class.getDeclaredField("bindingWrites");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<UUID, Object> monitors = (Map<UUID, Object>) field.get(service);
+        assertThat(monitors).isEmpty();
+    }
+
     /**
      * R-01 companion: when the deadline's stop is refused the run keeps running,
      * completes on its own, and must carry no deadline identity -- the reason is
@@ -1055,7 +1085,13 @@ class CoreExecutionServiceTest {
                 new RunFinalizer(workspaces, CLOCK), runtimes, permissions, credentials, bindings,
                 CLOCK, Duration.ofMinutes(5), scheduler, coordinator, eventPublisher, taskDeadlines);
         backend.proofs.add(new StopProof(RUN, false));
-        session.duringPrompt = scheduler::fireDeadline;
+        session.duringPrompt = () -> {
+            scheduler.fireDeadline();
+            long deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos();
+            while (service.pendingControl(RUN).isEmpty() && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+        };
 
         CoreResult result = service.execute(spec(), adapter, task());
 

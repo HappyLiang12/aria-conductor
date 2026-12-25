@@ -4,23 +4,45 @@ import io.aria.conductor.agent.dto.LlmProviderRequest;
 import io.aria.conductor.agent.dto.LlmProviderResponse;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.LlmProvider;
+import io.aria.conductor.common.security.OutboundUrlGuard;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class LlmProviderService {
 
+    private static final int MAX_LOGGED_BODY_CHARS = 500;
+    private static final Pattern GITHUB_PAT = Pattern.compile("\\bgh[pousr]_[A-Za-z0-9]{20,}\\b");
+    private static final Pattern GITHUB_FINE_GRAINED =
+            Pattern.compile("\\bgithub_pat_[A-Za-z0-9_]{20,}\\b");
+    private static final Pattern PROVIDER_KEY = Pattern.compile("\\bsk-[A-Za-z0-9_-]{16,}\\b");
+    private static final Pattern AWS_ACCESS_KEY = Pattern.compile("\\bAKIA[0-9A-Z]{16}\\b");
+    private static final Pattern BEARER =
+            Pattern.compile("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}");
+    private static final Pattern NAMED_SECRET_JSON_VALUE = Pattern.compile(
+            "(?i)(\\\\?\"(?:token|access[_-]?token|api[_-]?key|secret|password|authorization)\\\\?\"\\s*:\\s*)(\\\\?\")((?:[^\"\\\\]|\\\\.)*?)\\2(?=[\\s,}\\]]|$)");
+
     private final LlmProviderRepository providerRepository;
+    private final HttpClient httpClient;
+    @Value("${aria.security.allow-loopback-urls:true}")
+    private boolean allowLoopbackUrls = true;
 
     public LlmProviderService(LlmProviderRepository providerRepository) {
         this.providerRepository = providerRepository;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     @Transactional
@@ -117,16 +139,18 @@ public class LlmProviderService {
         log.info("Testing connection for LLM provider: id={}, name={}", id, provider.getName());
 
         try {
-            java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofSeconds(10))
-                    .build();
-
             String baseUrl = provider.getBaseUrl();
+            if (baseUrl == null) {
+                log.warn("LLM provider connection test failed: id={}, baseUrl is missing", id);
+                return false;
+            }
             if (baseUrl.endsWith("/")) {
                 baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
             }
 
             String url = baseUrl + "/chat/completions";
+            OutboundUrlGuard.validate(url, allowLoopbackUrls);
+            String apiKey = provider.getApiKey();
             String authHeader = provider.getType().name().equals("AZURE") ? "api-key" : "Authorization";
 
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -140,8 +164,8 @@ public class LlmProviderService {
             String jsonBody = mapper.writeValueAsString(body);
 
             String headerValue = provider.getType().name().equals("AZURE")
-                    ? provider.getApiKey()
-                    : "Bearer " + provider.getApiKey();
+                    ? apiKey
+                    : "Bearer " + apiKey;
 
             java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(url))
@@ -159,13 +183,36 @@ public class LlmProviderService {
                 log.info("LLM provider connection test successful: id={}", id);
             } else {
                 log.warn("LLM provider connection test failed: id={}, status={}, body={}",
-                        id, response.statusCode(), response.body());
+                        id, response.statusCode(),
+                        sanitizeLoggedBody(response.body(), apiKey));
             }
             return success;
         } catch (Exception e) {
             log.error("LLM provider connection test error: id={}", id, e);
             return false;
         }
+    }
+
+    static String sanitizeLoggedBody(String body, String apiKey) {
+        if (body == null || body.isEmpty()) {
+            return "";
+        }
+        String redacted = body;
+        if (apiKey != null && !apiKey.isBlank()) {
+            redacted = redacted.replace(apiKey, "[REDACTED]");
+        }
+        redacted = GITHUB_PAT.matcher(redacted).replaceAll("[REDACTED]");
+        redacted = GITHUB_FINE_GRAINED.matcher(redacted).replaceAll("[REDACTED]");
+        redacted = PROVIDER_KEY.matcher(redacted).replaceAll("[REDACTED]");
+        redacted = AWS_ACCESS_KEY.matcher(redacted).replaceAll("[REDACTED]");
+        redacted = BEARER.matcher(redacted).replaceAll("$1[REDACTED]");
+        redacted = NAMED_SECRET_JSON_VALUE.matcher(redacted)
+                .replaceAll("$1$2[REDACTED]$2");
+        redacted = redacted.replace('\n', ' ').replace('\r', ' ');
+        if (redacted.length() > MAX_LOGGED_BODY_CHARS) {
+            redacted = redacted.substring(0, MAX_LOGGED_BODY_CHARS) + "...";
+        }
+        return redacted;
     }
 
     private LlmProvider findOrThrow(UUID id) {

@@ -52,9 +52,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
@@ -103,6 +106,22 @@ public class CoreExecutionService implements RuntimeActivity, PermissionReplySin
         thread.setDaemon(true);
         return thread;
     });
+
+    /**
+     * Bounded pool executing a fired deadline's verified cancel, so one hung
+     * {@code stopSession()} / backend stop cannot block the single deadline scheduler
+     * from arming or firing every other run's deadline.
+     */
+    private static final ExecutorService DEADLINE_CANCELS = new ThreadPoolExecutor(
+            4, 4, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(256),
+            runnable -> {
+                Thread thread = new Thread(runnable, "run-deadline-cancel");
+                thread.setDaemon(true);
+                return thread;
+            },
+            (runnable, executor) ->
+                    log.warn("Run deadline cancellation queue is full; deadline enforcement task dropped"));
 
     /** Bounded retries of a refused stop before a launch abort is left unresolved. */
     private static final int MAX_STOP_ATTEMPTS = 2;
@@ -457,7 +476,14 @@ RunExecutionBindingRepository bindings,
         Objects.requireNonNull(spec, "Execution spec is required");
         Objects.requireNonNull(adapter, "Core adapter is required");
         Objects.requireNonNull(task, "Core task is required");
+        try {
+            return executeInternal(spec, adapter, task);
+        } finally {
+            bindingWrites.remove(spec.runId());
+        }
+    }
 
+    private CoreResult executeInternal(ExecutionSpec spec, CoreAdapter adapter, CoreTask task) {
         RunRuntimeRegistry.RunRuntime runtime = openRuntime(spec, adapter);
         CoreResult result = null;
         RuntimeException failure = null;
@@ -1705,8 +1731,17 @@ RunExecutionBindingRepository bindings,
                     // The run settles as CANCELLED; without this reason the dashboard
                     // would show a cancellation with no explanation. The cancel records
                     // it only after its stop is verified, so a refused stop does not
-                    // leave a deadline failure on a run that kept running.
-                    cancel(runId, deadlineMessage(deadline), DEADLINE_FAILURE_CODE, DEADLINE_FAILURE_SURFACE);
+                    // leave a deadline failure on a run that kept running. Dispatch it
+                    // onto the bounded cancellation pool so a hung stop cannot pin the
+                    // single deadline scheduler thread.
+                    DEADLINE_CANCELS.execute(() -> {
+                        try {
+                            cancel(runId, deadlineMessage(deadline), DEADLINE_FAILURE_CODE,
+                                    DEADLINE_FAILURE_SURFACE);
+                        } catch (RuntimeException e) {
+                            log.error("Run {}: enforcing the run deadline failed: {}", runId, e.getMessage());
+                        }
+                    });
                 }
             } catch (RuntimeException e) {
                 log.error("Run {}: enforcing the run deadline failed: {}", runId, e.getMessage());
@@ -1727,10 +1762,11 @@ RunExecutionBindingRepository bindings,
      * request by the remaining budget, Qoder by the scheduled deadline), so this
      * is the race-losing half of one deadline event, never a second failure class.
      */
-    private static boolean isDeadlineTimeout(RuntimeException failure, Instant turnDeadline) {
+    private boolean isDeadlineTimeout(RuntimeException failure, Instant turnDeadline) {
         return turnDeadline != null
                 && failure instanceof TaskExecutionException taskFailure
-                && taskFailure.cause() == TaskExecutionException.Cause.TIMEOUT;
+                && taskFailure.cause() == TaskExecutionException.Cause.TIMEOUT
+                && !clock.instant().isBefore(turnDeadline);
     }
 
     private static RuntimeException causeOf(Throwable failure) {

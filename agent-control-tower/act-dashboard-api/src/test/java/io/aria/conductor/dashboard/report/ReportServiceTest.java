@@ -446,4 +446,56 @@ class ReportServiceTest {
         Files.writeString(file, html);
         return file.toString();
     }
+
+    // === path confinement ===
+
+    @Test
+    void saveHtml_rejectsReportIdsWithPathSegments() {
+        assertThatThrownBy(() -> service.saveHtml("../evil", 1, "<html></html>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.saveHtml("a/b", 1, "<html></html>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.saveHtml("a\\b", 1, "<html></html>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.saveHtml("..", 1, "<html></html>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.saveHtml("", 1, "<html></html>"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(tempDir.getParent().resolve("evil")).doesNotExist();
+    }
+
+    @Test
+    void readHtml_rejectsAPathOutsideTheReportsDirectory() throws Exception {
+        Path outside = tempDir.resolveSibling("outside-report-" + System.nanoTime() + ".html");
+        Files.writeString(outside, "SECRET-OUTSIDE");
+        ReportArtifact artifact = ReportArtifact.builder()
+                .id("rpt-outside")
+                .title("Outside")
+                .version(1)
+                .status("GENERATED")
+                .htmlPath(outside.toString())
+                .createdAt(java.time.Instant.now())
+                .build();
+        when(repository.findById("rpt-outside")).thenReturn(Optional.of(artifact));
+
+        assertThatThrownBy(() -> service.getHtml("rpt-outside"))
+                .isInstanceOf(IllegalArgumentException.class);
+        Files.deleteIfExists(outside);
+    }
+
+    @Test
+    void readHtml_rejectsARelativeTraversalPath() {
+        ReportArtifact artifact = ReportArtifact.builder()
+                .id("rpt-rel")
+                .title("Rel")
+                .version(1)
+                .status("GENERATED")
+                .htmlPath("../outside/file.html")
+                .createdAt(java.time.Instant.now())
+                .build();
+        when(repository.findById("rpt-rel")).thenReturn(Optional.of(artifact));
+
+        assertThatThrownBy(() -> service.getHtml("rpt-rel"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }

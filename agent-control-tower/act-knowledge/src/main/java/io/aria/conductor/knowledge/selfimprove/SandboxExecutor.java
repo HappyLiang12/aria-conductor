@@ -13,16 +13,22 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Process-level isolated executor used to validate skill scripts before
- * promotion to Stage 4. Every script is written to a tmp file, executed
- * with the matching interpreter via {@link ProcessBuilder} and its stdout
- * /stderr are captured up to {@link #MAX_OUTPUT_BYTES}. A wall-clock
- * {@link #TIMEOUT_SECONDS} is enforced via {@code waitFor(timeout)}.
+ * Restricted-environment host subprocess executor used to validate skill scripts
+ * before promotion to Stage 4. Every script is written to a tmp file, executed
+ * with the matching interpreter via {@link ProcessBuilder} and its stdout/stderr
+ * are captured up to {@link #MAX_OUTPUT_BYTES}. A wall-clock {@link #TIMEOUT_SECONDS}
+ * is enforced via {@code waitFor(timeout)}.
+ *
+ * <p>This is NOT container or OS-level isolation: the script still runs as a host
+ * process under the backend user. The inherited process environment is cleared and
+ * replaced with a small safe allowlist ({@code PATH}, {@code HOME}, temp directories
+ * and the Windows system root) plus the caller-supplied inputs.
  */
 @Service
 public class SandboxExecutor {
@@ -60,6 +66,8 @@ public class SandboxExecutor {
             script = writeScript(scriptContent, language);
             List<String> command = buildCommand(language, script);
             ProcessBuilder pb = new ProcessBuilder(command);
+            pb.environment().clear();
+            copySafeEnvironment(pb.environment());
             pb.environment().putAll(env);
             pb.redirectErrorStream(false);
 
@@ -113,6 +121,25 @@ public class SandboxExecutor {
     }
 
     // ---- helpers -------------------------------------------------------
+
+    private void copySafeEnvironment(Map<String, String> target) {
+        for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
+            if (isSafeEnvironmentKey(entry.getKey())) {
+                target.put(entry.getKey(), entry.getValue());
+            }
+        }
+    }
+
+    private static boolean isSafeEnvironmentKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        return switch (key.toUpperCase(Locale.ROOT)) {
+            case "PATH", "HOME", "TMPDIR", "TEMP", "TMP",
+                    "SYSTEMROOT", "WINDIR", "USERPROFILE", "PATHEXT" -> true;
+            default -> false;
+        };
+    }
 
     private Path writeScript(String content, String language) throws IOException {
         String suffix = switch (language.toLowerCase()) {

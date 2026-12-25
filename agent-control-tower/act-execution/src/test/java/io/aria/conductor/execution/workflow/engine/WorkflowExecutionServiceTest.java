@@ -436,6 +436,87 @@ class WorkflowExecutionServiceTest {
     }
 
     @Test
+    void parallelHandlesNonObjectOutputsWithoutCrashing() {
+        seedDefinition("def-parallel-nonobject", "parallel-nonobject", """
+                slug: parallel-nonobject
+                name: Parallel NonObject
+                category: CUSTOM
+                entry: fan
+                nodes:
+                  - id: fan
+                    kind: PARALLEL
+                    parallel:
+                      join: ALL
+                      branches:
+                        - name: array
+                          nodes: [array-work]
+                        - name: scalar
+                          nodes: [scalar-work]
+                        - name: nullish
+                          nodes: [null-work]
+                    next: END
+                  - id: array-work
+                    kind: TOOL
+                    tool: array_tool
+                    next: END
+                  - id: scalar-work
+                    kind: TOOL
+                    tool: scalar_tool
+                    next: END
+                  - id: null-work
+                    kind: TOOL
+                    tool: null_tool
+                    next: END
+                """);
+        when(toolPort.invokeTool(eq("array_tool"), any())).thenReturn("[1,2,3]");
+        when(toolPort.invokeTool(eq("scalar_tool"), any())).thenReturn("\"hello\"");
+        when(toolPort.invokeTool(eq("null_tool"), any())).thenReturn("null");
+
+        WorkflowRun run = service.startRun("def-parallel-nonobject", Map.of(), "USER", "t");
+
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        WorkflowNodeRun parallel = service.nodeRuns(run.getId()).stream()
+                .filter(nodeRun -> "fan".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        assertThat(parallel.getStatus()).isEqualTo(WorkflowExecutionService.NODE_COMPLETED);
+        assertThat(parallel.getOutputJson())
+                .contains("\"array\"").contains("\"scalar\"").contains("\"nullish\"")
+                .contains("hello");
+    }
+
+    @Test
+    void parallelParentNodeRunTransitionsToFailedWhenAChildFails() {
+        seedDefinition("def-parallel-fail", "parallel-fail", """
+                slug: parallel-fail
+                name: Parallel Fail
+                category: CUSTOM
+                entry: fan
+                nodes:
+                  - id: fan
+                    kind: PARALLEL
+                    parallel:
+                      join: ALL
+                      branches:
+                        - name: broken
+                          nodes: [bad-work]
+                    next: END
+                  - id: bad-work
+                    kind: TOOL
+                    tool: bad_tool
+                    next: END
+                """);
+        when(toolPort.invokeTool(eq("bad_tool"), any())).thenThrow(new RuntimeException("boom"));
+
+        WorkflowRun run = service.startRun("def-parallel-fail", Map.of(), "USER", "t");
+
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_FAILED);
+        WorkflowNodeRun parallel = service.nodeRuns(run.getId()).stream()
+                .filter(nodeRun -> "fan".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        assertThat(parallel.getStatus()).isEqualTo(WorkflowExecutionService.NODE_FAILED);
+    }
+
+    @Test
     void subworkflowStartsAChildRunAndCopiesItsContextBack() {
         seedDefinition("def-child", "child", """
                 slug: child

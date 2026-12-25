@@ -3,9 +3,12 @@ package io.aria.conductor.execution.credential;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.env.Environment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Behaviour + security tests for {@link PackCredentialCipher}.
@@ -89,5 +92,48 @@ class PackCredentialCipherTest {
         assertThat(withKey(KEY).decrypt(null)).isNull();
         assertThat(withKey("").encrypt(null)).isNull();
         assertThat(withKey("").decrypt(null)).isNull();
+    }
+
+    @ParameterizedTest(name = "blank key fails closed under profile [{0}]")
+    @ValueSource(strings = {"mariadb", "prod", "MariaDB", "PROD"})
+    void blankKey_failsClosedOnProductionProfiles(String profile) {
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{profile});
+
+        assertThatThrownBy(() -> new PackCredentialCipher("", env))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("PACK_CREDENTIAL_KEY");
+    }
+
+    @Test
+    void blankKey_failsClosedWhenMariadbIsAmongMultipleProfiles() {
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"h2", "mariadb"});
+
+        assertThatThrownBy(() -> new PackCredentialCipher("  ", env))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @ParameterizedTest(name = "blank key keeps dev fallback under profile [{0}]")
+    @ValueSource(strings = {"h2", "local-dev", "test", "default"})
+    void blankKey_keepsBase64FallbackOutsideProductionProfiles(String profile) {
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{profile});
+
+        PackCredentialCipher cipher = new PackCredentialCipher("", env);
+
+        assertThat(cipher.encryptionEnabled()).isFalse();
+        assertThat(cipher.decrypt(cipher.encrypt("value"))).isEqualTo("value");
+    }
+
+    @Test
+    void productionProfileWithAKey_encryptsNormally() {
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"mariadb"});
+
+        PackCredentialCipher cipher = new PackCredentialCipher(KEY, env);
+
+        assertThat(cipher.encryptionEnabled()).isTrue();
+        assertThat(cipher.decrypt(cipher.encrypt("secret"))).isEqualTo("secret");
     }
 }

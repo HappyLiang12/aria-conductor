@@ -56,6 +56,8 @@ public class OrcaCoreSession implements CoreSession {
     private static final Logger log = LoggerFactory.getLogger(OrcaCoreSession.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final int MAX_INLINE_ATTACHMENT_BYTES = 64 * 1024;
+    private static final int MAX_POLLS_WITHOUT_DEADLINE = 500;
+    private static final Duration MAX_WALL_CLOCK_WITHOUT_DEADLINE = Duration.ofHours(2);
     private static final Set<String> TEXT_ATTACHMENT_MIME_TYPES = Set.of(
             "application/json", "application/x-yaml", "application/yaml");
     private static final Set<String> TEXT_ATTACHMENT_EXTENSIONS = Set.of(
@@ -204,15 +206,34 @@ public class OrcaCoreSession implements CoreSession {
                 orcaModelId,
                 orcaEffort,
                 worktreeSelector);
-        OrcaHttpClient.SessionResult current = client.startSession(request);
+        OrcaHttpClient.SessionResult current;
+        try {
+            current = client.startSession(request);
+        } catch (RuntimeException e) {
+            if (e instanceof TaskExecutionException taskFailure
+                    && taskFailure.cause() == TaskExecutionException.Cause.TIMEOUT) {
+                stopQuietly();
+                deleteQuietly();
+            }
+            throw e;
+        }
         persistOrcaSessionId(current);
         ingest(current, events);
 
+        int polls = 0;
+        Instant fallbackDeadline = deadline == null
+                ? Instant.now().plus(MAX_WALL_CLOCK_WITHOUT_DEADLINE) : null;
         while (!current.terminal() && !cancelled.get()) {
             if (deadline != null && !Instant.now().isBefore(deadline)) {
                 stopQuietly();
                 throw new TaskExecutionException(TaskExecutionException.Cause.TIMEOUT,
                         "Orca run " + runId + " exceeded its turn deadline before completing");
+            }
+            if (deadline == null && (polls >= MAX_POLLS_WITHOUT_DEADLINE
+                    || Instant.now().isAfter(fallbackDeadline))) {
+                stopQuietly();
+                throw new TaskExecutionException(TaskExecutionException.Cause.TIMEOUT,
+                        "Orca run " + runId + " exceeded the fallback poll ceiling without a turn deadline");
             }
             sleepUntilNextPoll(deadline);
             if (cancelled.get()) {
@@ -221,6 +242,7 @@ public class OrcaCoreSession implements CoreSession {
             current = client.getSession(runId.toString());
             persistOrcaSessionId(current);
             ingest(current, events);
+            polls++;
         }
 
         if (cancelled.get() || current.cancelled()) {
@@ -280,6 +302,15 @@ public class OrcaCoreSession implements CoreSession {
             client.stopSession(runId.toString());
         } catch (RuntimeException e) {
             log.debug("Run {}: stopping the Orca runtime session after a timeout failed: {}",
+                    runId, CredentialRedactor.redact(safeMessage(e)));
+        }
+    }
+
+    private void deleteQuietly() {
+        try {
+            client.deleteSession(runId.toString());
+        } catch (RuntimeException e) {
+            log.debug("Run {}: deleting the Orca runtime session after a timeout failed: {}",
                     runId, CredentialRedactor.redact(safeMessage(e)));
         }
     }

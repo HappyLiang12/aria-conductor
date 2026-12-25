@@ -34,7 +34,7 @@ import java.util.concurrent.TimeoutException;
  * of its items, a bounded body (12 entity lines, 40 fact lines, 4,000 characters), and a
  * degraded reason when recall could not produce memory.
  * <p>
- * Recall runs on a shared single-thread executor with a 200 ms budget: a slow repository
+ * Recall runs on a bounded pool of four daemon threads with a 200 ms budget: a slow repository
  * returns an empty degraded section and never blocks the run. Any failure inside this
  * contributor — timeout, interruption, repository or render exception — is recorded as a
  * degraded reason; nothing is thrown into the assembler and no failure disappears silently.
@@ -68,7 +68,7 @@ public class MemoryContextContributor implements ContextContributor {
 
     @Autowired
     public MemoryContextContributor(MemoryRecallService recall) {
-        this(recall, Executors.newSingleThreadExecutor(RECALL_THREADS), RECALL_TIMEOUT_MILLIS);
+        this(recall, Executors.newFixedThreadPool(4, RECALL_THREADS), RECALL_TIMEOUT_MILLIS);
     }
 
     MemoryContextContributor(MemoryRecallService recall, ExecutorService executor, long timeoutMillis) {

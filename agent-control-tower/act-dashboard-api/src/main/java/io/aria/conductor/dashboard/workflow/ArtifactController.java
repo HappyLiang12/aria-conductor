@@ -149,11 +149,50 @@ public class ArtifactController {
                 .header("Accept-Ranges", content.acceptRanges() == null
                         ? ArtifactContent.BYTES_UNIT : content.acceptRanges())
                 .header("Content-Type", content.contentType())
-                .header("Content-Length", String.valueOf(content.body().length));
+                .header("Content-Length", String.valueOf(content.body().length))
+                .header("X-Content-Type-Options", "nosniff")
+                .header("Content-Security-Policy", "sandbox; default-src 'none'");
         if (content.contentRange() != null) {
             builder.header("Content-Range", content.contentRange());
         }
+        if (isActiveMime(content.contentType())) {
+            String filename = downloadFilename(id);
+            builder.header("Content-Disposition",
+                    "attachment; filename=\"" + filename + "\"");
+        }
         return builder.body(content.body());
+    }
+
+    private static boolean isActiveMime(String contentType) {
+        if (contentType == null) {
+            return false;
+        }
+        String base = contentType.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+        return base.equals("text/html")
+                || base.equals("image/svg+xml")
+                || base.equals("application/xhtml+xml")
+                || base.equals("application/javascript")
+                || base.equals("text/javascript");
+    }
+
+    private String downloadFilename(String artifactId) {
+        String candidate = repository.findById(artifactId)
+                .map(WorkflowArtifact::getName)
+                .filter(name -> name != null && !name.isBlank())
+                .orElse(artifactId);
+        String cleaned = sanitizeDownloadFilename(candidate);
+        return cleaned.isEmpty() ? "artifact.bin" : cleaned;
+    }
+
+    private static String sanitizeDownloadFilename(String name) {
+        String normalized = name == null ? "" : name.replace('\\', '/');
+        int slash = normalized.lastIndexOf('/');
+        String base = slash >= 0 ? normalized.substring(slash + 1) : normalized;
+        base = base.trim().replaceAll("[^A-Za-z0-9._-]", "_").replaceAll("^\\.+", "");
+        if (base.length() > MAX_NAME_LENGTH) {
+            base = base.substring(0, MAX_NAME_LENGTH);
+        }
+        return base;
     }
 
     private static String resolveName(String requestedName, String originalFilename) {

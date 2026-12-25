@@ -64,7 +64,7 @@ public class ReportService {
         this.llmClient = llmClient;
         this.eventPublisher = eventPublisher;
         this.reportProperties = reportProperties;
-        this.reportsDir = Paths.get(reportsDir);
+        this.reportsDir = Paths.get(reportsDir).toAbsolutePath().normalize();
     }
 
     @Transactional
@@ -404,11 +404,12 @@ public class ReportService {
 
     // === Disk helpers ===
 
+    private static final Pattern SAFE_REPORT_ID = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$");
+
     String saveHtml(String reportId, int version, String htmlContent) {
+        Path indexPath = resolveReportFile(reportId, version);
         try {
-            Path versionDir = reportsDir.resolve(reportId).resolve("v" + version);
-            Files.createDirectories(versionDir);
-            Path indexPath = versionDir.resolve("index.html");
+            Files.createDirectories(indexPath.getParent());
             Files.writeString(indexPath, htmlContent == null ? "" : htmlContent, StandardCharsets.UTF_8);
             return indexPath.toString();
         } catch (IOException e) {
@@ -416,9 +417,31 @@ public class ReportService {
         }
     }
 
+    private Path resolveReportFile(String reportId, int version) {
+        if (reportId == null || reportId.isBlank() || reportId.contains("..")
+                || !SAFE_REPORT_ID.matcher(reportId).matches()) {
+            throw new IllegalArgumentException("invalid report id: " + reportId);
+        }
+        Path root = reportsDir.toAbsolutePath().normalize();
+        Path resolved = root.resolve(reportId)
+                .resolve("v" + version)
+                .resolve("index.html")
+                .normalize();
+        if (!resolved.startsWith(root)) {
+            throw new IllegalArgumentException("report path escapes the configured reports directory");
+        }
+        return resolved;
+    }
+
     private String readHtml(ReportArtifact artifact) {
         if (artifact.getHtmlPath() == null) return placeholderHtml(artifact.getTitle());
-        Path path = Paths.get(artifact.getHtmlPath());
+        Path root = reportsDir.toAbsolutePath().normalize();
+        Path raw = Paths.get(artifact.getHtmlPath());
+        Path path = (raw.isAbsolute() ? raw : root.resolve(raw)).normalize();
+        if (!path.startsWith(root)) {
+            throw new IllegalArgumentException(
+                    "report HTML path escapes the configured reports directory: " + artifact.getHtmlPath());
+        }
         if (!Files.exists(path)) {
             artifact.setStatus("MISSING");
             repository.save(artifact);

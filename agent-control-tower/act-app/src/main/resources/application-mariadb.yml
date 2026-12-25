@@ -42,6 +42,10 @@ adk:
   # Single supported production core (Orca, no fallback).
   default-provider: ${ADK_DEFAULT_PROVIDER:orca}
 
+aria:
+  security:
+    allow-loopback-urls: ${ARIA_ALLOW_LOOPBACK_URLS:false}
+
 knowledge:
   storage:
     base-path: /app/data/knowledge

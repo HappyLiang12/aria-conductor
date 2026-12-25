@@ -101,6 +101,19 @@ class ReportControllerTest {
     }
 
     @Test
+    void getHtml_addsNosniffAndSandboxCspHeaders() throws Exception {
+        when(reportService.getHtml("rpt-1"))
+                .thenReturn("<!DOCTYPE html><html><body>hello</body></html>");
+
+        mockMvc.perform(get("/api/v1/reports/rpt-1/html"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .header().string("Content-Security-Policy", "sandbox; default-src 'none'"));
+    }
+
+    @Test
     void amend_returns200_withUpdatedVersion() throws Exception {
         ReportArtifact updated = sample("rpt-1", 2, "AMENDED");
         updated.setAmendedAt(Instant.parse("2025-01-02T00:00:00Z"));

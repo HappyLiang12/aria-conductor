@@ -1,5 +1,7 @@
 package io.aria.conductor.common.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -40,6 +42,7 @@ public class RemoteMcpServer {
     @Column(name = "auth_header_name", length = 120)
     private String authHeaderName;
 
+    @JsonIgnore
     @Column(name = "auth_secret_encrypted", columnDefinition = "TEXT")
     private String authSecretEncrypted;
 
@@ -75,5 +78,15 @@ public class RemoteMcpServer {
     @PreUpdate
     void preUpdate() {
         updatedAt = Instant.now();
+    }
+
+    @JsonIgnore
+    public String getAuthSecretEncrypted() {
+        return authSecretEncrypted;
+    }
+
+    @JsonProperty("hasAuthSecret")
+    public boolean isHasAuthSecret() {
+        return authSecretEncrypted != null && !authSecretEncrypted.isBlank();
     }
 }

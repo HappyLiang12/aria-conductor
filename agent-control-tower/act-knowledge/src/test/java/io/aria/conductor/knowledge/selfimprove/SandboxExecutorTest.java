@@ -76,6 +76,35 @@ class SandboxExecutorTest {
         assertThat(r.exitCode()).isEqualTo(-1);
     }
 
+    @Test
+    void execute_keepsExplicitInputsAndStripsInheritedEnvironment() {
+        assumeTrue(pythonAvailable(), "python interpreter required");
+        java.util.Optional<String> inheritedKey = System.getenv().entrySet().stream()
+                .filter(entry -> entry.getValue() != null && !entry.getValue().isEmpty())
+                .map(java.util.Map.Entry::getKey)
+                .filter(key -> !isAllowedEnvironmentKey(key))
+                .filter(key -> key.matches("[A-Za-z_][A-Za-z0-9_]*"))
+                .findFirst();
+        assumeTrue(inheritedKey.isPresent(), "need an inherited environment variable to test stripping");
+        String key = inheritedKey.get();
+        String script = "import os\n"
+                + "print('inherited=' + ('PRESENT' if os.environ.get('" + key + "') else 'ABSENT'))\n"
+                + "print('input=' + str(os.environ.get('ARIA_TEST_INPUT')))\n";
+
+        var r = executor.execute(script, "python", Map.of("ARIA_TEST_INPUT", "visible"));
+
+        assertThat(r.exitCode()).isEqualTo(0);
+        assertThat(r.stdout()).contains("inherited=ABSENT");
+        assertThat(r.stdout()).contains("input=visible");
+    }
+
+    private static boolean isAllowedEnvironmentKey(String key) {
+        return switch (key.toUpperCase(java.util.Locale.ROOT)) {
+            case "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "USERPROFILE", "PATHEXT" -> true;
+            default -> false;
+        };
+    }
+
     private boolean pythonAvailable() {
         boolean isWin = System.getProperty("os.name", "").toLowerCase().contains("win");
         String[] cmd = isWin ? new String[]{"python", "--version"}

@@ -58,13 +58,12 @@ public class CoreCredentialController {
 
         /**
          * Why a real save-time test is unavailable without the run-owned bridge. Evidence: the
-         * pinned Qoder core only consumes the token when it opens an ACP session
-         * ({@code session/new} in the bridge's startup order), so validating it means starting a
-         * run-owned core -- not a token-only check.
+         * pinned Qoder core only consumes the token when it starts a run-owned core, so validating
+         * it means dispatching a run -- not a token-only check.
          */
         static final String NO_PROBE_REASON = "Save-time validation is unavailable: the pinned Qoder core"
-                + " only validates the token when it opens an ACP session (session/new), which requires"
-                + " starting a run-owned core. A rejected saved credential is reported on the next run"
+                + " only validates the token when it starts a run-owned core, which requires"
+                + " dispatching a run. A rejected saved credential is reported on the next run"
                 + " with the marker " + CoreCredentialService.CREDENTIAL_REJECTED_MARKER + ".";
 
         static CoreCredentialView of(CoreCredentialService.MaskedMetadata metadata, boolean testSupported) {

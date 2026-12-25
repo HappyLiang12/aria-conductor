@@ -39,7 +39,7 @@ class DecisionLearningListenerTest {
 
         listener.onApprovalDecided(new ApprovalDecidedEvent(this, approvalId, ApprovalStatus.DENIED));
 
-        verify(lessons).recordFromDecision(approvalId, runId, "homelab-uat", "DENIED",
+        verify(lessons).recordFromDecision(approvalId, runId, "homelab-uat", "REJECTED",
                 "Never deploy on Friday");
     }
 
@@ -85,7 +85,7 @@ class DecisionLearningListenerTest {
         listener.onApprovalDecided(new ApprovalDecidedEvent(this, approvalId, ApprovalStatus.DENIED));
 
         verify(lessons).recordFromDecision(approvalId, null, DecisionLessonService.DOMAIN_GENERAL,
-                "DENIED", "Do not delete production data");
+                "REJECTED", "Do not delete production data");
     }
 
     @Test

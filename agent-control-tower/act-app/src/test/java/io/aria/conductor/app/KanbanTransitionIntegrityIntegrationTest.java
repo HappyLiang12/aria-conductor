@@ -104,6 +104,9 @@ class KanbanTransitionIntegrityIntegrationTest {
     @SpyBean
     CoreExecutionService coreExecutionService;
 
+    private static final UUID ELIGIBLE_AGENT_ID =
+            UUID.fromString("7f000000-0000-0000-0000-000000000001");
+
     private CountDownLatch holdExecution;
 
     /**
@@ -115,6 +118,19 @@ class KanbanTransitionIntegrityIntegrationTest {
      */
     @BeforeEach
     void holdRunExecution() {
+        if (agentRepository.findById(ELIGIBLE_AGENT_ID).isEmpty()) {
+            agentRepository.save(Agent.builder()
+                    .id(ELIGIBLE_AGENT_ID)
+                    .name("kanban-integrity-agent")
+                    .agentType(io.aria.conductor.common.model.AgentType.ADK)
+                    .adkProvider("orca")
+                    .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                    .orcaAgentId("orca-integrity")
+                    .healthStatus(HealthStatus.HEALTHY)
+                    .pickupEnabled(Boolean.TRUE)
+                    .createdAt(java.time.Instant.now())
+                    .build());
+        }
         holdExecution = new CountDownLatch(1);
         doAnswer(inv -> {
             holdExecution.await(30, TimeUnit.SECONDS);

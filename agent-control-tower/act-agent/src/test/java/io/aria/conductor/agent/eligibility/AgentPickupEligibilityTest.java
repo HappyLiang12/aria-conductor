@@ -5,6 +5,7 @@ import io.aria.conductor.agent.eligibility.AgentPickupEligibility.Reason;
 import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.HealthStatus;
+import io.aria.conductor.common.runtime.ExecutionMode;
 import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
@@ -23,7 +24,8 @@ class AgentPickupEligibilityTest {
 
     private Agent agent(UUID id, Boolean pickupEnabled, HealthStatus health) {
         return Agent.builder().id(id).name("worker").agentType(io.aria.conductor.common.model.AgentType.ADK)
-                .pickupEnabled(pickupEnabled).healthStatus(health).build();
+                .pickupEnabled(pickupEnabled).healthStatus(health)
+                .executionMode(ExecutionMode.SANDBOX).orcaAgentId("orca-worker").build();
     }
 
     @Test
@@ -85,5 +87,40 @@ class AgentPickupEligibilityTest {
 
         assertThat(result.eligible()).isFalse();
         assertThat(result.reasons()).containsExactly(Reason.PICKUP_DISABLED, Reason.RETIRED);
+    }
+
+    @Test
+    void missingExecutionModeIsExcluded() {
+        Agent worker = agent(WORKER, Boolean.TRUE, HealthStatus.HEALTHY);
+        worker.setExecutionMode(null);
+
+        Evaluation result = eligibility.evaluate(worker);
+
+        assertThat(result.eligible()).isFalse();
+        assertThat(result.reasons()).containsExactly(Reason.MISSING_EXECUTION_MODE);
+    }
+
+    @Test
+    void missingOrcaAgentIdIsExcluded() {
+        Agent blank = agent(WORKER, Boolean.TRUE, HealthStatus.HEALTHY);
+        blank.setOrcaAgentId("   ");
+
+        Evaluation result = eligibility.evaluate(blank);
+
+        assertThat(result.eligible()).isFalse();
+        assertThat(result.reasons()).containsExactly(Reason.MISSING_ORCA_AGENT_ID);
+    }
+
+    @Test
+    void unconfiguredSeededAgentIsExcludedByBothRuntimeGuards() {
+        Agent seeded = Agent.builder().id(WORKER).name("SDD BA Agent")
+                .agentType(io.aria.conductor.common.model.AgentType.ADK)
+                .pickupEnabled(Boolean.TRUE).healthStatus(HealthStatus.HEALTHY).build();
+
+        Evaluation result = eligibility.evaluate(seeded);
+
+        assertThat(result.eligible()).isFalse();
+        assertThat(result.reasons()).containsExactly(
+                Reason.MISSING_EXECUTION_MODE, Reason.MISSING_ORCA_AGENT_ID);
     }
 }

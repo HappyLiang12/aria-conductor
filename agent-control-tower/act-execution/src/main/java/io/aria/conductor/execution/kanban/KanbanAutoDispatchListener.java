@@ -1,7 +1,10 @@
 package io.aria.conductor.execution.kanban;
 
+import io.aria.conductor.agent.eligibility.AgentPickupEligibility;
+import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.common.event.KanbanItemCreatedEvent;
 import io.aria.conductor.common.exception.PickupRejectedException;
+import io.aria.conductor.common.model.Agent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -12,6 +15,8 @@ import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 
 /**
@@ -46,15 +51,21 @@ public class KanbanAutoDispatchListener {
 
     private final KanbanRepository kanbanRepository;
     private final KanbanTransitionService kanbanTransitionService;
+    private final AgentRepository agentRepository;
+    private final AgentPickupEligibility eligibility;
     private final TransactionTemplate pickupAttempt;
     private final Executor mirrorExecutor;
 
     public KanbanAutoDispatchListener(KanbanRepository kanbanRepository,
                                       KanbanTransitionService kanbanTransitionService,
+                                      AgentRepository agentRepository,
+                                      AgentPickupEligibility eligibility,
                                       PlatformTransactionManager transactionManager,
                                       @Qualifier("kanbanMirrorExecutor") Executor mirrorExecutor) {
         this.kanbanRepository = kanbanRepository;
         this.kanbanTransitionService = kanbanTransitionService;
+        this.agentRepository = agentRepository;
+        this.eligibility = eligibility;
         this.pickupAttempt = new TransactionTemplate(transactionManager);
         this.pickupAttempt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.mirrorExecutor = mirrorExecutor;
@@ -94,12 +105,46 @@ public class KanbanAutoDispatchListener {
             if (!isBlank(item.getLinkedRunId())) {
                 return;
             }
+            guardLinkedAgentCanAutoDispatch(item);
             // Isolated from the attempt's transaction: a rejected pickup would
             // otherwise leave it rollback-only, so the lastError below would be
             // written into a transaction that can never commit.
             pickupAttempt.executeWithoutResult(status ->
                     kanbanTransitionService.dispatch(item.getId(), item.getAgentTemplateId()));
         });
+    }
+
+    /**
+     * An auto-dispatched card must never be handed to an agent without an
+     * explicit execution placement and Orca runtime identity. Cards without a
+     * linked agent are covered by the picker's eligibility pool, which reads the
+     * same authority.
+     */
+    private void guardLinkedAgentCanAutoDispatch(KanbanItem item) {
+        if (isBlank(item.getLinkedAgentId())) {
+            return;
+        }
+        UUID agentId;
+        try {
+            agentId = UUID.fromString(item.getLinkedAgentId());
+        } catch (IllegalArgumentException e) {
+            throw new PickupRejectedException("AGENT_NOT_ELIGIBLE",
+                    "Linked agent id is not a UUID: " + item.getLinkedAgentId(),
+                    Map.of("agentId", item.getLinkedAgentId()));
+        }
+        Agent agent = agentRepository.findById(agentId).orElse(null);
+        if (agent == null) {
+            throw new PickupRejectedException("AGENT_NOT_ELIGIBLE",
+                    "Agent not found with id: " + item.getLinkedAgentId(),
+                    Map.of("agentId", item.getLinkedAgentId()));
+        }
+        AgentPickupEligibility.Evaluation evaluation = eligibility.evaluate(agent);
+        if (!evaluation.eligible()) {
+            throw new PickupRejectedException("AGENT_NOT_ELIGIBLE",
+                    "Agent " + agent.getName() + " cannot be auto-dispatched: " + evaluation.reasons(),
+                    Map.of("agentId", item.getLinkedAgentId(),
+                            "reasons", evaluation.reasons().stream().map(Enum::name).toList()));
+        }
     }
 
     /**

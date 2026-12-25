@@ -1,8 +1,11 @@
 package io.aria.conductor.app;
 
 import io.aria.conductor.ActApplication;
+import io.aria.conductor.agent.repository.AgentRepository;
 import io.aria.conductor.agent.repository.RunRepository;
 import io.aria.conductor.common.AriaConstants;
+import io.aria.conductor.common.exception.PickupRejectedException;
+import io.aria.conductor.common.model.HealthStatus;
 import io.aria.conductor.execution.kanban.CreateKanbanItemRequest;
 import io.aria.conductor.execution.kanban.KanbanItem;
 import io.aria.conductor.execution.kanban.KanbanService;
@@ -18,23 +21,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
- * The regression test for the reported defect: on a fresh install the only
- * agents are the three seeded SDD role agents plus the reserved Aria assistant,
- * and dragging a card out of Todo used to bounce with a message blaming health.
- * With the eligibility authority in place the seeded agents are eligible, so a
- * dispatch produces a real run.
+ * The regression test for the reported defect: on a fresh install the seeded SDD
+ * role agents used to be the only pickup candidates. V98 removes those fakes and
+ * the eligibility authority refuses any agent without an explicit execution
+ * placement and Orca runtime identity, so a fresh install with only the reserved
+ * Aria row must reject pickup until the operator configures a real worker.
  *
  * <p>The agent set is produced by the real install path, not a fixture: the
  * class carries its own in-memory database (unique name, no cleanup script) so
- * Flyway runs V1..V57 against an empty schema and
- * {@code AriaDefaultAgentInitializer} creates the Aria row at boot — exactly
- * what an operator's fresh install does. Deleting a seeded role agent, changing
- * one's {@code health_status}, or flipping V56's {@code pickup_enabled} default
- * back to FALSE therefore fails this test instead of passing green.
- * ({@link BaseH2IntegrationTest}'s {@code cleanup-all.sql} cannot be used here:
- * it empties {@code agents} before the class, which would hide the seed's data
- * effect — the same reason {@link V43SeedConfigTest} and
- * {@link V55SeedToolSchemaTest} stand up their own datasource.)
+ * Flyway runs the full migration chain against an empty schema and
+ * {@code AriaDefaultAgentInitializer} creates the Aria row at boot.
  *
  * <p>Runs in the Failsafe lane (the class name ends in IntegrationTest, which
  * Surefire excludes).
@@ -52,23 +48,28 @@ class KanbanPickupEligibilityIntegrationTest {
     KanbanTransitionService kanbanTransitionService;
     @Autowired
     RunRepository runRepository;
+    @Autowired
+    AgentRepository agentRepository;
 
     @Test
-    void seededOnlyInstallDispatchesTodoToInProgress() {
+    void freshInstallHasNoFakeSddAgentsAndRejectsPickupUntilConfigured() {
+        assertThat(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED))
+                .as("only the reserved Aria row remains on a fresh install")
+                .extracting(agent -> agent.getName())
+                .containsExactly("Aria");
+
         KanbanItem card = kanbanService.create(CreateKanbanItemRequest.builder()
                 .title("fresh install dispatch").build());
         long before = runRepository.count();
 
-        KanbanItem moved = kanbanTransitionService.transition(card.getId(), TransitionRequest.builder()
-                .status(KanbanStatus.IN_PROGRESS).build());
-
-        assertThat(moved.getStatus()).isEqualTo(KanbanStatus.IN_PROGRESS);
-        assertThat(moved.getLinkedAgentId()).isNotBlank();
-        // Aria sorts first if she ever slips into the eligible pool, and her row is
-        // pickup_enabled=TRUE, so only the reserved-agent rule keeps her out.
-        assertThat(moved.getLinkedAgentId()).isNotEqualTo(AriaConstants.ARIA_AGENT_ID.toString());
-        assertThat(moved.getLinkedRunId()).isNotBlank();
-        assertThat(runRepository.count()).isEqualTo(before + 1);
+        assertThatThrownBy(() -> kanbanTransitionService.transition(card.getId(),
+                TransitionRequest.builder().status(KanbanStatus.IN_PROGRESS).build()))
+                .isInstanceOf(PickupRejectedException.class)
+                .satisfies(e -> assertThat(((PickupRejectedException) e).code())
+                        .isEqualTo("NO_ELIGIBLE_AGENT"));
+        assertThat(kanbanService.get(card.getId()).getStatus()).isEqualTo(KanbanStatus.TODO);
+        assertThat(runRepository.count()).isEqualTo(before);
+        assertThat(AriaConstants.ARIA_AGENT_ID).isNotNull();
     }
 
     @Test

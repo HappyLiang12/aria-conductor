@@ -115,6 +115,31 @@ class ScheduledJobServiceEdgeCasesTest {
     }
 
     @Test
+    void triggerNow_notificationJobReturnsTriggeredStatusAndStampsLastFiredAt() {
+        ScheduledJobEntity job = entity("j-1", "ACTIVE");
+        when(jobRepository.findById("j-1")).thenReturn(Optional.of(job));
+        when(jobRepository.save(any(ScheduledJobEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var result = service.triggerNow("j-1");
+
+        assertThat(result).containsEntry("jobId", "j-1")
+                .containsEntry("status", "TRIGGERED")
+                .containsEntry("targetType", "NOTIFICATION");
+        assertThat(job.getLastFiredAt()).isNotNull();
+        verify(notificationService).create(
+                "reminder", "Standup time", "Join the call", "JOB", "j-1", "j-1");
+    }
+
+    @Test
+    void triggerNow_unknownIdThrows() {
+        when(jobRepository.findById("j-404")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.triggerNow("j-404"))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Job not found: j-404");
+    }
+
+    @Test
     void update_pausedJobIsCancelledButNotRescheduled() {
         ScheduledJobEntity job = entity("j-1", "PAUSED");
         when(jobRepository.findById("j-1")).thenReturn(Optional.of(job));

@@ -17,7 +17,9 @@ import java.util.List;
  * drift apart — the previous duplicate predicate did exactly that.
  *
  * <p>A {@code null} pickup flag counts as enabled: rows written before the
- * column existed must stay pickable.
+ * column existed must stay pickable. An agent without an explicit execution
+ * placement or an Orca runtime identity is never auto-dispatched: legacy and
+ * seeded placeholder rows must be configured before they can receive a card.
  */
 @Component
 public class AgentPickupEligibility {
@@ -26,7 +28,9 @@ public class AgentPickupEligibility {
         RESERVED_OPERATOR_AGENT,
         PICKUP_DISABLED,
         RETIRED,
-        UNHEALTHY
+        UNHEALTHY,
+        MISSING_EXECUTION_MODE,
+        MISSING_ORCA_AGENT_ID
     }
 
     public record Evaluation(boolean eligible, List<Reason> reasons) {}
@@ -44,6 +48,12 @@ public class AgentPickupEligibility {
         }
         if (agent.getHealthStatus() == HealthStatus.UNHEALTHY) {
             reasons.add(Reason.UNHEALTHY);
+        }
+        if (agent.getExecutionMode() == null) {
+            reasons.add(Reason.MISSING_EXECUTION_MODE);
+        }
+        if (agent.getOrcaAgentId() == null || agent.getOrcaAgentId().isBlank()) {
+            reasons.add(Reason.MISSING_ORCA_AGENT_ID);
         }
         return new Evaluation(reasons.isEmpty(), List.copyOf(reasons));
     }

@@ -1357,4 +1357,23 @@ class RunServiceTest {
 
         assertThat(response.getOrcaSessionId()).isEqualTo("term_handle_42");
     }
+
+    @Test
+    void getRun_populatesDurationMsWhenCompleted() {
+        UUID runId = UUID.randomUUID();
+        Instant createdAt = Instant.parse("2026-10-24T10:00:00Z");
+        Instant completedAt = Instant.parse("2026-10-24T10:01:30Z");
+        Run completed = Run.builder()
+                .id(runId).agentId(UUID.randomUUID()).status(RunStatus.COMPLETED)
+                .createdAt(createdAt).completedAt(completedAt).build();
+        UUID runningId = UUID.randomUUID();
+        Run running = Run.builder()
+                .id(runningId).agentId(UUID.randomUUID()).status(RunStatus.RUNNING)
+                .createdAt(createdAt).build();
+        when(runRepository.findById(runId)).thenReturn(Optional.of(completed));
+        when(runRepository.findById(runningId)).thenReturn(Optional.of(running));
+
+        assertThat(service.getRun(runId).getDurationMs()).isEqualTo(90_000L);
+        assertThat(service.getRun(runningId).getDurationMs()).isNull();
+    }
 }

@@ -1,6 +1,7 @@
 package io.aria.conductor.app;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
@@ -43,6 +44,9 @@ class V43SeedConfigTest {
         Flyway.configure()
                 .dataSource(dataSource)
                 .locations("classpath:db/migration")
+                // V98 retires/removes these seeded fakes; this test guards the
+                // historical V43 seed configuration they carried through V97.
+                .target(MigrationVersion.fromVersion("97"))
                 .load()
                 .migrate();
         jdbc = new JdbcTemplate(dataSource);

@@ -24,6 +24,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
@@ -668,7 +669,15 @@ public class RunService {
                 .createdAt(run.getCreatedAt())
                 .updatedAt(run.getUpdatedAt())
                 .completedAt(run.getCompletedAt())
+                .durationMs(durationMs(run))
                 .build();
+    }
+
+    private static Long durationMs(Run run) {
+        if (run.getCreatedAt() == null || run.getCompletedAt() == null) {
+            return null;
+        }
+        return Math.max(0L, Duration.between(run.getCreatedAt(), run.getCompletedAt()).toMillis());
     }
 
     /**

@@ -79,6 +79,9 @@ public class DecisionLessonService {
         String normalizedDomain = domain == null || domain.isBlank() ? DOMAIN_GENERAL : domain.trim();
         String userDecision = decision == null || decision.isBlank()
                 ? UNKNOWN_DECISION : decision.trim();
+        if ("DENIED".equalsIgnoreCase(userDecision)) {
+            userDecision = "REJECTED";
+        }
         DecisionLesson lesson = lessons.save(DecisionLesson.builder()
                 .decisionId(approvalId == null ? null : approvalId.toString())
                 .workflowRunId(workflowRunId == null ? null : workflowRunId.toString())

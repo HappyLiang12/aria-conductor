@@ -114,7 +114,9 @@ class KanbanTransitionServiceTest {
     }
 
     private Agent agentWithStatus(UUID id, HealthStatus status) {
-        return Agent.builder().id(id).name("BA Agent").healthStatus(status).build();
+        return Agent.builder().id(id).name("BA Agent").healthStatus(status)
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-agent").build();
     }
 
     /** The shared card in REVIEW, linked to the given run link. */

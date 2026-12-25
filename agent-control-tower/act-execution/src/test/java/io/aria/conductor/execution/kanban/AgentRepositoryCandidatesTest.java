@@ -6,6 +6,7 @@ import io.aria.conductor.common.AriaConstants;
 import io.aria.conductor.common.model.Agent;
 import io.aria.conductor.common.model.AgentType;
 import io.aria.conductor.common.model.HealthStatus;
+import io.aria.conductor.common.runtime.ExecutionMode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -35,7 +36,8 @@ class AgentRepositoryCandidatesTest {
 
     private static Agent agent(UUID id, String name, String model, HealthStatus health, Boolean pickupEnabled) {
         return Agent.builder().id(id).name(name).agentType(AgentType.ADK).model(model)
-                .healthStatus(health).pickupEnabled(pickupEnabled).build();
+                .healthStatus(health).pickupEnabled(pickupEnabled)
+                .executionMode(ExecutionMode.SANDBOX).orcaAgentId("orca-worker").build();
     }
 
     private static final UUID SEEDED_BA = UUID.fromString("ba000000-0000-0000-0000-000000000001");
@@ -57,12 +59,20 @@ class AgentRepositoryCandidatesTest {
     }
 
     @Test
-    void seededMockModelAgentsAreNowEligible() {
+    void seededMockModelAgentsWithoutRuntimeConfigAreExcluded() {
         when(agentRepository.findByHealthStatusNot(HealthStatus.RETIRED)).thenReturn(List.of(
-                agent(SEEDED_BA, "SDD BA Agent", "mock", HealthStatus.HEALTHY, Boolean.TRUE)));
+                Agent.builder().id(SEEDED_BA).name("SDD BA Agent").agentType(AgentType.ADK)
+                        .model("mock").healthStatus(HealthStatus.HEALTHY)
+                        .pickupEnabled(Boolean.TRUE).build()));
 
-        assertThat(candidates.eligible()).extracting(AgentPickerService.Candidate::name)
-                .containsExactly("SDD BA Agent");
+        assertThat(candidates.eligible()).isEmpty();
+        assertThat(candidates.excluded()).singleElement()
+                .satisfies(excluded -> {
+                    assertThat(excluded.name()).isEqualTo("SDD BA Agent");
+                    assertThat(excluded.reasons()).containsExactly(
+                            AgentPickupEligibility.Reason.MISSING_EXECUTION_MODE,
+                            AgentPickupEligibility.Reason.MISSING_ORCA_AGENT_ID);
+                });
     }
 
     @Test

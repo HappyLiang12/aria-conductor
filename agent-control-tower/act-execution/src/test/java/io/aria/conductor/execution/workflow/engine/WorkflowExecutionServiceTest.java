@@ -68,6 +68,7 @@ class WorkflowExecutionServiceTest {
     private DecisionLessonRepository decisionLessonRepository;
     private ToolInvocationPort toolPort;
     private ArtifactService artifactService;
+    private WorkflowReportPersistencePort reportPersistencePort;
     private RunService runService;
     private AgentRepository agentRepository;
     private RunRepository agentRunRepository;
@@ -96,6 +97,7 @@ class WorkflowExecutionServiceTest {
         decisionLessonRepository = mock(DecisionLessonRepository.class);
         toolPort = mock(ToolInvocationPort.class);
         artifactService = mock(ArtifactService.class);
+        reportPersistencePort = mock(WorkflowReportPersistencePort.class);
         runService = mock(RunService.class);
         agentRepository = mock(AgentRepository.class);
         agentRunRepository = mock(RunRepository.class);
@@ -241,7 +243,8 @@ class WorkflowExecutionServiceTest {
                 new WorkflowDefinitionService(definitionRepository, new WorkflowYamlParser(), mapper),
                 toolPort, artifactService, new InlineWorkflowReportPort(), runService,
                 agentRepository, agentRunRepository, new TemplateInterpolator(mapper),
-                new RouteEvaluator(mapper), mapper, decisionLessonRepository, eventPublisher);
+                new RouteEvaluator(mapper), mapper, decisionLessonRepository, eventPublisher,
+                Optional.of(reportPersistencePort));
     }
 
     @Test
@@ -620,6 +623,88 @@ class WorkflowExecutionServiceTest {
 
         assertThat(service.getRun(run.getId()).getStatus())
                 .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+    }
+
+    @Test
+    void rejectedGateWithOnlyLinearNextStopsTheRunAndSkipsTheNextNode() {
+        seedDefinition("def-reject-stop", "reject-stop", """
+                slug: reject-stop
+                name: Reject Stop
+                category: CUSTOM
+                entry: review
+                nodes:
+                  - id: review
+                    kind: GATE
+                    gate:
+                      mode: APPROVE_REJECT
+                    next: after
+                  - id: after
+                    kind: REPORT
+                    report: after
+                    prompt: "<p>must not run</p>"
+                    next: END
+                """);
+
+        WorkflowRun run = service.startRun("def-reject-stop", Map.of(), "USER", "t");
+        denyPendingApproval();
+
+        WorkflowRun failed = service.getRun(run.getId());
+        assertThat(failed.getStatus()).isEqualTo(WorkflowExecutionService.RUN_FAILED);
+        Map<String, Object> brief = service.failureBrief(run.getId());
+        assertThat(brief)
+                .containsEntry("failedNodeId", "review")
+                .containsEntry("errorCode", "GATE_REJECTED")
+                .containsEntry("errorSummary", "Gate review rejected by operator");
+        assertThat(service.nodeRuns(run.getId())).extracting(WorkflowNodeRun::getNodeId)
+                .containsExactly("review");
+        assertThat(service.artifacts(run.getId())).isEmpty();
+        assertThat(statusEventsFor(run.getId())).extracting(WorkflowRunStatusEvent::getStatus)
+                .contains("FAILED");
+    }
+
+    @Test
+    void reportWithoutPromptOrArgsIncludesLatestUpstreamAgentOutputAndPersistsReport() {
+        seedDefinition("def-report-upstream", "report-upstream", """
+                slug: report-upstream
+                name: Report Upstream
+                category: CUSTOM
+                entry: work
+                nodes:
+                  - id: work
+                    kind: AGENT
+                    agent: worker
+                    prompt: "Produce findings"
+                    next: summary
+                  - id: summary
+                    kind: REPORT
+                    title: Summary
+                    report: report-upstream-report
+                    next: END
+                """);
+        UUID agentId = UUID.randomUUID();
+        UUID agentRunId = UUID.randomUUID();
+        stubWorkerAgent(agentId, agentRunId);
+        when(reportPersistencePort.persistReport(anyString(), anyString(), anyString(),
+                anyString(), anyString())).thenReturn("rpt-wf-1");
+
+        WorkflowRun run = service.startRun("def-report-upstream", Map.of(), "USER", "t");
+        assertThat(run.getStatus()).isEqualTo(WorkflowExecutionService.RUN_RUNNING);
+
+        service.onRunCompleted(new RunCompletedEvent(this, agentRunId, agentId,
+                RunStatus.COMPLETED, "Quarterly launch is on track"));
+
+        assertThat(service.getRun(run.getId()).getStatus())
+                .isEqualTo(WorkflowExecutionService.RUN_COMPLETED);
+        String html = service.artifacts(run.getId()).get(0).getInlineContent();
+        assertThat(html).contains("Quarterly launch is on track");
+        ArgumentCaptor<String> htmlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(reportPersistencePort).persistReport(eq(run.getId()), eq("report-upstream"),
+                eq("summary"), eq("Summary"), htmlCaptor.capture());
+        assertThat(htmlCaptor.getValue()).contains("Quarterly launch is on track");
+        WorkflowNodeRun summary = service.nodeRuns(run.getId()).stream()
+                .filter(nodeRun -> "summary".equals(nodeRun.getNodeId()))
+                .findFirst().orElseThrow();
+        assertThat(summary.getOutputJson()).contains("\"reportId\":\"rpt-wf-1\"");
     }
 
     @Test

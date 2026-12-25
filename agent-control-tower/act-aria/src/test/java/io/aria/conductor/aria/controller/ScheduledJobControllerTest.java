@@ -73,4 +73,14 @@ class ScheduledJobControllerTest {
         mockMvc.perform(patch("/api/v1/aria/jobs/j1/resume")).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("ACTIVE"));
     }
+
+    @Test
+    void trigger_runsJobImmediatelyAndReturnsStatus() throws Exception {
+        when(scheduledJobService.triggerNow("j1")).thenReturn(java.util.Map.of(
+                "jobId", "j1", "status", "TRIGGERED", "targetType", "NOTIFICATION"));
+        mockMvc.perform(post("/api/v1/aria/jobs/j1/trigger")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.jobId").value("j1"))
+                .andExpect(jsonPath("$.status").value("TRIGGERED"));
+        verify(scheduledJobService).triggerNow("j1");
+    }
 }

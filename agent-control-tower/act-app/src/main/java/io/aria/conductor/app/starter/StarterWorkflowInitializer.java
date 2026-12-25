@@ -4,6 +4,7 @@ import io.aria.conductor.common.model.WorkflowDefinition;
 import io.aria.conductor.common.repository.WorkflowDefinitionRepository;
 import io.aria.conductor.execution.workflow.engine.WorkflowDefinitionService;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
@@ -15,9 +16,13 @@ import java.util.List;
  * brief, a homelab SDD/UAT loop, and a 3D-print factory loop. Each is a validated
  * declarative YAML document published ACTIVE; the seed is idempotent per slug and
  * a failure seeds nothing rather than aborting application startup.
+ *
+ * <p>Disabled by default so a fresh install boots with zero personal starter
+ * templates; Go-Live can opt in with {@code ARIA_WORKFLOWS_SEED_STARTERS=true}.
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "aria.workflows.seed-starters", havingValue = "true", matchIfMissing = false)
 public class StarterWorkflowInitializer {
 
     record Starter(String slug, String name, String description,

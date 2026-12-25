@@ -78,7 +78,13 @@ public class DecisionLearningListener {
                 ? DecisionLessonService.DOMAIN_GENERAL : slug.trim();
 
         lessons.recordFromDecision(event.getApprovalId(), runId(run), domain,
-                event.getDecision().name(), comment);
+                decisionLabel(event), comment);
+    }
+
+    /** Gate decisions use the workflow vocabulary: DENIED is recorded as REJECTED. */
+    private static String decisionLabel(ApprovalDecidedEvent event) {
+        return event.getDecision() == ApprovalStatus.DENIED
+                ? "REJECTED" : event.getDecision().name();
     }
 
     private static UUID runId(WorkflowRun run) {

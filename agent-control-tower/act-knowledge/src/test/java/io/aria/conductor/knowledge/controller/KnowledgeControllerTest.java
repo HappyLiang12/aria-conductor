@@ -172,7 +172,7 @@ class KnowledgeControllerTest extends WebMvcTestBase {
     @Test
     void listKnowledge_noFilters_passesNullsAndReturnsBody() throws Exception {
         UUID id = UUID.randomUUID();
-        when(knowledgeService.listKnowledge(null, null))
+        when(knowledgeService.listKnowledge(null, null, null))
                 .thenReturn(List.of(itemResponse(id).build()));
 
         mvc.perform(get("/api/v1/knowledge"))
@@ -181,12 +181,12 @@ class KnowledgeControllerTest extends WebMvcTestBase {
                 .andExpect(jsonPath("$[0].id").value(id.toString()))
                 .andExpect(jsonPath("$[0].type").value("SKILL"));
 
-        verify(knowledgeService).listKnowledge(isNull(), isNull());
+        verify(knowledgeService).listKnowledge(isNull(), isNull(), isNull());
     }
 
     @Test
     void listKnowledge_typeAndStatusParams_bindToEnums() throws Exception {
-        when(knowledgeService.listKnowledge(KnowledgeType.PROMPT, KnowledgeStatus.APPROVED))
+        when(knowledgeService.listKnowledge(KnowledgeType.PROMPT, KnowledgeStatus.APPROVED, null))
                 .thenReturn(List.of(itemResponse(UUID.randomUUID())
                         .type(KnowledgeType.PROMPT)
                         .status(KnowledgeStatus.APPROVED)
@@ -199,12 +199,29 @@ class KnowledgeControllerTest extends WebMvcTestBase {
                 .andExpect(jsonPath("$[0].type").value("PROMPT"))
                 .andExpect(jsonPath("$[0].status").value("APPROVED"));
 
-        verify(knowledgeService).listKnowledge(KnowledgeType.PROMPT, KnowledgeStatus.APPROVED);
+        verify(knowledgeService).listKnowledge(KnowledgeType.PROMPT, KnowledgeStatus.APPROVED, null);
+    }
+
+    @Test
+    void listKnowledge_sensitivityParam_bindsAndFilters() throws Exception {
+        UUID id = UUID.randomUUID();
+        when(knowledgeService.listKnowledge(null, null, Sensitivity.CONFIDENTIAL))
+                .thenReturn(List.of(itemResponse(id)
+                        .sensitivity(Sensitivity.CONFIDENTIAL)
+                        .build()));
+
+        mvc.perform(get("/api/v1/knowledge")
+                        .param("sensitivity", "CONFIDENTIAL"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].sensitivity").value("CONFIDENTIAL"));
+
+        verify(knowledgeService).listKnowledge(isNull(), isNull(), eq(Sensitivity.CONFIDENTIAL));
     }
 
     @Test
     void listKnowledge_emptyResult_returnsEmptyArray() throws Exception {
-        when(knowledgeService.listKnowledge(null, null)).thenReturn(List.of());
+        when(knowledgeService.listKnowledge(null, null, null)).thenReturn(List.of());
 
         mvc.perform(get("/api/v1/knowledge"))
                 .andExpect(status().isOk())

@@ -316,11 +316,10 @@ describe('aria streamMessage tool result success flag', () => {
 });
 
 describe('aria streamMessage approval mode', () => {
-  // Controller ruling: every dashboard caller declares the mode. An absent
-  // option used to leave the field out of the body, which the server reads as
-  // ASK — the floating panel would then run with less authority than the
-  // dashboard's AUTO default. Absent now means AUTO here; an explicit value
-  // passes through unchanged (the main Aria page sends its own selection).
+  // Safe default: every dashboard caller declares the mode, and an absent
+  // option now defaults to the server-aligned ASK (confirmation required)
+  // rather than AUTO, so a caller that forgets cannot silently grant more
+  // authority than the operator expects.
   const fetchMock = vi.fn();
 
   beforeEach(() => {
@@ -332,7 +331,7 @@ describe('aria streamMessage approval mode', () => {
     vi.unstubAllGlobals();
   });
 
-  it('defaults an absent mode to AUTO and forwards an explicit one unchanged', async () => {
+  it('defaults an absent mode to ASK and forwards an explicit one unchanged', async () => {
     const done = 'event: done\ndata: {"runId":"r1","conversationId":"c1","intent":""}\n\n';
     fetchMock.mockResolvedValue(sseResponse([done]));
 
@@ -341,7 +340,7 @@ describe('aria streamMessage approval mode', () => {
 
     const bodyOf = (index: number): Record<string, unknown> =>
       JSON.parse(String((fetchMock.mock.calls[index][1] as RequestInit).body));
-    expect(bodyOf(0).approvalMode).toBe('AUTO');
+    expect(bodyOf(0).approvalMode).toBe('ASK');
     expect(bodyOf(1).approvalMode).toBe('FULL');
   });
 });

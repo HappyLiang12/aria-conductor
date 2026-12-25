@@ -3,7 +3,7 @@ import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MobileNav } from '../MobileNav';
 
-const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'chat', 'workflows', 'ops', 'jobs'];
+const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
 
 /** jsdom's setup never matches a media query, so the shell defaults to desktop. */
 function matchMobile() {
@@ -38,19 +38,20 @@ describe('MobileNav', () => {
   it('renders every destination with the rail hooks below md and marks the active route', async () => {
     matchMobile();
     render(
-      <MemoryRouter initialEntries={['/chat']}>
+      <MemoryRouter initialEntries={['/memory']}>
         <MobileNav />
       </MemoryRouter>,
     );
 
-    const chat = await screen.findByRole('link', { name: /chat/i });
+    const memory = await screen.findByRole('link', { name: /^Memory$/i });
     await waitFor(() => expect(document.querySelectorAll('.rail-btn[data-view]')).toHaveLength(VIEWS.length));
     for (const view of VIEWS) {
       expect(document.querySelector(`.rail-btn[data-view="${view}"]`)).not.toBeNull();
     }
-    expect(chat).toHaveAttribute('href', '/chat');
-    expect(chat).toHaveAttribute('aria-current', 'page');
+    expect(memory).toHaveAttribute('href', '/memory');
+    expect(memory).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current');
+    expect(screen.queryByRole('link', { name: /chat/i })).not.toBeInTheDocument();
   });
 
   // C3.4/C22: the strip is a touch surface, so every destination keeps a 44px
@@ -58,14 +59,14 @@ describe('MobileNav', () => {
   it('keeps C touch targets and accent selection on the narrow strip', async () => {
     matchMobile();
     render(
-      <MemoryRouter initialEntries={['/chat']}>
+      <MemoryRouter initialEntries={['/memory']}>
         <MobileNav />
       </MemoryRouter>,
     );
 
-    const chat = await screen.findByRole('link', { name: /chat/i });
-    expect(chat).toHaveClass('rail-btn', 'active', 'min-h-11', 'bg-accent', 'text-accent-foreground');
-    expect(chat).not.toHaveClass('text-xs!');
+    const memory = await screen.findByRole('link', { name: /^Memory$/i });
+    expect(memory).toHaveClass('rail-btn', 'active', 'min-h-11', 'bg-accent', 'text-accent-foreground');
+    expect(memory).not.toHaveClass('text-xs!');
     expect(screen.getByRole('navigation', { name: 'Primary navigation' })).toHaveClass('rail-nav');
   });
 

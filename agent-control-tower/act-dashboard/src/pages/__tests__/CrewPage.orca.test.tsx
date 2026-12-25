@@ -87,6 +87,7 @@ async function prepareDialog(withLlmProviders = true) {
   ui();
   await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
   const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+  await userEvent.click(within(dialog).getByRole('button', { name: /advanced settings/i }));
   await waitFor(() => expect(within(dialog).getByLabelText('Agent core')).toHaveValue('opencode'));
   return dialog;
 }
@@ -244,6 +245,7 @@ describe('CrewPage Add Agent fleet defaults and layout', () => {
     ui();
     await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
     const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    await userEvent.click(within(dialog).getByRole('button', { name: /advanced settings/i }));
     await waitFor(() => expect(within(dialog).getByLabelText('Agent core')).toHaveValue('opencode'));
 
     expect(within(dialog).getByRole('button', { name: /^Execution mode:/ }))

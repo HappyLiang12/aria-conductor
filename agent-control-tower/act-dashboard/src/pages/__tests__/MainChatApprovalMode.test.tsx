@@ -126,71 +126,73 @@ beforeEach(() => {
 });
 
 describe('MainChatPage approval mode', () => {
-  it('sends AUTO by default and keeps a changed mode for the next run', async () => {
+  it('defaults to the safe ASK mode and switches to AUTO in one click for the next run', async () => {
     await openLatest();
 
-    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/ask/i)).toBeChecked();
+    expect(radio(/auto/i)).not.toBeChecked();
 
     await sendMessage('hello');
-    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
 
-    await userEvent.click(radio(/ask/i));
-    expect(radio(/ask/i)).toBeChecked();
-    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
+    // Auto sits right beside Ask in the same selector: one click switches it.
+    await userEvent.click(radio(/auto/i));
+    expect(radio(/auto/i)).toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('AUTO');
 
     await sendMessage('hello again');
-    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
   });
 
-  it('restores a conversation mode and resets a new chat to AUTO', async () => {
+  it('restores a conversation mode and resets a new chat to ASK', async () => {
     await openLatest();
-    await userEvent.click(radio(/ask/i));
-    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
+    await userEvent.click(radio(/auto/i));
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('AUTO');
 
-    // Reopening another conversation without a stored mode keeps the AUTO default.
+    // Reopening another conversation without a stored mode keeps the safe ASK default.
     mockTimeline.mockResolvedValue([]);
     await userEvent.click(screen.getByRole('button', { name: 'Check runs' }));
     await waitFor(() => expect(mockTimeline).toHaveBeenCalledWith('conv-2'));
-    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/ask/i)).toBeChecked();
 
     // Back to the first conversation: its own stored choice comes back.
     mockTimeline.mockResolvedValue([]);
     await userEvent.click(screen.getByRole('button', { name: 'Deploy the crew' }));
     await waitFor(() => expect(mockTimeline.mock.calls.filter((call) => call[0] === 'conv-1').length).toBe(2));
-    expect(radio(/ask/i)).toBeChecked();
-
-    // A new chat is a fresh scope: AUTO again, and the next request carries it.
-    await userEvent.click(screen.getByRole('button', { name: 'New chat' }));
     expect(radio(/auto/i)).toBeChecked();
-    expect(screen.queryByRole('radio', { name: /ask/i, checked: true })).toBeNull();
+
+    // A new chat is a fresh scope: ASK again, and the next request carries it.
+    await userEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(radio(/ask/i)).toBeChecked();
+    expect(screen.queryByRole('radio', { name: /auto/i, checked: true })).toBeNull();
 
     await sendMessage('fresh start');
-    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
   });
 
   it('confirms FULL, stores it only on confirm, and focuses the FULL segment afterwards', async () => {
     await openLatest();
-    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/ask/i)).toBeChecked();
 
     // Requesting FULL first opens the explanation; nothing is stored yet.
     await userEvent.click(radio(/full/i));
     expect(await screen.findByRole('dialog')).toBeTruthy();
-    expect(radio(/auto/i)).toBeChecked();
+    expect(radio(/ask/i)).toBeChecked();
     expect(radio(/full/i)).not.toBeChecked();
     expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBeNull();
 
     // Cancelling leaves the previous mode, its checked state and focus intact.
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(radio(/auto/i)).toBeChecked();
-    expect(radio(/auto/i)).toHaveFocus();
+    expect(radio(/ask/i)).toBeChecked();
+    expect(radio(/ask/i)).toHaveFocus();
 
     // Confirming stores FULL and lands focus on the newly checked segment, not
-    // on the radio the dialog restored focus to (the previously checked AUTO).
+    // on the radio the dialog restored focus to (the previously checked ASK).
     await userEvent.click(radio(/full/i));
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(radio(/full/i)).toBeChecked());
-    expect(radio(/auto/i)).not.toBeChecked();
+    expect(radio(/ask/i)).not.toBeChecked();
     expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('FULL');
     await waitFor(() => expect(radio(/full/i)).toHaveFocus());
     expect(radio(/full/i)).toHaveAttribute('tabindex', '0');
@@ -214,34 +216,34 @@ describe('MainChatPage approval mode', () => {
     expect(radio(/auto/i)).not.toBeDisabled();
     expect(radio(/full/i)).not.toBeDisabled();
     expect(screen.getByTestId('approval-run-hint')).toHaveTextContent(
-      'This run keeps Auto; changes apply to the next run.',
+      'This run keeps Ask; changes apply to the next run.',
     );
 
-    await userEvent.click(radio(/ask/i));
-    expect(radio(/ask/i)).toBeChecked();
-    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('ASK');
-    // The active run still keeps AUTO — the hint says so after the change too.
+    await userEvent.click(radio(/auto/i));
+    expect(radio(/auto/i)).toBeChecked();
+    expect(window.localStorage.getItem(`${STORAGE_PREFIX}conv-1`)).toBe('AUTO');
+    // The active run still keeps ASK — the hint says so after the change too.
     expect(screen.getByTestId('approval-run-hint')).toHaveTextContent(
-      'This run keeps Auto; changes apply to the next run.',
+      'This run keeps Ask; changes apply to the next run.',
     );
 
     // Settling the run clears the hint; the next turn carries the new mode.
     settle();
     await waitFor(() => expect(screen.queryByTestId('approval-run-hint')).toBeNull());
     await sendMessage('after settle');
-    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'ASK' }));
+    expect(lastStreamOptions()).toEqual(expect.objectContaining({ approvalMode: 'AUTO' }));
   });
 
   it('states the scope note for the mode that governs the next run', async () => {
     await openLatest();
     const note = () => document.getElementById('mc-scope-note');
     expect(note()).toHaveTextContent(
-      'Aria can act on the live system. Writes run automatically; destructive actions still ask.',
+      'Aria can act on the live system. Approvals are required before destructive actions.',
     );
 
-    await userEvent.click(radio(/ask/i));
+    await userEvent.click(radio(/auto/i));
     expect(note()).toHaveTextContent(
-      'Aria can act on the live system. Approvals are required before destructive actions.',
+      'Aria can act on the live system. Writes run automatically; destructive actions still ask.',
     );
 
     await userEvent.click(radio(/full/i));

@@ -8,7 +8,6 @@ import {
   ClipboardList,
   Gauge,
   Layers,
-  MessageSquare,
   Plug,
   Shield,
   Sparkles,
@@ -56,7 +55,6 @@ export const NAV_GROUPS = [
       { path: '/runs', view: 'runs', label: 'Runs', icon: Layers },
       { path: '/ops', view: 'ops', label: 'Ops', icon: Shield },
       { path: '/providers', view: 'providers', label: 'Providers', icon: Plug },
-      { path: '/chat', view: 'chat', label: 'Run chats', icon: MessageSquare },
     ],
   },
 ];

@@ -40,6 +40,7 @@ const OTHER_NOTIFICATIONS_TITLE = 'Other notifications';
 // Mirrors the event types actually broadcast by EventBroadcastListener.
 const TOAST_WORTHY = new Set([
   'run.completed',
+  'run.failed',
   'approval.requested',
   'approval.decided',
   'approval.expired',
@@ -51,6 +52,38 @@ const TOAST_WORTHY = new Set([
   'aria.notification',
   'audit.HOUSEKEEPING_EXECUTED',
 ]);
+
+/** Window in which an identical Run Failed toast is treated as a duplicate frame. */
+const FAILURE_DEDUP_WINDOW_MS = 5000;
+const RUN_FAILED_TITLE = 'Run Failed';
+
+function isFailureTitle(title: string): boolean {
+  return title.trim().toLowerCase() === RUN_FAILED_TITLE.toLowerCase();
+}
+
+/**
+ * A failed run reaches the dashboard twice (the `run.completed` FAILED frame
+ * and the persisted `aria.notification` for the same run). Both render as
+ * "Run Failed", so identity is the run id when present, else the rendered
+ * message; the caller deduplicates across the two channels.
+ */
+function failureSignature(
+  type: string,
+  payload: Record<string, unknown> | undefined,
+  meta: GroupMeta,
+): string | null {
+  const isFailure = type === 'run.failed'
+    || (type === 'run.completed' && payload?.status === 'FAILED')
+    || (type === 'aria.notification' && payload?.type === 'run.failed')
+    || isFailureTitle(meta.title);
+  if (!isFailure) return null;
+  const runId = typeof payload?.runId === 'string' && payload.runId
+    ? payload.runId
+    : typeof payload?.resourceId === 'string' && payload.resourceId
+      ? payload.resourceId
+      : '';
+  return runId ? `run-failed:${runId}` : `run-failed:${meta.title.trim().toLowerCase()}`;
+}
 
 // Failures arrive as run.completed with payload.status — derive a truthful label.
 function toastMessage(type: string, payload: Record<string, unknown> | undefined): string {
@@ -135,6 +168,7 @@ export function Toast() {
   const focusedKeyRef = useRef<string | null>(null);
   const { subscribe } = useWebSocketContext();
   const shownIds = useRef(new Set<string>());
+  const recentFailuresRef = useRef(new Map<string, number>());
   const moreId = useId();
   const navigate = useNavigate();
 
@@ -238,6 +272,23 @@ export function Toast() {
           }
         }
         const { meta, detail } = groupForEvent(event.type, event.payload);
+        const failure = failureSignature(event.type, event.payload, meta);
+        if (failure !== null) {
+          const now = Date.now();
+          const recent = recentFailuresRef.current;
+          for (const [signature, at] of recent) {
+            if (now - at > FAILURE_DEDUP_WINDOW_MS) recent.delete(signature);
+          }
+          // A Run Failed summary already on screen (or its held pending text)
+          // owns the failure surface: a second copy from the other channel or
+          // a duplicate frame must not stack another error card.
+          const activeFailure = groupsRef.current.some((group) =>
+            isFailureTitle(group.title)
+            || (group.pending?.title !== undefined && isFailureTitle(group.pending.title)),
+          );
+          if (activeFailure || recent.has(failure)) return;
+          recent.set(failure, now);
+        }
         mergeGroup(meta, detail);
       } catch {
         // Silently ignore malformed events.

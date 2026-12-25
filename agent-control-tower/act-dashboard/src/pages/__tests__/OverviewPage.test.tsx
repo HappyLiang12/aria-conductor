@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import OverviewPage from '../OverviewPage';
 import type { DrawerState } from '../../components/DrawerContext';
@@ -9,6 +10,7 @@ import { useDecisionQueue } from '../../hooks/useDecisionQueue';
 import { useAttentionQueue } from '../../hooks/useAttentionQueue';
 import { approveApproval, rejectApproval } from '../../api/approvals';
 import { getSummary } from '../../api/dashboard';
+import { listRuns } from '../../api/runs';
 
 vi.mock('../../components/ExecutiveSummary', () => ({ default: () => <div data-testid="exec-summary" /> }));
 vi.mock('../../components/KanbanBoard', () => ({ default: () => <div data-testid="kanban-board" /> }));
@@ -28,6 +30,7 @@ vi.mock('../../api/approvals', () => ({
   answerAsk: vi.fn(),
 }));
 vi.mock('../../api/dashboard', () => ({ getSummary: vi.fn() }));
+vi.mock('../../api/runs', () => ({ listRuns: vi.fn() }));
 
 let mockState: DrawerState = {
   taskDrawer: { open: false, itemId: null },
@@ -47,6 +50,7 @@ vi.mock('../../components/DrawerContext', async (importOriginal) => {
 const decisionMock = vi.mocked(useDecisionQueue);
 const attentionMock = vi.mocked(useAttentionQueue);
 const summaryMock = vi.mocked(getSummary);
+const runsMock = vi.mocked(listRuns);
 
 function summary(overrides: Partial<DashboardSummary> = {}): DashboardSummary {
   return {
@@ -78,13 +82,16 @@ function setQueues(
 function ui() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
-    <QueryClientProvider client={qc}>
-      <OverviewPage />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={qc}>
+        <OverviewPage />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
+  localStorage.clear();
   mockState = {
     taskDrawer: { open: false, itemId: null },
     agentDrawer: { open: false, agentId: null },
@@ -94,6 +101,8 @@ beforeEach(() => {
   openReviewMode.mockReset();
   summaryMock.mockReset();
   summaryMock.mockResolvedValue(summary());
+  runsMock.mockReset();
+  runsMock.mockResolvedValue([]);
   setQueues();
 });
 
@@ -172,9 +181,11 @@ describe('OverviewPage decision-first layout', () => {
 
     setQueues({ phase: 'loading', count: null }, { phase: 'loading', count: null });
     rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <OverviewPage />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <OverviewPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     expect(screen.getByTestId('decision-queue')).toHaveAttribute('data-collapsed', 'false');
     expect(screen.queryByText(/no decisions waiting/i)).not.toBeInTheDocument();
@@ -198,7 +209,13 @@ describe('OverviewPage decision-first layout', () => {
     expect(screen.getByTestId('attention-queue')).toHaveAttribute('data-collapsed', 'true');
 
     setQueues({ phase: 'success', count: 0 }, { phase: 'stale', count: 2 });
-    rerender(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OverviewPage /></QueryClientProvider>);
+    rerender(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <OverviewPage />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
     expect(screen.getByTestId('decision-queue')).toHaveAttribute('data-collapsed', 'false');
     expect(screen.getByTestId('attention-queue')).toHaveAttribute('data-collapsed', 'false');
   });
@@ -317,5 +334,63 @@ describe('OverviewPage decision-first layout', () => {
     await act(async () => {
       resolveA({});
     });
+  });
+});
+
+describe('OverviewPage Getting Started onboarding (Wave C C4)', () => {
+  it('shows three linked steps when the user has no runs', async () => {
+    runsMock.mockResolvedValue([]);
+    ui();
+
+    const card = await screen.findByTestId('getting-started');
+    expect(within(card).getByRole('heading', { name: /getting started/i })).toBeInTheDocument();
+    const links = within(card).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '/aria',
+      '/crew',
+      '/workflows',
+    ]);
+    expect(within(card).getByRole('link', { name: /chat with aria/i })).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: /create an assistant/i })).toBeInTheDocument();
+    expect(within(card).getByRole('link', { name: /run a template workflow/i })).toBeInTheDocument();
+  });
+
+  it('hides the Getting Started card once the user has runs', async () => {
+    runsMock.mockResolvedValue([{ id: 'run-1' } as never]);
+    ui();
+
+    await waitFor(() => expect(runsMock).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('getting-started')).not.toBeInTheDocument();
+  });
+
+  it('does not flash the card while the runs query fails or is loading', async () => {
+    runsMock.mockRejectedValue(new Error('runs down'));
+    ui();
+
+    await waitFor(() => expect(runsMock).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('getting-started')).not.toBeInTheDocument();
+  });
+
+  it('dismisses the card and remembers the dismissal', async () => {
+    runsMock.mockResolvedValue([]);
+    ui();
+
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss getting started' });
+    fireEvent.click(dismiss);
+
+    expect(screen.queryByTestId('getting-started')).not.toBeInTheDocument();
+    expect(localStorage.getItem('aria.overview.getting-started-dismissed')).toBe('1');
+  });
+
+  it('stays hidden when the dismissal was already stored', async () => {
+    localStorage.setItem('aria.overview.getting-started-dismissed', '1');
+    runsMock.mockResolvedValue([]);
+    ui();
+
+    await waitFor(() => expect(runsMock).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.queryByTestId('getting-started')).not.toBeInTheDocument();
   });
 });

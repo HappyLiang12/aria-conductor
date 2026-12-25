@@ -6,6 +6,7 @@ import { listApprovals, getApproval } from '../api/approvals';
 import { apiErrorMessage } from '../api/operatorSession';
 import { openConfigure } from '../api/errorPresentation';
 import { cancelRun, getRun } from '../api/runs';
+import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
 import type { Approval } from '../types';
 import { getLatestConversation, getConversationTimeline, deleteConversation } from '../api/ariaConversations';
 import type { TimelineEntry } from '../api/ariaConversations';
@@ -1212,7 +1213,7 @@ export function AriaPanel() {
           },
         },
         ctrl.signal,
-        { isCancelled: () => cancelledRef.current, skillId, attachments: toPayload(images) },
+        { isCancelled: () => cancelledRef.current, skillId, approvalMode: DEFAULT_APPROVAL_MODE, attachments: toPayload(images) },
       );
 
       // Client-side timeout: if no response in CLIENT_TIMEOUT_MS, abort the stream

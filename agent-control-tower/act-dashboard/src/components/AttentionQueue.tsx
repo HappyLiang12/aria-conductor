@@ -70,6 +70,51 @@ function lastSeenLabel(value: string | null): string | null {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+/**
+ * Turn a backend/transport failure string into one plain-English sentence so
+ * operators do not have to parse raw HTTP/JSON/diagnostic text. Already-plain
+ * messages pass through unchanged.
+ */
+export function plainErrorSummary(text: string | null | undefined): string {
+  const raw = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw) return 'Something went wrong.';
+  if (/\bhttp\s*5\d{2}\b|\b5\d{2}\s+(?:bad gateway|service unavailable|gateway timeout)\b|\bbad gateway\b|\bservice unavailable\b|\bgateway time-?out\b|\bupstream\b/i.test(raw)) {
+    return 'The AI service is temporarily unavailable. Try again shortly.';
+  }
+  if (/\btimed?\s?out\b|\btimeout\b|\bdeadline exceeded\b|\betimedout\b/i.test(raw)) {
+    return 'The run timed out before it could finish.';
+  }
+  if (/\bterm_[a-z0-9_-]+\b/i.test(raw)) {
+    return 'A referenced term could not be found.';
+  }
+  if (/^\s*[\[{]|\bunexpected token\b|\bjson\b|"(?:error|message)"\s*:/i.test(raw)) {
+    return 'The AI service returned an unexpected response.';
+  }
+  if (/\beconnrefused\b|\bconnection refused\b|\bfetch failed\b|\bnetwork error\b|\bunreachable\b|\benotfound\b|\bconnection reset\b/i.test(raw)) {
+    return 'The AI service could not be reached. Check that it is running.';
+  }
+  if (/\b401\b|\b403\b|\bunauthorized\b|\bforbidden\b|\bcredential\b|\bapi key\b/i.test(raw)) {
+    return 'The AI service rejected the saved credentials.';
+  }
+  return raw.length > 200 ? `${raw.slice(0, 197)}...` : raw;
+}
+
+/** Raw failure text behind a closed-by-default disclosure, when it differs from the summary. */
+function TechnicalDetails({ raw, summary }: { raw: string; summary: string }): ReactElement | null {
+  const clean = raw.trim();
+  if (clean === '' || clean === summary) return null;
+  return (
+    <details className="attention-technical" data-testid="attention-technical-details">
+      <summary className="cursor-pointer text-xs leading-[18px] text-muted-foreground">
+        Technical details
+      </summary>
+      <p className="mt-1 min-w-0 text-xs leading-[18px] break-words wrap-anywhere text-muted-foreground">
+        {clean}
+      </p>
+    </details>
+  );
+}
+
 function rowCard(row: AttentionRow, props: {
   busyId: string | null;
   actionError: AttentionActionError | null;
@@ -78,6 +123,7 @@ function rowCard(row: AttentionRow, props: {
   onOpenConfigure: () => void;
 }): ReactElement {
   const { busyId, actionError, onOpenTask, onRetryPickup, onOpenConfigure } = props;
+  const summary = plainErrorSummary(row.reason);
   return (
     <li
       className="attention-row list-none min-w-0 border-0! bg-transparent! p-0!"
@@ -94,7 +140,8 @@ function rowCard(row: AttentionRow, props: {
             <Badge variant="outline">{row.kind}</Badge>
             {row.cardStatus && <Badge variant="secondary">{row.cardStatus}</Badge>}
           </div>
-          <p className="text-xs break-words text-muted-foreground">{row.reason}</p>
+          <p className="text-xs break-words text-muted-foreground">{summary}</p>
+          <TechnicalDetails raw={row.reason} summary={summary} />
           <div className="flex flex-wrap items-end gap-2">
             <Actions
               row={row}
@@ -131,6 +178,9 @@ function IssueCard({ group, props }: {
   const countLabel = issueCountLabel(group.kind, group.count);
   const last = lastSeenLabel(group.lastSeen);
   const samples = group.samples.filter((sample) => sample !== group.label);
+  // Categories already have a friendly label; an unclassified signature may be
+  // raw HTTP/JSON/term text, so it gets the plain-English summary too.
+  const summary = group.category === 'other' ? plainErrorSummary(group.label) : group.label;
 
   return (
     <li
@@ -143,7 +193,7 @@ function IssueCard({ group, props }: {
         <CardContent className="space-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <strong className="min-w-0 text-sm font-semibold break-words text-card-foreground">
-              {group.label}
+              {summary}
             </strong>
             <Badge variant="secondary">{countLabel}</Badge>
             {last && <span className="text-xs text-muted-foreground">· last {last}</span>}

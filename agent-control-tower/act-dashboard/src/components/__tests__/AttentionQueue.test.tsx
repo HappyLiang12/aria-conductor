@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AttentionQueue } from '../AttentionQueue';
 import type { AttentionRow } from '../../hooks/useAttentionQueue';
@@ -158,5 +158,49 @@ describe('AttentionQueue', () => {
     expect(screen.getByText('No active issues')).toBeInTheDocument();
     await userEvent.click(history);
     expect(screen.getAllByTestId('attention-issue')).toHaveLength(1);
+  });
+
+  it('keeps a plain failure readable without a technical-details disclosure', async () => {
+    renderQueue({ rows: [run], groups: groupAttention([run], NOW), count: 1 });
+    await userEvent.click(screen.getByRole('button', { name: 'Show 1 run' }));
+
+    expect(screen.getAllByText('boom').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('attention-technical-details')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['HTTP 502 Bad Gateway', /temporarily unavailable/i],
+    ['Request timed out while waiting for model', /timed out/i],
+    ['Unexpected token < in JSON at position 0', /unexpected response/i],
+    ['Template term_abc123 could not be resolved', /referenced term could not be found/i],
+  ])('turns %s into a plain-English summary', async (reason, pattern) => {
+    const technical = { ...run, id: 'run-technical', reason };
+    renderQueue({ rows: [technical], groups: groupAttention([technical], NOW), count: 1 });
+    await userEvent.click(screen.getByRole('button', { name: 'Show 1 run' }));
+
+    expect(screen.getAllByText(pattern).length).toBeGreaterThan(0);
+  });
+
+  it('folds raw technical details behind a closed Technical details disclosure', async () => {
+    const raw = 'HTTP 502 Bad Gateway: {"error":"upstream"}';
+    const technical = { ...run, id: 'run-tech-details', reason: raw };
+    const { container } = renderQueue({
+      rows: [technical],
+      groups: groupAttention([technical], NOW),
+      count: 1,
+    });
+    await userEvent.click(screen.getByRole('button', { name: 'Show 1 run' }));
+
+    const details = container.querySelector(
+      '[data-testid="attention-technical-details"]',
+    ) as HTMLDetailsElement;
+    expect(details).not.toBeNull();
+    expect(details.open).toBe(false);
+    expect(within(details).getByText('Technical details')).toBeInTheDocument();
+    expect(within(details).getByText(raw)).toHaveClass('break-words');
+    expect(within(details).getByText(raw)).toHaveClass('wrap-anywhere');
+
+    await userEvent.click(within(details).getByText('Technical details'));
+    expect(details.open).toBe(true);
   });
 });

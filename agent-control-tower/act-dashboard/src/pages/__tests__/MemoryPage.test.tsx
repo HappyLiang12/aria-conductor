@@ -181,6 +181,15 @@ beforeEach(() => {
   patch.mockResolvedValue({ data: entity() } as never);
 });
 
+describe('MemoryPage — floating Aria button clearance', () => {
+  it('leaves a bottom safe area so the FAB never covers Retire controls', () => {
+    routeGets({});
+    const { container } = ui();
+
+    expect(container.querySelector('.memory-page')).toHaveClass('pb-24');
+  });
+});
+
 describe('MemoryPage — entity list', () => {
   it('lists ACTIVE entities with their canonical key and asks for the ACTIVE page', async () => {
     routeGets({ entities: () => [entity()] });

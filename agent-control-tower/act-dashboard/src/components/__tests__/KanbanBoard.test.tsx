@@ -1365,8 +1365,9 @@ describe('KanbanBoard honest query states and mobile lane selector', () => {
     mockedMedia.mockReturnValue(false);
   });
 
-  // SHELL-F9: 120px lane floor + 8px gap keeps all five lanes inside the 740px
-  // scroller at 1440x900 (the old 140px/12px grid overflowed by 18px).
+  // Wave C C4: the five desktop lanes use a fluid 5-column grid with min-w-0
+  // columns so the DONE lane never clips off the right edge at 1280px, while
+  // the outer scroller still handles narrower viewports.
   it('sizes the five desktop lanes to fit the scroller without inner overflow', async () => {
     mockedMedia.mockReturnValue(false);
     mockedList.mockResolvedValue([baseItem({ id: 'k-1', title: 'One' })] as never);
@@ -1376,9 +1377,16 @@ describe('KanbanBoard honest query states and mobile lane selector', () => {
     await screen.findByTestId('lane-TODO');
     const grid = container.querySelector('.kanban > div.grid') as HTMLElement;
     expect(grid).not.toBeNull();
-    expect(grid.className).toContain('md:grid-cols-[repeat(5,minmax(120px,1fr))]');
-    expect(grid.className).toContain('gap-2');
-    expect(grid.className).not.toContain('minmax(140px');
+    expect(grid.className).toContain('grid-cols-1');
+    expect(grid.className).toContain('sm:grid-cols-2');
+    expect(grid.className).toContain('lg:grid-cols-5');
+    expect(grid.className).toContain('min-w-0');
+    expect(grid.className).toContain('gap-2.5');
+    expect(grid.className).not.toContain('minmax(');
+    // Columns can shrink (min-w-0) instead of forcing horizontal overflow.
+    for (const key of ['BACKLOG', 'TODO', 'IN_PROGRESS', 'REVIEW', 'DONE']) {
+      expect(screen.getByTestId(`lane-${key}`)).toHaveClass('min-w-0');
+    }
   });
 });
 

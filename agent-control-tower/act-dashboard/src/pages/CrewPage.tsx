@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Eraser, Sparkles, TriangleAlert } from 'lucide-react';
+import { ChevronDown, Eraser, Sparkles, TriangleAlert, X } from 'lucide-react';
 import { listAgents, createAgent, getTemplates, getRoleDefaults, setAgentSkills, retireAgent } from '../api/agents';
-import { getOrcaCapabilities, type OrcaCapabilities } from '../api/orcaRuntime';
+import {
+  getOrcaCapabilities,
+  orcaAgentIdOf,
+  orcaAgentLabelOf,
+  orcaModelsFor,
+  type OrcaCapabilities,
+} from '../api/orcaRuntime';
 import { OrcaRoutingFields, type OrcaRoutingValue } from '../components/OrcaRoutingFields';
 import { getAgentTelemetry, getSummary } from '../api/dashboard';
 import { listAdkProviders, getAdkProviderHealth } from '../api/adk';
@@ -229,6 +235,8 @@ export default function CrewPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<AddAgentForm>(EMPTY_FORM);
   const [error, setError] = useState<PresentedError | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [customModelSelected, setCustomModelSelected] = useState(false);
   // C02: the missing-name validation belongs to the Name field, not to a
   // floating notice; server/admission errors keep the shared ErrorNotice.
   const [nameError, setNameError] = useState<string | null>(null);
@@ -296,6 +304,64 @@ export default function CrewPage() {
     enabled: dialogOpen,
     retry: false,
   });
+
+  const provisionedProviders = useMemo(() => llmProviders ?? [], [llmProviders]);
+
+  // Every discovered native model, including Qoder's, is surfaced in the
+  // default AI Engine & Model selector without requiring the Orca CLI override.
+  const discoveredOrcaModels = useMemo(() => {
+    if (!orcaCapabilities) return [] as Array<{
+      agentId: string;
+      agentLabel: string;
+      modelId: string;
+      label: string;
+    }>;
+    const agentEntries = Array.isArray(orcaCapabilities.agents) ? orcaCapabilities.agents : [];
+    const agentIds: string[] = [];
+    const labelById = new Map<string, string>();
+    for (const entry of agentEntries) {
+      const id = orcaAgentIdOf(entry);
+      if (!id) continue;
+      if (!agentIds.includes(id)) agentIds.push(id);
+      const label = orcaAgentLabelOf(entry).replace(/\s*\([^)]*\)\s*$/, '').trim();
+      if (label) labelById.set(id, label);
+    }
+    const modelsByAgent = orcaCapabilities.modelsByAgent;
+    if (modelsByAgent && typeof modelsByAgent === 'object' && !Array.isArray(modelsByAgent)) {
+      for (const key of Object.keys(modelsByAgent as Record<string, unknown>)) {
+        if (!agentIds.includes(key)) agentIds.push(key);
+      }
+    }
+    const found: Array<{
+      agentId: string;
+      agentLabel: string;
+      modelId: string;
+      label: string;
+    }> = [];
+    for (const agentId of agentIds) {
+      for (const model of orcaModelsFor(orcaCapabilities, agentId)) {
+        if (found.some((o) => o.agentId === agentId && o.modelId === model.id)) continue;
+        found.push({
+          agentId,
+          agentLabel: labelById.get(agentId) ?? agentId,
+          modelId: model.id,
+          label: model.label,
+        });
+      }
+    }
+    return found;
+  }, [orcaCapabilities]);
+
+  const llmModelOptions = useMemo(() => {
+    const options: Array<{ model: string; label: string }> = [];
+    for (const provider of provisionedProviders) {
+      const model = provider.defaultModel?.trim();
+      if (!model) continue;
+      if (options.some((existing) => existing.model === model)) continue;
+      options.push({ model, label: `${provider.name} · ${model}` });
+    }
+    return options;
+  }, [provisionedProviders]);
 
   // The live provider inventory is the only core list: no built-in fallback,
   // so a removed core can never be offered as a selectable option.
@@ -576,7 +642,6 @@ export default function CrewPage() {
 
   // CREW-F13: effective template model/provider vs the configured providers.
   const selectedTemplate = templates?.find((t) => t.role === form.role);
-  const provisionedProviders = llmProviders ?? [];
   const effectiveModel = form.model.trim() || selectedTemplate?.model || '';
   const effectiveProvider = selectedTemplate?.provider ?? '';
   const modelUnprovisioned = provisionedProviders.length > 0
@@ -596,6 +661,65 @@ export default function CrewPage() {
     ? `Model ${typedModel}${providerUnprovisioned && effectiveProvider ? ` / template provider ${effectiveProvider}` : ''}`
     : `Template default ${effectiveModel || 'model'}${effectiveProvider ? ` / ${effectiveProvider}` : ''}`;
 
+  const currentOrcaModelValue = form.orca.orcaModelId !== ''
+    ? `orca:${form.orca.orcaAgentId}:${form.orca.orcaModelId}`
+    : '';
+  const currentLlmModelValue = form.model.trim() !== '' ? `llm:${form.model.trim()}` : '';
+  const unifiedModelValue = customModelSelected
+    ? '__custom__'
+    : currentOrcaModelValue || currentLlmModelValue || '';
+  const currentOrcaModelKnown = discoveredOrcaModels.some(
+    (option) => option.agentId === form.orca.orcaAgentId && option.modelId === form.orca.orcaModelId,
+  );
+  const currentLlmModelKnown = llmModelOptions.some(
+    (option) => option.model === form.model.trim(),
+  );
+
+  // One selector writes whichever underlying routing/model state the chosen
+  // option represents, keeping the submit payload contract unchanged.
+  const handleEngineModelChange = (next: string) => {
+    if (next === '__custom__') {
+      setCustomModelSelected(true);
+      setForm((prev) => ({
+        ...prev,
+        orca: { ...prev.orca, orcaModelId: '' },
+      }));
+      return;
+    }
+    setCustomModelSelected(false);
+    if (next === '') {
+      setForm((prev) => ({
+        ...prev,
+        model: '',
+        orca: { ...prev.orca, orcaModelId: '' },
+      }));
+      return;
+    }
+    if (next.startsWith('orca:')) {
+      const rest = next.slice('orca:'.length);
+      const separator = rest.indexOf(':');
+      const agentId = separator === -1 ? '' : rest.slice(0, separator);
+      const modelId = separator === -1 ? rest : rest.slice(separator + 1);
+      setForm((prev) => ({
+        ...prev,
+        model: '',
+        orca: {
+          ...prev.orca,
+          orcaAgentId: agentId !== '' ? agentId : prev.orca.orcaAgentId,
+          orcaModelId: modelId,
+        },
+      }));
+      return;
+    }
+    if (next.startsWith('llm:')) {
+      setForm((prev) => ({
+        ...prev,
+        model: next.slice('llm:'.length),
+        orca: { ...prev.orca, orcaModelId: '' },
+      }));
+    }
+  };
+
   const openDialog = useCallback(() => {
     const active = document.activeElement;
     addAgentOpenerRef.current =
@@ -604,6 +728,8 @@ export default function CrewPage() {
     setError(null);
     setNameError(null);
     setSelectedSkills(new Set());
+    setAdvancedOpen(false);
+    setCustomModelSelected(false);
     modeTouchedRef.current = false;
     setDialogOpen(true);
   }, []);
@@ -916,16 +1042,27 @@ export default function CrewPage() {
           />
           <div
             ref={addAgentDialogRef}
-            className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[86vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-5 pt-6 text-card-foreground shadow-2xl"
+            className="mini-dialog open fixed top-1/2 left-1/2 z-50 max-h-[85vh] w-[min(440px,92vw)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-card p-5 pt-6 text-card-foreground shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-labelledby="add-agent-title"
             tabIndex={-1}
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 id="add-agent-title" className="pt-1 text-[18px] leading-snug font-semibold text-foreground">
-              Add Agent
-            </h3>
+            <div className="flex items-start justify-between gap-2">
+              <h3 id="add-agent-title" className="pt-1 text-[18px] leading-snug font-semibold text-foreground">
+                Add Agent
+              </h3>
+              <button
+                type="button"
+                aria-label="Close"
+                className="-mt-1 inline-flex size-8 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+                disabled={createMutation.isPending}
+                onClick={closeDialog}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
             <p className="mt-1 mb-3 text-sm leading-[22px] text-muted-foreground">
               Provision a new agent on the crew. Its configuration and assigned skills appear in the
               drawer afterwards.
@@ -948,7 +1085,7 @@ export default function CrewPage() {
                 )}
               </Field>
 
-              <Field id="add-agent-role" label="Role">
+              <Field id="add-agent-role" label="What should it help with? (Role)">
                 {(control) => (
                   <Select
                     {...control}
@@ -975,18 +1112,76 @@ export default function CrewPage() {
                 )}
               </Field>
 
-              <Field id="add-agent-model" label="Model (optional)">
+              <Field
+                id="add-agent-engine-model"
+                label="AI Engine & Model"
+                description="Pick a discovered model, or choose Custom model to type one."
+              >
                 {(control) => (
-                  <Input
+                  <Select
                     {...control}
-                    value={form.model}
-                    maxLength={120}
-                    placeholder="e.g. gpt-4o-mini"
+                    value={unifiedModelValue}
                     className={dialogControlClass}
-                    onChange={(e) => setForm({ ...form, model: e.target.value })}
-                  />
+                    onChange={(e) => handleEngineModelChange(e.target.value)}
+                  >
+                    <option value="">
+                      {selectedTemplate?.model ? `Default (${selectedTemplate.model})` : 'Default'}
+                    </option>
+                    {discoveredOrcaModels.length > 0 && (
+                      <optgroup label="Discovered models">
+                        {discoveredOrcaModels.map((option) => (
+                          <option
+                            key={`orca:${option.agentId}:${option.modelId}`}
+                            value={`orca:${option.agentId}:${option.modelId}`}
+                          >
+                            {option.agentLabel} · {option.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {form.orca.orcaModelId !== '' && !currentOrcaModelKnown && (
+                      <option value={currentOrcaModelValue}>
+                        {form.orca.orcaAgentId ? `${form.orca.orcaAgentId} · ` : ''}
+                        {form.orca.orcaModelId}
+                      </option>
+                    )}
+                    {llmModelOptions.length > 0 && (
+                      <optgroup label="Configured LLM models">
+                        {llmModelOptions.map((option) => (
+                          <option key={`llm:${option.model}`} value={`llm:${option.model}`}>
+                            {option.label}
+                          </option>
+                        ))}
+                        {form.model.trim() !== '' && !currentLlmModelKnown && (
+                          <option value={currentLlmModelValue}>{form.model.trim()}</option>
+                        )}
+                      </optgroup>
+                    )}
+                    {llmModelOptions.length === 0
+                      && form.model.trim() !== ''
+                      && !customModelSelected
+                      && !currentLlmModelKnown && (
+                        <option value={currentLlmModelValue}>{form.model.trim()}</option>
+                      )}
+                    <option value="__custom__">Custom model…</option>
+                  </Select>
                 )}
               </Field>
+
+              {customModelSelected && (
+                <Field id="add-agent-model" label="Custom model">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      value={form.model}
+                      maxLength={120}
+                      placeholder="e.g. gpt-4o-mini"
+                      className={dialogControlClass}
+                      onChange={(e) => setForm((prev) => ({ ...prev, model: e.target.value }))}
+                    />
+                  )}
+                </Field>
+              )}
 
               {templateMismatch && (
                 <div
@@ -1003,170 +1198,197 @@ export default function CrewPage() {
                 </div>
               )}
 
-              <OrcaRoutingFields
-                idPrefix="add-agent"
-                value={form.orca}
-                onChange={(orca) => setForm((prev) => ({ ...prev, orca }))}
-                capabilities={orcaCapabilities}
-                llmProviders={provisionedProviders}
-                model={form.model}
-                onModelChange={(model) => setForm((prev) => ({ ...prev, model }))}
-              />
-
-              <Field id="add-agent-core" label="Agent core">
-                {(control) => (
-                  <Select
-                    {...control}
-                    value={form.adkProvider}
-                    className={dialogControlClass}
-                    onChange={(e) => setForm({ ...form, adkProvider: e.target.value })}
-                  >
-                    {form.adkProvider === '' && (
-                      <option value="" disabled>Select an agent core…</option>
-                    )}
-                    {form.adkProvider !== '' && !selectedCoreInfo && (
-                      // A stored/removed core is shown as unsupported, never remapped.
-                      <option value={form.adkProvider}>{form.adkProvider} — unsupported core</option>
-                    )}
-                    {(adkProviders ?? []).map((p) => (
-                      <option key={p.id} value={p.id}>{p.displayName}</option>
-                    ))}
-                  </Select>
-                )}
-              </Field>
-
-              <ExecutionModePicker
-                id="add-agent-execution-mode"
-                value={form.executionMode}
-                modes={supportedModes}
-                disabled={!selectedCoreInfo}
-                onChange={(mode) => {
-                  modeTouchedRef.current = true;
-                  setForm((prev) => ({
-                    ...prev,
-                    executionMode: mode,
-                    // Leaving Host drops nothing; entering Direct clears a base ref
-                    // so a stale ref can never be submitted with a Direct run.
-                    workspaceBaseRef: mode === 'HOST' ? prev.workspaceBaseRef : '',
-                  }));
-                }}
-              />
-
-              {selectedCoreInfo && (
-                <div
-                  className={`text-xs leading-[18px] ${
-                    coreHealthError || coreHealth?.healthy === false
-                      ? 'text-warning'
-                      : 'text-muted-foreground'
-                  }`}
+              <div className="flex flex-col gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-full justify-start"
+                  aria-expanded={advancedOpen}
+                  aria-controls={advancedOpen ? 'add-agent-advanced' : undefined}
+                  onClick={() => setAdvancedOpen((open) => !open)}
                 >
-                  {coreHealthLoading
-                    ? `Probing ${selectedCoreInfo.displayName}…`
-                    : coreHealth?.healthy
-                      ? `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core answered its health probe.`
-                      : `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core did not answer its health probe; launches may fail admission.`}
-                </div>
-              )}
-
-              {form.executionMode === 'HOST' && (
-                <>
-                  <Field id="add-agent-workspace-mode" label="Host workspace mode">
-                    {(control) => (
-                      <Select
-                        {...control}
-                        value={form.workspaceMode}
-                        className={dialogControlClass}
-                        onChange={(e) => {
-                          const workspaceMode = e.target.value as WorkspaceMode;
-                          setForm((prev) => ({
-                            ...prev,
-                            workspaceMode,
-                            // Base ref applies only to a worktree.
-                            workspaceBaseRef: workspaceMode === 'DIRECT' ? '' : prev.workspaceBaseRef,
-                          }));
-                        }}
-                      >
-                        <option value="WORKTREE">Worktree (managed from the admitted repository)</option>
-                        <option value="DIRECT">Direct (an explicitly selected trusted directory)</option>
-                      </Select>
-                    )}
-                  </Field>
-
-                  {form.workspaceMode === 'WORKTREE' ? (
-                    <>
-                      <Field id="add-agent-workspace-path" label="Repository path">
-                        {(control) => (
-                          <Input
-                            {...control}
-                            value={form.workspacePath}
-                            placeholder="e.g. /srv/repos/atlas"
-                            className={dialogControlClass}
-                            onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
-                          />
-                        )}
-                      </Field>
-                      <Field id="add-agent-workspace-base-ref" label="Base ref (optional)">
-                        {(control) => (
-                          <Input
-                            {...control}
-                            value={form.workspaceBaseRef}
-                            placeholder="e.g. main"
-                            className={dialogControlClass}
-                            onChange={(e) => setForm({ ...form, workspaceBaseRef: e.target.value })}
-                          />
-                        )}
-                      </Field>
-                    </>
-                  ) : (
-                    <>
-                      <Field id="add-agent-workspace-path" label="Direct directory">
-                        {(control) => (
-                          <Input
-                            {...control}
-                            value={form.workspacePath}
-                            placeholder="Trusted backend-local directory"
-                            className={dialogControlClass}
-                            onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
-                          />
-                        )}
-                      </Field>
-                      <div className="text-xs leading-[18px] text-muted-foreground">
-                        Direct is never inferred from the browser's location and never falls back to
-                        a worktree; it leases exactly the directory you name here.
-                      </div>
-                    </>
-                  )}
-                </>
-              )}
-
-              <fieldset className="flex flex-col gap-1.5">
-                <legend className="text-[13px] leading-5 font-medium text-foreground">
-                  Recommended skills{' '}
-                  <span className="text-xs font-normal text-muted-foreground">
-                    · {selectedSkills.size} selected
+                  <span className="flex flex-1 items-center justify-between gap-2">
+                    <span>Advanced settings</span>
+                    <ChevronDown
+                      className={`size-4 transition-transform ${advancedOpen ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
                   </span>
-                </legend>
-                <div className="max-h-[140px] overflow-y-auto rounded-sm border border-border p-1">
-                  {(roleDefaults?.skills ?? []).length === 0 && (
-                    <div className="px-1 py-2 text-xs leading-[18px] text-muted-foreground">
-                      No default skills for this role yet.
-                    </div>
-                  )}
-                  {(roleDefaults?.skills ?? []).map((s) => (
-                    <label
-                      key={s.id}
-                      className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-1 text-[13px] leading-5"
-                    >
-                      <ChoiceControl
-                        type="checkbox"
-                        checked={selectedSkills.has(s.id)}
-                        onChange={(e) => setSelectedSkills((p) => toggle(p, s.id, e.target.checked))}
-                      />
-                      <span className="min-w-0 break-words">{s.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
+                </Button>
+
+                {advancedOpen && (
+                  <div
+                    id="add-agent-advanced"
+                    className="flex flex-col gap-3 border-t border-border pt-2"
+                  >
+                    <Field id="add-agent-core" label="Agent core">
+                      {(control) => (
+                        <Select
+                          {...control}
+                          value={form.adkProvider}
+                          className={dialogControlClass}
+                          onChange={(e) => setForm({ ...form, adkProvider: e.target.value })}
+                        >
+                          {form.adkProvider === '' && (
+                            <option value="" disabled>Select an agent core…</option>
+                          )}
+                          {form.adkProvider !== '' && !selectedCoreInfo && (
+                            // A stored/removed core is shown as unsupported, never remapped.
+                            <option value={form.adkProvider}>{form.adkProvider} — unsupported core</option>
+                          )}
+                          {(adkProviders ?? []).map((p) => (
+                            <option key={p.id} value={p.id}>{p.displayName}</option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+
+                    <ExecutionModePicker
+                      id="add-agent-execution-mode"
+                      value={form.executionMode}
+                      modes={supportedModes}
+                      disabled={!selectedCoreInfo}
+                      onChange={(mode) => {
+                        modeTouchedRef.current = true;
+                        setForm((prev) => ({
+                          ...prev,
+                          executionMode: mode,
+                          // Leaving Host drops nothing; entering Direct clears a base ref
+                          // so a stale ref can never be submitted with a Direct run.
+                          workspaceBaseRef: mode === 'HOST' ? prev.workspaceBaseRef : '',
+                        }));
+                      }}
+                    />
+
+                    {selectedCoreInfo && (
+                      <div
+                        className={`text-xs leading-[18px] ${
+                          coreHealthError || coreHealth?.healthy === false
+                            ? 'text-warning'
+                            : 'text-muted-foreground'
+                        }`}
+                      >
+                        {coreHealthLoading
+                          ? `Probing ${selectedCoreInfo.displayName}…`
+                          : coreHealth?.healthy
+                            ? `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core answered its health probe.`
+                            : `Readiness: ${selectedCoreInfo.displayName}/${form.executionMode} — the core did not answer its health probe; launches may fail admission.`}
+                      </div>
+                    )}
+
+                    {form.executionMode === 'HOST' && (
+                      <>
+                        <Field id="add-agent-workspace-mode" label="Host workspace mode">
+                          {(control) => (
+                            <Select
+                              {...control}
+                              value={form.workspaceMode}
+                              className={dialogControlClass}
+                              onChange={(e) => {
+                                const workspaceMode = e.target.value as WorkspaceMode;
+                                setForm((prev) => ({
+                                  ...prev,
+                                  workspaceMode,
+                                  // Base ref applies only to a worktree.
+                                  workspaceBaseRef: workspaceMode === 'DIRECT' ? '' : prev.workspaceBaseRef,
+                                }));
+                              }}
+                            >
+                              <option value="WORKTREE">Worktree (managed from the admitted repository)</option>
+                              <option value="DIRECT">Direct (an explicitly selected trusted directory)</option>
+                            </Select>
+                          )}
+                        </Field>
+
+                        {form.workspaceMode === 'WORKTREE' ? (
+                          <>
+                            <Field id="add-agent-workspace-path" label="Repository path">
+                              {(control) => (
+                                <Input
+                                  {...control}
+                                  value={form.workspacePath}
+                                  placeholder="e.g. /srv/repos/atlas"
+                                  className={dialogControlClass}
+                                  onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
+                                />
+                              )}
+                            </Field>
+                            <Field id="add-agent-workspace-base-ref" label="Base ref (optional)">
+                              {(control) => (
+                                <Input
+                                  {...control}
+                                  value={form.workspaceBaseRef}
+                                  placeholder="e.g. main"
+                                  className={dialogControlClass}
+                                  onChange={(e) => setForm({ ...form, workspaceBaseRef: e.target.value })}
+                                />
+                              )}
+                            </Field>
+                          </>
+                        ) : (
+                          <>
+                            <Field id="add-agent-workspace-path" label="Direct directory">
+                              {(control) => (
+                                <Input
+                                  {...control}
+                                  value={form.workspacePath}
+                                  placeholder="Trusted backend-local directory"
+                                  className={dialogControlClass}
+                                  onChange={(e) => setForm({ ...form, workspacePath: e.target.value })}
+                                />
+                              )}
+                            </Field>
+                            <div className="text-xs leading-[18px] text-muted-foreground">
+                              Direct is never inferred from the browser's location and never falls back to
+                              a worktree; it leases exactly the directory you name here.
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+
+                    <OrcaRoutingFields
+                      idPrefix="add-agent"
+                      value={form.orca}
+                      onChange={(orca) => setForm((prev) => ({ ...prev, orca }))}
+                      capabilities={orcaCapabilities}
+                      llmProviders={provisionedProviders}
+                      model={form.model}
+                      onModelChange={(model) => setForm((prev) => ({ ...prev, model }))}
+                    />
+
+                    <fieldset className="flex flex-col gap-1.5">
+                      <legend className="text-[13px] leading-5 font-medium text-foreground">
+                        Recommended skills{' '}
+                        <span className="text-xs font-normal text-muted-foreground">
+                          · {selectedSkills.size} selected
+                        </span>
+                      </legend>
+                      <div className="max-h-[140px] overflow-y-auto rounded-sm border border-border p-1">
+                        {(roleDefaults?.skills ?? []).length === 0 && (
+                          <div className="px-1 py-2 text-xs leading-[18px] text-muted-foreground">
+                            No default skills for this role yet.
+                          </div>
+                        )}
+                        {(roleDefaults?.skills ?? []).map((s) => (
+                          <label
+                            key={s.id}
+                            className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-1 text-[13px] leading-5"
+                          >
+                            <ChoiceControl
+                              type="checkbox"
+                              checked={selectedSkills.has(s.id)}
+                              onChange={(e) => setSelectedSkills((p) => toggle(p, s.id, e.target.checked))}
+                            />
+                            <span className="min-w-0 break-words">{s.name}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                  </div>
+                )}
+              </div>
 
               {selectionError && (
                 <div role="alert" className="my-1 flex shrink-0 items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-2.5 py-2 text-xs leading-[18px] text-warning">
@@ -1180,7 +1402,7 @@ export default function CrewPage() {
                 </div>
               )}
 
-              <div className="flex shrink-0 justify-end gap-2 pt-2">
+              <div className="sticky bottom-0 z-10 flex shrink-0 justify-end gap-2 bg-card pt-2">
                 <Button
                   type="button"
                   variant="outline"

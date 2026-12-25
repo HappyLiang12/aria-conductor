@@ -383,6 +383,26 @@ describe('ShellTopBar live and runtime signals', () => {
   });
 });
 
+describe('ShellTopBar single row at desktop width (1280px)', () => {
+  it('keeps the header nowrap and pins the right-side controls on one line', async () => {
+    mockedGetAdkProviderHealth.mockResolvedValue({ providerId: 'opencode', healthy: true });
+    renderShellTopBar(true);
+    await waitFor(() => expect(document.body.textContent).toContain('Agent cores healthy'));
+
+    const header = document.querySelector('header') as HTMLElement;
+    expect(header).toHaveClass('flex-nowrap');
+    expect(header).not.toHaveClass('flex-wrap');
+    // Phones still allow the status badge row to drop below the title.
+    expect(header).toHaveClass('max-sm:flex-wrap');
+
+    const clock = screen.getByLabelText('Current time');
+    const controls = clock.parentElement as HTMLElement;
+    expect(controls).toHaveClass('flex-nowrap', 'shrink-0');
+    expect(screen.getByRole('button', { name: 'Toggle theme' }).parentElement).toBe(controls);
+    expect(screen.getByTestId('ws-indicator').parentElement).toHaveClass('flex-nowrap');
+  });
+});
+
 describe('ShellTopBar theme toggle', () => {
   it('renders the theme control on the shared C button surface', () => {
     renderShellTopBar();

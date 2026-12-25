@@ -185,7 +185,7 @@ describe('ApprovalModeBadge', () => {
 });
 
 describe('approval mode wire contracts', () => {
-  it('sends the uppercase REST enum, defaulting an absent mode to AUTO', async () => {
+  it('sends the uppercase REST enum, defaulting an absent mode to the safe ASK default', async () => {
     const bodies: Record<string, unknown>[] = [];
     const sse =
       'event: done\ndata: {"runId":"r1","conversationId":"c1","intent":""}\n\n';
@@ -214,9 +214,9 @@ describe('approval mode wire contracts', () => {
     await streamMessage('c1', 'hi', [], {}, undefined, {});
 
     expect(bodies[0].approvalMode).toBe('FULL');
-    // Absent leaves the server default (ASK) in place for API/MCP callers, but a
-    // dashboard caller must declare AUTO; the controller ruling lives here.
-    expect(bodies[1].approvalMode).toBe('AUTO');
+    // Absent now means ASK on the client too: a dashboard caller that forgets
+    // to declare a mode gets the safe confirmation posture, matching the server.
+    expect(bodies[1].approvalMode).toBe('ASK');
     vi.unstubAllGlobals();
   });
 });

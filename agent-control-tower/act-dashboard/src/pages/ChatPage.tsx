@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { listRuns, getRunTrajectory, injectRunMessage } from '../api/runs';
 import { listAgents } from '../api/agents';
@@ -10,7 +11,7 @@ import { StateNotice } from '../components/StateNotice';
 import { StatusBadge } from '../components/StatusBadge';
 import { Alert, AlertAction, AlertTitle } from '../components/ui/alert';
 import { Badge } from '../components/ui/badge';
-import { Button } from '../components/ui/button';
+import { Button, buttonVariants } from '../components/ui/button';
 import { Card, CardHeader } from '../components/ui/card';
 import { Field } from '../components/ui/field';
 import { Input } from '../components/ui/input';
@@ -162,9 +163,11 @@ function deriveMessages(
 // ---------- Component ----------
 export default function ChatPage() {
   const queryClient = useQueryClient();
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const linkedRunId = searchParams.get('runId');
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(linkedRunId);
   // Task 9: one pane at a time on narrow screens; desktop shows both.
-  const [mobilePane, setMobilePane] = useState<'list' | 'thread'>('list');
+  const [mobilePane, setMobilePane] = useState<'list' | 'thread'>(linkedRunId ? 'thread' : 'list');
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [injectedByThread, setInjectedByThread] = useState<Record<string, ChatMessage[]>>({});
@@ -230,6 +233,14 @@ export default function ChatPage() {
       setActiveThreadId(filteredThreads[0].id);
     }
   }, [filteredThreads, activeThreadId]);
+
+  // A run detail's "View transcript" link names the run in `?runId=`; adopting
+  // it when the URL changes keeps the page deep-linkable while mounted.
+  useEffect(() => {
+    if (!linkedRunId) return;
+    setActiveThreadId(linkedRunId);
+    setMobilePane('thread');
+  }, [linkedRunId]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === activeThreadId) ?? null,
@@ -350,7 +361,7 @@ export default function ChatPage() {
       <div className="chat-page p-4 max-[900px]:flex max-[900px]:h-[calc(100dvh-var(--top-stack-h,67px))] max-[900px]:flex-col max-[900px]:p-0">
         <div className="max-[900px]:px-4 max-[900px]:pt-3">
           <PageHeader
-            title="Run conversations"
+            title="Run transcripts"
             description="Operator and agent transcript for each run"
           />
         </div>
@@ -395,7 +406,7 @@ export default function ChatPage() {
                 </div>
               )}
               {!runsLoading && !runsError && filteredThreads.length === 0 && (
-                <div className="px-1 py-2">
+                <div className="space-y-2 px-1 py-2">
                   <StateNotice
                     kind="empty"
                     title={
@@ -403,10 +414,18 @@ export default function ChatPage() {
                     }
                     message={
                       threads.length === 0
-                        ? 'Start a run to begin a thread.'
+                        ? 'Start a run to begin a thread, or open the Aria assistant to chat.'
                         : 'Clear the search to see every conversation.'
                     }
                   />
+                  {threads.length === 0 && (
+                    <Link
+                      to="/aria"
+                      className={buttonVariants({ variant: 'default', size: 'sm' })}
+                    >
+                      Open Aria Assistant
+                    </Link>
+                  )}
                 </div>
               )}
               {filteredThreads.map((t) => (

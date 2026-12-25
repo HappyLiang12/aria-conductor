@@ -276,6 +276,54 @@ describe('Toast', () => {
     expect(screen.queryByText('Run Completed')).not.toBeInTheDocument();
   });
 
+  it('toasts a direct run.failed event with the Run Failed label', () => {
+    renderToast();
+    emit({ type: 'run.failed', payload: { runId: 'r-direct' }, timestamp: 't1' });
+
+    expect(screen.getByText('Run Failed')).toBeInTheDocument();
+    expect(screen.queryByText('run.failed')).not.toBeInTheDocument();
+  });
+
+  it('deduplicates identical Run Failed toasts for the same run within a short window', () => {
+    renderToast();
+    const failure = { type: 'run.completed', payload: { status: 'FAILED', runId: 'r-dup' }, timestamp: 't1' };
+    emit(failure);
+
+    expect(screen.getAllByText('Run Failed')).toHaveLength(1);
+    const group = document.querySelector('[data-toast-group]');
+    expect(group).toHaveAttribute('data-toast-count', '1');
+
+    // A duplicate frame for the same run moments later must neither stack a
+    // second card nor inflate the count.
+    act(() => vi.advanceTimersByTime(250));
+    emit({ ...failure, timestamp: 't2' });
+
+    expect(screen.getAllByText('Run Failed')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(1);
+    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '1');
+  });
+
+  it('folds the run-failure notification into the Run Failed toast instead of stacking two error cards', () => {
+    renderToast();
+    emit(
+      { type: 'run.completed', payload: { status: 'FAILED', runId: 'r-dup' }, timestamp: 't1' },
+      {
+        type: 'aria.notification',
+        payload: {
+          id: 'n-fail',
+          type: 'run.failed',
+          title: 'Run failed',
+          resourceType: 'RUN',
+          resourceId: 'r-dup',
+        },
+        timestamp: 't2',
+      },
+    );
+
+    expect(screen.getAllByText('Run Failed')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-toast-group]')).toHaveLength(1);
+  });
+
   it('toasts the housekeeping completion audit event with a human label', () => {
     renderToast();
     emit({ type: 'audit.HOUSEKEEPING_EXECUTED', payload: {}, timestamp: 't1' });
@@ -466,12 +514,13 @@ describe('Toast summaries (UX-01)', () => {
     );
 
     // Text and control are not replaced under the focused operator; the count
-    // may aggregate separately on the group.
+    // aggregates the COMPLETED event and the first FAILED, while the duplicate
+    // identical Run Failed frame is deduplicated.
     expect(screen.getByText('Run Completed')).toBeInTheDocument();
     expect(screen.queryByText('Run Failed')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View' })).toBe(view);
     expect(view).toHaveFocus();
-    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '3');
+    expect(document.querySelector('[data-toast-group]')).toHaveAttribute('data-toast-count', '2');
 
     // Focus leaves the group: the latest safe text is applied to the same card.
     act(() => {

@@ -70,7 +70,7 @@ function Kpi({ testId, label, value, title, to }: {
         data-testid={testId}
         title={title}
         aria-label={`${label}: ${value} pending — open Decision Queue`}
-        className="flex min-w-0 flex-col rounded-sm px-2.5 leading-tight hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        className="flex min-w-0 flex-col rounded-sm px-2 leading-tight hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         {content}
       </Link>
@@ -80,7 +80,7 @@ function Kpi({ testId, label, value, title, to }: {
     <div
       data-testid={testId}
       title={title}
-      className="flex min-w-0 flex-col px-2.5 leading-tight"
+      className="flex min-w-0 flex-col px-2 leading-tight"
     >
       {content}
     </div>
@@ -240,7 +240,7 @@ export function ShellTopBar() {
         : 'No agent or provider declares a core/mode yet';
 
   return (
-    <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-background px-3 py-1.5">
+    <header className="flex flex-nowrap items-center gap-x-1.5 border-b border-border bg-background px-2 py-1.5 max-sm:flex-wrap">
       <SidebarTrigger />
       <div className="flex min-w-0 flex-col leading-tight">
         <span className="truncate text-sm font-semibold text-foreground">Aria Conductor</span>
@@ -249,7 +249,7 @@ export function ShellTopBar() {
 
       {/* SHELL-F14: on phones the status badges move to their own single-line,
           horizontally scrollable row instead of wrapping the header to 3 rows. */}
-      <div className="ml-2 flex min-w-0 flex-wrap items-center gap-1.5 max-sm:order-last max-sm:ml-0 max-sm:basis-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-0.5">
+      <div className="ml-1.5 flex min-w-0 flex-nowrap items-center gap-1 max-sm:order-last max-sm:ml-0 max-sm:basis-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:pb-0.5">
         <Badge
           variant="outline"
           data-testid="runtime-badge"
@@ -309,7 +309,7 @@ export function ShellTopBar() {
 
       {/* Counters need ~460px; below `md` the row would push the document
           wider than the viewport, so they live on the desktop shell only. */}
-      <div className="ml-auto hidden items-center gap-1 md:flex">
+      <div className="ml-auto hidden shrink-0 items-center gap-0.5 md:flex">
         <Kpi testId="kpi-active-agents" label="Agents" value={kpiValue(summaryPhase, activeAgents)} title={kpiDetail} />
         <Kpi testId="kpi-running-runs" label="Running Runs" value={kpiValue(summaryPhase, runningRuns)} title={kpiDetail} />
         <Kpi testId="kpi-decisions" label="Decisions" value={kpiValue(summaryPhase, pendingDecisions)} title={kpiDetail} to="/ops" />
@@ -321,7 +321,7 @@ export function ShellTopBar() {
         />
       </div>
 
-      <div className="flex items-center gap-1.5 pl-2 max-sm:ml-auto">
+      <div className="flex shrink-0 flex-nowrap items-center gap-1 pl-1.5 max-sm:ml-auto">
         <Badge variant="ghost" className="hidden font-normal text-muted-foreground tabular-nums sm:inline-flex" aria-label="Current time">
           {formatClock(now, true)}
         </Badge>

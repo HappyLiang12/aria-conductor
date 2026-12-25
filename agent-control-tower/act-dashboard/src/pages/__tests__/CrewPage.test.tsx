@@ -33,6 +33,10 @@ vi.mock('../../api/adk', () => ({
 vi.mock('../../api/llmProviders', () => ({
   listProviders: vi.fn().mockResolvedValue([]),
 }));
+vi.mock('../../api/orcaRuntime', async () => ({
+  ...(await vi.importActual<typeof import('../../api/orcaRuntime')>('../../api/orcaRuntime')),
+  getOrcaCapabilities: vi.fn().mockResolvedValue({ ok: false }),
+}));
 vi.mock('../../components/AgentCard', () => ({
   AgentCard: ({ agent, onSelect, selected }: {
     agent: { id: string; name: string };
@@ -279,6 +283,14 @@ const GOVERNED_CORES = [
 /** The execution-mode trigger: a button named "Execution mode: <current>". */
 const executionModeTrigger = () => screen.getByRole('button', { name: /^Execution mode:/ });
 
+/** Open the collapsed Advanced settings disclosure inside the Add Agent dialog. */
+async function openAdvancedSettings() {
+  const toggle = screen.getByRole('button', { name: /advanced settings/i });
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(toggle);
+  }
+}
+
 describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -304,6 +316,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
 
   it('offers the governed cores with an explicit mode selector and no removed-core fallback', async () => {
     await openWithGovernedCores();
+    await openAdvancedSettings();
 
     expect(await screen.findByText('OpenCode')).toBeInTheDocument();
     expect(executionModeTrigger().textContent).toBe('Sandbox');
@@ -315,6 +328,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
 
   it('gives the execution-mode trigger an explicit accessible name with its mode', async () => {
     await openWithGovernedCores();
+    await openAdvancedSettings();
     await screen.findByText('OpenCode');
 
     const trigger = executionModeTrigger();
@@ -355,6 +369,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
 
   it('never preselects Host and reveals the Host workspace inputs only for Host', async () => {
     await openWithGovernedCores();
+    await openAdvancedSettings();
     await screen.findByText('OpenCode');
 
     expect(executionModeTrigger().textContent).toBe('Sandbox');
@@ -396,9 +411,10 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       },
     ]);
     await openWithGovernedCores();
+    await openAdvancedSettings();
     await screen.findByText('OpenCode');
 
-    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'dev' } });
+    fireEvent.change(screen.getByLabelText('What should it help with? (Role)'), { target: { value: 'dev' } });
 
     expect(screen.getByLabelText('Agent core')).toHaveValue('langchain');
     expect(screen.getByText(
@@ -411,6 +427,7 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
     const { createAgent } = await import('../../api/agents');
     (createAgent as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'agent-1' });
     await openWithGovernedCores();
+    await openAdvancedSettings();
     await screen.findByText('OpenCode');
     const user = userEvent.setup();
 
@@ -442,10 +459,12 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
     const { createAgent } = await import('../../api/agents');
     (createAgent as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'agent-2' });
     await openWithGovernedCores();
-    await screen.findByText('OpenCode');
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText('Name'), 'Sandbox-1');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Hire Agent' }));
 
     await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(1));
@@ -471,12 +490,14 @@ describe('CrewPage core, mode and Host workspace selection (Task 15)', () => {
       },
     ]);
     await openWithGovernedCores();
-    await screen.findByText('OpenCode');
     // The role option renders only once the template query has resolved.
     await screen.findByRole('option', { name: 'Developer Agent' });
     const user = userEvent.setup();
 
     await user.type(screen.getByLabelText('Name'), 'Template-Dev');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
+    );
     await user.click(screen.getByRole('button', { name: 'Hire Agent' }));
 
     await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(1));
@@ -639,6 +660,7 @@ describe('CrewPage C surface (Task 09)', () => {
     });
     ui();
     fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    await openAdvancedSettings();
 
     const label = (await screen.findByText('Read files')).closest('label');
     expect(label).not.toBeNull();
@@ -680,7 +702,6 @@ describe('CrewPage C surface (Task 09)', () => {
 
     ui();
     fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
-    await screen.findByText('OpenCode');
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
     );
@@ -750,10 +771,11 @@ describe('CrewPage Add Agent dialog containment (Task 09 review)', () => {
 
     // Tab from the last control wraps to the first, Shift+Tab from the first
     // wraps to the last; focus never leaves the dialog.
+    const close = within(dialog).getByRole('button', { name: 'Close' });
     const hire = screen.getByRole('button', { name: 'Hire Agent' });
     hire.focus();
     fireEvent.keyDown(window, { key: 'Tab' });
-    expect(name).toHaveFocus();
+    expect(close).toHaveFocus();
 
     fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
     expect(hire).toHaveFocus();
@@ -872,7 +894,10 @@ describe('CrewPage template provider mismatch (CREW-F13)', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
     const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
     await within(dialog).findByRole('option', { name: 'QA' });
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'qa');
+    await userEvent.selectOptions(
+      within(dialog).getByLabelText('What should it help with? (Role)'),
+      'qa',
+    );
 
     const warning = await within(dialog).findByTestId('template-provider-warning');
     expect(warning).toHaveTextContent(/ali-copilot/);
@@ -903,14 +928,115 @@ describe('CrewPage template provider mismatch (CREW-F13)', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
     const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
     await within(dialog).findByRole('option', { name: 'QA' });
-    await userEvent.selectOptions(within(dialog).getByLabelText('Role'), 'qa');
+    await userEvent.selectOptions(
+      within(dialog).getByLabelText('What should it help with? (Role)'),
+      'qa',
+    );
+    await userEvent.selectOptions(within(dialog).getByLabelText('AI Engine & Model'), '__custom__');
 
-    const modelInput = within(dialog).getByLabelText(/Model/);
+    const modelInput = await within(dialog).findByLabelText('Custom model');
     fireEvent.change(modelInput, { target: { value: 'gpt-4o-mini' } });
 
     const warning = await within(dialog).findByTestId('template-provider-warning');
     await waitFor(() => expect(warning).toHaveTextContent('Model gpt-4o-mini'));
     expect(warning).toHaveTextContent(/template provider alibaba/);
     expect(warning).not.toHaveTextContent(/Template default/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Wave C PR C4: the Add Agent dialog leads with three plain-language fields;
+// secondary settings stay behind a collapsed Advanced settings disclosure.
+// ---------------------------------------------------------------------------
+describe('CrewPage Add Agent progressive disclosure (Wave C C4)', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { listAdkProviders } = await import('../../api/adk');
+    (listAdkProviders as ReturnType<typeof vi.fn>).mockResolvedValue(GOVERNED_CORES);
+    const { getTemplates } = await import('../../api/agents');
+    (getTemplates as ReturnType<typeof vi.fn>).mockResolvedValue([]);
+    const { getOrcaCapabilities } = await import('../../api/orcaRuntime');
+    (getOrcaCapabilities as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false });
+  });
+
+  it('shows only Name, the role prompt and the unified AI Engine & Model selector by default', async () => {
+    ui();
+    await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+
+    expect(within(dialog).getByLabelText('Name')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('What should it help with? (Role)')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('AI Engine & Model')).toBeInTheDocument();
+
+    const toggle = within(dialog).getByRole('button', { name: /advanced settings/i });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(dialog).queryByLabelText('Model (optional)')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Agent core')).not.toBeInTheDocument();
+    expect(within(dialog).queryByText('Execution mode')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Effort')).not.toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('Worktree policy')).not.toBeInTheDocument();
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(dialog).getByLabelText('Agent core')).toBeInTheDocument();
+    expect(within(dialog).getByText('Execution mode')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Effort')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Worktree policy')).toBeInTheDocument();
+  });
+
+  it('surfaces discovered models including Qoder models in the unified selector', async () => {
+    const { getOrcaCapabilities } = await import('../../api/orcaRuntime');
+    (getOrcaCapabilities as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      agents: [
+        { id: 'opencode', name: 'OpenCode' },
+        { id: 'qoder', name: 'Qoder' },
+      ],
+      modelsByAgent: {
+        opencode: [{ id: 'oc-model-1', label: 'OpenCode Model 1' }],
+        qoder: [{ id: 'qoder-efficient', label: 'Qoder Efficient' }],
+      },
+    });
+    const { createAgent } = await import('../../api/agents');
+    (createAgent as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'agent-qoder' });
+
+    ui();
+    await userEvent.click(screen.getByRole('button', { name: '+ Add Agent' }));
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+    const selector = within(dialog).getByLabelText('AI Engine & Model') as HTMLSelectElement;
+
+    await within(dialog).findByRole('option', { name: /Qoder Efficient/ });
+    const qoderOption = Array.from(selector.options)
+      .find((option) => option.text.includes('Qoder Efficient'));
+    expect(qoderOption).toBeDefined();
+
+    await userEvent.selectOptions(selector, qoderOption!.value);
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'Qoder Agent');
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Hire Agent' })).not.toBeDisabled(),
+    );
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Hire Agent' }));
+
+    await waitFor(() => expect(createAgent).toHaveBeenCalledTimes(1));
+    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Qoder Agent',
+      adkProvider: 'opencode',
+      orcaAgentId: 'qoder',
+      orcaModelId: 'qoder-efficient',
+    }));
+  });
+
+  it('closes from the header Close button and constrains the dialog height', async () => {
+    ui();
+    const opener = screen.getByRole('button', { name: '+ Add Agent' });
+    await userEvent.click(opener);
+    const dialog = screen.getByRole('dialog', { name: /Add Agent/ });
+
+    expect(dialog.className).toContain('max-h-[85vh]');
+    expect(dialog.className).toContain('overflow-y-auto');
+
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: /Add Agent/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 });

@@ -176,6 +176,14 @@ describe('RunsPage run traceability (H2)', () => {
     expect(screen.queryByText('r-2')).not.toBeInTheDocument();
   });
 
+  it('links a run detail to that run transcript', async () => {
+    ui(['/runs?run=r-2']);
+    await screen.findByText('Tokens Used');
+
+    const link = screen.getByRole('link', { name: /view transcript/i });
+    expect(link).toHaveAttribute('href', '/chat?runId=r-2');
+  });
+
   it('renders the run context manifest with human section labels', async () => {
     manifestMock.mockResolvedValue([manifest({
       degraded: ['memory-recall-degraded'],

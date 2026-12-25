@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { AppSidebar } from '../AppSidebar';
 
-const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'chat', 'workflows', 'ops', 'jobs'];
+const VIEWS = ['overview', 'crew', 'providers', 'runs', 'knowledge', 'memory', 'reports', 'aria', 'workflows', 'ops', 'jobs'];
 
 /** Reads the router location so a link click can be proven, not inferred. */
 function LocationProbe() {
@@ -43,7 +43,8 @@ describe('AppSidebar', () => {
     expect(links).toHaveLength(VIEWS.length);
     expect(screen.getByRole('link', { name: /overview/i })).toHaveAttribute('href', '/');
     expect(screen.getByRole('link', { name: /aria/i })).toHaveAttribute('href', '/aria');
-    expect(screen.getByRole('link', { name: /chat/i })).toHaveAttribute('href', '/chat');
+    expect(screen.queryByRole('link', { name: /chat/i })).not.toBeInTheDocument();
+    expect(document.querySelector('.rail-btn[data-view="chat"]')).toBeNull();
     expect(screen.getByRole('link', { name: /memory/i })).toHaveAttribute('href', '/memory');
     expect(screen.getByRole('button', { name: 'Open configuration' })).toBeInTheDocument();
     // The Configure control is an action, not a destination.
@@ -51,9 +52,9 @@ describe('AppSidebar', () => {
   });
 
   it('marks the active route with aria-current="page"', () => {
-    renderSidebar('/chat');
+    renderSidebar('/memory');
 
-    expect(screen.getByRole('link', { name: /chat/i })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: /memory/i })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: /overview/i })).not.toHaveAttribute('aria-current');
     expect(screen.getByRole('link', { name: /runs/i })).not.toHaveAttribute('aria-current');
   });
@@ -73,10 +74,10 @@ describe('AppSidebar', () => {
     renderSidebar();
     expect(screen.getByTestId('location')).toHaveTextContent('/');
 
-    await user.click(screen.getByRole('link', { name: /chat/i }));
+    await user.click(screen.getByRole('link', { name: /memory/i }));
 
-    expect(screen.getByTestId('location')).toHaveTextContent('/chat');
-    expect(screen.getByRole('link', { name: /chat/i })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('location')).toHaveTextContent('/memory');
+    expect(screen.getByRole('link', { name: /memory/i })).toHaveAttribute('aria-current', 'page');
   });
 
   it('paints the active destination from the C accent role', () => {
@@ -134,7 +135,7 @@ describe('AppSidebar', () => {
 // button.
 describe('AppSidebar Control Tower grouping (W3-B)', () => {
   const PRIMARY = ['overview', 'aria', 'workflows', 'reports', 'jobs'];
-  const CONTROL = ['crew', 'knowledge', 'memory', 'runs', 'ops', 'providers', 'chat'];
+  const CONTROL = ['crew', 'knowledge', 'memory', 'runs', 'ops', 'providers'];
 
   it('keeps the primary group flat and the control group expanded by default', () => {
     renderSidebar('/');

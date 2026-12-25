@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SidebarInset, SidebarProvider } from './ui/sidebar';
 import { AppSidebar } from './layout/AppSidebar';
@@ -128,6 +128,11 @@ export function Layout() {
   const stackRef = useRef<HTMLDivElement>(null);
   useTopStackHeight(stackRef);
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
+  const { pathname } = useLocation();
+  // Full-height chat surfaces own their internal scroll; every other page gets
+  // a safe bottom inset so the fixed Aria orb never sits over the last row's
+  // timestamps or actions when scrolled to the bottom.
+  const fullHeightChat = pathname.startsWith('/aria') || pathname.startsWith('/chat');
 
   return (
     <DrawerProvider>
@@ -139,7 +144,7 @@ export function Layout() {
             <MobileNav />
             <ConnectionBanner />
           </div>
-          <div className="content min-w-0 max-w-full overflow-x-clip">
+          <div className={`content min-w-0 max-w-full overflow-x-clip${fullHeightChat ? '' : ' pb-24'}`}>
             <Outlet />
           </div>
         </SidebarInset>

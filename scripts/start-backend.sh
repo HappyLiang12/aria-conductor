@@ -32,6 +32,13 @@ while [[ $# -gt 0 ]]; do
 done
 export ARIA_ORCA_ENDPOINT
 
+# Local dev convenience: orca-runtime fails closed without ORCA_BRIDGE_TOKEN unless
+# ORCA_ALLOW_INSECURE_LOCAL=true. Never override an explicit operator setting or a token.
+if [ -z "${ORCA_BRIDGE_TOKEN:-}" ] && [ -z "${ORCA_ALLOW_INSECURE_LOCAL:-}" ]; then
+    export ORCA_ALLOW_INSECURE_LOCAL=true
+    echo "  ORCA_BRIDGE_TOKEN not set; enabling ORCA_ALLOW_INSECURE_LOCAL=true for local dev"
+fi
+
 # ── Run-owned absolute paths (F30: outside the checkout, never cwd-relative) ──
 # A run's worktree, generated configuration and retained results are owned by the
 # backend's run roots. The run roots default to a user-scoped location OUTSIDE this checkout

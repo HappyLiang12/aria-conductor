@@ -123,6 +123,11 @@ function main() {
       const sessionId = FLAGS.FAKE_SESSION_ID || 'orca-sess-1';
       const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
       const count = nextCount('agent-list-count');
+      const blipAt = Number(FLAGS.FAKE_NATIVE_BLIP_AT || '0');
+      const blipLength = Number(FLAGS.FAKE_NATIVE_BLIP_LENGTH || '0');
+      if (blipAt > 0 && count >= blipAt && count < blipAt + blipLength) {
+        print({ ok: true, result: { agents: [] } });
+      }
       const status = count >= completeAfter ? 'completed' : 'running';
       print({ ok: true, result: { agents: [{ id: sessionId, agentId: FLAGS.FAKE_AGENT_ID || 'opencode', status }] } });
     }
@@ -154,7 +159,11 @@ function main() {
       id: 'rpc-launch-uuid',
       ok: true,
       result: {
-        outcome: { kind: 'terminal', handle, paneKey: 'pane-1' },
+        outcome: {
+          kind: FLAGS.FAKE_LAUNCH_NON_TERMINAL === '1' ? 'chat' : 'terminal',
+          handle,
+          paneKey: 'pane-1',
+        },
         worktreeId: 'repo-1::' + worktree,
         receipt: { mode: 'terminal' },
         prompt: { delivery: 'submit', outcome: 'handed-to-terminal' },
@@ -212,6 +221,9 @@ function main() {
     if (positional || !handle) {
       failJson('invalid_argument', 'terminal send requires --terminal <handle>');
     }
+    if (FLAGS.FAKE_TRUST_SEND_FAIL === '1') {
+      failJson('send_failed', 'failed to send');
+    }
     print({ ok: true, result: { sent: true, handle } });
   }
   if (args[0] === 'terminal' && args[1] === 'close') {
@@ -219,6 +231,13 @@ function main() {
     const handle = valueAfter('--terminal');
     if (positional || !handle) {
       failJson('invalid_argument', 'terminal close requires --terminal <handle>');
+    }
+    const failTimes = Number(FLAGS.FAKE_CLOSE_FAIL_TIMES || '0');
+    if (failTimes > 0) {
+      const closeCount = nextCount('terminal-close-fail-count');
+      if (closeCount <= failTimes) {
+        failJson('close_failed', 'terminal close failed');
+      }
     }
     print({ ok: true, result: { closed: true, handle } });
   }
@@ -266,6 +285,24 @@ try {
   report.envFile = { mode: stat.mode & 0o777, data: JSON.parse(raw) };
 } catch (error) {
   report.envFile = { error: String((error && error.code) || error) };
+}
+if (args.includes('stay-alive')) {
+  setInterval(() => {}, 1000);
+  return;
+}
+if (args.includes('emit-secret-events')) {
+  process.stdout.write(JSON.stringify({
+    type: 'text',
+    text: 'leaked SECRET_REDACT_TOKEN_ABC123 and header Basic dXNlcjpwYXNz',
+  }) + '\\n');
+  process.stdout.write(JSON.stringify({
+    type: 'tool',
+    toolName: 'bash',
+    arguments: { command: 'curl -H "Basic dXNlcjpwYXNz" -d SECRET_REDACT_TOKEN_ABC123' },
+    result: 'SECRET_REDACT_TOKEN_ABC123 output Basic dXNlcjpwYXNz',
+    status: 'completed',
+  }) + '\\n');
+  process.exit(0);
 }
 process.stdout.write(JSON.stringify({ type: 'text', text: JSON.stringify(report) }) + '\\n');
 process.exit(0);
@@ -419,6 +456,7 @@ async function startRuntime(t, options = {}) {
     request,
     readLog,
     workspaceFor,
+    child,
     logs: () => ({ stdout, stderr }),
     baseUrl,
   };
@@ -646,8 +684,8 @@ test('registerFolder uses repo add and the opencode path writes and removes a 06
   const report = JSON.parse(finished.outputText);
   assert.deepEqual(report.args, ['run', '--format', 'json', 'hello opencode']);
   assert.equal(report.envFile.mode, 0o600);
-  assert.equal(report.envFile.data.GITHUB_TOKEN, token);
-  assert.equal(report.envFile.data.GH_TOKEN, token);
+  assert.equal(report.envFile.data.GITHUB_TOKEN, '[REDACTED]');
+  assert.equal(report.envFile.data.GH_TOKEN, '[REDACTED]');
   assert.equal(report.envFile.data.GIT_TERMINAL_PROMPT, '0');
   assert.equal(typeof report.envFile.data.GIT_ASKPASS, 'string');
   assert.equal(report.envFile.data.ARIA_API_URL, 'http://aria-backend:8080');
@@ -1464,4 +1502,513 @@ test('native launch prefers result.outcome.handle over the RPC envelope id', asy
   assert.equal(started.status, 202);
   assert.equal(started.json.orcaSessionId, 'term_handle_42');
   assert.notEqual(started.json.orcaSessionId, 'rpc-launch-uuid');
+});
+
+function createFakeGit(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-fake-git-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const logPath = path.join(dir, 'git.log');
+  const script = `#!/usr/bin/env node
+const fs = require('fs');
+fs.writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(process.argv.slice(2)));
+process.exit(0);
+`;
+  fs.writeFileSync(path.join(dir, 'git'), script, { mode: 0o755 });
+  return { dir, logPath, path: `${dir}${path.delimiter}${process.env.PATH}` };
+}
+
+test('auth fails closed when ORCA_BRIDGE_TOKEN is missing and ORCA_ALLOW_INSECURE_LOCAL is not true', async (t) => {
+  const runtime = await startRuntime(t, { token: '' });
+  const health = await runtime.request('GET', '/health', undefined, { auth: false });
+  assert.equal(health.status, 200);
+
+  const capabilities = await runtime.request('GET', '/capabilities', undefined, { auth: false });
+  assert.equal(capabilities.status, 401);
+  assert.match(
+    capabilities.json.error,
+    /ORCA_BRIDGE_TOKEN is required unless ORCA_ALLOW_INSECURE_LOCAL=true/,
+  );
+
+  const session = await runtime.request('POST', '/api/v1/sessions', { runId: 'run-noauth', prompt: 'hi' });
+  assert.equal(session.status, 401);
+});
+
+test('ORCA_ALLOW_INSECURE_LOCAL=true allows unauthenticated local access when no token is set', async (t) => {
+  const runtime = await startRuntime(t, {
+    token: '',
+    env: { ORCA_ALLOW_INSECURE_LOCAL: 'true' },
+  });
+  const capabilities = await runtime.request('GET', '/capabilities', undefined, { auth: false });
+  assert.equal(capabilities.status, 200);
+});
+
+test('POST /sessions rejects unsafe repoUrl values and never invokes git clone', async (t) => {
+  const fakeGit = createFakeGit(t);
+  const runtime = await startRuntime(t, { env: { PATH: fakeGit.path } });
+  const invalidUrls = [
+    '--upload-pack=evil',
+    'ext::sh -c id',
+    'file:///etc/passwd',
+    'ssh://git@example.com/repo.git',
+    'https://example.com/repo\u0000evil',
+    'https://example.com/repo\n--upload-pack=evil',
+    '',
+  ];
+  for (let index = 0; index < invalidUrls.length; index += 1) {
+    const runId = `run-bad-repo-${index}`;
+    const response = await runtime.request('POST', '/api/v1/sessions', {
+      runId,
+      prompt: 'clone',
+      repoUrl: invalidUrls[index],
+    });
+    assert.equal(response.status, 400, `repoUrl should be rejected: ${JSON.stringify(invalidUrls[index])}`);
+    assert.match(response.json.error, /repoUrl/);
+  }
+  const nonString = await runtime.request('POST', '/api/v1/sessions', {
+    runId: 'run-bad-repo-type',
+    prompt: 'clone',
+    repoUrl: 123,
+  });
+  assert.equal(nonString.status, 400);
+  assert.equal(fs.existsSync(fakeGit.logPath), false, 'git clone must not run for rejected repoUrl values');
+});
+
+test('POST /sessions clones an allowlisted repoUrl with a -- separator', async (t) => {
+  const fakeGit = createFakeGit(t);
+  const runtime = await startRuntime(t, { env: { PATH: fakeGit.path } });
+  const runId = 'run-valid-repo';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'clone',
+    repoUrl: 'https://example.com/demo/repo.git',
+  });
+  assert.equal(started.status, 202);
+  await waitFor(() => fs.existsSync(fakeGit.logPath), 4000, 'git clone invocation');
+  const args = JSON.parse(fs.readFileSync(fakeGit.logPath, 'utf8'));
+  assert.deepEqual(args, [
+    'clone',
+    '--depth',
+    '1',
+    '--',
+    'https://example.com/demo/repo.git',
+    runtime.workspaceFor(runId),
+  ]);
+  await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'session completion');
+});
+
+test('session output and tool calls redact secrets and Basic auth, and finalize cleans workspace config', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-redact-1';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'emit-secret-events',
+    systemPrompt: 'secret system prompt',
+    llm: {
+      baseUrl: 'https://llm.example/v1',
+      apiKey: 'SECRET_REDACT_TOKEN_ABC123',
+      model: 'demo',
+    },
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'redaction session completion');
+  assert.equal(finished.outputText.includes('SECRET_REDACT_TOKEN_ABC123'), false);
+  assert.equal(finished.outputText.includes('dXNlcjpwYXNz'), false);
+  assert.match(finished.outputText, /\[REDACTED\]/);
+  assert.match(finished.outputText, /Basic \[REDACTED\]/);
+  assert.equal(finished.toolCalls.length, 1);
+  const call = finished.toolCalls[0];
+  assert.equal(String(call.arguments).includes('SECRET_REDACT_TOKEN_ABC123'), false);
+  assert.equal(String(call.arguments).includes('dXNlcjpwYXNz'), false);
+  assert.match(String(call.arguments), /\[REDACTED\]/);
+  assert.equal(String(call.result).includes('SECRET_REDACT_TOKEN_ABC123'), false);
+  assert.equal(String(call.result).includes('dXNlcjpwYXNz'), false);
+  assert.match(String(call.result), /\[REDACTED\]/);
+  const workspace = runtime.workspaceFor(runId);
+  assert.equal(fs.existsSync(path.join(workspace, 'opencode.json')), false);
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-system-prompt.md')), false);
+});
+
+test('opencode stop cleans workspace config files and closes cleanly under concurrent stop calls', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-opencode-stop-clean';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'stay-alive',
+    systemPrompt: 'secret prompt',
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => fs.existsSync(path.join(workspace, 'opencode.json')), 4000, 'opencode config');
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-system-prompt.md')), true);
+
+  const [first, second] = await Promise.all([
+    runtime.request('POST', `/api/v1/sessions/${runId}/stop`),
+    runtime.request('POST', `/api/v1/sessions/${runId}/stop`),
+  ]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(view.json.status, 'CANCELLED');
+  for (const name of ['opencode.json', '.aria-system-prompt.md', '.aria-run-env.json']) {
+    assert.equal(fs.existsSync(path.join(workspace, name)), false, `${name} must be removed on stop`);
+  }
+});
+
+test('opencode DELETE cleans workspace config files', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-opencode-delete-clean';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'stay-alive',
+    systemPrompt: 'secret prompt',
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => fs.existsSync(path.join(workspace, 'opencode.json')), 4000, 'opencode config');
+  const deleted = await runtime.request('DELETE', `/api/v1/sessions/${runId}`);
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.json.deleted, true);
+  assert.equal(fs.existsSync(workspace), false);
+});
+
+test('graceful shutdown cleans workspace config files', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-opencode-shutdown-clean';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'stay-alive',
+    systemPrompt: 'secret prompt',
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => fs.existsSync(path.join(workspace, 'opencode.json')), 4000, 'opencode config');
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-system-prompt.md')), true);
+  const exited = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('server did not exit on SIGTERM')), 5000);
+    runtime.child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  runtime.child.kill('SIGTERM');
+  await exited;
+  assert.equal(fs.existsSync(path.join(workspace, 'opencode.json')), false);
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-system-prompt.md')), false);
+});
+
+test('native stop cleans workspace config files and closes the terminal once', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-stop-once',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+    },
+  });
+  const runId = 'run-stop-once';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'long running',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  fs.writeFileSync(path.join(workspace, 'opencode.json'), '{}');
+  fs.writeFileSync(path.join(workspace, '.aria-system-prompt.md'), 'prompt');
+  const [first, second] = await Promise.all([
+    runtime.request('POST', `/api/v1/sessions/${runId}/stop`),
+    runtime.request('POST', `/api/v1/sessions/${runId}/stop`),
+  ]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  assert.equal(
+    runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'close').length,
+    1,
+    'concurrent stop calls must close the terminal once',
+  );
+  const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(view.json.status, 'CANCELLED');
+  for (const name of ['opencode.json', '.aria-system-prompt.md', '.aria-run-env.json']) {
+    assert.equal(fs.existsSync(path.join(workspace, name)), false, `${name} must be removed on stop`);
+  }
+});
+
+test('terminal close latch resets after a failed close so a later stop retries', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-close-retry',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_CLOSE_FAIL_TIMES: '1',
+    },
+  });
+  const runId = 'run-close-retry';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'long running',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  const first = await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+  assert.equal(first.status, 200);
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'close').length === 1,
+    4000,
+    'first close attempt',
+  );
+  const second = await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+  assert.equal(second.status, 200);
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'close').length === 2,
+    4000,
+    'retried close attempt',
+  );
+});
+
+test('stop and DELETE stop non-terminal native sessions and mark them terminal', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_LAUNCH_NON_TERMINAL: '1',
+      FAKE_SESSION_ID: 'chat-sess-1',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+    },
+  });
+  const runId = 'run-nonterminal-stop';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'chat work',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'chat-sess-1');
+  const workspace = runtime.workspaceFor(runId);
+  fs.writeFileSync(path.join(workspace, 'opencode.json'), '{}');
+  fs.writeFileSync(path.join(workspace, '.aria-system-prompt.md'), 'prompt');
+  const stopped = await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+  assert.equal(stopped.status, 200);
+  const view = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(view.json.status, 'CANCELLED');
+  assert.equal(fs.existsSync(path.join(workspace, 'opencode.json')), false);
+  assert.equal(fs.existsSync(path.join(workspace, '.aria-system-prompt.md')), false);
+  await waitFor(
+    () => runtime.readLog().some(
+      (args) => args[0] === 'terminal' && args[1] === 'close' && args.includes('chat-sess-1'),
+    ),
+    4000,
+    'non-terminal native close call',
+  );
+
+  const deleteRunId = 'run-nonterminal-delete';
+  const secondStart = await runtime.request('POST', '/api/v1/sessions', {
+    runId: deleteRunId,
+    prompt: 'chat work',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(secondStart.status, 202);
+  const secondWorkspace = runtime.workspaceFor(deleteRunId);
+  fs.writeFileSync(path.join(secondWorkspace, 'opencode.json'), '{}');
+  fs.writeFileSync(path.join(secondWorkspace, '.aria-system-prompt.md'), 'prompt');
+  const deleted = await runtime.request('DELETE', `/api/v1/sessions/${deleteRunId}`);
+  assert.equal(deleted.status, 200);
+  assert.equal(deleted.json.deleted, true);
+  assert.equal(fs.existsSync(secondWorkspace), false);
+});
+
+test('qoder trust auto-accept does not latch on a failed send and retries', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-trust-fail',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_TRUST_PROMPT_TRANSCRIPT]),
+      FAKE_TRUST_SEND_FAIL: '1',
+      ORCA_TURN_TIMEOUT_MS: '8000',
+    },
+  });
+  const runId = 'run-qoder-trust-fail';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'send').length >= 2,
+    4000,
+    'trust send retry',
+  );
+  const sends = runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'send');
+  assert.ok(sends.length >= 2, `expected retries after failed send, got ${sends.length}`);
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+});
+
+test('native polling tolerates transient missing entries beyond two blips', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-blip',
+      FAKE_NATIVE_COMPLETE_AFTER: '9',
+      FAKE_NATIVE_BLIP_AT: '3',
+      FAKE_NATIVE_BLIP_LENGTH: '2',
+      FAKE_AGENT_ID: 'opencode',
+      ORCA_TURN_TIMEOUT_MS: '6000',
+    },
+  });
+  const runId = 'run-native-blip';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'blip test',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'blip session finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  const listCalls = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'list');
+  assert.ok(listCalls.length >= 9, `polling should continue past transient blips, got ${listCalls.length} calls`);
+});
+
+test('native polling fails fast when the launched session can never be observed', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_SESSION_ID: 'orca-sess-never-seen',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      ORCA_TURN_TIMEOUT_MS: '1500',
+    },
+  });
+  const runId = 'run-native-never-seen';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'never seen',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 5000, 'never-seen session finish');
+  assert.equal(finished.status, 'FAILED');
+  assert.match(finished.errorMessage, /could not be observed/);
+});
+
+test('native opencode TUI completes when response text quotes the auth banner and active words', async (t) => {
+  const transcript = `${OPENCODE_TUI_TRANSCRIPT}\nThe note explains "Not Login Please Auth" while still working on retries`;
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-quoted',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'opencode',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([transcript]),
+      ORCA_TURN_TIMEOUT_MS: '2000',
+    },
+  });
+  const runId = 'run-tui-quoted';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'quoted output',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'quoted transcript finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+});
+
+test('session start awaits gh auth setup-git before spawning the agent', async (t) => {
+  const ghDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-fake-gh-'));
+  t.after(() => fs.rmSync(ghDir, { recursive: true, force: true }));
+  const marker = path.join(ghDir, 'gh-done');
+  const script = `#!/usr/bin/env node
+setTimeout(() => {
+  require('fs').writeFileSync(${JSON.stringify(marker)}, 'done');
+}, 300);
+`;
+  fs.writeFileSync(path.join(ghDir, 'gh'), script, { mode: 0o755 });
+  const runtime = await startRuntime(t, {
+    env: { PATH: `${ghDir}${path.delimiter}${process.env.PATH}` },
+  });
+  const runId = 'run-gh-await';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'hello',
+    env: { GITHUB_TOKEN: 'ghp_ghawait_token_1234567890' },
+  });
+  assert.equal(started.status, 202);
+  assert.equal(fs.existsSync(marker), true, 'gh auth setup-git must be awaited before the session starts');
+  await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'gh await session completion');
+});
+
+test('sessions Map evicts the oldest terminal sessions beyond ORCA_MAX_SESSIONS', async (t) => {
+  const runtime = await startRuntime(t, { env: { ORCA_MAX_SESSIONS: '2' } });
+  const runIds = ['run-cap-1', 'run-cap-2', 'run-cap-3'];
+  for (const runId of runIds) {
+    const started = await runtime.request('POST', '/api/v1/sessions', { runId, prompt: 'hello' });
+    assert.equal(started.status, 202);
+    await waitFor(async () => {
+      const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+      return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+    }, 8000, `${runId} completion`);
+  }
+  const first = await runtime.request('GET', '/api/v1/sessions/run-cap-1');
+  assert.equal(first.status, 404, 'oldest terminal session should be evicted');
+  const second = await runtime.request('GET', '/api/v1/sessions/run-cap-2');
+  assert.equal(second.status, 200);
+  const third = await runtime.request('GET', '/api/v1/sessions/run-cap-3');
+  assert.equal(third.status, 200);
+});
+
+test('detectTerminalAuthFailure ignores quoted prose and active words in response text', async () => {
+  const { detectTerminalAuthFailure, detectQoderTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(detectTerminalAuthFailure('The CLI printed "Not Login Please Auth" earlier.', 'qoder'), null);
+  assert.equal(detectTerminalAuthFailure('> Not Login Please Auth', 'qoder'), null);
+  assert.equal(detectTerminalAuthFailure('Run `Not Login Please Auth` to see the banner', 'qoder'), null);
+  assert.ok(detectTerminalAuthFailure('qodercli: not login please auth', 'qoder'));
+  assert.ok(detectTerminalAuthFailure('Not Login Please Auth', undefined));
+  const quotedTranscript = `${QODER_SCREEN_TRANSCRIPT}\nThe docs mention "Not Login Please Auth" in a note.`;
+  assert.equal(detectTerminalAuthFailure(quotedTranscript, 'qoder'), null);
+  assert.equal(detectQoderTurnComplete(quotedTranscript, 'qoder'), true);
+});
+
+test('turn completion ignores active words in ordinary response text after a settled response', async () => {
+  const { detectOpenCodeTurnComplete, detectQoderTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(
+    detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 8.1s\n  ┃ The report is still working on details', 'opencode'),
+    true,
+  );
+  assert.equal(
+    detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 8.1s\n  It said "thinking" in the notes', 'opencode'),
+    true,
+  );
+  assert.equal(detectQoderTurnComplete('▪ answer\nIt is generating the summary with running totals', 'qoder'), true);
+  assert.equal(detectQoderTurnComplete('▪ answer\nQuote: "working on it"', 'qoder'), true);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 8.1s\n  Thinking', 'opencode'), false);
+  assert.equal(detectOpenCodeTurnComplete('  ▣  Build · Big Pickle · 8.1s\n  working…', 'opencode'), false);
+  assert.equal(detectQoderTurnComplete('▪ answer\n  Running on it', 'qoder'), false);
+});
+
+test('detectQoderTrustPrompt ignores quoted or prose mentions of trust folder', async () => {
+  const { detectQoderTrustPrompt } = await import('./native-detection.mjs');
+  assert.equal(detectQoderTrustPrompt('The UI shows "Trust folder" in the docs', 'qoder'), false);
+  assert.equal(detectQoderTrustPrompt('Trust folder', 'qoder'), true);
+  assert.equal(detectQoderTrustPrompt('Do you trust the files in this folder?', 'qoder'), true);
 });

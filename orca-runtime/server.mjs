@@ -13,6 +13,9 @@ const ORCAD_PORT = Number(process.env.ORCAD_PORT || 19477);
 const WORKSPACES_ROOT = path.resolve(process.env.ORCA_WORKSPACES_ROOT || '/orca-workspaces');
 const RUNS_ROOT = path.join(WORKSPACES_ROOT, 'runs');
 const BRIDGE_TOKEN = process.env.ORCA_BRIDGE_TOKEN || '';
+const ALLOW_INSECURE_LOCAL = process.env.ORCA_ALLOW_INSECURE_LOCAL === 'true';
+const MAX_SESSIONS = parsePositiveMillis(process.env.ORCA_MAX_SESSIONS, 200);
+const MISSING_ENTRY_POLLS = 5;
 const OPENCODE_BIN = process.env.OPENCODE_BIN || 'opencode';
 const ORCA_IDE_BIN = process.env.ORCA_IDE_BIN || 'orca-ide';
 const ORCA_PAIRING_ADDRESS = process.env.ORCA_PAIRING_ADDRESS || '';
@@ -156,6 +159,7 @@ function redactSecrets(text, secrets) {
     (match, key, separator) => `${key}${separator}[REDACTED]`,
   );
   redacted = redacted.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Bearer [REDACTED]');
+  redacted = redacted.replace(/\bBasic\s+[A-Za-z0-9._~+/=-]{6,}/gi, 'Basic [REDACTED]');
   return redacted;
 }
 
@@ -235,7 +239,8 @@ function safeEqual(a, b) {
 }
 
 function authorized(req, url) {
-  if (!BRIDGE_TOKEN) return true;
+  if (url.pathname === '/health') return true;
+  if (!BRIDGE_TOKEN) return ALLOW_INSECURE_LOCAL;
   if (!url.pathname.startsWith('/api/') && !PROTECTED_ENDPOINTS.has(url.pathname)) return true;
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return false;
@@ -331,14 +336,29 @@ function runExecutable(bin, args, options) {
   });
 }
 
+function validateRepoUrl(repoUrl) {
+  if (typeof repoUrl !== 'string' || repoUrl.trim() === '') {
+    throw Object.assign(new Error('repoUrl must be a non-empty string'), { statusCode: 400 });
+  }
+  const trimmed = repoUrl.trim();
+  if (trimmed.startsWith('-') || /[\x00-\x1f\x7f]/.test(repoUrl)) {
+    throw Object.assign(new Error('repoUrl contains disallowed characters'), { statusCode: 400 });
+  }
+  if (!/^(?:https?:\/\/|git@)/i.test(trimmed)) {
+    throw Object.assign(new Error('repoUrl must use http://, https://, or git@'), { statusCode: 400 });
+  }
+  return trimmed;
+}
+
 async function ensureRepository(workspace, repoUrl, baseBranch, agentEnv, secrets) {
-  if (typeof repoUrl !== 'string' || repoUrl.trim() === '') return;
+  if (repoUrl === undefined || repoUrl === null) return;
+  const validatedUrl = validateRepoUrl(repoUrl);
   if (fs.existsSync(path.join(workspace, '.git'))) return;
   const args = ['clone', '--depth', '1'];
   if (typeof baseBranch === 'string' && baseBranch.trim() !== '') {
     args.push('--branch', baseBranch.trim());
   }
-  args.push(repoUrl.trim(), workspace);
+  args.push('--', validatedUrl, workspace);
   try {
     await runExecutable('git', args, {
       cwd: WORKSPACES_ROOT,
@@ -843,6 +863,18 @@ function removeRunEnvFile(workspace) {
   }
 }
 
+function removeSessionFiles(workspace) {
+  removeRunEnvFile(workspace);
+  if (!workspace) return;
+  for (const name of ['opencode.json', '.aria-system-prompt.md']) {
+    try {
+      fs.rmSync(path.join(workspace, name), { force: true });
+    } catch {
+      // absent or already removed
+    }
+  }
+}
+
 function extractOrcaSessionId(data) {
   for (const obj of objectCandidates(data)) {
     const outcome = asObject(obj.outcome);
@@ -1172,7 +1204,7 @@ function extractNativeError(entry, readData, state) {
 }
 
 function finishNativeSession(session, state, status, errorMessage) {
-  removeRunEnvFile(session.workspace);
+  removeSessionFiles(session.workspace);
   if (session.finished) return;
   session.finished = true;
   session.child = null;
@@ -1248,24 +1280,34 @@ async function launchNativeAgent(session, state, options) {
 }
 
 async function closeNativeTerminal(session) {
-  if (!session || !session.terminalHandle || session.terminalClosed) return;
-  session.terminalClosed = true;
-  try {
-    const result = await runOrcaIde(
-      ['terminal', 'close', '--terminal', session.terminalHandle, '--json'],
-      {
-        cwd: session.workspace,
-        env: session.agentEnv || baseEnv(),
-        timeout: 10000,
-        secrets: session.secrets || [],
-      },
-    );
-    if (!result.ok) {
+  if (!session) return;
+  if (session.terminalClosePromise) return session.terminalClosePromise;
+  const handle = session.terminalHandle
+    || (session.mode === 'orca-native' ? session.orcaSessionId : null);
+  if (!handle || session.terminalClosed) return;
+  session.terminalClosePromise = (async () => {
+    try {
+      const result = await runOrcaIde(
+        ['terminal', 'close', '--terminal', handle, '--json'],
+        {
+          cwd: session.workspace,
+          env: session.agentEnv || baseEnv(),
+          timeout: 10000,
+          secrets: session.secrets || [],
+        },
+      );
+      if (result.ok) {
+        session.terminalClosed = true;
+      } else {
+        console.warn(`[session] terminal close failed runId=${session.runId}`);
+      }
+    } catch {
       console.warn(`[session] terminal close failed runId=${session.runId}`);
+    } finally {
+      session.terminalClosePromise = null;
     }
-  } catch {
-    // best-effort terminal cleanup
-  }
+  })();
+  return session.terminalClosePromise;
 }
 
 async function pollNativeSession(session, state, context) {
@@ -1289,7 +1331,7 @@ async function pollNativeSession(session, state, context) {
       if (entry) {
         seenEntry = true;
         missingPolls = 0;
-      } else if (seenEntry) {
+      } else {
         missingPolls += 1;
       }
       const terminalOnly = Boolean(terminalMode) || Boolean(session.terminalMode)
@@ -1310,17 +1352,18 @@ async function pollNativeSession(session, state, context) {
           return;
         }
         if (!trustAccepted && detectQoderTrustPrompt(currentOutput, agentId)) {
-          trustAccepted = true;
           try {
             const accepted = await runOrcaIde(
               ['terminal', 'send', '--terminal', orcaSessionId, '--text', '', '--enter', '--json'],
               { cwd: workspace, env: agentEnv, timeout: 10000 },
             );
-            if (!accepted.ok) {
+            if (accepted.ok) {
+              trustAccepted = true;
+            } else {
               console.warn(`[session] qoder trust auto-accept failed runId=${session.runId}`);
             }
           } catch {
-            // best-effort trust acceptance; polling still surfaces the real outcome
+            console.warn(`[session] qoder trust auto-accept failed runId=${session.runId}`);
           }
         }
         const turnComplete = detectOpenCodeTurnComplete(currentOutput, agentId)
@@ -1352,8 +1395,17 @@ async function pollNativeSession(session, state, context) {
         finishNativeSession(session, state, status, errorMessage);
         return;
       }
-      if (!entry && seenEntry && missingPolls >= 2) {
-        finishNativeSession(session, state, 'COMPLETED', null);
+      if (!entry && missingPolls >= MISSING_ENTRY_POLLS) {
+        if (seenEntry) {
+          finishNativeSession(session, state, 'COMPLETED', null);
+        } else {
+          finishNativeSession(
+            session,
+            state,
+            'FAILED',
+            `orca agent session ${orcaSessionId} could not be observed`,
+          );
+        }
         return;
       }
       if (session.finished || session.cancelled) return;
@@ -1365,7 +1417,7 @@ async function pollNativeSession(session, state, context) {
       finishNativeSession(session, state, 'FAILED', redactSecrets(message, state.secrets || []).slice(0, 2000));
     }
   } finally {
-    removeRunEnvFile(session.workspace);
+    removeSessionFiles(session.workspace);
   }
 }
 
@@ -1606,18 +1658,24 @@ function createTurnState() {
 }
 
 function recordToolCall(state, session, entry) {
+  const secrets = (state && state.secrets) || [];
+  const safeEntry = {
+    ...entry,
+    arguments: redactSecrets(entry.arguments, secrets),
+    result: redactSecrets(entry.result, secrets),
+  };
   const existingIndex = state.toolIndex.get(entry.id);
   if (existingIndex === undefined) {
-    session.toolCalls.push(entry);
+    session.toolCalls.push(safeEntry);
     state.toolIndex.set(entry.id, session.toolCalls.length - 1);
     return;
   }
   const existing = session.toolCalls[existingIndex];
-  existing.toolName = entry.toolName || existing.toolName;
-  existing.arguments = entry.arguments !== null ? entry.arguments : existing.arguments;
-  existing.result = entry.result !== null ? entry.result : existing.result;
-  existing.status = entry.status || existing.status;
-  existing.createdAt = existing.createdAt || entry.createdAt;
+  existing.toolName = safeEntry.toolName || existing.toolName;
+  existing.arguments = safeEntry.arguments !== null ? safeEntry.arguments : existing.arguments;
+  existing.result = safeEntry.result !== null ? safeEntry.result : existing.result;
+  existing.status = safeEntry.status || existing.status;
+  existing.createdAt = existing.createdAt || safeEntry.createdAt;
 }
 
 function handleJsonEvent(event, session, state) {
@@ -1794,7 +1852,7 @@ function logSessionFinish(session) {
 }
 
 function finalizeSession(session, state, code, signal, stderrText) {
-  removeRunEnvFile(session.workspace);
+  removeSessionFiles(session.workspace);
   if (session.finished) return;
   session.finished = true;
   session.child = null;
@@ -1809,7 +1867,7 @@ function finalizeSession(session, state, code, signal, stderrText) {
     return;
   }
   const joined = state.textParts.join('\n');
-  session.outputText = joined || state.rawTextLines.join('\n');
+  session.outputText = redactSecrets(joined || state.rawTextLines.join('\n'), state.secrets || []);
   if (state.usage) session.tokenUsage = state.usage;
   const errorText = (state.errors || []).map((entry, index, all) =>
     all.length > 1 ? `[error ${index + 1}] ${entry}` : entry).join('; ');
@@ -1841,16 +1899,61 @@ function finalizeSession(session, state, code, signal, stderrText) {
 }
 
 function sessionView(session) {
+  const secrets = session.secrets || [];
   const view = {
     runId: session.runId,
     status: session.status,
-    outputText: session.outputText || '',
-    errorMessage: session.errorMessage || null,
-    toolCalls: session.toolCalls,
+    outputText: redactSecrets(session.outputText || '', secrets),
+    errorMessage: session.errorMessage
+      ? redactSecrets(session.errorMessage, secrets)
+      : null,
+    toolCalls: session.toolCalls.map((call) => ({
+      ...call,
+      arguments: redactSecrets(call.arguments, secrets),
+      result: redactSecrets(call.result, secrets),
+    })),
     tokenUsage: session.tokenUsage || null,
   };
   if (session.orcaSessionId) view.orcaSessionId = session.orcaSessionId;
   return view;
+}
+
+function isTerminalSessionStatus(status) {
+  return ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT'].includes(String(status || '').toUpperCase());
+}
+
+function evictOldTerminalSessions() {
+  if (MAX_SESSIONS <= 0 || sessions.size <= MAX_SESSIONS) return;
+  const candidates = [];
+  for (const session of sessions.values()) {
+    if (session.finished || isTerminalSessionStatus(session.status)) {
+      candidates.push(session);
+    }
+  }
+  candidates.sort((a, b) => {
+    const aTime = Date.parse(a.startedAt || a.updatedAt || '') || 0;
+    const bTime = Date.parse(b.startedAt || b.updatedAt || '') || 0;
+    return aTime - bTime;
+  });
+  for (const candidate of candidates) {
+    if (sessions.size <= MAX_SESSIONS) break;
+    sessions.delete(candidate.runId);
+  }
+}
+
+function stopSession(session) {
+  if (!session) return;
+  if (!session.finished && !isTerminalSessionStatus(session.status)) {
+    session.status = 'CANCELLED';
+    session.updatedAt = new Date().toISOString();
+  }
+  session.cancelled = true;
+  session.finished = true;
+  if (session.turnTimer) {
+    clearTimeout(session.turnTimer);
+    session.turnTimer = null;
+  }
+  killSessionChild(session);
 }
 
 async function handleStartSession(req, res) {
@@ -1862,7 +1965,7 @@ async function handleStartSession(req, res) {
   let prompt = typeof body.prompt === 'string' ? body.prompt : '';
   const systemPrompt = typeof body.systemPrompt === 'string' ? body.systemPrompt : '';
   const persistentFolder = typeof body.persistentFolder === 'string' ? body.persistentFolder : null;
-  const repoUrl = typeof body.repoUrl === 'string' ? body.repoUrl : null;
+  const repoUrl = body.repoUrl === undefined || body.repoUrl === null ? null : body.repoUrl;
   const baseBranch = typeof body.baseBranch === 'string' ? body.baseBranch : null;
   const mcpUrl = typeof body.mcpUrl === 'string' ? body.mcpUrl : null;
   const llm = body.llm && typeof body.llm === 'object' && !Array.isArray(body.llm) ? body.llm : null;
@@ -1917,6 +2020,7 @@ async function handleStartSession(req, res) {
     updatedAt: new Date().toISOString(),
   };
   sessions.set(runId, session);
+  evictOldTerminalSessions();
   logSessionStart(session);
 
   const agentEnv = buildAgentEnv(body.env, state.secrets, { apiUrl, workflowRunId, nodeRunId });
@@ -1924,27 +2028,33 @@ async function handleStartSession(req, res) {
   try {
     await ensureRepository(workspace, repoUrl, baseBranch, agentEnv, state.secrets);
   } catch (error) {
+    const statusCode = typeof error.statusCode === 'number' ? error.statusCode : 502;
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
     session.updatedAt = new Date().toISOString();
     logSessionFinish(session);
-    sendJson(res, 502, { error: session.errorMessage, runId });
+    sendJson(res, statusCode, { error: session.errorMessage, runId });
     return;
   }
 
   if (nativeMode) await registerFolder(workspace, agentEnv);
   else registerFolder(workspace, agentEnv);
   if (agentEnv.GITHUB_TOKEN) {
-    execFile('gh', ['auth', 'setup-git'], { env: agentEnv, timeout: 10000 }, () => {
-      // best-effort helper setup; GIT_ASKPASS still covers git credential prompts.
-    });
+    try {
+      await runExecutable('gh', ['auth', 'setup-git'], {
+        env: agentEnv,
+        timeout: 10000,
+      });
+    } catch {
+      console.warn(`[session] gh auth setup-git failed runId=${runId}`);
+    }
   }
 
   try {
     writeRunEnvFile(workspace, agentEnv);
   } catch (error) {
-    removeRunEnvFile(workspace);
+    removeSessionFiles(workspace);
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
@@ -1997,7 +2107,7 @@ async function handleStartSession(req, res) {
   try {
     modelId = writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
   } catch (error) {
-    removeRunEnvFile(workspace);
+    removeSessionFiles(workspace);
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
@@ -2084,7 +2194,10 @@ async function handleStartSession(req, res) {
 async function handleRequest(req, res) {
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   if (!authorized(req, url)) {
-    sendJson(res, 401, { error: 'unauthorized' });
+    const error = !BRIDGE_TOKEN && !ALLOW_INSECURE_LOCAL
+      ? 'ORCA_BRIDGE_TOKEN is required unless ORCA_ALLOW_INSECURE_LOCAL=true'
+      : 'unauthorized';
+    sendJson(res, 401, { error });
     return;
   }
 
@@ -2131,17 +2244,9 @@ async function handleRequest(req, res) {
     if (match[2] === 'stop' && req.method === 'POST') {
       const session = sessions.get(runId);
       if (session) {
-        session.cancelled = true;
-        session.status = 'CANCELLED';
-        session.finished = true;
-        session.updatedAt = new Date().toISOString();
-        if (session.turnTimer) {
-          clearTimeout(session.turnTimer);
-          session.turnTimer = null;
-        }
-        killSessionChild(session);
+        stopSession(session);
         await closeNativeTerminal(session);
-        removeRunEnvFile(session.workspace);
+        removeSessionFiles(session.workspace);
       }
       sendJson(res, 200, { stopped: true });
       return;
@@ -2158,15 +2263,9 @@ async function handleRequest(req, res) {
     if (req.method === 'DELETE' && !match[2]) {
       const session = sessions.get(runId);
       if (session) {
-        session.cancelled = true;
-        session.finished = true;
-        if (session.turnTimer) {
-          clearTimeout(session.turnTimer);
-          session.turnTimer = null;
-        }
-        killSessionChild(session);
+        stopSession(session);
         await closeNativeTerminal(session);
-        removeRunEnvFile(session.workspace);
+        removeSessionFiles(session.workspace);
         sessions.delete(runId);
       }
       if (session && session.persistent) {
@@ -2203,7 +2302,7 @@ function shutdown() {
   for (const session of sessions.values()) {
     killSessionChild(session);
     void closeNativeTerminal(session);
-    removeRunEnvFile(session.workspace);
+    removeSessionFiles(session.workspace);
   }
   if (orcadChild) {
     try { orcadChild.kill('SIGTERM'); } catch { /* ignore */ }

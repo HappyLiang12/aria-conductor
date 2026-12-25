@@ -1,15 +1,20 @@
-const TERMINAL_AUTH_BANNER_RE = /not\s+login\s+please\s+auth/i;
+const TERMINAL_AUTH_BANNER_RE = /^(?:[^\p{L}\p{N}"'`>]|qodercli:\s*)*?not\s+login\s+please\s+auth\b/iu;
+
+function hasTerminalAuthBanner(text) {
+  if (typeof text !== 'string' || !text) return false;
+  return text.split(/\r?\n/).some((line) => TERMINAL_AUTH_BANNER_RE.test(line));
+}
 
 const OPENCODE_TURN_SUMMARY_RE = /^\s*▣\s+.*·.*·\s*(?:\d+(?:\.\d+)?\s*(?:ms|s)|\d+m\s*\d+s)\s*$/;
-const OPENCODE_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|esc to interrupt|\b(?:thinking|working|generating)\b/i;
+const OPENCODE_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|\besc\s+to\s+interrupt\b|^\s*(?:thinking|working|generating)\b|\b(?:thinking|working|generating)\s*(?:…|\.\.\.)/i;
 
-const QODER_TRUST_PROMPT_RE = /do you trust the files in this folder\?|\btrust folder\b/i;
+const QODER_TRUST_PROMPT_QUESTION_RE = /^\s*do you trust the files in this folder\?/i;
+const QODER_TRUST_FOLDER_RE = /^(?:[^\p{L}\p{N}"'`>]*\s*)?(?:\d+\.\s*)?trust folder\b/iu;
 const QODER_RESPONSE_LINE_RE = /^\s*▪\s+\S/;
-const QODER_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|esc to interrupt|\b(?:thinking|working|generating|running)\b/i;
+const QODER_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|\besc\s+to\s+interrupt\b|^\s*(?:thinking|working|generating|running)\b|\b(?:thinking|working|generating|running)\s*(?:…|\.\.\.)/i;
 
 export function detectTerminalAuthFailure(text) {
-  const value = typeof text === 'string' ? text : '';
-  if (!value || !TERMINAL_AUTH_BANNER_RE.test(value)) return null;
+  if (!hasTerminalAuthBanner(text)) return null;
   return 'Qoder CLI is not authenticated (Not Login Please Auth). Sign in to qodercli inside the Orca runtime before launching.';
 }
 
@@ -38,7 +43,9 @@ export function detectQoderTrustPrompt(text, agentId) {
   if (!value) return false;
   const agent = String(agentId || '').trim().toLowerCase();
   if (agent && agent !== 'qoder') return false;
-  return QODER_TRUST_PROMPT_RE.test(value);
+  return value.split(/\r?\n/).some(
+    (line) => QODER_TRUST_PROMPT_QUESTION_RE.test(line) || QODER_TRUST_FOLDER_RE.test(line),
+  );
 }
 
 export function detectQoderTurnComplete(text, agentId) {
@@ -46,7 +53,7 @@ export function detectQoderTurnComplete(text, agentId) {
   if (!value) return false;
   const agent = String(agentId || '').trim().toLowerCase();
   if (agent && agent !== 'qoder') return false;
-  if (TERMINAL_AUTH_BANNER_RE.test(value)) return false;
+  if (hasTerminalAuthBanner(value)) return false;
   const lines = value.split(/\r?\n/);
   let responseIndex = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {

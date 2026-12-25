@@ -7,7 +7,12 @@ import path from 'node:path';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { reclaimStaleOrcadLock, updateQoderSettingsModel, rewriteLoopbackForContainer } from './server.mjs';
+import {
+  reclaimStaleOrcadLock,
+  updateQoderSettingsModel,
+  rewriteLoopbackForContainer,
+  composeNativePrompt,
+} from './server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.join(__dirname, 'server.mjs');
@@ -2955,6 +2960,109 @@ test('rewriteLoopbackForContainer resolves container gateways in order and cache
     'http://host.containers.internal:9090/v1',
   );
   assert.deepEqual(cachedCalls, ['host.containers.internal']);
+});
+
+test('composeNativePrompt returns the prompt unchanged when systemPrompt is blank', () => {
+  assert.equal(composeNativePrompt('', 'do the task'), 'do the task');
+  assert.equal(composeNativePrompt('   \n\t ', 'do the task'), 'do the task');
+  assert.equal(composeNativePrompt(null, 'do the task'), 'do the task');
+});
+
+test('composeNativePrompt prepends system context and user task when systemPrompt is present', () => {
+  const composed = composeNativePrompt('Governed Memory and Approved Knowledge', 'do the task');
+  assert.equal(
+    composed,
+    'System Context (Aria Conductor Policy, Memory & Knowledge):\n'
+      + 'Governed Memory and Approved Knowledge\n\n'
+      + 'User Task:\ndo the task',
+  );
+});
+
+test('composeNativePrompt truncates oversized system context and points to the workspace file', () => {
+  const systemPrompt = 'x'.repeat(16000) + 'OVERFLOW';
+  const composed = composeNativePrompt(systemPrompt, 'do the task');
+  assert.ok(composed.startsWith(
+    'System Context (Aria Conductor Policy, Memory & Knowledge):\n' + 'x'.repeat(16000),
+  ));
+  assert.equal(composed.includes('OVERFLOW'), false);
+  assert.ok(composed.includes('.aria-system-prompt.md'));
+  assert.ok(composed.includes('truncated'));
+  assert.ok(composed.endsWith('\n\nUser Task:\ndo the task'));
+
+  const exact = composeNativePrompt('y'.repeat(16000), 'do the task');
+  assert.equal(exact.includes('truncated'), false);
+  assert.ok(exact.startsWith(
+    'System Context (Aria Conductor Policy, Memory & Knowledge):\n' + 'y'.repeat(16000),
+  ));
+});
+
+test('native qoder launch forwards composed systemPrompt in the launch argument', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-prompt',
+      FAKE_NATIVE_COMPLETE_AFTER: '2',
+      FAKE_AGENT_ID: 'qoder',
+    },
+  });
+  const runId = 'run-qoder-system-prompt';
+  const systemPrompt = 'Governed Memory and Approved Knowledge for qoder';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    systemPrompt,
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'qoder session completion');
+
+  const launch = runtime.readLog().find((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.ok(launch);
+  const promptIndex = launch.indexOf('--prompt');
+  assert.ok(promptIndex >= 0);
+  assert.equal(launch[promptIndex + 1], composeNativePrompt(systemPrompt, 'qoder task'));
+});
+
+test('native opencode launch writes opencode.json permission and system prompt file even without llm', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-opencode-prompt',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'opencode',
+    },
+  });
+  const runId = 'run-opencode-system-prompt';
+  const systemPrompt = 'Governed Memory and Approved Knowledge for opencode';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'opencode task',
+    systemPrompt,
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+
+  const workspace = runtime.workspaceFor(runId);
+  const configPath = path.join(workspace, 'opencode.json');
+  const promptPath = path.join(workspace, '.aria-system-prompt.md');
+  assert.equal(fs.existsSync(configPath), true);
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  assert.equal(config.permission.external_directory, 'allow');
+  assert.deepEqual(config.instructions, ['.aria-system-prompt.md']);
+  assert.equal(fs.existsSync(promptPath), true);
+  assert.equal(fs.readFileSync(promptPath, 'utf8'), systemPrompt);
+  assert.equal(fs.statSync(promptPath).mode & 0o777, 0o600);
+
+  const launch = runtime.readLog().find((args) => args[0] === 'agent' && args[1] === 'launch');
+  assert.ok(launch);
+  const promptIndex = launch.indexOf('--prompt');
+  assert.ok(promptIndex >= 0);
+  assert.equal(launch[promptIndex + 1], composeNativePrompt(systemPrompt, 'opencode task'));
+
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
 });
 
 test('writeOpencodeConfig rewrites loopback LLM baseURL for containers when ORCA_HOST_GATEWAY is set', async (t) => {

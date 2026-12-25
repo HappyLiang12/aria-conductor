@@ -227,7 +227,11 @@ public class WorkflowDefinitionService {
     @Transactional
     public WorkflowDefinition publish(String id) {
         WorkflowDefinition definition = requireDraft(id);
-        parser.parseAndValidate(definition.getDefinitionYaml());
+        WorkflowSpec spec = parser.parseAndValidate(definition.getDefinitionYaml());
+        List<String> agentErrors = validateAgentReferences(spec);
+        if (!agentErrors.isEmpty()) {
+            throw new WorkflowValidationException(agentErrors);
+        }
         repository.findFirstBySlugAndStatusOrderByVersionDesc(
                         definition.getSlug(), WorkflowDefinition.Status.ACTIVE)
                 .filter(active -> !active.getId().equals(definition.getId()))

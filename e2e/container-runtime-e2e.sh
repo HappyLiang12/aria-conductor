@@ -84,7 +84,7 @@ mkdir -p "$dotenv_dir"
 cat > "$dotenv_dir/.env" <<'EOF'
 # comment line
 CONTAINER_RUNTIME=podman
-SANDBOX_SOCKET=/run/user/1000/podman/podman.sock
+ORCA_RUNTIME_PORT=19478
 INVALID LINE WITHOUT EQUALS
 1BAD_NAME=should-be-skipped
 EOF
@@ -93,9 +93,9 @@ out="$(bash -c "
 export CONTAINER_RUNTIME=docker
 source '$LIB_PATH'
 load_dotenv '$dotenv_dir'
-echo RESULT runtime=\$CONTAINER_RUNTIME socket=\${SANDBOX_SOCKET:-}
+echo RESULT runtime=\$CONTAINER_RUNTIME port=\${ORCA_RUNTIME_PORT:-}
 ")"
-case "$out" in *"runtime=docker socket=/run/user/1000/podman/podman.sock"*) pass "load_dotenv parses KEY=VALUE, preserves existing env";; *) fail "load_dotenv parsing" "$out";; esac
+case "$out" in *"runtime=docker port=19478"*) pass "load_dotenv parses KEY=VALUE, preserves existing env";; *) fail "load_dotenv parsing" "$out";; esac
 
 empty_dir="$STUB_ROOT/noenv"
 mkdir -p "$empty_dir"
@@ -108,13 +108,13 @@ case "$out" in *"RESULT ok"*) pass "load_dotenv missing .env is a no-op";; *) fa
 
 crtlf_dir="$STUB_ROOT/crtlf"
 mkdir -p "$crtlf_dir"
-printf 'CONTAINER_RUNTIME=podman\r\nSANDBOX_SOCKET=/run/user/1000/podman/podman.sock\r\n' > "$crtlf_dir/.env"
+printf 'CONTAINER_RUNTIME=podman\r\nORCA_RUNTIME_PORT=19478\r\n' > "$crtlf_dir/.env"
 out="$(bash -c "
 source '$LIB_PATH'
 load_dotenv '$crtlf_dir'
-echo RESULT runtime=\$CONTAINER_RUNTIME socket=\${SANDBOX_SOCKET:-}
+echo RESULT runtime=\$CONTAINER_RUNTIME port=\${ORCA_RUNTIME_PORT:-}
 ")"
-case "$out" in *"runtime=podman socket=/run/user/1000/podman/podman.sock"*) pass "load_dotenv strips CRLF line endings";; *) fail "load_dotenv CRLF" "$out";; esac
+case "$out" in *"runtime=podman port=19478"*) pass "load_dotenv strips CRLF line endings";; *) fail "load_dotenv CRLF" "$out";; esac
 
 echo ""
 if [ "$FAILURES" -gt 0 ]; then

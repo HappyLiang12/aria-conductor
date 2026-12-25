@@ -4,14 +4,16 @@ Deploy, check and recover the phone's live loop on the LAN stack. The contract i
 [docs/superpowers/specs/2026-11-23-aria-qwen-live-bridge-design.md](superpowers/specs/2026-11-23-aria-qwen-live-bridge-design.md);
 this page is the operator half — the exact commands and what the phone should show.
 
-Path: `ws://<LAN host>:8080/api/v1/aria/live`, subprotocol `aria-live.v1`, operator bearer only.
-The backend is the same one the dashboard and the SSE chat use; the live path is one endpoint on it.
+Path: `ws://<LAN host>:8080/api/v1/aria/live`, subprotocol `aria-live.v1`. Phase 1 removed human
+authentication: the live endpoint executes directly as the local operator (no operator bearer token
+required), like every other `/api/v1/**` route. The backend is the same one the dashboard and the SSE
+chat use; the live path is one endpoint on it.
 
 ## What runs where
 
 | Piece | Where | Notes |
 |---|---|---|
-| `LiveWebSocketHandler` (act-aria) | backend JVM, port 8080 | auth, limits, frame validation, tool execution, lazy live run |
+| `LiveWebSocketHandler` (act-aria) | backend JVM, port 8080 | local-operator posture, limits, frame validation, tool execution, lazy live run |
 | `qwen-live-bridge` (Node) | one child **per socket** | spawned on `hello`, killed when the socket closes or the backend stops |
 
 Bridge children are **spawn-per-socket**: the backend holds no pool and no child survives its
@@ -40,7 +42,7 @@ ARIA_LIVE_CREDENTIALS_FILE=/Users/happy/.aria-conductor/qwen-live.env
 ```
 
 `ARIA_LIVE_REALTIME_URL` is only for overriding the endpoint (regional failover, a proxy); it is
-not a secret. Keep the operator bearer, LLM keys and container settings in `.env` untouched — the
+not a secret. Keep the LLM keys and container settings in `.env` untouched — the
 DeepSeek provider is unrelated to the live bridge.
 
 ### Credentials file (0600, never printed, never committed)
@@ -99,11 +101,10 @@ curl -s -o /dev/null -w '%{http_code}\n' http://192.168.0.112:8080/actuator/heal
 
 ## Smoke — `hello` / `ready` (X1, the 1 s DoD)
 
-Run from the Mac or from the phone's side of the LAN. The bearer comes from the file, never the shell
-history:
+Run from the Mac or from the phone's side of the LAN. No operator bearer token is required in the
+Phase 1 local-operator posture:
 
 ```bash
-export ARIA_OPERATOR_BEARER_TOKEN="$(tr -d '\r\n' < ~/.aria-conductor/phone-dev-operator-token)"
 node packages/qwen-live-bridge/scripts/smoke.mjs --host 192.168.0.112 --port 8080
 ```
 
@@ -113,9 +114,10 @@ Expected, within one second, exit 0:
 ready v=1 maxSessionSec=7200
 ```
 
-A `401`/`403` upgrade means the bearer is wrong (operator vs worker); `426` means the URL was fetched
-as plain HTTP. `smoke: no ready within 1000 ms` means the endpoint is up but the session did not
-configure — check the backend log for the bridge stderr lines.
+A `401`/`403` upgrade is unexpected in the Phase 1 unauthenticated local-operator posture (no
+operator bearer token is required) and points at a proxy or deployment policy; `426` means the URL
+was fetched as plain HTTP. `smoke: no ready within 1000 ms` means the endpoint is up but the session
+did not configure — check the backend log for the bridge stderr lines.
 
 ## Real provider probe — one text turn
 
@@ -126,7 +128,6 @@ the key. It sends no `ar` frame, so it exercises the AR-off config; an AR-on ses
 `turn_detection: null` instead and commits explicitly (spec D4).
 
 ```bash
-export ARIA_OPERATOR_BEARER_TOKEN="$(tr -d '\r\n' < ~/.aria-conductor/phone-dev-operator-token)"
 node packages/qwen-live-bridge/scripts/smoke.mjs --host 192.168.0.112 --port 8080 --turn "而家幾點？"
 ```
 
@@ -191,7 +192,7 @@ Restore:
 
 ```bash
 # only if the container runtime was restarted too
-podman start aria-opensandbox
+podman start aria-orca-runtime
 cd /Users/happy/Documents/project/aria-conductor
 nohup bash scripts/start-backend.sh > ~/.aria-conductor/prod-backend-live.log 2>&1 &
 echo $! > ~/.aria-conductor/prod-backend-live.pid
@@ -207,9 +208,8 @@ zero tools; this is a gate, not a registration failure.
 
 To reproduce the gate:
 
-1. Enable the endpoint: `ARIA_MCP_ENABLED=true`,
-   `ARIA_MCP_AUTH_MODE=actor`, and a reachable `ARIA_MCP_PORT` (the backend
-   port for HOST, e.g. `18081`).
+1. Enable the endpoint: `ARIA_MCP_ENABLED=true` and a reachable `ARIA_MCP_PORT`
+   (the backend port for HOST, e.g. `18081`).
 2. Build the Qoder ACP bridge so the launch consumes the worker-MCP flags:
    `pnpm --dir packages/qoder-acp-bridge build`.
 3. Start a run for the **Aria assistant** agent directly

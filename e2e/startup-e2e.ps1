@@ -84,7 +84,7 @@ switch -Regex ($joined) {
     '^info'          { Write-Output $env:FAKE_PODMAN_SOCKET; exit 0 }
     '^machine list'  { if ($env:FAKE_PODMAN_MACHINE -eq 'running') { Write-Output 'podman-machine-default* wsl 1 day ago Currently running' } else { Write-Output 'podman-machine-default* wsl 1 day ago Never' }; exit 0 }
     '^machine start' { if ($env:FAKE_PODMAN_LOG) { Add-Content -Path $env:FAKE_PODMAN_LOG -Value 'MACHINE-START' }; exit 0 }
-    '^ps'            { if ($env:FAKE_PODMAN_SERVER -eq 'running') { Write-Output 'aria-opensandbox' }; exit 0 }
+    '^ps'            { if ($env:FAKE_PODMAN_SERVER -eq 'running') { Write-Output 'aria-orca-runtime' }; exit 0 }
     '^image exists'  { if ($env:FAKE_PODMAN_IMAGE -eq 'present') { exit 0 } else { exit 1 } }
     default          { exit 0 }
 }
@@ -274,9 +274,8 @@ Write-Output ("RESULT created=" + `$r.Created)
 Write-Output ("RESULT hasKey=" + (`$text -match 'LLM_API_KEY=sk-test-not-a-real-key-0000'))
 Write-Output ("RESULT hasBase=" + (`$text -match 'LLM_BASE_URL=https://api.deepseek.com'))
 Write-Output ("RESULT hasRuntime=" + (`$text -match 'CONTAINER_RUNTIME=podman'))
-Write-Output ("RESULT hasSocket=" + (`$text -match 'SANDBOX_SOCKET=/run/user/1000/podman/podman.sock'))
 "@
-    Assert-True "creates .env with all required keys" (($out -match "RESULT created=True") -and ($out -match "RESULT hasKey=True") -and ($out -match "RESULT hasBase=True") -and ($out -match "RESULT hasRuntime=True") -and ($out -match "RESULT hasSocket=True")) $out
+    Assert-True "creates .env with all required keys" (($out -match "RESULT created=True") -and ($out -match "RESULT hasKey=True") -and ($out -match "RESULT hasBase=True") -and ($out -match "RESULT hasRuntime=True")) $out
 
     $out = Invoke-Snippet @"
 . '$EnvSetupLib'
@@ -291,7 +290,7 @@ Write-Output ("RESULT keptModel=" + (`$text -match 'LLM_MODEL=my-model'))
 Write-Output ("RESULT addedRuntime=" + (`$text -match 'CONTAINER_RUNTIME=podman'))
 Write-Output ("RESULT overwroteModel=" + (`$text -match 'LLM_MODEL=deepseek-v4-flash'))
 "@
-    Assert-True "adds only missing keys to an existing .env" (($out -match "RESULT added=CONTAINER_RUNTIME,SANDBOX_SOCKET") -and ($out -match "RESULT keptKey=True") -and ($out -match "RESULT keptModel=True") -and ($out -match "RESULT addedRuntime=True")) $out
+    Assert-True "adds only missing keys to an existing .env" (($out -match "RESULT added=CONTAINER_RUNTIME") -and ($out -match "RESULT keptKey=True") -and ($out -match "RESULT keptModel=True") -and ($out -match "RESULT addedRuntime=True")) $out
     Assert-True "never overwrites an existing value" ($out -match "RESULT overwroteModel=False") $out
 
     $out = Invoke-Snippet @"
@@ -304,7 +303,7 @@ Set-Content -Path (Join-Path `$root '.env') -Value "LLM_API_KEY=`nLLM_BASE_URL=h
 Write-Output ("RESULT added=" + (`$r.AddedKeys -join ','))
 Write-Output ("RESULT keyLineCount=" + ([regex]::Matches(`$text, '(?m)^LLM_API_KEY=').Count))
 "@
-    Assert-True "a blank-valued key counts as present (no duplicate append)" (($out -match "RESULT added=CONTAINER_RUNTIME,SANDBOX_SOCKET") -and ($out -match "RESULT keyLineCount=1")) $out
+    Assert-True "a blank-valued key counts as present (no duplicate append)" (($out -match "RESULT added=CONTAINER_RUNTIME") -and ($out -match "RESULT keyLineCount=1")) $out
 
     $out = Invoke-Snippet @"
 . '$EnvSetupLib'
@@ -313,9 +312,8 @@ New-Item -ItemType Directory -Path `$root -Force | Out-Null
 Ensure-EnvFile -ProjectRoot `$root -SandboxSocket '/var/run/docker.sock' -ContainerRuntime docker -NonInteractive -ApiKey 'sk-real-key-123456' | Out-Null
 `$text = Get-Content (Join-Path `$root '.env') -Raw
 Write-Output ("RESULT docker=" + (`$text -match 'CONTAINER_RUNTIME=docker'))
-Write-Output ("RESULT socket=" + (`$text -match 'SANDBOX_SOCKET=/var/run/docker.sock'))
 "@
-    Assert-True "records the runtime the launcher resolved" (($out -match "RESULT docker=True") -and ($out -match "RESULT socket=True")) $out
+    Assert-True "records the runtime the launcher resolved" ($out -match "RESULT docker=True") $out
 
     $out = Invoke-Snippet @"
 . '$EnvSetupLib'
@@ -345,7 +343,7 @@ Write-Output ("RESULT hasKey=" + (`$text -match 'LLM_API_KEY=sk-test-not-a-real-
     # default the same call is merely reported and the script muddles through with $content
     # still null, which would hide the defect behind a passing assertion.
     Assert-True "a 0-byte .env is treated as having no keys" `
-        (($out -match "RESULT added=LLM_API_KEY,LLM_BASE_URL,LLM_MODEL,CONTAINER_RUNTIME,SANDBOX_SOCKET") -and ($out -match "RESULT hasKey=True")) $out
+        (($out -match "RESULT added=LLM_API_KEY,LLM_BASE_URL,LLM_MODEL,CONTAINER_RUNTIME") -and ($out -match "RESULT hasKey=True")) $out
 
     Write-Host "Initialize-MavenShim scenarios:" -ForegroundColor Cyan
 
@@ -496,23 +494,6 @@ Write-Output ("RESULT started=" + (Start-PodmanMachineIfNeeded))
     Assert-True "starts a stopped podman machine" ($out -match "RESULT started=True") $out
     Assert-True "the machine start was actually issued" ((Get-Content $calls -Raw) -match 'MACHINE-START') $out
 
-    Write-Host "Ensure-OpenSandboxServer / image scenarios:" -ForegroundColor Cyan
-
-    $calls = Join-Path $StubDir 'ensure-calls.txt'
-    Remove-Item $calls -ErrorAction SilentlyContinue
-    $out = Invoke-Snippet @"
-. '$RuntimeLib'
-`$env:FAKE_PODMAN_SERVER = ''
-`$env:FAKE_PODMAN_IMAGE = ''
-`$env:FAKE_PODMAN_LOG = '$calls'
-Ensure-OpenSandboxServer -Runtime podman -ProjectRoot '$ProjectRoot'
-Ensure-OpencodeSandboxImage -Runtime podman -ProjectRoot '$ProjectRoot'
-Write-Output "RESULT done"
-"@ -PathPrepend $FakePodmanDir
-    $log = if (Test-Path $calls) { Get-Content $calls -Raw } else { '' }
-    Assert-True "starts the sandbox server via compose" ($log -match 'compose up -d opensandbox-server') $log
-    Assert-True "builds the sandbox image when absent" ($log -match 'build -t aria-conductor/opencode-sandbox:1.1') $log
-
     Write-Host "start.ps1 -DryRun scenarios:" -ForegroundColor Cyan
 
     $dryRoot = Join-Path $StubDir "dryrun"
@@ -524,11 +505,11 @@ Write-Output "RESULT done"
 Write-Output ("RESULT exit=" + `$LASTEXITCODE)
 "@ -PathPrepend $FakePodmanDir
     Assert-True "-DryRun exits 0" ($out -match "RESULT exit=0") $out
-    Assert-True "-DryRun prints the mode block" (($out -match "Topology\s*:\s*local-dev") -and ($out -match "Provider\s*:\s*opencode") -and ($out -match "Runtime\s*:\s*podman")) $out
+    Assert-True "-DryRun prints the mode block" (($out -match "Topology\s*:\s*local-dev") -and ($out -match "Execution\s*:\s*orca-runtime") -and ($out -match "Runtime\s*:\s*podman")) $out
     Assert-True "-DryRun leaves the existing .env untouched" ((Get-Content (Join-Path $dryRoot '.env') -Raw) -match 'LLM_API_KEY=sk-test1234567890') $out
     Assert-True "-DryRun writes no .run state" (-not (Test-Path (Join-Path $dryRoot '.run'))) $out
-    Assert-True "the default mode block names no opt-in provider" `
-        (($out -notmatch 'qoder') -and ($out -notmatch 'MCP auth')) $out
+    Assert-True "the default mode block names no legacy MCP auth line" `
+        ($out -notmatch 'MCP auth') $out
 
     Write-Host "start.ps1 fresh-checkout -DryRun scenario:" -ForegroundColor Cyan
 
@@ -575,19 +556,17 @@ Write-Output ("RESULT exit=" + `$LASTEXITCODE)
     # '^(?i)y'` evaluates to nothing at all (falsy), so a guard written that way falls
     # through to taskkill without ever asking. Every port the launcher pre-checks is held
     # here, by this harness, so whichever way the run goes it can only kill our own holders
-    # and can never touch a real backend, frontend or sandbox.
+    # and can never touch a real backend or frontend.
     $consentRoot = Join-Path $StubDir "consent"
     New-Item -ItemType Directory -Path $consentRoot -Force | Out-Null
     $backendHolder = Start-PortHolder
-    $sandboxHolder = Start-PortHolder
     $frontendHolder = Start-PortHolder
     Assert-True "the harness holds a port for the consent scenario" `
-        ([bool]$backendHolder.Port -and [bool]$sandboxHolder.Port -and [bool]$frontendHolder.Port) "a holder published no port"
-    if ($backendHolder.Port -and $sandboxHolder.Port -and $frontendHolder.Port) {
+        ([bool]$backendHolder.Port -and [bool]$frontendHolder.Port) "a holder published no port"
+    if ($backendHolder.Port -and $frontendHolder.Port) {
         Set-Content -Path (Join-Path $consentRoot '.env') -Value (@(
                 'LLM_API_KEY=sk-test-not-a-real-key-0000',
                 "BACKEND_PORT=$($backendHolder.Port)",
-                "OPENSANDBOX_PORT=$($sandboxHolder.Port)",
                 "VITE_PORT=$($frontendHolder.Port)",
                 ''
             ) -join "`n")
@@ -604,45 +583,41 @@ Write-Output ("RESULT exit=" + `$LASTEXITCODE)
         Assert-True "an unanswered port prompt aborts instead of killing" ($out -match 'Aborted') $out
         Assert-True "no port holder is killed without consent" `
             (([bool](Get-Process -Id $backendHolder.Process.Id -ErrorAction SilentlyContinue)) -and
-            ([bool](Get-Process -Id $sandboxHolder.Process.Id -ErrorAction SilentlyContinue)) -and
             ([bool](Get-Process -Id $frontendHolder.Process.Id -ErrorAction SilentlyContinue))) $out
     }
     Stop-PortHolder $backendHolder
-    Stop-PortHolder $sandboxHolder
     Stop-PortHolder $frontendHolder
 
-    Write-Host "start.ps1 sandbox-port scenario:" -ForegroundColor Cyan
+    Write-Host "start.ps1 orca-runtime-port scenario:" -ForegroundColor Cyan
 
-    # Ensure-OpenSandboxServer owns the sandbox port, so the port pre-check must not report our
-    # own `aria-opensandbox` port forward as a conflict and offer to kill it. FAKE_PODMAN_SERVER
-    # reports the container as already running, which is the restart case that used to trip it.
-    $sandboxRoot = Join-Path $StubDir "sandboxport"
-    New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
-    $sandboxHolder2 = Start-PortHolder
-    Assert-True "the harness holds the sandbox port for the restart scenario" ([bool]$sandboxHolder2.Port) "holder published no port"
-    if ($sandboxHolder2.Port) {
-        Set-Content -Path (Join-Path $sandboxRoot '.env') -Value (@(
+    # orca-runtime owns ORCA_RUNTIME_PORT (the port pre-check only covers BACKEND_PORT and
+    # VITE_PORT), so a listener on ORCA_RUNTIME_PORT must not be reported as a conflict or killed.
+    $orcaPortRoot = Join-Path $StubDir "orcaport"
+    New-Item -ItemType Directory -Path $orcaPortRoot -Force | Out-Null
+    $orcaPortHolder = Start-PortHolder
+    Assert-True "the harness holds the orca-runtime port for the restart scenario" ([bool]$orcaPortHolder.Port) "holder published no port"
+    if ($orcaPortHolder.Port) {
+        Set-Content -Path (Join-Path $orcaPortRoot '.env') -Value (@(
                 'LLM_API_KEY=sk-test-not-a-real-key-0000',
                 "BACKEND_PORT=$(Get-FreeLoopbackPort)",
                 "VITE_PORT=$(Get-FreeLoopbackPort)",
-                "OPENSANDBOX_PORT=$($sandboxHolder2.Port)",
+                "ORCA_RUNTIME_PORT=$($orcaPortHolder.Port)",
                 ''
             ) -join "`n")
         # Same phase-5 blocker as the consent scenario: this run is supposed to get *past* the
         # port pre-check, and it must not launch a real backend to prove that.
-        Set-Content -Path (Join-Path $sandboxRoot '.run') -Value 'blocker'
+        Set-Content -Path (Join-Path $orcaPortRoot '.run') -Value 'blocker'
         $out = Invoke-Snippet @"
-`$env:FAKE_PODMAN_SERVER = 'running'
 `$env:FAKE_PODMAN_SOCKET = 'unix:///run/user/1000/podman/podman.sock'
-try { & '$ProjectRoot\scripts\start.ps1' -ProjectRoot '$sandboxRoot' } catch { Write-Output ("RESULT threw=" + `$_.Exception.Message) }
+try { & '$ProjectRoot\scripts\start.ps1' -ProjectRoot '$orcaPortRoot' } catch { Write-Output ("RESULT threw=" + `$_.Exception.Message) }
 Write-Output ("RESULT exit=" + `$LASTEXITCODE)
 "@ -PathPrepend $FakePodmanDir
-        Assert-True "the sandbox port is not treated as a conflict" `
-            (($out -notmatch "port $($sandboxHolder2.Port) is held by") -and ($out -match '\[5/8\]')) $out
-        Assert-True "the sandbox listener survives the port check" `
-            ([bool](Get-Process -Id $sandboxHolder2.Process.Id -ErrorAction SilentlyContinue)) $out
+        Assert-True "the orca-runtime port is not treated as a conflict" `
+            (($out -notmatch "port $($orcaPortHolder.Port) is held by") -and ($out -match '\[5/8\]')) $out
+        Assert-True "the orca-runtime port listener survives the port check" `
+            ([bool](Get-Process -Id $orcaPortHolder.Process.Id -ErrorAction SilentlyContinue)) $out
     }
-    Stop-PortHolder $sandboxHolder2
+    Stop-PortHolder $orcaPortHolder
 
     Write-Host "start.ps1 docker-runtime socket scenario:" -ForegroundColor Cyan
 
@@ -657,11 +632,11 @@ Write-Output ("RESULT exit=" + `$LASTEXITCODE)
 `$env:FAKE_PODMAN_SOCKET = 'unix:///run/user/1000/podman/podman.sock'
 try { & '$ProjectRoot\scripts\start.ps1' -NonInteractive -ProjectRoot '$dockerRoot' } catch { Write-Output ("RESULT threw=" + `$_.Exception.Message) }
 `$text = Get-Content (Join-Path '$dockerRoot' '.env') -Raw
+Write-Output ("RESULT runtime=" + (`$text -match 'CONTAINER_RUNTIME=docker'))
 Write-Output ("RESULT podmanSocket=" + (`$text -match 'podman\.sock'))
-Write-Output ("RESULT dockerSocket=" + (`$text -match 'SANDBOX_SOCKET=/var/run/docker\.sock'))
 "@ -Stubs @{ 'docker.ps1' = "exit 0`n" } -PathPrepend $FakePodmanDir
-    Assert-True "the docker path pins docker's socket, never a podman one" `
-        (($out -match "RESULT podmanSocket=False") -and ($out -match "RESULT dockerSocket=True")) $out
+    Assert-True "the docker path records the docker runtime and never pins a podman socket" `
+        (($out -match "RESULT podmanSocket=False") -and ($out -match "RESULT runtime=True")) $out
 
     Write-Host "start.ps1 stopped-podman-machine scenario:" -ForegroundColor Cyan
 
@@ -710,24 +685,6 @@ Write-Output ("RESULT docker=" + (`$text -match 'CONTAINER_RUNTIME=docker'))
     Assert-True "a stopped podman machine is started, not swapped for docker" `
         (($out -match "RESULT podman=True") -and ($out -match "RESULT docker=False")) $out
     Assert-True "the machine start was issued before the runtime was chosen" (Test-Path $machineMarker) $out
-
-    Write-Host "start.ps1 -Mode compose scenarios:" -ForegroundColor Cyan
-
-    $composeCalls = Join-Path $StubDir 'compose-calls.txt'
-    Remove-Item $composeCalls -ErrorAction SilentlyContinue
-    $composeRoot = Join-Path $StubDir 'composeroot'
-    New-Item -ItemType Directory -Path $composeRoot -Force | Out-Null
-    Set-Content -Path (Join-Path $composeRoot '.env') -Value "LLM_API_KEY=sk-test1234567890`n"
-    $out = Invoke-Snippet @"
-`$env:FAKE_PODMAN_LOG = '$composeCalls'
-`$env:FAKE_PODMAN_SOCKET = 'unix:///run/user/1000/podman/podman.sock'
-& '$ProjectRoot\scripts\start.ps1' -Mode compose -NonInteractive -ProjectRoot '$composeRoot'
-Write-Output ("RESULT exit=" + `$LASTEXITCODE)
-"@ -PathPrepend $FakePodmanDir
-    $composeLog = if (Test-Path $composeCalls) { Get-Content $composeCalls -Raw } else { '' }
-    Assert-True "-Mode compose brings up the compose stack" ($composeLog -match 'compose up -d --build') $out
-    Assert-True "-Mode compose warns that opencode is unusable there" ($out -match 'opencode provider is NOT usable') $out
-    Assert-True "-Mode compose exits 0" ($out -match "RESULT exit=0") $out
 
     Write-Host "stop.ps1 scenarios:" -ForegroundColor Cyan
 

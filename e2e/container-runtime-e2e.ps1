@@ -89,7 +89,7 @@ try {
     Set-Content -Path (Join-Path $dotenvDir ".env") -Value @"
 # comment line
 CONTAINER_RUNTIME=podman
-SANDBOX_SOCKET=/run/user/1000/podman/podman.sock
+ORCA_RUNTIME_PORT=19478
 INVALID LINE WITHOUT EQUALS
 1BAD_NAME=should-be-skipped
 "@
@@ -97,14 +97,14 @@ INVALID LINE WITHOUT EQUALS
 . '$LibPath'
 `$env:CONTAINER_RUNTIME = "docker"
 Load-DotEnv '$dotenvDir'
-Write-Output "RESULT runtime=`$env:CONTAINER_RUNTIME socket=`$env:SANDBOX_SOCKET"
+Write-Output "RESULT runtime=`$env:CONTAINER_RUNTIME port=`$env:ORCA_RUNTIME_PORT"
 Write-Output ("RESULT badname=[" + [Environment]::GetEnvironmentVariable('1BAD_NAME') + "]")
 "@
     $f1 = Join-Path $dotenvDir "s1.ps1"
     Set-Content -Path $f1 -Value $s1
     $out = pwsh -NoProfile -File $f1
     Assert-True "Load-DotEnv parses KEY=VALUE, skips comments/invalid names, preserves existing env" `
-        (($out -match "runtime=docker socket=/run/user/1000/podman/podman.sock") -and ($out -match "RESULT badname=\[\]")) $out
+        (($out -match "runtime=docker port=19478") -and ($out -match "RESULT badname=\[\]")) $out
 
     $emptyDir = Join-Path $StubDir "noenv"
     New-Item -ItemType Directory -Path $emptyDir | Out-Null
@@ -122,25 +122,25 @@ Write-Output "RESULT ok"
     New-Item -ItemType Directory -Path $crlfDir | Out-Null
     # -NoNewline: the CRLFs below are then the only line terminators in the file.
     Set-Content -Path (Join-Path $crlfDir ".env") -NoNewline `
-        -Value "CONTAINER_RUNTIME=podman`r`nSANDBOX_SOCKET=/run/user/1000/podman/podman.sock`r`n"
+        -Value "CONTAINER_RUNTIME=podman`r`nORCA_RUNTIME_PORT=19478`r`n"
     $s3 = @"
 . '$LibPath'
 Remove-Item Env:CONTAINER_RUNTIME -ErrorAction SilentlyContinue
-Remove-Item Env:SANDBOX_SOCKET -ErrorAction SilentlyContinue
+Remove-Item Env:ORCA_RUNTIME_PORT -ErrorAction SilentlyContinue
 Load-DotEnv '$crlfDir'
 `$raw = Get-Content '$crlfDir\.env' -Raw
 `$crlf = [string]([char]13) + [char]10
-`$socket = [Environment]::GetEnvironmentVariable('SANDBOX_SOCKET')
+`$port = [Environment]::GetEnvironmentVariable('ORCA_RUNTIME_PORT')
 Write-Output ("RESULT fixtureCrlf=" + `$raw.Contains(`$crlf))
-Write-Output ("RESULT runtime=" + [Environment]::GetEnvironmentVariable('CONTAINER_RUNTIME') + " socket=" + `$socket)
-Write-Output ("RESULT hasCr=" + `$socket.Contains([char]13))
+Write-Output ("RESULT runtime=" + [Environment]::GetEnvironmentVariable('CONTAINER_RUNTIME') + " port=" + `$port)
+Write-Output ("RESULT hasCr=" + `$port.Contains([char]13))
 "@
     $f3 = Join-Path $crlfDir "s3.ps1"
     Set-Content -Path $f3 -Value $s3
     $out = pwsh -NoProfile -File $f3
     Assert-True "Load-DotEnv strips CRLF line endings" `
         (($out -match "RESULT fixtureCrlf=True") -and
-        ($out -match "RESULT runtime=podman socket=/run/user/1000/podman/podman.sock") -and
+        ($out -match "RESULT runtime=podman port=19478") -and
         ($out -match "RESULT hasCr=False")) $out
 } finally {
     Remove-Item $StubDir -Recurse -Force -ErrorAction SilentlyContinue

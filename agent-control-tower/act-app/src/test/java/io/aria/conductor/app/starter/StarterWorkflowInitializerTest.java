@@ -233,7 +233,7 @@ class StarterWorkflowInitializerTest {
         verify(definitionService).archive("sdd-v2");
         verify(definitionService).createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(),
                 eq(WorkflowDefinition.CreatedBy.ARIA));
-        verify(definitionService).publish("sdd-v3");
+        verify(definitionService).publishStarterTemplate("sdd-v3");
     }
 
     @Test
@@ -273,7 +273,7 @@ class StarterWorkflowInitializerTest {
         verify(definitionService).archive("sdd-v3-old");
         verify(definitionService).createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(),
                 eq(WorkflowDefinition.CreatedBy.ARIA));
-        verify(definitionService).publish("sdd-v4");
+        verify(definitionService).publishStarterTemplate("sdd-v4");
     }
 
     @Test
@@ -346,7 +346,7 @@ class StarterWorkflowInitializerTest {
         verify(definitionService).archive("sdd-v1");
         verify(definitionService).createDraft(eq("sdd-homelab-uat"), any(), any(), any(), any(),
                 eq(WorkflowDefinition.CreatedBy.ARIA));
-        verify(definitionService).publish("sdd-v3");
+        verify(definitionService).publishStarterTemplate("sdd-v3");
     }
 
     private void stubOtherSlugsExisting() {
@@ -377,9 +377,9 @@ class StarterWorkflowInitializerTest {
 
         verify(definitionService, times(3)).createDraft(any(), any(), any(), any(), any(),
                 eq(WorkflowDefinition.CreatedBy.ARIA));
-        verify(definitionService).publish("id-pa-daily-brief");
-        verify(definitionService).publish("id-sdd-homelab-uat");
-        verify(definitionService).publish("id-factory-3d-print");
+        verify(definitionService).publishStarterTemplate("id-pa-daily-brief");
+        verify(definitionService).publishStarterTemplate("id-sdd-homelab-uat");
+        verify(definitionService).publishStarterTemplate("id-factory-3d-print");
     }
 
     @Test

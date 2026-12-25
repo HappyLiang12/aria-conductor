@@ -216,6 +216,8 @@ class DashboardApprovalModeIntegrationTest extends BaseH2IntegrationTest {
                 .model("gpt-4o-mini")
                 .provider("openai")
                 .config("{}")
+                .executionMode(io.aria.conductor.common.runtime.ExecutionMode.SANDBOX)
+                .orcaAgentId("orca-approval-mode")
                 .healthStatus(HealthStatus.HEALTHY)
                 .createdAt(Instant.now())
                 .build());

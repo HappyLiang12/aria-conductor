@@ -17,8 +17,8 @@ import lombok.NoArgsConstructor;
 public class CreateKnowledgeRequest {
 
     @NotBlank(message = "Name is required")
-    @Pattern(regexp = "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$",
-            message = "Name must contain only letters, digits, dots, underscores, or hyphens")
+    @Pattern(regexp = "^(?![.-])(?!.*\\.\\.)[^\\s/\\\\:*?\"<>|\\p{Cntrl}](?:[^/\\\\:*?\"<>|\\p{Cntrl}]{0,126}[^\\s./\\\\:*?\"<>|\\p{Cntrl}])?$",
+            message = "Name must be 1-128 characters and must not contain path separators, control characters, or Windows-illegal characters")
     private String name;
 
     @NotNull(message = "Type is required")

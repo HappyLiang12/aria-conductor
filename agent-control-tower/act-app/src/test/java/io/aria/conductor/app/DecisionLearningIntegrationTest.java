@@ -19,8 +19,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * W4 end-to-end proof of the compounding loop: a rejected gate with an operator
- * comment creates a CANDIDATE lesson, {@code POST /api/v1/lessons/{id}/verify}
- * promotes it to VERIFIED with a governed memory fact, and {@code list_lessons_learned}
+ * comment immediately becomes a VERIFIED lesson promoted into governed memory
+ * (auto-verified, no manual verify step), and {@code list_lessons_learned}
  * returns it. The starter workflow templates are seeded, valid and idempotent.
  */
 class DecisionLearningIntegrationTest extends BaseH2IntegrationTest {
@@ -61,15 +61,11 @@ class DecisionLearningIntegrationTest extends BaseH2IntegrationTest {
                 Map.of("approved", false, "reason", rule));
         assertThat(decided).containsEntry("status", "processed");
 
-        Map<String, Object> candidate = firstLesson("/api/v1/lessons?domain=" + slug
-                + "&status=CANDIDATE", slug);
-        assertThat(candidate).containsEntry("ruleSummary", rule)
+        Map<String, Object> verified = firstLesson("/api/v1/lessons?domain=" + slug
+                + "&status=VERIFIED", slug);
+        assertThat(verified).containsEntry("ruleSummary", rule)
                 .containsEntry("userDecision", "DENIED")
-                .containsEntry("status", "CANDIDATE");
-        String lessonId = String.valueOf(candidate.get("id"));
-
-        Map<String, Object> verified = post("/api/v1/lessons/" + lessonId + "/verify", Map.of());
-        assertThat(verified).containsEntry("status", "VERIFIED");
+                .containsEntry("status", "VERIFIED");
         String memoryFactId = String.valueOf(verified.get("memoryFactId"));
         assertThat(memoryFactId).isNotBlank().isNotEqualTo("null");
 

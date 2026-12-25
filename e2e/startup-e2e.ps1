@@ -52,15 +52,38 @@ function Invoke-Snippet {
         $entries = @()
         if ($Stubs.Count -gt 0) { $entries += $dir }
         if ($PathPrepend) { $entries += $PathPrepend }
+        $pathSep = [IO.Path]::PathSeparator
         $prelude = ''
         if ($PathReplace) {
-            $prelude = "`$env:PATH = '" + ((@($entries) + @($PathReplace)) -join ';') + "'`n"
+            $prelude = "`$env:PATH = '" + ((@($entries) + @($PathReplace)) -join $pathSep) + "'`n"
         } elseif ($entries.Count -gt 0) {
-            $prelude = "`$env:PATH = '" + ($entries -join ';') + ";' + `$env:PATH`n"
+            $prelude = "`$env:PATH = '" + ($entries -join $pathSep) + $pathSep + "' + `$env:PATH`n"
         }
         $file = Join-Path $dir "scenario.ps1"
         Set-Content -Path $file -Value ($prelude + $Snippet)
-        return (pwsh -NoProfile -File $file 2>&1 | Out-String)
+        $psi = [System.Diagnostics.ProcessStartInfo]::new()
+        $psi.FileName = 'pwsh'
+        $psi.ArgumentList.Add('-NoProfile')
+        $psi.ArgumentList.Add('-File')
+        $psi.ArgumentList.Add($file)
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        try {
+            $proc.StandardInput.Close()
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            if (-not $proc.WaitForExit(60000)) {
+                try { $proc.Kill($true) } catch {}
+                return "SNIPPET-TIMEOUT"
+            }
+            $proc.WaitForExit()
+            return ($stdoutTask.GetAwaiter().GetResult() + $stderrTask.GetAwaiter().GetResult())
+        } finally {
+            $proc.Dispose()
+        }
     } catch {
         return "SNIPPET-ERROR: $($_.Exception.Message)"
     }

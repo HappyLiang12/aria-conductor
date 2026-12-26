@@ -379,7 +379,7 @@ export function Toast() {
 
   return (
     <div
-      className="toast-container pointer-events-none fixed bottom-4 left-4 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-start gap-2 sm:bottom-6 sm:left-6"
+      className="toast-container pointer-events-none fixed right-4 bottom-20 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2 sm:right-6 sm:bottom-20"
       role="status"
       aria-live="polite"
       onFocusCapture={onFocusCapture}

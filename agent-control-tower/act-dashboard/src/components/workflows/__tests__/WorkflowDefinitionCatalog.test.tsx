@@ -83,4 +83,15 @@ describe('WorkflowDefinitionCatalog — ACTIVE definitions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(onDelete).toHaveBeenCalledWith(active);
   });
+
+  it('keeps catalog titles readable without truncation at intermediate widths', () => {
+    renderCatalog({ definitions: [definition()] });
+
+    const catalog = screen.getByTestId('definition-catalog');
+    expect(catalog).toHaveClass('xl:grid-cols-1', '2xl:grid-cols-2');
+
+    const title = screen.getByText('Quote to Order');
+    expect(title).toHaveClass('line-clamp-2');
+    expect(title).not.toHaveClass('truncate');
+  });
 });

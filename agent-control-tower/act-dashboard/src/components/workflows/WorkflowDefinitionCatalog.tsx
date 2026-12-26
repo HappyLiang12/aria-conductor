@@ -109,7 +109,7 @@ export function WorkflowDefinitionCatalog({
       )}
 
       {definitions.length > 0 && (
-        <ul className="m-0 grid list-none gap-2 p-0 md:grid-cols-2" data-testid="definition-catalog">
+        <ul className="m-0 grid list-none gap-2 p-0 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2" data-testid="definition-catalog">
           {definitions.map((definition) => (
             <li
               key={definition.id}
@@ -117,7 +117,7 @@ export function WorkflowDefinitionCatalog({
               data-testid={`definition-card-${definition.id}`}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-card-foreground" title={definition.name}>
+                <span className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold text-card-foreground" title={definition.name}>
                   {definition.name}
                 </span>
                 <StatusBadge status={definition.status} />

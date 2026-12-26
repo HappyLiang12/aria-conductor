@@ -589,6 +589,14 @@ describe('Toast summaries (UX-01)', () => {
     expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
   });
 
+  it('anchors the stack to the bottom-right above page controls', () => {
+    const { container } = renderToast();
+    emit({ type: 'run.completed', payload: {}, timestamp: 't1' });
+
+    const stack = container.querySelector('.toast-container') as HTMLElement;
+    expect(stack).toHaveClass('pointer-events-none', 'right-4', 'bottom-20', 'items-end');
+  });
+
   it('keeps the container click-through, cards clickable, and offers Clear all', () => {
     const { container } = renderToast();
     emit(

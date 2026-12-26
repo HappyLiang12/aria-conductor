@@ -280,7 +280,7 @@ export function ShellTopBar() {
               <Button
                 variant="outline"
                 size="sm"
-                className="shrink-0 gap-1.5 whitespace-nowrap text-xs"
+                className="min-h-0 h-6 shrink-0 gap-1.5 whitespace-nowrap text-xs"
                 title={providerBadgeTitle}
                 aria-label={providerBadgeText}
               />

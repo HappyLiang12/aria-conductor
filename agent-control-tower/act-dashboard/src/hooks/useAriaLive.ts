@@ -424,6 +424,7 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
     ws.onopen = () => {
+      if (!aliveRef.current || wsRef.current !== ws) return;
       try {
         ws.send(JSON.stringify(buildHello()));
       } catch {
@@ -431,14 +432,18 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
         setError('The live handshake could not be sent.');
       }
     };
-    ws.onmessage = (event) => handleMessage(event.data);
+    ws.onmessage = (event) => {
+      if (!aliveRef.current || wsRef.current !== ws) return;
+      handleMessage(event.data);
+    };
     ws.onerror = () => {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || wsRef.current !== ws) return;
       setStatus('error');
       setError((prev) => prev ?? 'The live connection failed.');
     };
     ws.onclose = (event) => {
-      if (wsRef.current === ws) wsRef.current = null;
+      if (wsRef.current !== ws) return;
+      wsRef.current = null;
       if (!aliveRef.current) return;
       // A missing code (1005) is not a failure worth an error banner.
       if (event.code !== 1000 && event.code !== 1005) {
@@ -480,6 +485,10 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
     const capture = await media.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
+    if (!aliveRef.current) {
+      capture.getTracks().forEach((track) => track.stop());
+      return;
+    }
     micStreamRef.current = capture;
     const ctx = new Ctor();
     micContextRef.current = ctx;
@@ -487,6 +496,17 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
       await ctx.resume();
     } catch {
       // Autoplay policies may keep it suspended; capture still starts.
+    }
+    if (!aliveRef.current) {
+      if (micStreamRef.current === capture) {
+        capture.getTracks().forEach((track) => track.stop());
+        micStreamRef.current = null;
+      }
+      if (micContextRef.current === ctx) {
+        micContextRef.current = null;
+        if (ctx.state !== 'closed') void ctx.close().catch(() => {});
+      }
+      return;
     }
     const source = ctx.createMediaStreamSource(capture);
     micSourceRef.current = source;
@@ -500,6 +520,25 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
         } finally {
           URL.revokeObjectURL(url);
         }
+        if (!aliveRef.current) {
+          if (micSourceRef.current === source) {
+            try {
+              source.disconnect();
+            } catch {
+              // Already disconnected.
+            }
+            micSourceRef.current = null;
+          }
+          if (micStreamRef.current === capture) {
+            capture.getTracks().forEach((track) => track.stop());
+            micStreamRef.current = null;
+          }
+          if (micContextRef.current === ctx) {
+            micContextRef.current = null;
+            if (ctx.state !== 'closed') void ctx.close().catch(() => {});
+          }
+          return;
+        }
         const worklet = new AudioWorkletNode(ctx, 'aria-pcm-capture');
         worklet.port.onmessage = (event) => handleSamples(event.data as Float32Array, ctx.sampleRate);
         const sink = ctx.createGain();
@@ -510,6 +549,25 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
       } catch {
         usingWorklet = false;
       }
+    }
+    if (!aliveRef.current) {
+      if (micSourceRef.current === source) {
+        try {
+          source.disconnect();
+        } catch {
+          // Already disconnected.
+        }
+        micSourceRef.current = null;
+      }
+      if (micStreamRef.current === capture) {
+        capture.getTracks().forEach((track) => track.stop());
+        micStreamRef.current = null;
+      }
+      if (micContextRef.current === ctx) {
+        micContextRef.current = null;
+        if (ctx.state !== 'closed') void ctx.close().catch(() => {});
+      }
+      return;
     }
     if (!usingWorklet) {
       const processor = ctx.createScriptProcessor(4096, 1, 1);
@@ -560,6 +618,7 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
     }
     try {
       await beginMic();
+      if (!aliveRef.current) return;
       micOnRef.current = true;
       setMicOn(true);
       setError(null);
@@ -567,6 +626,7 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
     } catch (err) {
       // A capture that started but failed to wire must not leave a live track.
       releaseMic();
+      if (!aliveRef.current) return;
       micOnRef.current = false;
       setMicOn(false);
       setError(errorMessage(err, 'The microphone could not be started.'));
@@ -591,6 +651,10 @@ export function useAriaLive({ conversationId, approvalMode }: UseAriaLiveOptions
         : await media.getDisplayMedia?.({ video: true });
       if (!captured) {
         setError('Screen capture is unavailable in this browser.');
+        return;
+      }
+      if (!aliveRef.current) {
+        stopVideoTracks(captured);
         return;
       }
       stopVideoTracks(streamRef.current);

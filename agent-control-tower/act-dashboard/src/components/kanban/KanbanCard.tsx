@@ -100,6 +100,9 @@ export function KanbanCard({
   onRequestCancel,
 }: KanbanCardProps): ReactElement {
   const priority = priorityBadge(item.priority);
+  const assignee = item.assignee?.trim();
+  const showAssignee = Boolean(assignee)
+    && assignee?.toLowerCase() !== agentName?.trim().toLowerCase();
 
   return (
     <Card
@@ -184,9 +187,9 @@ export function KanbanCard({
               {agentName}
             </span>
           )}
-          {item.assignee && (
+          {showAssignee && (
             <span className="text-[12px] leading-[18px] break-words text-muted-foreground">
-              @{item.assignee}
+              @{assignee}
             </span>
           )}
         </div>

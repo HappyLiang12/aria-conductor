@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, beforeAll, vi, type Mock } from 'vite
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import AriaPanel from '../AriaPanel';
 import type { StreamCallbacks } from '../../api/aria';
 import type { Approval } from '../../types';
@@ -863,6 +863,58 @@ describe('AriaPanel aria:compose handling', () => {
 
     await waitFor(() => expect(mockStream).toHaveBeenCalledTimes(1));
     expect(mockStream.mock.calls[0][1]).toBe('summarize the batch');
+  });
+
+  it('ignores aria:compose while the main chat route owns the conversation', async () => {
+    renderPanel(['/aria']);
+    await act(async () => {});
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent('aria:compose', { detail: { prompt: 'summarize the batch' } }));
+    });
+
+    expect(screen.queryByRole('dialog', { name: 'Aria assistant' })).not.toBeInTheDocument();
+    expect(mockStream).not.toHaveBeenCalled();
+  });
+
+  it('closes the panel on a window Escape key press', async () => {
+    renderPanel();
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Open Aria panel' }));
+    expect(screen.getByRole('dialog', { name: 'Aria assistant' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.queryByRole('dialog', { name: 'Aria assistant' })).not.toBeInTheDocument();
+  });
+
+  it('closes the panel when the route changes', async () => {
+    function RouteChanger() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/crew')}>
+          go-crew
+        </button>
+      );
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <AriaPanel />
+          <RouteChanger />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Open Aria panel' }));
+    expect(screen.getByRole('dialog', { name: 'Aria assistant' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'go-crew' }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Aria assistant' })).not.toBeInTheDocument(),
+    );
   });
 
   it('an aria:compose event opens the panel', async () => {

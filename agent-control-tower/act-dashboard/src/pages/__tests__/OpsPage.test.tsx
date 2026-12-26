@@ -730,15 +730,15 @@ describe('OpsPage C dense operations (Task 08)', () => {
     expect(title).toHaveClass('wrap-anywhere');
   });
 
-  it('clamps a long run prompt to two wrapping lines and keeps the full text', async () => {
+  it('truncates a long run prompt on one line inside its padded cell and keeps the full text', async () => {
     const prompt = 'Analyse every dependency '.repeat(8).trim();
     listRunsMock.mockResolvedValue([runFixture({ promptSeed: prompt, status: 'COMPLETED' })]);
     ui();
 
     const cell = await screen.findByText(prompt);
-    expect(cell).toHaveClass('line-clamp-2');
-    expect(cell).toHaveClass('break-words');
-    expect(cell).not.toHaveClass('truncate');
+    expect(cell).toHaveClass('block', 'truncate');
+    expect(cell).not.toHaveClass('line-clamp-2');
+    expect(cell.parentElement).toHaveClass('min-w-0', 'flex-[2.4]', 'px-3');
   });
 
   // -------------------------------------------------------------------------

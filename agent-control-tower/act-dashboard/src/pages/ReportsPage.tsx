@@ -269,6 +269,12 @@ export function ReportsPage() {
     },
   });
 
+  const openCreate = () => {
+    setForm(EMPTY_FORM);
+    setCreateError(null);
+    setShowCreate(true);
+  };
+
   const handleGenerate = () => {
     const title = form.title.trim();
     const description = form.description.trim();
@@ -342,13 +348,7 @@ export function ReportsPage() {
         title="Agent Report Workspace"
         description="Agents write reports · review them in tabs · ask for changes or regenerate."
         actions={
-          <Button
-            onClick={() => {
-              setForm(EMPTY_FORM);
-              setCreateError(null);
-              setShowCreate(true);
-            }}
-          >
+          <Button onClick={openCreate}>
             + Generate Report
           </Button>
         }
@@ -378,7 +378,7 @@ export function ReportsPage() {
               No reports yet. Create your first report — the agent writes a structured report from
               your prompt and data scope, then displays it here.
             </p>
-            <Button onClick={() => setShowCreate(true)}>+ Generate Report</Button>
+            <Button variant="outline" onClick={openCreate}>+ Generate Report</Button>
           </div>
         </SectionCard>
       )}

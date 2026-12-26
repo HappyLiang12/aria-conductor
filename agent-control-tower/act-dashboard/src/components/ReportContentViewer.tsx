@@ -1,4 +1,4 @@
-import { HtmlViewer, MarkdownViewer } from './MarkdownViewer';
+import { HtmlViewer, MarkdownViewer, renderMarkdown } from './MarkdownViewer';
 
 interface Props {
   content?: string;
@@ -26,6 +26,25 @@ function looksLikeHtmlFragment(content: string): boolean {
     .test(content.trim());
 }
 
+const CHILD_BLOCK_HTML_TAG =
+  /<(?:h[1-6]|p|div|section|article|table|ul|ol|dl|blockquote|pre|header|footer|main|figure|hr)\b/i;
+
+/**
+ * Workflow REPORT templates wrap a node's raw Markdown in a plain `<div>`. When
+ * that div holds no child block HTML, convert its inner Markdown so headings,
+ * bold text, lists and code blocks render as real elements; DOMPurify still
+ * sanitizes the combined fragment in HtmlViewer.
+ */
+function renderMarkdownDivs(fragment: string): string {
+  return fragment.replace(
+    /<div\b([^>]*)>([\s\S]*?)<\/div>/gi,
+    (match, attrs: string, inner: string) => {
+      if (inner.trim() === '' || CHILD_BLOCK_HTML_TAG.test(inner)) return match;
+      return `<div${attrs}>${renderMarkdown(inner)}</div>`;
+    },
+  );
+}
+
 /**
  * Defensive extraction for reports saved before the backend learned to strip a
  * model's prose preamble: a fenced block wins wherever it sits, then an HTML
@@ -35,6 +54,10 @@ function looksLikeHtmlFragment(content: string): boolean {
  */
 export function extractCleanHtml(content: string): string {
   const raw = content ?? '';
+  const trimmed = raw.trim();
+  // A workflow HTML fragment may itself contain a Markdown code fence; never
+  // mistake that inner fence for a report wrapper around the whole fragment.
+  if (looksLikeHtmlFragment(trimmed)) return trimmed;
   const fenced = /```(?:html)?\s*([\s\S]*?)```/i.exec(raw);
   if (fenced) return fenced[1].trim();
 
@@ -84,7 +107,7 @@ export function ReportContentViewer({ content, title }: Props) {
       ) : (
         <div className="report-markdown-body h-[560px] max-w-full min-w-0 overflow-auto rounded-lg bg-card p-6 text-sm leading-relaxed text-card-foreground">
           {isFragment ? (
-            <HtmlViewer content={body} />
+            <HtmlViewer content={renderMarkdownDivs(body)} />
           ) : (
             <MarkdownViewer content={body || '_Loading report…_'} />
           )}

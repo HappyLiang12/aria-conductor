@@ -492,11 +492,11 @@ describe('KnowledgePage C governance (Task 13)', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Submit New Knowledge' });
     for (const label of ['Title', 'Type', 'Sensitivity', 'Description', 'Content']) {
-      expect(screen.getByLabelText(label)).toBeInTheDocument();
+      expect(within(dialog).getByLabelText(label)).toBeInTheDocument();
     }
     expect(dialog.querySelectorAll('[data-slot="field"]')).toHaveLength(5);
     // The WORKFLOW type option stays available for the governance E2E contract.
-    const type = screen.getByLabelText('Type') as HTMLSelectElement;
+    const type = within(dialog).getByLabelText('Type') as HTMLSelectElement;
     expect(type.querySelector('option[value="WORKFLOW"]')).not.toBeNull();
   });
 
@@ -898,14 +898,14 @@ describe('KnowledgePage Task 13 fixes: field error announcement', () => {
 
     const alerts = await screen.findAllByRole('alert');
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]).toHaveTextContent('Name is required');
+    expect(alerts[0]).toHaveTextContent('Title is required');
 
     const title = screen.getByLabelText('Title');
     expect(title).toHaveAttribute('aria-invalid', 'true');
     expect(title).toHaveAttribute('aria-describedby', 'knowledge-title-message');
     // The linked message is plain text, so it is not announced a second time.
     const describedBy = document.getElementById('knowledge-title-message') as HTMLElement;
-    expect(describedBy).toHaveTextContent('Name is required');
+    expect(describedBy).toHaveTextContent('Title is required');
     expect(describedBy).not.toHaveAttribute('role');
     expect(screen.queryAllByRole('alert')).toHaveLength(1);
   });

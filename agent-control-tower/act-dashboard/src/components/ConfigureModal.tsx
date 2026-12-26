@@ -172,7 +172,7 @@ export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string
           arrow keys replace the raw `div role="tab"` controls. */}
       <div
         ref={modalRef}
-        className={`modal${open ? ' open' : ''} z-[160] flex flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl`}
+        className={`modal${open ? ' open' : ''} z-[160] flex w-[min(980px,94vw)] flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl`}
         data-slot="dialog-content"
         role="dialog"
         aria-modal="true"
@@ -183,7 +183,7 @@ export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string
         inert={!open}
         tabIndex={-1}
         onKeyDown={trapFocus}
-        style={{ width: 'min(720px, 94vw)' }}
+        style={{ width: 'min(980px, 94vw)' }}
       >
         <header
           className="flex items-center gap-3 border-b border-border bg-muted/20 px-4.5 py-3.5"
@@ -218,7 +218,7 @@ export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string
           <TabsList
             variant="line"
             aria-label="Configure sections"
-            className="tabs group-data-horizontal/tabs:h-auto min-h-8 w-full shrink-0 flex-wrap justify-start gap-1 rounded-none bg-transparent px-3.5 pt-2.5"
+            className="tabs group-data-horizontal/tabs:h-auto min-h-8 w-full shrink-0 flex-nowrap justify-start gap-1 overflow-x-auto rounded-none bg-transparent px-3.5 pt-2.5"
           >
             <TabsTrigger value="llm" className={CONFIGURE_TAB_CLASS}>
               LLM Providers
@@ -909,7 +909,9 @@ function McpServersPane() {
     onSettled: () => setPendingDelete(null),
   });
 
-  const canSubmit = name.trim().length > 0 && endpointUrl.trim().length > 0 && !create.isPending;
+  const canSubmit = name.trim().length > 0
+    && /^https?:\/\/\S+$/i.test(endpointUrl.trim())
+    && !create.isPending;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

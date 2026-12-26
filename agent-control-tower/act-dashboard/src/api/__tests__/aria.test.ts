@@ -3,7 +3,7 @@ import { streamMessage } from '../aria';
 import producerSource from '../../../../act-execution/src/main/java/io/aria/conductor/execution/engine/RunSignalSseListener.java?raw';
 
 /** Minimal SSE response double: a body whose reader yields the given chunks. */
-function sseResponse(chunks: string[]) {
+function sseResponse(chunks: string[], onRelease?: () => void) {
   let i = 0;
   return {
     ok: true,
@@ -13,6 +13,7 @@ function sseResponse(chunks: string[]) {
           i < chunks.length
             ? { value: new TextEncoder().encode(chunks[i++]), done: false }
             : { value: undefined, done: true },
+        releaseLock: () => onRelease?.(),
       }),
     },
   };
@@ -66,6 +67,19 @@ describe('aria streamMessage terminal error detail', () => {
     await expect(streamMessage('conv-1', 'hi', [], { onError })).resolves.toBeUndefined();
 
     expect(onError).toHaveBeenCalledWith('Failed to fetch');
+  });
+
+  it('releases the SSE reader lock when the stream finishes', async () => {
+    const releaseLock = vi.fn();
+    fetchMock.mockResolvedValue(sseResponse([
+      'event: done\ndata: {"runId":"r1","conversationId":"conv-1","intent":""}\n\n',
+    ], releaseLock));
+    const onDone = vi.fn();
+
+    await streamMessage('conv-1', 'hi', [], { onDone });
+
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(releaseLock).toHaveBeenCalledTimes(1);
   });
 });
 

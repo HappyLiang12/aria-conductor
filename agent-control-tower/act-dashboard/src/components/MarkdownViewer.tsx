@@ -183,6 +183,10 @@ const READER_CLASSES = [
   '[&_td]:border [&_td]:border-border [&_td]:break-words [&_td]:px-2 [&_td]:py-1 [&_td]:text-left',
 ].join(' ');
 
+export function renderMarkdown(md: string): string {
+  return toHtml(md);
+}
+
 export function MarkdownViewer({ content, className }: Props) {
   // ADD_ATTR keeps target/rel on self-generated safe anchors (DOMPurify's
   // default allowlist drops them). C17/C3.3: the reader keeps the sanitised

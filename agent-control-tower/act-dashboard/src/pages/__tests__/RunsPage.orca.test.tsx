@@ -153,7 +153,7 @@ describe('RunsPage Orca metadata and token display', () => {
     expect(agentHeader).toHaveClass('min-w-[160px]', 'whitespace-nowrap');
   });
 
-  it('wraps actions and switches the detail pane to xl columns so 1280px viewports do not overflow', async () => {
+  it('keeps actions on one line and switches the detail pane to xl columns so 1280px viewports do not overflow', async () => {
     mockedListRuns.mockResolvedValue([runFixture() as never]);
     ui();
 
@@ -164,10 +164,11 @@ describe('RunsPage Orca metadata and token display', () => {
 
     const cells = within(row).getAllByRole('cell');
     const actions = cells[7].querySelector('div') as HTMLElement;
-    expect(actions.className).toContain('flex-wrap');
+    expect(cells[7].className).toContain('whitespace-nowrap');
+    expect(actions.className).toContain('flex-nowrap');
     expect(actions.className).toContain('justify-end');
-    expect(actions.className).not.toContain('flex-nowrap');
-    expect(actions.className).not.toContain('whitespace-nowrap');
+    expect(actions.className).toContain('whitespace-nowrap');
+    expect(actions.className).not.toContain('flex-wrap');
 
     fireEvent.click(within(row).getByRole('button', { name: 'Details' }));
     const grid = await waitFor(() => {

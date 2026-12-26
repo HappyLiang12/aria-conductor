@@ -19,6 +19,7 @@ export const STATUS_PRESENTATION: Readonly<
 > = {
   // Agent health
   HEALTHY: { label: 'Healthy', tone: 'success' },
+  NOT_CHECKED: { label: 'Not checked', tone: 'neutral' },
   DEGRADED: { label: 'Degraded', tone: 'warning' },
   UNHEALTHY: { label: 'Unhealthy', tone: 'danger' },
   RETIRED: { label: 'Retired', tone: 'neutral' },

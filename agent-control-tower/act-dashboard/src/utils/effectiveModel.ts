@@ -32,3 +32,35 @@ export function effectiveModelLabel(
   const active = activeProviderModel(providers);
   return active ? `${active} (active)` : fallback;
 }
+
+export function isOrcaBackedAgent(agent: {
+  provider?: string | null;
+  adkProvider?: string | null;
+  orcaAgentId?: string | null;
+}): boolean {
+  return agent.provider?.trim().toLowerCase() === 'orca'
+    || agent.adkProvider?.trim().toLowerCase() === 'orca'
+    || Boolean(agent.orcaAgentId);
+}
+
+/**
+ * An Orca-backed agent routes to the Orca runtime, so its label names the Orca
+ * agent and model instead of a platform host LLM. Platform agents keep the
+ * effective host LLM label.
+ */
+export function agentModelLabel(
+  agent: {
+    provider?: string | null;
+    adkProvider?: string | null;
+    orcaAgentId?: string | null;
+    orcaModelId?: string | null;
+    model?: string | null;
+  },
+  providers: LlmProvider[] | undefined,
+  fallback: string,
+): string {
+  if (isOrcaBackedAgent(agent)) {
+    return `${agent.orcaAgentId?.trim() || 'orca'} · ${agent.orcaModelId?.trim() || 'default'}`;
+  }
+  return effectiveModelLabel(agent.model, providers, fallback);
+}

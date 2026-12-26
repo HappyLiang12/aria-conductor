@@ -178,6 +178,9 @@ describe('TaskDrawer linked run result (D4)', () => {
     // literal like /2026/ would fail on that one calendar day. The format itself
     // is covered by utils/__tests__/formatTime.test.ts; this pins the wiring.
     expect(within(runSection).getByText(formatTimestamp(completedAt))).toBeInTheDocument();
+    // Meta fields are separated by a middle dot, never run together.
+    expect(runSection.querySelector('.run-result')?.textContent ?? runSection.textContent)
+      .toContain('COMPLETED · Iter 4');
     // The run output is rendered through MarkdownViewer, not as raw text.
     const output = runSection.querySelector('.spec-review-markdown') as HTMLElement;
     expect(output).not.toBeNull();

@@ -23,6 +23,10 @@ export interface WorkflowBuilderStep {
   prompt?: string;
   question?: string;
   mode?: string;
+  /** SELECT_OPTION gate choices. */
+  options?: string[];
+  /** INPUT_FORM gate field names. */
+  fields?: string[];
   title?: string;
   report?: string;
   /** Legacy field kept for reading older drafts; never serialized. */
@@ -68,6 +72,10 @@ function resolvedAgent(value: string | undefined, defaultAgent?: string): string
   return value?.trim() || defaultAgent?.trim() || FALLBACK_AGENT;
 }
 
+function cleanList(values: string[] | undefined): string[] {
+  return (values ?? []).map((value) => value.trim()).filter(Boolean);
+}
+
 function templateSteps(templateId: WorkflowTemplateId, agent: string): WorkflowBuilderStep[] {
   switch (templateId) {
     case 'dev-review':
@@ -88,7 +96,7 @@ function templateSteps(templateId: WorkflowTemplateId, agent: string): WorkflowB
           id: 'finalize',
           kind: 'AGENT',
           agent,
-          prompt: 'Address the review feedback and finalize the result.',
+          prompt: 'Finalize {{inputs.request}} based on the draft:\n\n{{nodes.implement.output.text}}\n\nReviewer feedback: {{nodes.review.output.comment}}',
         },
       ];
     case 'research-report':
@@ -182,9 +190,22 @@ export function compileWorkflowYaml(
       lines.push(`    prompt: ${quoteYamlString(step.prompt ?? '')}`);
     } else if (step.kind === 'GATE') {
       const question = step.question ?? step.prompt ?? 'Approve this step?';
+      const mode = normalizeGateMode(step.mode);
+      const options = cleanList(step.options);
+      const fields = cleanList(step.fields);
       lines.push(`    prompt: ${quoteYamlString(question)}`);
       lines.push('    gate:');
-      lines.push(`      mode: ${normalizeGateMode(step.mode)}`);
+      lines.push(`      mode: ${mode}`);
+      if (mode === 'SELECT_OPTION' && options.length > 0) {
+        lines.push(`      options: [${options.map(yamlToken).join(', ')}]`);
+      }
+      if (mode === 'INPUT_FORM' && fields.length > 0) {
+        lines.push('      fields:');
+        for (const field of fields) {
+          lines.push(`        - name: ${yamlToken(field)}`);
+          lines.push('          type: STRING');
+        }
+      }
       lines.push('    routes:');
       lines.push("      - when: decision == 'APPROVED'");
       lines.push(`        goto: ${yamlToken(next)}`);
@@ -475,6 +496,18 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
         const mode = normalizeGateMode(
           stringField(gate.mode) ?? stringField(raw.mode),
         );
+        const options = Array.isArray(gate.options)
+          ? cleanList(gate.options.map((option) => (typeof option === 'string' ? option : String(option))))
+          : [];
+        const fields = Array.isArray(gate.fields)
+          ? gate.fields
+            .map((field) => {
+              if (typeof field === 'string') return field.trim();
+              if (isMapping(field) && typeof field.name === 'string') return field.name.trim();
+              return '';
+            })
+            .filter(Boolean)
+          : [];
         if (Object.prototype.hasOwnProperty.call(raw, 'routes')) {
           const routes = raw.routes;
           if (!Array.isArray(routes)) return null;
@@ -499,7 +532,15 @@ export function parseLinearWorkflowToSteps(yaml: string): WorkflowBuilderStep[] 
             if (nodeNext !== expectedNext) return null;
           }
         }
-        steps.push({ id, kind: 'GATE', question: prompt, prompt, mode });
+        steps.push({
+          id,
+          kind: 'GATE',
+          question: prompt,
+          prompt,
+          mode,
+          ...(options.length > 0 ? { options } : {}),
+          ...(fields.length > 0 ? { fields } : {}),
+        });
       } else if (kind === 'REPORT') {
         const report = stringField(raw.report)
           ?? stringField(raw.template)

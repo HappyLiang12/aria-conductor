@@ -10,6 +10,7 @@ import { getOrcaCapabilities } from '../../api/orcaRuntime';
 vi.mock('../../api/agents', () => ({
   getAgent: vi.fn(),
   updateAgent: vi.fn(),
+  retireAgent: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../../api/runs', () => ({
   listRuns: vi.fn().mockResolvedValue([]),
@@ -97,6 +98,18 @@ beforeEach(() => {
 });
 
 describe('AgentDrawer Orca routing editor', () => {
+  it('shows the Orca agent and model in the drawer header, not the host model', async () => {
+    mockedGetAgent.mockResolvedValue(agentFixture({
+      orcaAgentId: 'qoder',
+      orcaModelId: 'qoder-efficient',
+    }));
+    ui();
+
+    await screen.findByRole('heading', { name: 'Orca Scribe' });
+    expect(screen.getByText('dev · qoder · qoder-efficient')).toBeInTheDocument();
+    expect(screen.queryByText(/existing-model/)).not.toBeInTheDocument();
+  });
+
   it('shows a terminal-only and auth hint when Qoder is selected', async () => {
     ui();
 

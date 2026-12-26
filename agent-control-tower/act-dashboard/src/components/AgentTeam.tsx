@@ -3,9 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { listAgents } from '../api/agents';
 import { listProviders } from '../api/llmProviders';
-import type { Agent, AgentHealthStatus, LlmProvider } from '../types';
+import type { Agent, LlmProvider } from '../types';
 import { useCopyToClipboard } from '../hooks/use-copy-to-clipboard';
-import { effectiveModelLabel } from '../utils/effectiveModel';
+import { agentModelLabel } from '../utils/effectiveModel';
+import { agentHealthPresentation } from '../utils/agentHealth';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { displayAgentRole } from '../utils/agentRole';
 import { agentRef, referencePayload } from '../utils/reference';
@@ -37,26 +38,6 @@ export function isTestOrStaleAgent(agent: Pick<Agent, 'name' | 'origin'>): boole
   return name.startsWith('e2e-') || name.startsWith('Wf');
 }
 
-function healthPresentation(health: AgentHealthStatus | undefined): {
-  label: string;
-  className: string;
-} {
-  switch (health) {
-    case 'HEALTHY':
-      // Same word the crew card and drawer StatusBadge use ("Healthy") so one
-      // lifecycle value never reads two ways across the crew surfaces.
-      return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
-    case 'DEGRADED':
-      return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };
-    case 'UNHEALTHY':
-      return { label: 'Unhealthy', className: 'border-destructive bg-destructive-surface text-destructive' };
-    case 'RETIRED':
-      return { label: 'Retired', className: 'border-border bg-muted text-muted-foreground' };
-    default:
-      return { label: 'Unknown', className: 'border-border bg-muted text-muted-foreground' };
-  }
-}
-
 /**
  * One crew row. Identity, health, runtime, pickup capability and the
  * role/runtime line stay separate signals; an unknown name falls back to a
@@ -65,8 +46,8 @@ function healthPresentation(health: AgentHealthStatus | undefined): {
 function AgentRow({ agent, providers }: { agent: Agent; providers?: LlmProvider[] }) {
   const displayName = (agent.name ?? '').trim() || 'Unknown agent';
   const role = displayAgentRole(agent, 'Agent');
-  const health = healthPresentation(agent.healthStatus);
-  const modelLabel = effectiveModelLabel(agent.model, providers, 'no model selected');
+  const health = agentHealthPresentation(agent.healthStatus, Boolean(agent.lastProbedAt));
+  const modelLabel = agentModelLabel(agent, providers, 'no model selected');
   const taskLine = `${role} · ${modelLabel}`;
 
   return (
@@ -103,7 +84,7 @@ function AgentRow({ agent, providers }: { agent: Agent; providers?: LlmProvider[
               agent.lastProbedAt ? ` · last probed ${agent.lastProbedAt}` : ''
             }`}
           >
-            No pickup
+            Pickup off
           </Badge>
         )}
       </div>

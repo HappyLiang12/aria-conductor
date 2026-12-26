@@ -116,7 +116,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     expect(shell.querySelector('.chat-thread-panel[data-slot="card"]')).not.toBeNull();
     expect(screen.getByRole('textbox', { name: /search threads/i }))
       .toHaveAttribute('data-slot', 'input');
-    expect(screen.getByRole('textbox', { name: /inject message/i }))
+    expect(screen.getByRole('textbox', { name: /send message/i }))
       .toHaveAttribute('data-slot', 'textarea');
   });
 
@@ -162,7 +162,7 @@ describe('ChatPage run conversations (Task 9)', () => {
     await user.click(await screen.findByTestId('thread-1111aaaa-0000'));
     expect(shell).toHaveAttribute('data-mobile-pane', 'thread');
 
-    await user.type(screen.getByRole('textbox', { name: /inject message/i }), 'keep this draft');
+    await user.type(screen.getByRole('textbox', { name: /send message/i }), 'keep this draft');
     await user.click(screen.getByRole('button', { name: /back to conversations/i }));
 
     expect(shell).toHaveAttribute('data-mobile-pane', 'list');

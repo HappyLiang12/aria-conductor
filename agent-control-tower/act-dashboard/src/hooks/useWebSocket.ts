@@ -52,6 +52,11 @@ function defaultWsUrl(): string {
   return `${proto}//${window.location.host}/ws/events`;
 }
 
+function stompHost(): string {
+  if (typeof window === 'undefined' || !window.location?.host) return 'localhost';
+  return window.location.host;
+}
+
 interface HookListener {
   onMessage: (event: WsEvent) => void;
   onConnected: (connected: boolean) => void;
@@ -82,13 +87,13 @@ function clearReconnect(entry: SharedConnection): void {
 
 function setConnected(entry: SharedConnection, connected: boolean): void {
   entry.connected = connected;
-  entry.listeners.forEach((listener) => listener.onConnected(connected));
+  [...entry.listeners].forEach((listener) => listener.onConnected(connected));
 }
 
 function publishMessage(entry: SharedConnection, event: WsEvent): void {
   entry.lastMessage = event;
-  entry.listeners.forEach((listener) => listener.onMessage(event));
-  entry.handlers.forEach((handler) => {
+  [...entry.listeners].forEach((listener) => listener.onMessage(event));
+  [...entry.handlers].forEach((handler) => {
     try {
       handler(event);
     } catch {
@@ -100,7 +105,7 @@ function publishMessage(entry: SharedConnection, event: WsEvent): void {
 function wireSocket(entry: SharedConnection, ws: WebSocket): void {
   ws.onopen = () => {
     if (entry.ws !== ws || entry.pendingClose) return;
-    ws.send(stompFrame('CONNECT', { 'accept-version': '1.2', host: 'localhost' }));
+    ws.send(stompFrame('CONNECT', { 'accept-version': '1.2', host: stompHost() }));
   };
 
   ws.onmessage = (event) => {

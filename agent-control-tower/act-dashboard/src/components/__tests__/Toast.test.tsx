@@ -589,12 +589,49 @@ describe('Toast summaries (UX-01)', () => {
     expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
   });
 
-  it('anchors the stack to the bottom-right above page controls', () => {
+  it('anchors the stack top-center below the shell top bar', () => {
     const { container } = renderToast();
     emit({ type: 'run.completed', payload: {}, timestamp: 't1' });
 
     const stack = container.querySelector('.toast-container') as HTMLElement;
-    expect(stack).toHaveClass('pointer-events-none', 'right-4', 'bottom-20', 'items-end');
+    expect(stack).toHaveClass(
+      'pointer-events-none',
+      'fixed',
+      'top-14',
+      'left-1/2',
+      'z-[10050]',
+      'w-full',
+      'max-w-md',
+      '-translate-x-1/2',
+      'items-center',
+    );
+  });
+
+  it('omits a detail line that only repeats the title in different case', () => {
+    renderToast();
+    emit({
+      type: 'aria.notification',
+      payload: { id: 'n-same', type: 'run.failed', title: 'Run failed' },
+      timestamp: 't1',
+    });
+
+    expect(screen.getAllByText(/run failed/i)).toHaveLength(1);
+    expect(document.querySelector('.toast-detail')).toBeNull();
+  });
+
+  it('caps the remembered notification ids while still showing the newest', () => {
+    const { container } = renderToast();
+    emit(
+      ...Array.from({ length: 205 }, (_, i) => ({
+        type: 'aria.notification',
+        payload: { id: `cap-${i}`, title: `Note ${i}`, type: 'mystery.event' },
+        timestamp: `t${i}`,
+      })),
+    );
+
+    expect(screen.getByText('Note 204')).toBeInTheDocument();
+    expect(screen.getByText('205')).toBeInTheDocument();
+    expect(container.querySelector('.toast-container')).not.toBeNull();
   });
 
   it('keeps the container click-through, cards clickable, and offers Clear all', () => {

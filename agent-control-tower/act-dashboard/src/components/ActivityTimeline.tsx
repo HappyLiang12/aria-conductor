@@ -1,5 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { listAgents } from '../api/agents';
 import { getRecentActivity } from '../api/dashboard';
 import { useWebSocketContext } from './Layout';
 import { Link } from 'react-router-dom';
@@ -8,7 +9,7 @@ import { sanitizeTechnicalText } from '../utils/reference';
 import { Card, CardContent } from './ui/card';
 import { StateNotice } from './StateNotice';
 import { queryPhase } from '../utils/queryState';
-import type { ActivityEvent } from '../types';
+import type { ActivityEvent, Agent } from '../types';
 
 type ActivityVariant = 'app' | 'blk' | 'qa' | 'night';
 
@@ -39,8 +40,12 @@ function formatTime(iso: string): string {
  * writes "Agent 'X' of type ADK created". Display it as "created" without
  * touching the backend contract those rows are pinned to.
  */
-function humanizeDetails(details: string): string {
-  const clean = sanitizeTechnicalText(details).replace(/ of type ADK created/gi, ' created');
+function humanizeDetails(details: string, agentNames: Map<string, string>): string {
+  let resolved = details;
+  for (const [id, name] of agentNames) {
+    if (id) resolved = resolved.split(id).join(name);
+  }
+  const clean = sanitizeTechnicalText(resolved).replace(/ of type ADK created/gi, ' created');
   // SHELL-F11: "Run completed with status: COMPLETED" restates the action;
   // keep only the status token.
   const completed = clean.match(/^(?:run\s+)?completed with status:\s*(\S+)$/i);
@@ -63,12 +68,12 @@ function sameVerb(left: string, right: string): boolean {
   return a === b || stem(a) === stem(b);
 }
 
-function describe(ev: ActivityEvent): string {
+function describe(ev: ActivityEvent, agentNames: Map<string, string> = new Map()): string {
   const subject = ev.resourceType
     ? ev.resourceType.charAt(0).toUpperCase() + ev.resourceType.slice(1)
     : 'Event';
   const action = ev.action ? ev.action.replace(/_/g, ' ') : 'updated';
-  const detail = ev.details ? humanizeDetails(ev.details) : '';
+  const detail = ev.details ? humanizeDetails(ev.details, agentNames) : '';
   // A status that merely repeats the action ("Run · COMPLETE — status COMPLETED")
   // adds no signal, so it is dropped rather than printed twice. The last action
   // word is checked too, so `run_completed` matches a `COMPLETED` status.
@@ -102,10 +107,13 @@ interface ActivityGroup {
  * "Run completed with status: COMPLETED"). Consecutive identical events fold
  * into one counted row spanning their time range.
  */
-export function groupActivity(events: ActivityEvent[]): ActivityGroup[] {
+export function groupActivity(
+  events: ActivityEvent[],
+  agentNames: Map<string, string> = new Map(),
+): ActivityGroup[] {
   const groups: ActivityGroup[] = [];
   for (const ev of events) {
-    const message = describe(ev);
+    const message = describe(ev, agentNames);
     const variant = eventVariant(ev.resourceType, ev.action);
     const hasConversation = Boolean(ev.conversationId);
     const last = groups[groups.length - 1];
@@ -150,10 +158,29 @@ export default function ActivityTimeline() {
     queryFn: getRecentActivity,
     refetchInterval: 15000,
   });
+  // The cached crew roster resolves agent UUIDs in audit details to names
+  // before sanitizeTechnicalText can redact them to `[id]`.
+  const { data: queriedAgents } = useQuery<Agent[]>({
+    queryKey: ['agents'],
+    queryFn: listAgents,
+    enabled: false,
+    staleTime: Infinity,
+  });
+  const agents = queriedAgents
+    ?? queryClient.getQueryData<Agent[]>(['agents'])
+    ?? queryClient.getQueryData<Agent[]>(['agents-all']);
+  const agentNameById = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const agent of agents ?? []) {
+      const name = agent.name?.trim();
+      if (agent.id && name) names.set(agent.id, name);
+    }
+    return names;
+  }, [agents]);
 
   const phase = queryPhase({ data: events, isPending, isError, isSuccess });
   const recent: ActivityEvent[] = (events ?? []).slice(0, 10);
-  const groups = groupActivity(recent);
+  const groups = groupActivity(recent, agentNameById);
 
   return (
     <section className="flex flex-col gap-2" id="panel-timeline">

@@ -49,6 +49,22 @@ describe('ReportContentViewer', () => {
     expect(container.querySelector('script')).toBeNull();
   });
 
+  it('renders markdown wrapped inside a fragment div as real elements', () => {
+    const fragment =
+      '<h1>Research Report</h1><div>## Summary\n\n**bold** claim\n\n- one\n- two\n\n```js\nconst x = 1;\n```</div>';
+    const { container } = render(
+      <ReportContentViewer content={fragment} title="Research Report" />,
+    );
+
+    expect(container.querySelector('h1')?.textContent).toBe('Research Report');
+    expect(container.querySelector('.spec-review-markdown div h2')?.textContent).toBe('Summary');
+    expect(container.querySelector('.spec-review-markdown div strong')?.textContent).toBe('bold');
+    expect(container.querySelectorAll('.spec-review-markdown div li')).toHaveLength(2);
+    expect(container.querySelector('.spec-review-markdown div pre code')?.textContent)
+      .toBe('const x = 1;');
+    expect(container.textContent).not.toContain('## Summary');
+  });
+
   it('strips a prose preamble and fence, rendering only the embedded HTML document', () => {
     const content =
       'Sure, here is the report you asked for:\n\n```html\n' +

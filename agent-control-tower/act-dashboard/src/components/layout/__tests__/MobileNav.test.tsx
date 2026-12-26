@@ -100,4 +100,37 @@ describe('MobileNav', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     expect(scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1]).toBe(runs);
   });
+
+  it('observes the strip with ResizeObserver and paints an 8px edge fade', async () => {
+    matchMobile();
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class {
+      observe = observe;
+      unobserve = () => {};
+      disconnect = disconnect;
+    });
+    const scrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+    const clientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 600 });
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 300 });
+    try {
+      render(
+        <MemoryRouter initialEntries={['/']}>
+          <MobileNav />
+        </MemoryRouter>,
+      );
+
+      await screen.findByRole('link', { name: /^Memory$/i });
+      await waitFor(() => expect(observe).toHaveBeenCalled());
+      const fade = document.querySelector('.pointer-events-none.absolute.w-8');
+      expect(fade).not.toBeNull();
+    } finally {
+      if (scrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', scrollWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'scrollWidth');
+      if (clientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidth);
+      else Reflect.deleteProperty(HTMLElement.prototype, 'clientWidth');
+      vi.unstubAllGlobals();
+    }
+  });
 });

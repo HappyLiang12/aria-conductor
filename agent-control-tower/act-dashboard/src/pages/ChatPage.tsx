@@ -518,7 +518,7 @@ export default function ChatPage() {
                 <StateNotice
                   kind="empty"
                   title="No messages recorded yet"
-                  message="No transcript is recorded for this run. Inject a message below to start one."
+                  message="No transcript is recorded for this run. Send a message below to start one."
                 />
               )}
               {messages.map((m, idx) => {
@@ -545,7 +545,7 @@ export default function ChatPage() {
             )}
             <div className="chat-compose min-w-0 border-t border-border bg-muted/20 p-3 pr-24">
               <div className="mb-1.5 text-xs leading-[18px] text-muted-foreground">
-                Inject message as Human Operator
+                Send message as Human Operator
               </div>
               <div className="row flex items-end gap-2 rounded-lg border border-input bg-background p-2">
                 <Textarea
@@ -554,10 +554,10 @@ export default function ChatPage() {
                   onKeyDown={onComposeKey}
                   placeholder={
                     activeThread
-                      ? 'Inject a message into this thread (recorded as Human → all participants, ⌘/Ctrl + Enter to send)'
-                      : 'Select a thread to inject a message…'
+                      ? 'Send a message into this thread (recorded as Human → all participants, ⌘/Ctrl + Enter to send)'
+                      : 'Select a thread to send a message…'
                   }
-                  aria-label="Inject message"
+                  aria-label="Send message"
                   disabled={!activeThread}
                   className="min-h-10 max-h-[100px] flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-sm focus-visible:ring-0 focus-visible:ring-offset-0"
                 />

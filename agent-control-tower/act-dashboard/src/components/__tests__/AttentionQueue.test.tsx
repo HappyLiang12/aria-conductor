@@ -181,6 +181,18 @@ describe('AttentionQueue', () => {
     expect(screen.getAllByText(pattern).length).toBeGreaterThan(0);
   });
 
+  it('humanizes a raw 401 APIError ahead of the generic JSON syntax fallback', async () => {
+    const raw = '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401';
+    const technical = { ...run, id: 'run-api-error', reason: raw };
+    renderQueue({ rows: [technical], groups: groupAttention([technical], NOW), count: 1 });
+    await userEvent.click(screen.getByRole('button', { name: 'Show 1 run' }));
+
+    const summaries = screen.getAllByText(/rejected the API key \(401\)/i);
+    expect(summaries.length).toBeGreaterThan(0);
+    expect(summaries[0].textContent).not.toContain('APIError');
+    expect(screen.queryByText(/unexpected response/i)).not.toBeInTheDocument();
+  });
+
   it('folds raw technical details behind a closed Technical details disclosure', async () => {
     const raw = 'HTTP 502 Bad Gateway: {"error":"upstream"}';
     const technical = { ...run, id: 'run-tech-details', reason: raw };

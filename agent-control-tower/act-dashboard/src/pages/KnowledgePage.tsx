@@ -305,6 +305,8 @@ export function KnowledgePage() {
   const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'APPROVED' | 'PENDING' | 'RETIRED'>('APPROVED');
+  const [sensitivityFilter, setSensitivityFilter] = useState<'ALL' | 'PUBLIC' | 'INTERNAL' | 'RESTRICTED'>('ALL');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [reviewReason, setReviewReason] = useState('');
   const [showSubmit, setShowSubmit] = useState(false);
@@ -462,14 +464,22 @@ export function KnowledgePage() {
 
   const filteredApproved = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return approved;
-    return approved.filter(
-      (i) =>
+    return items.filter((i) => {
+      if (statusFilter !== 'ALL' && i.status !== statusFilter) return false;
+      if (
+        sensitivityFilter !== 'ALL'
+        && (i.sensitivity ?? '').toUpperCase() !== sensitivityFilter
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         i.name.toLowerCase().includes(q) ||
         i.description.toLowerCase().includes(q) ||
-        i.type.toLowerCase().includes(q),
-    );
-  }, [approved, search]);
+        i.type.toLowerCase().includes(q)
+      );
+    });
+  }, [items, statusFilter, sensitivityFilter, search]);
 
   const selected = useMemo(
     () => items.find((i) => i.id === selectedItemId) ?? null,
@@ -508,7 +518,7 @@ export function KnowledgePage() {
   const submitNew = (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) {
-      setFormError('Name is required');
+      setFormError('Title is required');
       return;
     }
     if (!form.description.trim()) {
@@ -595,7 +605,7 @@ export function KnowledgePage() {
   }`;
   // Field-level validation where the message belongs to one control; every
   // other refusal (permission, backend validation) stays a single alert.
-  const titleError = formError === 'Name is required' ? formError : undefined;
+  const titleError = formError === 'Title is required' ? formError : undefined;
   const descriptionError = formError === 'Description is required' ? formError : undefined;
   const submitError = formError && !titleError && !descriptionError ? formError : undefined;
 
@@ -922,7 +932,10 @@ export function KnowledgePage() {
 
         {/* Unified knowledge space */}
         <section className="panel">
-          <SectionCard title="Unified Knowledge Space" count={`/ ${filteredApproved.length} approved`}>
+          <SectionCard
+            title="Unified Knowledge Space"
+            count={`/ ${filteredApproved.length} ${statusFilter === 'ALL' ? 'items' : statusFilter.toLowerCase()}`}
+          >
             <div className="kb-toolbar mb-3 flex flex-wrap items-end gap-3">
               <Field id="knowledge-search" label="Search library">
                 {(props) => (
@@ -933,6 +946,42 @@ export function KnowledgePage() {
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search title, description, type…"
                   />
+                )}
+              </Field>
+              <Field id="knowledge-status-filter" label="Status">
+                {(props) => (
+                  <Select
+                    {...props}
+                    className="w-auto!"
+                    value={statusFilter}
+                    onChange={(e) =>
+                      setStatusFilter(e.target.value as 'ALL' | 'APPROVED' | 'PENDING' | 'RETIRED')
+                    }
+                  >
+                    <option value="ALL">ALL</option>
+                    <option value="APPROVED">APPROVED</option>
+                    <option value="PENDING">PENDING</option>
+                    <option value="RETIRED">RETIRED</option>
+                  </Select>
+                )}
+              </Field>
+              <Field id="knowledge-sensitivity-filter" label="Sensitivity">
+                {(props) => (
+                  <Select
+                    {...props}
+                    className="w-auto!"
+                    value={sensitivityFilter}
+                    onChange={(e) =>
+                      setSensitivityFilter(
+                        e.target.value as 'ALL' | 'PUBLIC' | 'INTERNAL' | 'RESTRICTED',
+                      )
+                    }
+                  >
+                    <option value="ALL">ALL</option>
+                    <option value="PUBLIC">PUBLIC</option>
+                    <option value="INTERNAL">INTERNAL</option>
+                    <option value="RESTRICTED">RESTRICTED</option>
+                  </Select>
                 )}
               </Field>
               <span className="text-xs leading-[18px] text-muted-foreground">{approved.length} total</span>
@@ -948,9 +997,11 @@ export function KnowledgePage() {
                 tabIndex={0}
                 className="unified-list grid min-w-0 content-start gap-2"
               >
-                {!itemsError && filteredApproved.length === 0 && (
+                {!itemsError && filteredApproved.length === 0 && !selectedItemId && (
                   <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                    {approved.length === 0 ? 'No approved knowledge yet.' : 'No items match your search.'}
+                    {approved.length === 0 && statusFilter === 'APPROVED' && sensitivityFilter === 'ALL' && !search.trim()
+                      ? 'No approved knowledge yet.'
+                      : 'No items match your filters.'}
                   </div>
                 )}
                 {filteredApproved.map((it) => {
@@ -1075,7 +1126,7 @@ export function KnowledgePage() {
                       >
                         ⧉ Copy ID
                       </Button>
-                      <Button variant="ghost" onClick={() => setSelectedItemId(null)}>
+                      <Button variant="outline" onClick={() => setSelectedItemId(null)}>
                         Close
                       </Button>
                     </div>
@@ -1440,7 +1491,7 @@ export function KnowledgePage() {
       {toast && (
         <div
           role="status"
-          className="fixed right-6 bottom-6 z-[200] rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5 text-xs text-foreground shadow-lg backdrop-blur-md"
+          className="fixed right-6 bottom-6 z-[200] rounded-lg border border-primary/40 bg-card px-3.5 py-2.5 text-xs text-card-foreground shadow-lg"
         >
           {toast}
         </div>

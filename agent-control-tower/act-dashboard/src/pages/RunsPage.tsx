@@ -9,7 +9,7 @@ import { useWebSocketContext } from '../components/Layout';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { StatusBadge } from '../components/StatusBadge';
 import { RuntimeBadge } from '../components/RuntimeBadge';
-import { RunErrorNotice, ErrorNotice } from '../components/ErrorNotice';
+import { ErrorNotice } from '../components/ErrorNotice';
 import { StateNotice } from '../components/StateNotice';
 import { PageHeader } from '../components/layout/PageHeader';
 import { FilterBar } from '../components/layout/FilterBar';
@@ -23,7 +23,7 @@ import { ApprovalModeControl } from '../components/approval/ApprovalModeControl'
 import { ApprovalModeBadge } from '../components/approval/ApprovalModeBadge';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Badge } from '../components/ui/badge';
-import { presentError, type PresentedError } from '../api/errorPresentation';
+import { presentError, presentRunError, humanizeErrorText, type PresentedError } from '../api/errorPresentation';
 import { tokenUsageCell, tokenUsageText } from '../utils/tokenUsage';
 import { stripCliStartupBanner } from '../utils/trajectoryPreview';
 import { runRef, sanitizeTechnicalText } from '../utils/reference';
@@ -355,7 +355,10 @@ export function RunsPage() {
   useEffect(() => {
     if (!expandedRun || !runsLoaded) return;
     if (pendingScrollRunRef.current !== expandedRun) return;
-    const target = document.querySelector(`[data-run-id="${expandedRun}"]`);
+    const escapedRunId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(expandedRun)
+      : expandedRun;
+    const target = document.querySelector(`[data-run-id="${escapedRunId}"]`);
     if (!(target instanceof HTMLElement)) return;
     pendingScrollRunRef.current = null;
     target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
@@ -405,7 +408,7 @@ export function RunsPage() {
     <div className="mx-auto w-full min-w-0 max-w-[1400px] p-4 pb-24 sm:p-6 sm:pb-24">
       <PageHeader
         title="Runs"
-        description="Every run this workspace started: the frozen core it was admitted against, the usage it reported, and the evidence behind each status."
+        description="Every run this workspace started: the runtime it ran on, the usage it reported, and the evidence behind each status."
         actions={
           <Button onClick={() => (showForm ? closeStartForm() : setShowForm(true))}>
             {showForm ? 'Cancel' : '+ Start Run'}
@@ -599,7 +602,7 @@ export function RunsPage() {
                         variant="outline"
                         data-testid={`orca-session-badge-${run.id}`}
                         title={`Orca session ${run.orcaSessionId}`}
-                        className="max-w-full truncate border-primary/30 bg-primary/10 font-mono text-[11px] text-primary"
+                        className="block max-w-full truncate border-primary/30 bg-primary/10 text-left font-mono text-[11px] text-primary"
                       >
                         Orca · {run.orcaSessionId}
                       </Badge>
@@ -668,7 +671,7 @@ export function RunsPage() {
                           <span
                             data-testid={`orca-session-badge-${run.id}`}
                             title={`Orca session ${run.orcaSessionId}`}
-                            className="mt-1 inline-block max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] leading-[16px] text-primary"
+                            className="mt-1 block max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-left font-mono text-[10px] leading-[16px] text-primary"
                           >
                             Orca · {run.orcaSessionId}
                           </span>
@@ -685,8 +688,8 @@ export function RunsPage() {
                       </td>
                       <td className={`${TD_CLASS} whitespace-nowrap text-muted-foreground`} title={run.createdAt}>{formatTimestamp(run.createdAt)}</td>
                       <td className={`${TD_CLASS} whitespace-nowrap tabular-nums text-muted-foreground`}>{getDuration(run)}</td>
-                      <td className={`${TD_CLASS} action-cell`}>
-                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                      <td className={`${TD_CLASS} action-cell whitespace-nowrap`}>
+                        <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
                           <CopyReferenceButton
                             variant="outline"
                             size="xs"
@@ -843,16 +846,31 @@ function RunDetailView({ runId, run, agentName }: { runId: string; run: Pick<Run
                 View transcript
               </Link>
             </div>
-            {run.errorMessage && (
-              <div className="detail-info-item error-detail block space-y-1">
-                <span className="text-muted-foreground">Error</span>
-                <RunErrorNotice
-                  message={run.errorMessage}
-                  surface={run.errorSurface}
-                  code={run.errorCode}
-                />
-              </div>
-            )}
+            {run.errorMessage && (() => {
+              const rawError = run.errorMessage;
+              const humanizedError = humanizeErrorText(rawError);
+              const presentedError = presentRunError(rawError, run.errorSurface, run.errorCode);
+              const trimmedError = rawError.trim();
+              const technicalDetail = humanizedError !== rawError
+                || /^[{[]/.test(trimmedError)
+                || /https?:\/\//i.test(rawError);
+              return (
+                <div className="detail-info-item error-detail block space-y-1">
+                  <span className="text-muted-foreground">Error</span>
+                  {presentedError && (
+                    <ErrorNotice presented={{ ...presentedError, text: humanizedError }} />
+                  )}
+                  {technicalDetail && (
+                    <details className="error-raw text-xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none">Technical details</summary>
+                      <pre className="mt-1 max-h-40 overflow-auto rounded-sm border border-border bg-background p-2 font-mono text-[11px] leading-[16px] whitespace-pre-wrap break-all">
+                        {rawError}
+                      </pre>
+                    </details>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         </Card>
 

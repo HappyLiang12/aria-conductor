@@ -4,6 +4,7 @@ import type { AttentionIssue } from '../utils/errorSignature';
 import { issueCountLabel } from '../utils/errorSignature';
 import type { QueryPhase } from '../utils/queryState';
 import type { PresentedError } from '../api/errorPresentation';
+import { humanizeErrorText } from '../api/errorPresentation';
 import { ErrorNotice } from './ErrorNotice';
 import { StateNotice } from './StateNotice';
 import { QueueSection } from './overview/QueueSection';
@@ -78,11 +79,10 @@ function lastSeenLabel(value: string | null): string | null {
 export function plainErrorSummary(text: string | null | undefined): string {
   const raw = (text ?? '').replace(/\s+/g, ' ').trim();
   if (!raw) return 'Something went wrong.';
-  if (/\bhttp\s*5\d{2}\b|\b5\d{2}\s+(?:bad gateway|service unavailable|gateway timeout)\b|\bbad gateway\b|\bservice unavailable\b|\bgateway time-?out\b|\bupstream\b/i.test(raw)) {
-    return 'The AI service is temporarily unavailable. Try again shortly.';
-  }
-  if (/\btimed?\s?out\b|\btimeout\b|\bdeadline exceeded\b|\betimedout\b/i.test(raw)) {
-    return 'The run timed out before it could finish.';
+  const humanized = humanizeErrorText(raw);
+  if (humanized !== raw) return humanized;
+  if (/\b401\b|\b403\b|\bunauthorized\b|\bforbidden\b|\bcredential\b|\bapi key\b/i.test(raw)) {
+    return 'The AI service rejected the saved credentials.';
   }
   if (/\bterm_[a-z0-9_-]+\b/i.test(raw)) {
     return 'A referenced term could not be found.';
@@ -92,9 +92,6 @@ export function plainErrorSummary(text: string | null | undefined): string {
   }
   if (/\beconnrefused\b|\bconnection refused\b|\bfetch failed\b|\bnetwork error\b|\bunreachable\b|\benotfound\b|\bconnection reset\b/i.test(raw)) {
     return 'The AI service could not be reached. Check that it is running.';
-  }
-  if (/\b401\b|\b403\b|\bunauthorized\b|\bforbidden\b|\bcredential\b|\bapi key\b/i.test(raw)) {
-    return 'The AI service rejected the saved credentials.';
   }
   return raw.length > 200 ? `${raw.slice(0, 197)}...` : raw;
 }

@@ -50,9 +50,9 @@ class MemoryProposalWriter {
     public MemoryFact insertProposal(MemoryFact fact, MemoryAssertion assertion) {
         // saveAndFlush forces the unique index check inside this transaction, so the caller
         // learns about the collision here instead of at an unrelated commit.
-        facts.saveAndFlush(fact);
+        MemoryFact saved = facts.saveAndFlush(fact);
         assertions.save(assertion);
-        return fact;
+        return saved == null ? fact : saved;
     }
 
     /** Re-read the proposal that won the race, in a transaction that can see it. */

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.aria.conductor.aria.dto.ScheduledJobDto;
 import io.aria.conductor.aria.persistence.ScheduledJobEntity;
 import io.aria.conductor.aria.persistence.ScheduledJobRepository;
+import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.ScheduledJob;
 import io.aria.conductor.common.port.SchedulerPort;
 import io.aria.conductor.common.port.WorkflowTriggerPort;
@@ -111,7 +112,7 @@ public class ScheduledJobService {
     @Transactional
     public ScheduledJobDto pause(String id) {
         ScheduledJobEntity entity = jobRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found: " + id));
+                .orElseThrow(() -> notFound(id));
         entity.setStatus("PAUSED");
         entity.setNextFireAt(null);
         entity.setUpdatedAt(Instant.now());
@@ -123,7 +124,7 @@ public class ScheduledJobService {
     @Transactional
     public ScheduledJobDto resume(String id) {
         ScheduledJobEntity entity = jobRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found: " + id));
+                .orElseThrow(() -> notFound(id));
         Instant now = Instant.now();
         // Resolve the next fire BEFORE mutating: a resume that cannot schedule
         // (expired/malformed one-shot, invalid cron) must leave the paused row
@@ -153,7 +154,7 @@ public class ScheduledJobService {
     @Transactional
     public ScheduledJobDto update(String id, ScheduledJobDto input) {
         ScheduledJobEntity entity = jobRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found: " + id));
+                .orElseThrow(() -> notFound(id));
 
         String currentTarget = entity.getTargetType() == null || entity.getTargetType().isBlank()
                 ? TARGET_NOTIFICATION : normalizeTargetType(entity.getTargetType());
@@ -223,9 +224,13 @@ public class ScheduledJobService {
 
     private Map<String, Object> trigger(String id) {
         ScheduledJobEntity entity = jobRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Job not found: " + id));
+                .orElseThrow(() -> notFound(id));
         Instant now = Instant.now();
         entity.setLastFiredAt(now);
+        if ("ONE_SHOT".equalsIgnoreCase(entity.getScheduleType())) {
+            entity.setStatus("COMPLETED");
+            entity.setNextFireAt(null);
+        }
         entity.setUpdatedAt(now);
         jobRepository.save(entity);
 
@@ -402,6 +407,10 @@ public class ScheduledJobService {
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("Workflow inputs must be a valid JSON object");
         }
+    }
+
+    private static ResourceNotFoundException notFound(String id) {
+        return new ResourceNotFoundException("Job not found: " + id);
     }
 
     private static String normalizeTargetType(String raw) {

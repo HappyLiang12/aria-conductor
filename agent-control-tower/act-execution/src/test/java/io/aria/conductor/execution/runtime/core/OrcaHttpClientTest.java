@@ -266,6 +266,25 @@ class OrcaHttpClientTest {
     }
 
     @Test
+    void stopSessionReturnsFalseOnMalformedHttp200Body(WireMockRuntimeInfo wm) {
+        String runId = "run-http-malformed-stop";
+        stubFor(post(urlEqualTo("/api/v1/sessions/" + runId + "/stop")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("not-json")));
+
+        assertThat(client(wm, "").stopSession(runId)).isFalse();
+    }
+
+    @Test
+    void malformedRuntimeBaseUrlMapsToTaskExecutionException(WireMockRuntimeInfo wm) {
+        OrcaHttpClient client = new OrcaHttpClient("http://bad host", "", Duration.ofSeconds(1),
+                Duration.ofMillis(200));
+
+        assertThatThrownBy(client::health)
+                .isInstanceOf(TaskExecutionException.class);
+    }
+
+    @Test
     void non2xxResponseMapsToProviderErrorWithoutLeakingSecrets(WireMockRuntimeInfo wm) {
         stubFor(post(urlEqualTo("/api/v1/sessions")).willReturn(aResponse()
                 .withStatus(500).withHeader("Content-Type", "application/json")

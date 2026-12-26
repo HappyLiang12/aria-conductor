@@ -28,6 +28,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.regex.Pattern;
@@ -45,6 +46,7 @@ public class LocalGitClient {
     private static final Logger log = LoggerFactory.getLogger(LocalGitClient.class);
     private static final int MAX_BRANCH_LENGTH = 64;
     private static final Pattern BRANCH_INVALID_CHARS = Pattern.compile("[^a-zA-Z0-9._\\-]");
+    private static final Pattern REPO_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+$");
     private static final PersonIdent DEFAULT_AUTHOR =
             new PersonIdent("act-knowledge", "act-knowledge@aria-conductor.local");
 
@@ -64,7 +66,45 @@ public class LocalGitClient {
     }
 
     public Path repoPath(String repoName) {
+        validateRepoName(repoName);
         return Paths.get(basePath, repoName + ".git");
+    }
+
+    private static void validateRepoName(String repoName) {
+        if (repoName == null || repoName.isBlank()
+                || ".".equals(repoName) || "..".equals(repoName)
+                || repoName.contains("..")
+                || !REPO_NAME_PATTERN.matcher(repoName).matches()) {
+            throw new IllegalArgumentException("invalid repository name: " + repoName);
+        }
+    }
+
+    private static String validateRelativeFilePath(String filePath) {
+        if (filePath == null || filePath.isBlank()) {
+            throw new IllegalArgumentException("file path is required");
+        }
+        if (filePath.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("file path must use forward slashes: " + filePath);
+        }
+        Path relative;
+        try {
+            relative = Paths.get(filePath);
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException("invalid file path: " + filePath, e);
+        }
+        if (relative.isAbsolute()) {
+            throw new IllegalArgumentException("absolute file path is not allowed: " + filePath);
+        }
+        for (Path segment : relative) {
+            if ("..".equals(segment.toString())) {
+                throw new IllegalArgumentException("file path must not contain '..': " + filePath);
+            }
+        }
+        String normalized = relative.normalize().toString().replace('\\', '/');
+        if (normalized.isEmpty() || ".".equals(normalized)) {
+            throw new IllegalArgumentException("invalid file path: " + filePath);
+        }
+        return normalized;
     }
 
     /**
@@ -124,6 +164,7 @@ public class LocalGitClient {
      */
     public String commit(String repoName, String branch, String filePath, String content, String message) {
         Path path = repoPath(repoName);
+        String safeFilePath = validateRelativeFilePath(filePath);
         try (Repository repo = open(path); ObjectInserter inserter = repo.newObjectInserter()) {
             ObjectId branchTip = repo.resolve("refs/heads/" + branch);
             if (branchTip == null) {
@@ -145,7 +186,7 @@ public class LocalGitClient {
                     tw.setRecursive(true);
                     while (tw.next()) {
                         final String existingPath = tw.getPathString();
-                        if (existingPath.equals(filePath)) {
+                        if (existingPath.equals(safeFilePath)) {
                             continue; // we will replace this entry
                         }
                         final ObjectId existingId = tw.getObjectId(0);
@@ -160,7 +201,7 @@ public class LocalGitClient {
                     }
                 }
                 final ObjectId newBlobId = blobId;
-                editor.add(new DirCacheEditor.PathEdit(filePath) {
+                editor.add(new DirCacheEditor.PathEdit(safeFilePath) {
                     @Override
                     public void apply(DirCacheEntry ent) {
                         ent.setObjectId(newBlobId);
@@ -176,7 +217,7 @@ public class LocalGitClient {
             cb.setParentId(branchTip);
             cb.setAuthor(DEFAULT_AUTHOR);
             cb.setCommitter(DEFAULT_AUTHOR);
-            cb.setMessage(message == null ? "Update " + filePath : message);
+            cb.setMessage(message == null ? "Update " + safeFilePath : message);
             ObjectId commitId = inserter.insert(cb);
             inserter.flush();
 
@@ -190,7 +231,7 @@ public class LocalGitClient {
                 throw new GitOperationException("Branch ref update failed: " + result);
             }
             String sha = commitId.abbreviate(7).name();
-            log.debug("Committed {} to {}#{} as {}", filePath, repoName, branch, sha);
+            log.debug("Committed {} to {}#{} as {}", safeFilePath, repoName, branch, sha);
             return sha;
         } catch (IOException e) {
             throw new GitOperationException("Failed to commit to " + branch, e);
@@ -331,13 +372,14 @@ public class LocalGitClient {
     /** Read a file's contents from main HEAD. Returns null when missing. */
     public String readFile(String repoName, String filePath) {
         Path path = repoPath(repoName);
+        String safeFilePath = validateRelativeFilePath(filePath);
         try (Repository repo = open(path); RevWalk walk = new RevWalk(repo)) {
             ObjectId head = repo.resolve("refs/heads/main");
             if (head == null) {
                 return null;
             }
             RevCommit commit = walk.parseCommit(head);
-            try (TreeWalk tw = TreeWalk.forPath(repo, filePath, commit.getTree())) {
+            try (TreeWalk tw = TreeWalk.forPath(repo, safeFilePath, commit.getTree())) {
                 if (tw == null) return null;
                 byte[] bytes = repo.open(tw.getObjectId(0)).getBytes();
                 return new String(bytes, StandardCharsets.UTF_8);

@@ -109,9 +109,10 @@ public class DecisionLessonService {
         }
         try {
             Optional<UUID> factId = promotionPort.get().promoteVerifiedLesson(lesson);
-            if (factId != null) {
-                factId.ifPresent(id -> lesson.setMemoryFactId(id.toString()));
+            if (factId == null || factId.isEmpty()) {
+                return lesson;
             }
+            lesson.setMemoryFactId(factId.get().toString());
             lesson.setStatus(STATUS_VERIFIED);
             lesson.setUpdatedAt(Instant.now());
             return lessons.save(lesson);

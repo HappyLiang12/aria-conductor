@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
@@ -24,6 +25,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -36,8 +38,9 @@ import java.util.stream.Stream;
 public class FilesystemMirror {
 
     private static final Logger log = LoggerFactory.getLogger(FilesystemMirror.class);
+    private static final Pattern REPO_NAME_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]+$");
 
-    private String mirrorPath;
+    private volatile String mirrorPath;
     private long staleThresholdSeconds;
     private final LocalGitClient gitClient;
     private final Map<String, Instant> lastSyncTimes = new ConcurrentHashMap<>();
@@ -59,6 +62,7 @@ public class FilesystemMirror {
     }
 
     public Path snapshotPath(String repoName) {
+        validateRepoName(repoName);
         return Paths.get(mirrorPath, repoName);
     }
 
@@ -87,10 +91,17 @@ public class FilesystemMirror {
      * file is absent. Never invokes Git.
      */
     public String readFromSnapshot(String repoName, String filePath) {
-        Path file = snapshotPath(repoName).resolve(filePath);
+        Path root = snapshotPath(repoName).toAbsolutePath().normalize();
+        Path file = safeResolve(root, filePath, "snapshot");
         try {
             if (!Files.exists(file)) return null;
-            return Files.readString(file, StandardCharsets.UTF_8);
+            Path realRoot = root.toRealPath();
+            Path realFile = file.toRealPath();
+            if (!realFile.startsWith(realRoot)) {
+                throw new IllegalArgumentException(
+                        "snapshot path escapes the mirror root: " + filePath);
+            }
+            return Files.readString(realFile, StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new LocalGitClient.GitOperationException("Failed to read snapshot " + filePath, e);
         }
@@ -140,32 +151,83 @@ public class FilesystemMirror {
                 }
             }
             for (Map.Entry<String, byte[]> e : files.entrySet()) {
-                Path out = target.resolve(e.getKey());
+                Path out = safeResolve(target.toAbsolutePath().normalize(), e.getKey(), "snapshot");
                 Files.createDirectories(out.getParent() == null ? target : out.getParent());
                 Files.write(out, e.getValue());
             }
         }
     }
 
-    private void atomicSwap(Path working, Path snapshot) throws IOException {
+    void atomicSwap(Path working, Path snapshot) throws IOException {
         Path parent = snapshot.getParent();
         if (parent != null) {
             Files.createDirectories(parent);
         }
+        Path backup = null;
         if (Files.exists(snapshot)) {
-            Path backup = Paths.get(snapshot.toString() + ".bak-" + System.nanoTime());
+            backup = Paths.get(snapshot.toString() + ".bak-" + System.nanoTime());
             try {
                 Files.move(snapshot, backup, StandardCopyOption.ATOMIC_MOVE);
             } catch (IOException atomicFailed) {
                 Files.move(snapshot, backup);
             }
-            cleanupQuietly(backup);
         }
         try {
-            Files.move(working, snapshot, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException atomicFailed) {
-            Files.move(working, snapshot);
+            try {
+                Files.move(working, snapshot, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException atomicFailed) {
+                Files.move(working, snapshot);
+            }
+        } catch (IOException swapFailed) {
+            if (backup != null && Files.exists(backup)) {
+                cleanupQuietly(snapshot);
+                try {
+                    Files.move(backup, snapshot);
+                } catch (IOException restoreFailed) {
+                    swapFailed.addSuppressed(restoreFailed);
+                }
+            }
+            throw swapFailed;
         }
+        cleanupQuietly(backup);
+    }
+
+    private static void validateRepoName(String repoName) {
+        if (repoName == null || repoName.isBlank()
+                || ".".equals(repoName) || "..".equals(repoName)
+                || repoName.contains("..")
+                || !REPO_NAME_PATTERN.matcher(repoName).matches()) {
+            throw new IllegalArgumentException("invalid repository name: " + repoName);
+        }
+    }
+
+    private static Path safeResolve(Path root, String filePath, String label) {
+        if (filePath == null || filePath.isBlank()) {
+            throw new IllegalArgumentException(label + " file path is required");
+        }
+        if (filePath.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException(label + " file path must use forward slashes: " + filePath);
+        }
+        Path relative;
+        try {
+            relative = Paths.get(filePath);
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException(label + " file path is invalid: " + filePath, e);
+        }
+        if (relative.isAbsolute()) {
+            throw new IllegalArgumentException(label + " file path must be relative: " + filePath);
+        }
+        for (Path segment : relative) {
+            if ("..".equals(segment.toString())) {
+                throw new IllegalArgumentException(label + " file path must not contain '..': " + filePath);
+            }
+        }
+        Path resolved = root.resolve(relative).normalize();
+        if (!resolved.startsWith(root)) {
+            throw new IllegalArgumentException(
+                    label + " file path escapes the mirror root: " + filePath);
+        }
+        return resolved;
     }
 
     private static void cleanupQuietly(Path path) {

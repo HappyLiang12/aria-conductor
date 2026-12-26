@@ -104,6 +104,11 @@ class MemoryCommandServiceTest {
     void setUp() {
         command = new MemoryCommandService(entities, facts, relations, links, assertions, guard, proposalWriter,
                 new MemoryCurrentValueSlot(entities), events);
+        lenient().when(entities.save(any(MemoryEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(entities.saveAndFlush(any(MemoryEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(facts.save(any(MemoryFact.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(facts.saveAndFlush(any(MemoryFact.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(relations.save(any(MemoryRelation.class))).thenAnswer(inv -> inv.getArgument(0));
         // The real writer persists the proposal in its own transaction; here it is delegated
         // so the tests can still assert exactly how many rows were written.
         lenient().when(proposalWriter.insertProposal(any(MemoryFact.class), any(MemoryAssertion.class)))
@@ -1831,6 +1836,60 @@ class MemoryCommandServiceTest {
                 .allSatisfy(method -> assertThat(method.isAnnotationPresent(Transactional.class))
                         .as("%s must run in one transaction", method.getName())
                         .isTrue());
+    }
+
+    // ---------------------------------------------------------------- timestamps
+
+    @Test
+    void createEntityStampsCreatedAtAndUpdatedAtBeforeReturning() {
+        MemoryEntity created = command.createEntity(
+                new CreateEntityCommand("PERSON", "person:stamped", "Stamped", Sensitivity.INTERNAL),
+                OPERATOR);
+
+        assertThat(created.getCreatedAt()).isNotNull();
+        assertThat(created.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    void addFactStampsCreatedAtAndUpdatedAtBeforeReturning() {
+        UUID entityId = id("person-stamped");
+        when(entities.findById(entityId)).thenReturn(Optional.of(entity(entityId)));
+        when(facts.findByEntityIdAndStatusAndValidToIsNullOrderByUpdatedAtDesc(entityId, FactStatus.ACTIVE))
+                .thenReturn(List.of());
+
+        MemoryFact fact = command.addFact(entityId,
+                new AddFactCommand("timezone", "UTC", "STRING", Sensitivity.INTERNAL, null), OPERATOR);
+
+        assertThat(fact.getCreatedAt()).isNotNull();
+        assertThat(fact.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    void supersedeFactStampsCreatedAtAndUpdatedAtOnTheFreshRow() {
+        UUID entityId = id("person-stamped");
+        MemoryFact old = currentFact(id("f-stamped"), entityId, "timezone", "UTC", 3);
+        when(facts.findById(old.getId())).thenReturn(Optional.of(old));
+        when(entities.findById(entityId)).thenReturn(Optional.of(entity(entityId)));
+
+        MemoryFact fresh = command.supersedeFact(old.getId(),
+                new SupersedeFactCommand("Asia/Hong_Kong", 3, "run-9"), OPERATOR);
+
+        assertThat(fresh.getCreatedAt()).isNotNull();
+        assertThat(fresh.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    void addRelationStampsCreatedAtAndUpdatedAtBeforeReturning() {
+        UUID from = id("operator");
+        UUID to = id("conductor");
+        when(entities.findById(from)).thenReturn(Optional.of(entity(from)));
+        when(entities.findById(to)).thenReturn(Optional.of(entity(to)));
+
+        MemoryRelation relation = command.addRelation(
+                new AddRelationCommand(from, "OWNS", to, Sensitivity.INTERNAL, null), OPERATOR);
+
+        assertThat(relation.getCreatedAt()).isNotNull();
+        assertThat(relation.getUpdatedAt()).isNotNull();
     }
 
     // ---------------------------------------------------------------- fixtures

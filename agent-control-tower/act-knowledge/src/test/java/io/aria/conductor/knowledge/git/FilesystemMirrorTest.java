@@ -4,10 +4,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class FilesystemMirrorTest {
 
@@ -121,5 +124,42 @@ class FilesystemMirrorTest {
         Instant after = Instant.now().plusSeconds(1);
         FilesystemMirror.MirrorStatus s = mirror.getStatus("skills");
         assertThat(s.lastSyncAt()).isAfter(before).isBefore(after);
+    }
+
+    @Test
+    void sync_rejectsPathTraversalRepositoryNames() {
+        assertThatThrownBy(() -> mirror.sync("../outside"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> mirror.sync("a/b"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> mirror.sync(" "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> mirror.snapshotPath(".."))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void readFromSnapshot_rejectsPathTraversalAndAbsolutePaths() {
+        git.initRepo("skills");
+        mirror.sync("skills");
+
+        assertThatThrownBy(() -> mirror.readFromSnapshot("skills", "../secret.txt"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> mirror.readFromSnapshot("skills", "/etc/passwd"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void atomicSwap_restoresBackupWhenSwapFails() throws Exception {
+        Path snapshot = tmp.resolve("snapshot");
+        Files.createDirectories(snapshot);
+        Files.writeString(snapshot.resolve("old.md"), "old");
+        Path missingWorking = tmp.resolve("missing-working");
+
+        assertThatThrownBy(() -> mirror.atomicSwap(missingWorking, snapshot))
+                .isInstanceOf(IOException.class);
+
+        assertThat(snapshot.resolve("old.md")).exists();
+        assertThat(Files.readString(snapshot.resolve("old.md"))).isEqualTo("old");
     }
 }

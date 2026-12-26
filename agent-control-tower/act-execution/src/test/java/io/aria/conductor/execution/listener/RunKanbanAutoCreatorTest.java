@@ -326,6 +326,44 @@ class RunKanbanAutoCreatorTest {
     }
 
     @Test
+    void onRunCompleted_failedRunCopiesRedactedErrorOntoReviewCard() {
+        KanbanItem activeItem = kanbanItem("item-active", KanbanStatus.IN_PROGRESS);
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of(activeItem));
+
+        creator.onRunCompleted(new RunCompletedEvent(this, runId, agentId, RunStatus.FAILED, null,
+                "core failed with key sk-supersecret-1234567890"));
+
+        assertThat(activeItem.getLastError())
+                .isNotBlank()
+                .doesNotContain("sk-supersecret-1234567890")
+                .contains("[REDACTED]");
+        verify(kanbanService).transition("item-active", KanbanStatus.REVIEW);
+    }
+
+    @Test
+    void onRunCompleted_completedRunClearsLastError() {
+        KanbanItem activeItem = kanbanItem("item-active", KanbanStatus.IN_PROGRESS);
+        activeItem.setLastError("previous failure");
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of(activeItem));
+
+        creator.onRunCompleted(new RunCompletedEvent(this, runId, agentId, RunStatus.COMPLETED));
+
+        assertThat(activeItem.getLastError()).isNull();
+        verify(kanbanService).transition("item-active", KanbanStatus.REVIEW);
+    }
+
+    @Test
+    void onRunCompleted_failedRunTruncatesLongErrorTo500Chars() {
+        KanbanItem activeItem = kanbanItem("item-active", KanbanStatus.IN_PROGRESS);
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of(activeItem));
+
+        creator.onRunCompleted(new RunCompletedEvent(this, runId, agentId, RunStatus.FAILED,
+                null, "x".repeat(800)));
+
+        assertThat(activeItem.getLastError()).hasSize(500);
+    }
+
+    @Test
     void onRunCompleted_repositoryFailure_isSwallowed() {
         when(kanbanRepository.findByLinkedRunId(runId.toString()))
                 .thenThrow(new IllegalStateException("db down"));

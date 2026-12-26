@@ -302,4 +302,40 @@ class ScheduledJobServiceTest {
         verify(jobRepository, never()).save(any());
         verify(schedulerPort, never()).resume(any());
     }
+
+    @Test
+    void onFire_oneShotTransitionsToCompletedAndClearsNextFireAt() {
+        ScheduledJobEntity entity = new ScheduledJobEntity();
+        entity.setId("one-shot-1");
+        entity.setStatus("ACTIVE");
+        entity.setScheduleType("ONE_SHOT");
+        entity.setScheduleExpression("2027-01-01T09:00:00Z");
+        entity.setNextFireAt(Instant.parse("2027-01-01T09:00:00Z"));
+        entity.setCategory("REMINDER");
+        entity.setNotificationTitle("Done");
+        when(jobRepository.findById("one-shot-1")).thenReturn(Optional.of(entity));
+        when(jobRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        scheduledJobService.onFire("one-shot-1");
+
+        assertThat(entity.getStatus()).isEqualTo("COMPLETED");
+        assertThat(entity.getNextFireAt()).isNull();
+        assertThat(entity.getLastFiredAt()).isNotNull();
+    }
+
+    @Test
+    void missingJobIdThrowsResourceNotFoundException() {
+        when(jobRepository.findById("missing")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> scheduledJobService.onFire("missing"))
+                .isInstanceOf(io.aria.conductor.common.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> scheduledJobService.pause("missing"))
+                .isInstanceOf(io.aria.conductor.common.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> scheduledJobService.resume("missing"))
+                .isInstanceOf(io.aria.conductor.common.exception.ResourceNotFoundException.class);
+        assertThatThrownBy(() -> scheduledJobService.update("missing",
+                new ScheduledJobDto(null, null, null, "x", null, null, null, null,
+                        null, null, null, null)))
+                .isInstanceOf(io.aria.conductor.common.exception.ResourceNotFoundException.class);
+    }
 }

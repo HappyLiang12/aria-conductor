@@ -8,6 +8,7 @@ import io.aria.conductor.common.model.LlmProvider;
 import io.aria.conductor.common.model.LlmProviderType;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
 import io.aria.conductor.agent.service.SystemConfigService;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import lombok.extern.slf4j.Slf4j;
 
 import java.net.URI;
@@ -18,11 +19,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 @Slf4j
 public class DefaultLlmClient implements LlmClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(30);
+    private static final int MAX_LOGGED_BODY_CHARS = 500;
 
     private final HttpClient httpClient;
     private final LlmProperties properties;
@@ -46,18 +49,27 @@ public class DefaultLlmClient implements LlmClient {
     private ResolvedProvider resolveProvider() {
         try {
             LlmProvider active = providerRepository.findByActiveTrue().orElse(null);
-            if (active != null) {
-                String url = active.getBaseUrl() + (active.getBaseUrl().endsWith("/") ? "" : "/") + "chat/completions";
+            if (active != null && active.getBaseUrl() != null && !active.getBaseUrl().isBlank()) {
+                String url = completionsUrl(active.getBaseUrl());
                 return new ResolvedProvider(active.getType(), active.getApiKey(), active.getDefaultModel(), active.getDefaultMaxTokens(), url);
             }
         } catch (Exception e) {
             log.warn("Failed to check active LLM provider, falling back to YAML config", e);
         }
-        String url = properties.getBaseUrl() + (properties.getBaseUrl().endsWith("/") ? "" : "/") + "chat/completions";
+        String baseUrl = properties.getBaseUrl();
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new IllegalStateException("LLM base URL is not configured");
+        }
+        String url = completionsUrl(baseUrl);
         // Infer auth style from base URL: Azure uses the "api-key" header, everything else uses Bearer.
-        LlmProviderType fallbackType = properties.getBaseUrl() != null && properties.getBaseUrl().toLowerCase().contains("azure")
+        LlmProviderType fallbackType = baseUrl.toLowerCase(Locale.ROOT).contains("azure")
                 ? LlmProviderType.AZURE : LlmProviderType.OPENAI;
         return new ResolvedProvider(fallbackType, properties.getApiKey(), properties.getModel(), properties.getMaxTokens(), url);
+    }
+
+    private static String completionsUrl(String baseUrl) {
+        String trimmed = baseUrl.trim();
+        return trimmed + (trimmed.endsWith("/") ? "" : "/") + "chat/completions";
     }
 
     @Override
@@ -92,8 +104,9 @@ public class DefaultLlmClient implements LlmClient {
 
             int statusCode = httpResponse.statusCode();
             if (statusCode >= 400) {
-                log.error("LLM request failed with status {}: {}", statusCode, httpResponse.body());
-                throw new LlmHttpException(statusCode, httpResponse.body());
+                String safeBody = redactAndCap(httpResponse.body());
+                log.error("LLM request failed with status {}: {}", statusCode, safeBody);
+                throw new LlmHttpException(statusCode, safeBody);
             }
 
             LlmResponse response = parseResponse(httpResponse.body());
@@ -104,10 +117,21 @@ public class DefaultLlmClient implements LlmClient {
             return response;
         } catch (LlmHttpException e) {
             throw e; // ponytail: let decorator handle HTTP errors
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.error("LLM request interrupted");
+            throw new RuntimeException("LLM request interrupted", e);
         } catch (Exception e) {
             log.error("LLM request failed", e);
             throw new RuntimeException("LLM request failed: " + e.getMessage(), e);
         }
+    }
+
+    private static String redactAndCap(String body) {
+        String redacted = CredentialRedactor.redact(body == null ? "" : body);
+        return redacted.length() > MAX_LOGGED_BODY_CHARS
+                ? redacted.substring(0, MAX_LOGGED_BODY_CHARS) + "..."
+                : redacted;
     }
 
     private String buildRequestBody(LlmRequest request, String model, int maxTokens) {

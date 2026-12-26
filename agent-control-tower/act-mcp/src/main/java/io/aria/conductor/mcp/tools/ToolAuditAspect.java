@@ -1,5 +1,6 @@
 package io.aria.conductor.mcp.tools;
 
+import io.aria.conductor.execution.security.CredentialRedactor;
 import lombok.extern.slf4j.Slf4j;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
@@ -10,6 +11,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -35,6 +37,9 @@ public class ToolAuditAspect {
     private static final Set<String> SENSITIVE_PARAMETER_NAMES = Set.of(
             "apikey", "api_key", "token", "secret", "pat", "password", "credential", "authorization");
 
+    private static final List<String> SENSITIVE_PARAMETER_SUBSTRINGS = List.of(
+            "token", "secret", "key", "password", "auth");
+
     /** Fail-closed rendering when parameter names cannot be resolved. */
     private static final String ARGS_HIDDEN = "[args hidden: parameter names unavailable]";
 
@@ -49,7 +54,7 @@ public class ToolAuditAspect {
     public Object audit(ProceedingJoinPoint joinPoint, Tool tool) throws Throwable {
         long start = System.nanoTime();
         String toolName = tool.name();
-        String args = renderArgs(joinPoint, toolName);
+        String args = CredentialRedactor.redact(renderArgs(joinPoint, toolName));
         try {
             Object result = joinPoint.proceed();
             log.info("MCP tool '{}' args={} durationMs={} outcome=ok", toolName, args,
@@ -57,7 +62,8 @@ public class ToolAuditAspect {
             return result;
         } catch (Throwable t) {
             log.warn("MCP tool '{}' args={} durationMs={} outcome=error error={}", toolName, args,
-                    (System.nanoTime() - start) / 1_000_000, t.getMessage());
+                    (System.nanoTime() - start) / 1_000_000,
+                    CredentialRedactor.redact(t.getMessage()));
             throw t;
         }
     }
@@ -103,7 +109,19 @@ public class ToolAuditAspect {
     }
 
     private static boolean isSensitive(String parameterName) {
-        return parameterName != null
-                && SENSITIVE_PARAMETER_NAMES.contains(parameterName.toLowerCase(Locale.ROOT));
+        if (parameterName == null) {
+            return false;
+        }
+        String normalized = parameterName.toLowerCase(Locale.ROOT)
+                .replace("_", "").replace("-", "");
+        if (SENSITIVE_PARAMETER_NAMES.contains(normalized)) {
+            return true;
+        }
+        for (String sensitive : SENSITIVE_PARAMETER_SUBSTRINGS) {
+            if (normalized.contains(sensitive)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

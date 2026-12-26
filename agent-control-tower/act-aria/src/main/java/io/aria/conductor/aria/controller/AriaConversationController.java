@@ -277,7 +277,8 @@ public class AriaConversationController {
         // Find the most recent run that has a non-null conversationId
         Run latest = allRuns.stream()
                 .filter(r -> r.getConversationId() != null && !r.getConversationId().isBlank())
-                .max(Comparator.comparing(Run::getCreatedAt))
+                .max(Comparator.comparing(Run::getCreatedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
                 .orElse(null);
 
         if (latest == null) {

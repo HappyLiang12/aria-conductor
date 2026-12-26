@@ -4,6 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.aria.conductor.common.security.OutboundUrlGuard;
+import io.aria.conductor.execution.security.CredentialRedactor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -15,6 +18,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -36,12 +40,20 @@ public class RemoteMcpClient {
     private final ObjectMapper mapper = new ObjectMapper();
     private final AtomicLong requestIds = new AtomicLong();
 
+    @Value("${aria.security.allow-loopback-urls:true}")
+    private boolean allowLoopbackUrls = true;
+
     public RemoteMcpClient() {
         this(HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build());
     }
 
     public RemoteMcpClient(HttpClient http) {
         this.http = http;
+    }
+
+    public RemoteMcpClient(HttpClient http, boolean allowLoopbackUrls) {
+        this.http = http;
+        this.allowLoopbackUrls = allowLoopbackUrls;
     }
 
     public RemoteMcpSession initialize(String endpointUrl, String authHeaderName, String authSecret) {
@@ -125,7 +137,8 @@ public class RemoteMcpClient {
         if (endpointUrl == null || endpointUrl.isBlank()) {
             throw new IllegalArgumentException("remote MCP endpoint is required");
         }
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(endpointUrl))
+        URI endpoint = OutboundUrlGuard.validate(endpointUrl, allowLoopbackUrls);
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
@@ -159,7 +172,7 @@ public class RemoteMcpClient {
             return mapper.createObjectNode();
         }
         String trimmed = body.trim();
-        if (contentType.toLowerCase().contains("text/event-stream")
+        if (contentType.toLowerCase(Locale.ROOT).contains("text/event-stream")
                 || trimmed.startsWith("event:") || trimmed.startsWith("data:")) {
             return parseSse(trimmed, requestId);
         }
@@ -224,7 +237,8 @@ public class RemoteMcpClient {
         if (body == null || body.isBlank()) {
             return "<empty body>";
         }
-        return body.length() <= 500 ? body : body.substring(0, 500) + "...";
+        String redacted = CredentialRedactor.redact(body);
+        return redacted.length() <= 500 ? redacted : redacted.substring(0, 500) + "...";
     }
 
     private record JsonRpcResponse(String sessionId, JsonNode result) {

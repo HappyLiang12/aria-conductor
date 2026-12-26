@@ -12,6 +12,7 @@ import io.aria.conductor.execution.kanban.KanbanPriority;
 import io.aria.conductor.execution.kanban.KanbanRepository;
 import io.aria.conductor.execution.kanban.KanbanService;
 import io.aria.conductor.execution.kanban.KanbanStatus;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
@@ -67,6 +68,8 @@ import java.util.concurrent.Executor;
 @Slf4j
 @Component
 public class RunKanbanAutoCreator {
+
+    private static final int MAX_LAST_ERROR_CHARS = 500;
 
     private final KanbanService kanbanService;
     private final KanbanRepository kanbanRepository;
@@ -220,10 +223,17 @@ public class RunKanbanAutoCreator {
             case FAILED -> KanbanStatus.REVIEW;
             default -> KanbanStatus.REVIEW;
         };
+        String lastError = event.getStatus() == RunStatus.FAILED
+                ? failureMessage(event) : null;
         List<KanbanItem> items = kanbanRepository.findByLinkedRunId(event.getRunId().toString());
         for (KanbanItem item : items) {
             if (item.getStatus() != KanbanStatus.DONE
                     && item.getStatus() != KanbanStatus.CANCELLED) {
+                if (event.getStatus() == RunStatus.FAILED) {
+                    item.setLastError(lastError);
+                } else if (event.getStatus() == RunStatus.COMPLETED) {
+                    item.setLastError(null);
+                }
                 // A card that never left TODO — created before the IN_PROGRESS
                 // birth, or by a path that skipped the start signal — must still
                 // settle: TODO -> REVIEW is not a legal direct move, so the card
@@ -238,5 +248,20 @@ public class RunKanbanAutoCreator {
                         item.getId(), targetStatus, event.getRunId());
             }
         }
+    }
+
+    private String failureMessage(RunCompletedEvent event) {
+        String message = event.getErrorMessage();
+        if (message == null || message.isBlank()) {
+            message = runRepository.findById(event.getRunId())
+                    .map(Run::getErrorMessage)
+                    .orElse(null);
+        }
+        if (message == null || message.isBlank()) {
+            return null;
+        }
+        String redacted = CredentialRedactor.redact(message);
+        return redacted.length() > MAX_LAST_ERROR_CHARS
+                ? redacted.substring(0, MAX_LAST_ERROR_CHARS) : redacted;
     }
 }

@@ -135,7 +135,7 @@ public class OrcaHttpClient implements AutoCloseable {
             JsonNode node = MAPPER.readTree(response.body());
             return !node.has("stopped") || node.path("stopped").asBoolean(true);
         } catch (IOException e) {
-            return true;
+            return false;
         }
     }
 
@@ -406,9 +406,15 @@ public class OrcaHttpClient implements AutoCloseable {
     }
 
     private HttpResponse<String> send(String method, String path, String body, Duration timeout) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(baseUrl + path))
-                .timeout(timeout)
-                .header("Accept", "application/json");
+        HttpRequest.Builder builder;
+        try {
+            builder = HttpRequest.newBuilder(URI.create(baseUrl + path))
+                    .timeout(timeout)
+                    .header("Accept", "application/json");
+        } catch (IllegalArgumentException e) {
+            throw new TaskExecutionException(TaskExecutionException.Cause.PROVIDER_ERROR,
+                    "Orca runtime URL is invalid for " + method + " " + path);
+        }
         if (!bridgeToken.isEmpty()) {
             builder.header("Authorization", "Bearer " + bridgeToken);
         }

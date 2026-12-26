@@ -14,15 +14,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Records a verified decision lesson as governed memory: one fact on the
- * {@code person:operator} entity and, when the lesson names a workflow, one on
- * the {@code workflow:<domain>} entity. Writes are operator writes, so they land
- * ACTIVE and are recallable immediately.
+ * Records a verified decision lesson as governed memory: one canonical fact on
+ * {@code workflow:<domain>} when the lesson names a domain, otherwise on
+ * {@code person:operator}. Writes are operator writes, so they land ACTIVE and
+ * are recallable immediately.
  *
- * <p>The method is intentionally not transactional across its two writes. Each
- * {@link MemoryCommandService#addFactByKey} call owns its transaction, so a store
- * failure rolls back only that write and can surface as {@link Optional#empty()}
- * instead of poisoning the caller's transaction.
+ * <p>The write is intentionally not transactional across entity creation and the
+ * fact: {@link MemoryCommandService#addFactByKey} owns its transaction, so a store
+ * failure rolls back the write and surfaces as {@link Optional#empty()} instead of
+ * poisoning the caller's transaction.
  */
 @Slf4j
 @Component
@@ -53,14 +53,11 @@ public class LessonMemoryPromotionAdapter implements LessonMemoryPromotionPort {
         MemoryActor actor = new MemoryActor(MemoryActorType.OPERATOR, "operator");
         AddFactCommand command = new AddFactCommand(factKey, rule, "STRING", Sensitivity.INTERNAL, sourceRef);
 
-        // The two writes are independent: a RETIRED/MERGED operator entity (live F2)
-        // must not prevent the workflow-domain fact, and vice versa.
-        Optional<UUID> operatorFact = write(OPERATOR_KIND, OPERATOR_KEY, command, actor, lesson.getId());
         String domain = domain(lesson);
-        Optional<UUID> workflowFact = domain == null
-                ? Optional.empty()
-                : write(WORKFLOW_KIND, "workflow:" + domain, command, actor, lesson.getId());
-        return workflowFact.or(() -> operatorFact);
+        if (domain != null) {
+            return write(WORKFLOW_KIND, "workflow:" + domain, command, actor, lesson.getId());
+        }
+        return write(OPERATOR_KIND, OPERATOR_KEY, command, actor, lesson.getId());
     }
 
     /** One operator write; a store refusal is logged and yields empty, never throws. */

@@ -42,7 +42,10 @@ public class SandboxExecutor {
      * Effective timeout in seconds. Defaults to {@link #TIMEOUT_SECONDS}
      * but can be overridden by tests via {@link #setTimeoutSeconds(int)}.
      */
-    private int timeoutSeconds = TIMEOUT_SECONDS;
+    private volatile int timeoutSeconds = TIMEOUT_SECONDS;
+
+    private static final java.util.Set<String> BLOCKED_INPUT_KEYS = java.util.Set.of(
+            "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS", "PYTHONPATH");
 
     /** Override the wall-clock timeout (visible for tests). */
     public void setTimeoutSeconds(int seconds) {
@@ -61,6 +64,7 @@ public class SandboxExecutor {
         Map<String, String> env = inputs != null ? inputs : Map.of();
 
         Path script = null;
+        Process process = null;
         long start = System.currentTimeMillis();
         try {
             script = writeScript(scriptContent, language);
@@ -68,10 +72,10 @@ public class SandboxExecutor {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.environment().clear();
             copySafeEnvironment(pb.environment());
-            pb.environment().putAll(env);
+            putSafeInputs(pb.environment(), env);
             pb.redirectErrorStream(false);
 
-            Process process = pb.start();
+            process = pb.start();
 
             ByteArrayOutputStream stdout = new ByteArrayOutputStream();
             ByteArrayOutputStream stderr = new ByteArrayOutputStream();
@@ -101,6 +105,9 @@ public class SandboxExecutor {
                     false);
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
             long elapsed = System.currentTimeMillis() - start;
             log.warn("Sandbox execution failed: {}", e.toString());
             return new SandboxResult(-1, "", e.getMessage() == null ? "" : e.getMessage(),
@@ -110,6 +117,9 @@ public class SandboxExecutor {
             return new SandboxResult(-1, "", e.getMessage() == null ? "" : e.getMessage(),
                     elapsed, false);
         } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
             if (script != null) {
                 try {
                     Files.deleteIfExists(script);
@@ -117,6 +127,19 @@ public class SandboxExecutor {
                     // best-effort cleanup
                 }
             }
+        }
+    }
+
+    private static void putSafeInputs(Map<String, String> target, Map<String, String> inputs) {
+        for (Map.Entry<String, String> entry : inputs.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || key.isBlank() || entry.getValue() == null) {
+                continue;
+            }
+            if (BLOCKED_INPUT_KEYS.contains(key.toUpperCase(Locale.ROOT))) {
+                continue;
+            }
+            target.put(key, entry.getValue());
         }
     }
 

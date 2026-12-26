@@ -43,6 +43,10 @@ public class ZombieRunReaper {
 
         for (Run run : running) {
             Instant lastActivity = run.getUpdatedAt() != null ? run.getUpdatedAt() : run.getCreatedAt();
+            if (lastActivity == null) {
+                log.warn("Skipping zombie check for run {}: no activity timestamp", run.getId());
+                continue;
+            }
             if (lastActivity.isBefore(cutoff) && !agentLoopEngine.hasActiveContext(run.getId())) {
                 reapZombie(run, lastActivity);
             }

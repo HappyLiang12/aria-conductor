@@ -100,8 +100,8 @@ aria:
   # legacy core processes and shares no workspace disk with orca-runtime.
   orca:
     endpoint: ${ARIA_ORCA_ENDPOINT:http://localhost:19478}
-    mcp-url: ${ARIA_ORCA_MCP_URL:}
-    api-url: ${ARIA_ORCA_API_URL:}
+    mcp-url: ${ARIA_ORCA_MCP_URL:http://127.0.0.1:${server.port:8080}/mcp}
+    api-url: ${ARIA_ORCA_API_URL:http://127.0.0.1:${server.port:8080}}
     bridge-token: ${ORCA_BRIDGE_TOKEN:}
     persistent-folder: ${ARIA_ORCA_PERSISTENT_FOLDER:}
     health-timeout: ${ARIA_ORCA_HEALTH_TIMEOUT:2s}

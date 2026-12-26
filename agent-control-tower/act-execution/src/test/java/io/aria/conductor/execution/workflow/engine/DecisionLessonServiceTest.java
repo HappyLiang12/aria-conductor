@@ -189,6 +189,18 @@ class DecisionLessonServiceTest {
     }
 
     @Test
+    void recordFromDecisionStaysCandidateWhenPromotionReturnsEmpty() {
+        when(lessons.findByDomainOrderByHitCountDesc("homelab-uat")).thenReturn(List.of());
+        when(promotionPort.promoteVerifiedLesson(any())).thenReturn(Optional.empty());
+
+        DecisionLesson lesson = service.recordFromDecision(UUID.randomUUID(), null,
+                "homelab-uat", "REJECTED", "Keep the rule");
+
+        assertThat(lesson.getStatus()).isEqualTo(DecisionLessonService.STATUS_CANDIDATE);
+        assertThat(lesson.getMemoryFactId()).isNull();
+    }
+
+    @Test
     void verifySetsVerifiedAndPromotesTheLessonToMemory() {
         DecisionLesson lesson = lessonWithId("l-1", DecisionLessonService.STATUS_CANDIDATE);
         UUID factId = UUID.randomUUID();

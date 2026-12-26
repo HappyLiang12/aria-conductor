@@ -4,8 +4,12 @@ import io.aria.conductor.agent.dto.LlmProviderRequest;
 import io.aria.conductor.agent.dto.LlmProviderResponse;
 import io.aria.conductor.common.exception.ResourceNotFoundException;
 import io.aria.conductor.common.model.LlmProvider;
+import io.aria.conductor.common.model.LlmProviderType;
 import io.aria.conductor.common.security.OutboundUrlGuard;
 import io.aria.conductor.agent.repository.LlmProviderRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -35,6 +39,7 @@ public class LlmProviderService {
 
     private final LlmProviderRepository providerRepository;
     private final HttpClient httpClient;
+    private final ObjectMapper objectMapper;
     @Value("${aria.security.allow-loopback-urls:true}")
     private boolean allowLoopbackUrls = true;
 
@@ -43,6 +48,7 @@ public class LlmProviderService {
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+        this.objectMapper = new ObjectMapper();
     }
 
     @Transactional
@@ -140,32 +146,40 @@ public class LlmProviderService {
 
         try {
             String baseUrl = provider.getBaseUrl();
-            if (baseUrl == null) {
+            if (baseUrl == null || baseUrl.isBlank()) {
                 log.warn("LLM provider connection test failed: id={}, baseUrl is missing", id);
                 return false;
             }
+            LlmProviderType type = provider.getType();
+            if (type == null) {
+                log.warn("LLM provider connection test failed: id={}, type is missing", id);
+                return false;
+            }
+            String apiKey = provider.getApiKey();
+            if (apiKey == null || apiKey.isBlank()) {
+                log.warn("LLM provider connection test failed: id={}, apiKey is missing", id);
+                return false;
+            }
+            baseUrl = baseUrl.trim();
             if (baseUrl.endsWith("/")) {
                 baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
             }
 
             String url = baseUrl + "/chat/completions";
             OutboundUrlGuard.validate(url, allowLoopbackUrls);
-            String apiKey = provider.getApiKey();
-            String authHeader = provider.getType().name().equals("AZURE") ? "api-key" : "Authorization";
+            boolean azure = type == LlmProviderType.AZURE;
+            String authHeader = azure ? "api-key" : "Authorization";
 
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
+            ObjectNode body = objectMapper.createObjectNode();
             body.put("model", provider.getDefaultModel());
             body.put("max_tokens", 5);
-            com.fasterxml.jackson.databind.node.ArrayNode messages = body.putArray("messages");
-            com.fasterxml.jackson.databind.node.ObjectNode msg = messages.addObject();
+            ArrayNode messages = body.putArray("messages");
+            ObjectNode msg = messages.addObject();
             msg.put("role", "user");
             msg.put("content", "Hi");
-            String jsonBody = mapper.writeValueAsString(body);
+            String jsonBody = objectMapper.writeValueAsString(body);
 
-            String headerValue = provider.getType().name().equals("AZURE")
-                    ? apiKey
-                    : "Bearer " + apiKey;
+            String headerValue = azure ? apiKey : "Bearer " + apiKey;
 
             java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(url))

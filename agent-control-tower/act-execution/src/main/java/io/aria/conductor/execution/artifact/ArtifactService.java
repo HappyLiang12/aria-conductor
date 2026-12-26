@@ -31,6 +31,7 @@ public class ArtifactService {
     private static final String INLINE_URI_PREFIX = "inline:";
     private static final String FILES_DIRECTORY = "files";
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
+    private static final long MAX_SLICE_BYTES = 16L * 1024 * 1024;
 
     private final WorkflowArtifactRepository repository;
     private final Path rootDirectory;
@@ -101,19 +102,25 @@ public class ArtifactService {
             Files.createDirectories(destination.getParent());
             Files.write(destination, bytes);
         } catch (IOException e) {
+            deleteQuietly(destination);
             throw new ArtifactAccessException("could not store artifact file " + relativeUri, e);
         }
-        return repository.save(WorkflowArtifact.builder()
-                .id(id)
-                .workflowRunId(workflowRunId)
-                .nodeRunId(nodeRunId)
-                .name(name)
-                .kind(kind.name())
-                .mimeType(mimeType)
-                .storageUri(relativeUri)
-                .sizeBytes((long) bytes.length)
-                .metadataJson(metadataJson)
-                .build());
+        try {
+            return repository.save(WorkflowArtifact.builder()
+                    .id(id)
+                    .workflowRunId(workflowRunId)
+                    .nodeRunId(nodeRunId)
+                    .name(name)
+                    .kind(kind.name())
+                    .mimeType(mimeType)
+                    .storageUri(relativeUri)
+                    .sizeBytes((long) bytes.length)
+                    .metadataJson(metadataJson)
+                    .build());
+        } catch (RuntimeException e) {
+            deleteQuietly(destination);
+            throw e;
+        }
     }
 
     /**
@@ -144,30 +151,37 @@ public class ArtifactService {
                 }
             }
         } catch (IOException e) {
-            try {
-                Files.deleteIfExists(destination);
-            } catch (IOException ignored) {
-                // best-effort cleanup of the partial upload
-            }
+            deleteQuietly(destination);
             throw new ArtifactAccessException("could not store artifact file " + relativeUri, e);
         }
-        long size;
         try {
-            size = Files.size(destination);
+            long size = Files.size(destination);
+            return repository.save(WorkflowArtifact.builder()
+                    .id(id)
+                    .workflowRunId(workflowRunId)
+                    .nodeRunId(nodeRunId)
+                    .name(name)
+                    .kind(kind.name())
+                    .mimeType(mimeType)
+                    .storageUri(relativeUri)
+                    .sizeBytes(size)
+                    .metadataJson(metadataJson)
+                    .build());
         } catch (IOException e) {
+            deleteQuietly(destination);
             throw new ArtifactAccessException("could not measure artifact file " + relativeUri, e);
+        } catch (RuntimeException e) {
+            deleteQuietly(destination);
+            throw e;
         }
-        return repository.save(WorkflowArtifact.builder()
-                .id(id)
-                .workflowRunId(workflowRunId)
-                .nodeRunId(nodeRunId)
-                .name(name)
-                .kind(kind.name())
-                .mimeType(mimeType)
-                .storageUri(relativeUri)
-                .sizeBytes(size)
-                .metadataJson(metadataJson)
-                .build());
+    }
+
+    private static void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+            // best-effort cleanup
+        }
     }
 
     public ArtifactContent loadContentRange(String artifactId, String rangeHeader) {
@@ -202,7 +216,13 @@ public class ArtifactService {
                 throw new ArtifactAccessException("artifact file is missing: " + storageUri);
             }
             try {
-                return new Payload(null, path, Files.size(path));
+                Path realRoot = rootDirectory.toRealPath();
+                Path realFile = path.toRealPath();
+                if (!realFile.startsWith(realRoot)) {
+                    throw new ArtifactAccessException(
+                            "artifact path escapes the configured artifact root: " + storageUri);
+                }
+                return new Payload(null, realFile, Files.size(realFile));
             } catch (IOException e) {
                 throw new ArtifactAccessException("could not read artifact file " + storageUri, e);
             }
@@ -225,7 +245,12 @@ public class ArtifactService {
     }
 
     private static byte[] readSlice(Payload payload, long start, long end) {
-        int length = (int) (end - start + 1);
+        long requested = end - start + 1;
+        if (requested <= 0 || requested > MAX_SLICE_BYTES) {
+            throw new ArtifactAccessException(
+                    "requested artifact range is too large: " + requested + " bytes");
+        }
+        int length = (int) requested;
         if (payload.path() == null) {
             return Arrays.copyOfRange(payload.bytes(), (int) start, (int) end + 1);
         }

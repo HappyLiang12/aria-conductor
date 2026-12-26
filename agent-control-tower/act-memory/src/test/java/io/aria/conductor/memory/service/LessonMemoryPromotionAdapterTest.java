@@ -70,6 +70,8 @@ class LessonMemoryPromotionAdapterTest {
         verify(commands).addFactByKey(org.mockito.ArgumentMatchers.eq("WORKFLOW"),
                 org.mockito.ArgumentMatchers.eq("workflow:homelab-uat"), command.capture(), any(MemoryActor.class));
         assertThat(command.getValue().valueText()).isEqualTo("Always run the QA agent twice");
+        verify(commands, never()).addFactByKey(org.mockito.ArgumentMatchers.eq("PERSON"), anyString(),
+                any(AddFactCommand.class), any(MemoryActor.class));
     }
 
     /**

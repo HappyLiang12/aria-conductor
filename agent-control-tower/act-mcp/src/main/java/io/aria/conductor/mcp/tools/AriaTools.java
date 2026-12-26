@@ -172,7 +172,8 @@ public class AriaTools implements McpTool {
         try {
             Run latest = runRepository.findAll().stream()
                     .filter(r -> r.getConversationId() != null && !r.getConversationId().isBlank())
-                    .max(Comparator.comparing(Run::getCreatedAt))
+                    .max(Comparator.comparing(Run::getCreatedAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())))
                     .orElse(null);
             if (latest == null) {
                 return ToolResponses.ok(null);

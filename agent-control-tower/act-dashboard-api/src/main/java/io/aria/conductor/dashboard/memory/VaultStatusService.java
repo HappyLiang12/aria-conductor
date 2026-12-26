@@ -62,6 +62,7 @@ public class VaultStatusService {
     private final String weknoraUrl;
     private final String weknoraToken;
     private final long timeoutMs;
+    private final HttpClient httpClient;
     private final HealthProbe probe;
     private final Map<String, CachedSource> cache = new ConcurrentHashMap<>();
 
@@ -80,7 +81,7 @@ public class VaultStatusService {
         this(memoryEnabled, memoryUrl, memoryCollections,
                 knowledgeEnabled, knowledgeUrl, knowledgeCollections,
                 weknoraEnabled, weknoraUrl, weknoraToken,
-                Math.min(Math.max(1, timeoutMs), 1000), VaultStatusService::probeHttp);
+                Math.max(1, timeoutMs), null);
     }
 
     VaultStatusService(boolean memoryEnabled, String memoryUrl, String memoryCollections,
@@ -96,8 +97,11 @@ public class VaultStatusService {
         this.weknoraEnabled = weknoraEnabled;
         this.weknoraUrl = weknoraUrl;
         this.weknoraToken = weknoraToken;
-        this.timeoutMs = timeoutMs;
-        this.probe = probe;
+        this.timeoutMs = Math.max(1, timeoutMs);
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(this.timeoutMs))
+                .build();
+        this.probe = probe == null ? this::probeHttp : probe;
     }
 
     /** Every read path, in a stable order, with the real state of each. */
@@ -157,16 +161,13 @@ public class VaultStatusService {
     }
 
     /** The probe is a real health read; a non-2xx, timeout or transport error is degradation. */
-    static String probeHttp(String healthUrl, long timeoutMs, String prefix) {
-        HttpClient http = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofMillis(timeoutMs))
-                .build();
+    private String probeHttp(String healthUrl, long timeoutMs, String prefix) {
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create(healthUrl))
                     .timeout(Duration.ofMillis(timeoutMs))
                     .GET()
                     .build();
-            HttpResponse<Void> response = http.send(request, HttpResponse.BodyHandlers.discarding());
+            HttpResponse<Void> response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() / 100 == 2) {
                 return null;
             }

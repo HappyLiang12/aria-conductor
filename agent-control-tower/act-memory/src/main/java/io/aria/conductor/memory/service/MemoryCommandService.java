@@ -146,6 +146,8 @@ public class MemoryCommandService {
                 .sensitivity(command.sensitivity() == null ? Sensitivity.INTERNAL : command.sensitivity())
                 .status(status)
                 .origin(origin)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
         try {
             // saveAndFlush, not save: the entity carries an assigned id and a primitive @Version,
@@ -153,7 +155,10 @@ public class MemoryCommandService {
             // outside this try. The flush puts the check inside it, which is the rule
             // MemoryProposalWriter.insertProposal already states (spec :325-326: the loser of the
             // concurrent insert "is caught and re-read, never surfaced as a duplicate").
-            entities.saveAndFlush(entity);
+            MemoryEntity savedEntity = entities.saveAndFlush(entity);
+            if (savedEntity != null) {
+                entity = savedEntity;
+            }
         } catch (DataIntegrityViolationException e) {
             // UNIQUE (kind, canonical_key) is the atomic guard and the loser re-reads the winner,
             // but it cannot *return* it: the failed flush has already marked this transaction for
@@ -473,7 +478,7 @@ public class MemoryCommandService {
         current.setProposalHash(null);
         facts.save(current);
 
-        MemoryFact fresh = MemoryFact.builder()
+        MemoryFact built = MemoryFact.builder()
                 .id(UUID.randomUUID())
                 .entityId(current.getEntityId())
                 .factKey(factKey)
@@ -483,8 +488,11 @@ public class MemoryCommandService {
                 .origin(origin)
                 .sensitivity(current.getSensitivity())
                 .validFrom(now)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
-        facts.save(fresh);
+        MemoryFact saved = facts.save(built);
+        MemoryFact fresh = saved == null ? built : saved;
         flushFacts(factKey, "superseded");
 
         String after = audit("factKey", factKey, "value", command.valueText(),
@@ -564,8 +572,13 @@ public class MemoryCommandService {
                 .origin(origin)
                 .sensitivity(command.sensitivity() == null ? Sensitivity.INTERNAL : command.sensitivity())
                 .validFrom(now)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
-        relations.save(relation);
+        MemoryRelation savedRelation = relations.save(relation);
+        if (savedRelation != null) {
+            relation = savedRelation;
+        }
         assertions.save(assertion(MemorySubjectType.RELATION, relation.getId(), MemoryAction.CREATE, actor,
                 command.sourceRef(), now, null, audit(
                         "from", from.getId().toString(),
@@ -790,7 +803,10 @@ public class MemoryCommandService {
     private MemoryFact insertFact(UUID entityId, String factKey, AddFactCommand command, MemoryActor actor,
                                   MemoryOrigin origin, FactStatus status, String proposalHash, Instant now) {
         MemoryFact fact = buildFact(entityId, factKey, command, origin, status, proposalHash, now);
-        facts.save(fact);
+        MemoryFact saved = facts.save(fact);
+        if (saved != null) {
+            fact = saved;
+        }
         assertions.save(assertion(MemorySubjectType.FACT, fact.getId(), MemoryAction.CREATE, actor,
                 command.sourceRef(), now, null, audit(
                         "entityId", entityId.toString(),
@@ -814,6 +830,8 @@ public class MemoryCommandService {
                 .sensitivity(command.sensitivity() == null ? Sensitivity.INTERNAL : command.sensitivity())
                 .proposalHash(proposalHash)
                 .validFrom(now)
+                .createdAt(now)
+                .updatedAt(now)
                 .build();
     }
 

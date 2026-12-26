@@ -5,6 +5,7 @@ import io.aria.conductor.aria.persistence.ScheduledJobRepository;
 import io.aria.conductor.aria.service.ScheduledJobService;
 import io.aria.conductor.common.model.ScheduledJob;
 import io.aria.conductor.common.port.SchedulerPort;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -79,7 +80,7 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
     public String schedule(ScheduledJob job) {
         cancel(job.getId());
         ScheduledFuture<?> future;
-        if ("ONE_SHOT".equals(job.getScheduleType())) {
+        if ("ONE_SHOT".equalsIgnoreCase(job.getScheduleType())) {
             Instant at = ScheduledJobService.parseOneShotInstant(job.getScheduleExpression());
             if (at == null) {
                 throw new IllegalArgumentException("Invalid one-shot timestamp: \"" + job.getScheduleExpression() + "\"");
@@ -111,6 +112,19 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
     @Override
     public void pause(String jobId) {
         cancel(jobId);
+    }
+
+    @PreDestroy
+    public void destroy() {
+        for (ScheduledFuture<?> future : scheduledTasks.values()) {
+            if (future != null) {
+                future.cancel(false);
+            }
+        }
+        scheduledTasks.clear();
+        if (taskScheduler != null) {
+            taskScheduler.shutdown();
+        }
     }
 
     @Override
@@ -147,7 +161,7 @@ public class TaskSchedulerSchedulerPort implements SchedulerPort {
      * failure must not fail a fire that already reached the operator.
      */
     private void refreshNextFireAt(ScheduledJob job) {
-        if ("ONE_SHOT".equals(job.getScheduleType())) return;
+        if ("ONE_SHOT".equalsIgnoreCase(job.getScheduleType())) return;
         try {
             jobRepository.findById(job.getId()).ifPresent(entity -> {
                 Instant now = Instant.now();

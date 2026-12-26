@@ -8,7 +8,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 public class WorkspaceDiffController {
 
     private static final int MAX_DIFF_CHARS = 100_000;
+    private static final int MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
     private static final long GIT_TIMEOUT_SECONDS = 20;
 
     private final WorkspaceManager workspaceManager;
@@ -72,6 +77,9 @@ public class WorkspaceDiffController {
 
     /** Run a git subcommand (argv form, no shell) in the workspace; returns "" on any error. */
     private String runGit(String workspaceDir, String... args) {
+        Process process = null;
+        Thread drainer = null;
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
         try {
             List<String> cmd = new ArrayList<>();
             cmd.add("git");
@@ -79,18 +87,59 @@ public class WorkspaceDiffController {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(new File(workspaceDir));
             pb.redirectErrorStream(true);
-            Process p = pb.start();
-            String output = new String(p.getInputStream().readAllBytes());
-            boolean finished = p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            process = pb.start();
+            final Process running = process;
+            drainer = new Thread(() -> drain(running.getInputStream(), output), "workspace-diff-git");
+            drainer.setDaemon(true);
+            drainer.start();
+            boolean finished = process.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (!finished) {
-                p.destroyForcibly();
                 return "";
             }
+            joinQuietly(drainer);
             // Non-zero exit (e.g. not a git repo) → treat as empty, not an error.
-            return p.exitValue() == 0 ? output : "";
+            return process.exitValue() == 0
+                    ? new String(output.toByteArray(), StandardCharsets.UTF_8)
+                    : "";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "";
         } catch (Exception e) {
             log.debug("git {} failed in {}: {}", String.join(" ", args), workspaceDir, e.getMessage());
             return "";
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly();
+            }
+            if (drainer != null) {
+                joinQuietly(drainer);
+            }
+        }
+    }
+
+    private static void drain(InputStream in, ByteArrayOutputStream sink) {
+        byte[] buffer = new byte[8192];
+        long total = 0;
+        try (InputStream input = in) {
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                if (total >= MAX_OUTPUT_BYTES) {
+                    continue;
+                }
+                int toWrite = (int) Math.min(read, MAX_OUTPUT_BYTES - total);
+                sink.write(buffer, 0, toWrite);
+                total += toWrite;
+            }
+        } catch (IOException ignored) {
+            // process terminated or stream closed
+        }
+    }
+
+    private static void joinQuietly(Thread thread) {
+        try {
+            thread.join(TimeUnit.SECONDS.toMillis(2));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }

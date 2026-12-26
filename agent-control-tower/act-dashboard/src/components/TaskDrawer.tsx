@@ -214,16 +214,17 @@ export function TaskDrawer() {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (document.querySelector('.modal-overlay, .modal.open')) return;
       const drawer = document.querySelector('.drawer.open');
       const target = e.target instanceof Node ? e.target : null;
-      if (!drawer || !target || !drawer.contains(target)) return;
-      if (document.querySelector('.modal-overlay, .modal.open')) return;
-      if (
-        target instanceof Element &&
-        target.closest('input, textarea, select, [contenteditable="true"]')
-      ) {
-        return;
-      }
+      const inEditableDraft = Boolean(
+        drawer
+        && target
+        && drawer.contains(target)
+        && target instanceof Element
+        && target.closest('input, textarea, select, [contenteditable="true"]'),
+      );
+      if (inEditableDraft) return;
       closeTaskDrawer();
     };
     window.addEventListener('keydown', onKey);
@@ -685,14 +686,17 @@ export function TaskDrawer() {
                     )}
                     {linkedRun && (
                       <>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
                           <Badge variant="outline">{linkedRun.status}</Badge>
+                          {' · '}
                           <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             Iter {linkedRun.iterationCount}
                           </span>
+                          {' · '}
                           <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             {tokenUsageText(linkedRun.totalTokensUsed)}
                           </span>
+                          {' · '}
                           <span className="font-mono text-[12px] leading-[18px] tabular-nums text-muted-foreground">
                             {linkedRun.completedAt
                               ? formatTimestamp(linkedRun.completedAt)

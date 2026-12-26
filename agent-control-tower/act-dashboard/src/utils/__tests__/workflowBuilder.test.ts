@@ -39,6 +39,9 @@ describe('workflow starter templates', () => {
     expect(steps.map((step) => step.kind)).toEqual(['AGENT', 'GATE', 'AGENT']);
     expect(steps[0].agent).toBe('agent-live');
     expect(steps[2].agent).toBe('agent-live');
+    expect(steps[2].prompt).toBe(
+      'Finalize {{inputs.request}} based on the draft:\n\n{{nodes.implement.output.text}}\n\nReviewer feedback: {{nodes.review.output.comment}}',
+    );
     expect(JSON.stringify(steps)).not.toContain('pa-specialist');
   });
 
@@ -127,6 +130,56 @@ describe('compileWorkflowYaml', () => {
     ], 'agent-a');
     expect(reportYaml).toContain('report: "research-report"');
     expect(reportYaml).not.toContain('template:');
+  });
+
+  it('compiles and parses SELECT_OPTION options and INPUT_FORM fields', () => {
+    const optionSteps: WorkflowBuilderStep[] = [
+      {
+        id: 'pick',
+        kind: 'GATE',
+        question: 'Which route?',
+        mode: 'SELECT_OPTION',
+        options: ['Approve', 'Request changes'],
+      },
+    ];
+    const optionYaml = compileWorkflowYaml(HEADER, optionSteps, 'agent-a');
+    expect(optionYaml).toContain('      mode: SELECT_OPTION');
+    expect(optionYaml).toContain('      options: [Approve, "Request changes"]');
+    expect(parseLinearWorkflowToSteps(optionYaml)).toEqual([
+      {
+        id: 'pick',
+        kind: 'GATE',
+        question: 'Which route?',
+        prompt: 'Which route?',
+        mode: 'SELECT_OPTION',
+        options: ['Approve', 'Request changes'],
+      },
+    ]);
+
+    const formSteps: WorkflowBuilderStep[] = [
+      {
+        id: 'intake',
+        kind: 'GATE',
+        question: 'Capture notes',
+        mode: 'INPUT_FORM',
+        fields: ['notes', 'owner'],
+      },
+    ];
+    const formYaml = compileWorkflowYaml(HEADER, formSteps, 'agent-a');
+    expect(formYaml).toContain('      mode: INPUT_FORM');
+    expect(formYaml).toContain('      fields:\n        - name: notes\n          type: STRING');
+    const parsedForm = parseLinearWorkflowToSteps(formYaml);
+    expect(parsedForm).toEqual([
+      {
+        id: 'intake',
+        kind: 'GATE',
+        question: 'Capture notes',
+        prompt: 'Capture notes',
+        mode: 'INPUT_FORM',
+        fields: ['notes', 'owner'],
+      },
+    ]);
+    expect(compileWorkflowYaml(HEADER, parsedForm ?? [], 'agent-a')).toBe(formYaml);
   });
 
   it('escapes backslashes and double quotes in compiled YAML strings', () => {

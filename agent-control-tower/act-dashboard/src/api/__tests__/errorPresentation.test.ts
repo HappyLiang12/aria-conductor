@@ -4,6 +4,7 @@ import {
   credentialRejectionRemedy,
   errorActionFor,
   errorActionForSurface,
+  humanizeErrorText,
   openConfigure,
   presentError,
   presentRunError,
@@ -277,6 +278,29 @@ describe('presentError redacts technical ids from visible text', () => {
     expect(presented).not.toBeNull();
     expect(presented!.text).not.toContain(uuid);
     expect(presented!.rawText).toContain(uuid);
+  });
+});
+
+describe('humanizeErrorText', () => {
+  it('turns raw APIError JSON (including a truncated blob) into 401 guidance', () => {
+    const raw = '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401,"isRetryable":false}}';
+    const expected = 'The AI service rejected the API key (401). Check Configure → LLM Providers.';
+    expect(humanizeErrorText(raw)).toBe(expected);
+    expect(humanizeErrorText('{"name":"APIError","data":{"message":"Invalid API key","statusCode":401')).toBe(expected);
+    expect(humanizeErrorText(raw)).not.toContain('APIError');
+  });
+
+  it('matches 403, timeout and 5xx failures before generic JSON syntax', () => {
+    expect(humanizeErrorText('HTTP 403 Forbidden')).toMatch(/rejected the API key \(403\).*Configure → LLM Providers/);
+    expect(humanizeErrorText('Request timed out while waiting for model')).toMatch(/timed out/i);
+    expect(humanizeErrorText('HTTP 502 Bad Gateway')).toMatch(/temporarily unavailable/i);
+    expect(humanizeErrorText('{"error":"upstream"}')).toMatch(/temporarily unavailable/i);
+  });
+
+  it('keeps other APIError messages and unknown plain text readable', () => {
+    expect(humanizeErrorText('{"name":"APIError","data":{"message":"Provider quota exceeded","statusCode":429}}'))
+      .toBe('The AI service returned an error: Provider quota exceeded');
+    expect(humanizeErrorText('relay dead')).toBe('relay dead');
   });
 });
 

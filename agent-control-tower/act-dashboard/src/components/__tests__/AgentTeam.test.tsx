@@ -92,6 +92,7 @@ describe('AgentTeam identity (Task 09)', () => {
         role: 'dev',
         model: 'gpt-4o',
         healthStatus: 'HEALTHY',
+        lastProbedAt: '2026-01-02T00:00:00Z',
         adkProvider: 'opencode',
         executionMode: 'HOST',
       }),
@@ -115,7 +116,38 @@ describe('AgentTeam identity (Task 09)', () => {
     expect(screen.queryByText('Active')).not.toBeInTheDocument();
     // A missing model is stated, never rendered as an empty line.
     expect(screen.getByText('qa · no model selected')).toBeInTheDocument();
-    expect(screen.getByText('No pickup')).toBeInTheDocument();
+    expect(screen.getByText('Pickup off')).toBeInTheDocument();
+  });
+
+  it('shows Not checked for a HEALTHY agent with no recorded probe', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({ id: 'a-1', name: 'Unprobed Agent', role: 'dev', model: 'x', healthStatus: 'HEALTHY' }),
+    ]);
+    ui();
+
+    expect(await screen.findByText('Not checked')).toBeInTheDocument();
+    expect(screen.queryByText('Healthy')).not.toBeInTheDocument();
+  });
+
+  it('shows the Orca agent and model for Orca-backed agents, not the host LLM default', async () => {
+    vi.mocked(listAgents).mockResolvedValue([
+      agent({
+        id: 'a-orca',
+        name: 'Orca Agent',
+        role: 'dev',
+        model: 'gpt-4o',
+        provider: 'orca',
+        adkProvider: 'orca',
+        orcaAgentId: 'qoder',
+        orcaModelId: 'qoder-efficient',
+      }),
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData<LlmProvider[]>(['llm-providers'], [ACTIVE_PROVIDER]);
+    ui(qc);
+
+    expect(await screen.findByText('dev · qoder · qoder-efficient')).toBeInTheDocument();
+    expect(screen.queryByText(/gpt-5/)).not.toBeInTheDocument();
   });
 
   it('names the active provider default model when the agent records none', async () => {

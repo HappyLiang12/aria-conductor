@@ -184,4 +184,26 @@ describe('useAriaLive', () => {
     unmount();
     expect(close).toHaveBeenCalledWith(1000, 'client hangup');
   });
+
+  it('stops a video stream that resolves after unmount instead of leaking tracks', async () => {
+    const track = { stop: vi.fn() };
+    let resolveStream!: (stream: MediaStream) => void;
+    vi.stubGlobal('navigator', {
+      ...globalThis.navigator,
+      mediaDevices: {
+        getUserMedia: vi.fn(() => new Promise<MediaStream>((resolve) => { resolveStream = resolve; })),
+      },
+    });
+    const view = renderHook(() => useAriaLive({ conversationId: 'conv-live-1', approvalMode: 'AUTO' }));
+    let pending!: Promise<void>;
+    act(() => {
+      pending = view.result.current.startCamera();
+    });
+    view.unmount();
+
+    resolveStream({ getTracks: () => [track] } as unknown as MediaStream);
+    await act(async () => { await pending; });
+
+    expect(track.stop).toHaveBeenCalledTimes(1);
+  });
 });

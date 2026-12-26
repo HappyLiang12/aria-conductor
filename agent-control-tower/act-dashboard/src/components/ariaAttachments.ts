@@ -1,4 +1,5 @@
 import type { AriaAttachmentPayload } from '../api/aria';
+import { safeRandomUuid } from '../api/client';
 
 export const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp'];
 export const ALLOWED_TEXT_EXTENSIONS = ['.txt', '.md', '.json', '.yaml', '.yml', '.csv', '.log'];
@@ -145,7 +146,7 @@ export async function prepareImage(file: File): Promise<PendingImage> {
   }
   if ('close' in image.source && typeof image.source.close === 'function') image.source.close();
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomUuid(),
     filename: target.redraw ? file.name.replace(/\.[^.]+$/, '') + '.jpg' : file.name,
     mimeType,
     dataBase64: await readBase64(blob),
@@ -163,7 +164,7 @@ export async function prepareTextFile(file: File): Promise<PendingImage> {
   const text = await readText(file);
   const textPreview = text.replace(/\s+/g, ' ').trim().slice(0, 80);
   return {
-    id: crypto.randomUUID(),
+    id: safeRandomUuid(),
     filename: file.name,
     mimeType,
     dataBase64: await readBase64(file),

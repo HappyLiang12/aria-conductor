@@ -12,7 +12,7 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { getAgent, updateAgent } from '../api/agents';
+import { getAgent, retireAgent, updateAgent } from '../api/agents';
 import { listRuns, getRunProgress, pauseRun, resumeRun, cancelRun, injectRunMessage } from '../api/runs';
 import { listProviders } from '../api/llmProviders';
 import { getOrcaCapabilities } from '../api/orcaRuntime';
@@ -41,9 +41,10 @@ import { useWebSocketContext } from './Layout';
 import { eventLabel } from '../utils/eventLabels';
 import { displayAgentRole } from '../utils/agentRole';
 import { formatClock, formatTimestamp } from '../utils/formatTime';
+import { agentModelLabel } from '../utils/effectiveModel';
 import { isRunLifecycleEvent } from '../utils/wsEvents';
 import { sanitizeTechnicalText } from '../utils/reference';
-import type { Agent, AgentHealthStatus, CreateAgentRequest, Run } from '../types';
+import type { Agent, AgentHealthStatus, CreateAgentRequest, LlmProvider, Run } from '../types';
 
 /* -------------------------------------------------------------------------- */
 /*  Types & helpers                                                           */
@@ -324,6 +325,9 @@ export function AgentDrawer() {
   // or swap in a newer one while the dialog is open, so Confirm must resolve the
   // pinned id — never `activeRun`, which by then may name a different run.
   const [stopTarget, setStopTarget] = useState<{ runId: string; label: string } | null>(null);
+  const [confirmRetire, setConfirmRetire] = useState(false);
+  const [retireError, setRetireError] = useState<unknown | null>(null);
+  const [retiring, setRetiring] = useState(false);
   const [editingRouting, setEditingRouting] = useState(false);
   const [routing, setRouting] = useState<OrcaRoutingValue>(EMPTY_ORCA_ROUTING);
   const [editModel, setEditModel] = useState('');
@@ -459,12 +463,15 @@ export function AgentDrawer() {
   useEffect(() => {
     setEditingRouting(false);
     setRoutingError(null);
+    setConfirmRetire(false);
+    setRetireError(null);
   }, [open, agentId]);
 
   const saveRoutingMutation = useMutation({
-    mutationFn: (req: Partial<CreateAgentRequest>) => updateAgent(agentId as string, req),
-    onSuccess: (updated: Agent) => {
-      queryClient.setQueryData(['agents', 'detail', agentId], updated);
+    mutationFn: ({ id, req }: { id: string; req: Partial<CreateAgentRequest> }) =>
+      updateAgent(id, req),
+    onSuccess: (updated: Agent, variables) => {
+      queryClient.setQueryData(['agents', 'detail', variables.id], updated);
       void queryClient.invalidateQueries({ queryKey: ['agents'] });
       setRoutingError(null);
       setEditingRouting(false);
@@ -473,6 +480,14 @@ export function AgentDrawer() {
   });
 
   const agent = agentQuery.data;
+  const llmProvidersForLabel = llmProviders
+    ?? queryClient.getQueryData<LlmProvider[]>(['llm-providers']);
+  const displayModelLabel = agent ? agentModelLabel(agent, llmProvidersForLabel, '—') : '—';
+  const canRetire = Boolean(
+    agent
+    && agent.name?.trim().toLowerCase() !== 'aria'
+    && agent.healthStatus !== 'RETIRED',
+  );
   const agentRuns = useMemo(
     () => pickAgentRuns(runsQuery.data, agentId),
     [runsQuery.data, agentId]
@@ -703,17 +718,38 @@ export function AgentDrawer() {
   };
 
   const saveRouting = () => {
-    if (!agentId) return;
+    const id = agentId;
+    if (!id) return;
     setRoutingError(null);
     const selector = routing.worktreeMode === 'EPHEMERAL' ? '' : routing.worktreeSelector.trim();
     saveRoutingMutation.mutate({
-      model: editModel.trim(),
-      orcaAgentId: routing.orcaAgentId.trim(),
-      orcaModelId: routing.orcaModelId.trim(),
-      orcaEffort: routing.orcaEffort,
-      worktreeMode: routing.worktreeMode,
-      worktreeSelector: selector,
+      id,
+      req: {
+        model: editModel.trim(),
+        orcaAgentId: routing.orcaAgentId.trim(),
+        orcaModelId: routing.orcaModelId.trim(),
+        orcaEffort: routing.orcaEffort,
+        worktreeMode: routing.worktreeMode,
+        worktreeSelector: selector,
+      },
     });
+  };
+
+  const confirmRetireAgent = async () => {
+    setConfirmRetire(false);
+    const target = agent;
+    if (!target || !canRetire) return;
+    setRetiring(true);
+    setRetireError(null);
+    try {
+      await retireAgent(target.id);
+      void queryClient.invalidateQueries({ queryKey: ['agents'] });
+      closeAgentDrawer();
+    } catch (err) {
+      setRetireError(err);
+    } finally {
+      setRetiring(false);
+    }
   };
 
   const submitOrder = async () => {
@@ -842,7 +878,7 @@ export function AgentDrawer() {
           <div className="min-w-0 flex-1">
             <div className="text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
               {agent
-                ? `${displayAgentRole(agent, 'Agent')} · ${agent.model || '—'}`
+                ? `${displayAgentRole(agent, 'Agent')} · ${displayModelLabel}`
                 : agentQuery.isLoading
                 ? 'Loading…'
                 : 'Select an agent'}
@@ -857,7 +893,13 @@ export function AgentDrawer() {
             </h3>
             {agent && <RuntimeBadge core={agent.adkProvider} mode={agent.executionMode} />}
           </div>
-          {agent && <StatusBadge status={agent.healthStatus} />}
+          {agent && (
+            <StatusBadge
+              status={!agent.lastProbedAt && agent.healthStatus === 'HEALTHY'
+                ? 'NOT_CHECKED'
+                : agent.healthStatus}
+            />
+          )}
           <button
             ref={closeRef}
             type="button"
@@ -1181,6 +1223,26 @@ export function AgentDrawer() {
                 </div>
               </details>
 
+              {canRetire && (
+                <div className="mt-3 flex flex-col gap-2">
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    className="min-h-11 self-start"
+                    busy={retiring}
+                    onClick={() => setConfirmRetire(true)}
+                  >
+                    Retire agent
+                  </Button>
+                  {retireError != null && (
+                    <ErrorNotice
+                      presented={presentError(retireError, 'The agent could not be retired.')}
+                    />
+                  )}
+                </div>
+              )}
+
               {/* Order console */}
               <div className="section-h flex items-center text-[12px] leading-[18px] tracking-wider text-muted-foreground uppercase">
                 Order Console
@@ -1305,6 +1367,21 @@ export function AgentDrawer() {
           </Button>
         </footer>
       </aside>
+
+      <ConfirmDialog
+        open={open && confirmRetire}
+        danger
+        title="Retire agent — confirmation required"
+        message={
+          <>
+            This retires {agent?.name?.trim() ? `“${agent.name.trim()}”` : 'this agent'} and
+            removes it from the active crew. Past runs are kept; the agent can no longer be
+            dispatched.
+          </>
+        }
+        onConfirm={() => { void confirmRetireAgent(); }}
+        onCancel={() => setConfirmRetire(false)}
+      />
 
       {/* Shared destructive-action confirmation (Task 10). Rendered outside the
           transformed drawer so the fixed overlay covers the viewport and owns

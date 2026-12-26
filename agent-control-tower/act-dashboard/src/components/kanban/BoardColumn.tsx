@@ -74,7 +74,7 @@ export function BoardColumn({
       onDragOver={(event) => onDragOver(event, column.key)}
       onDrop={() => onDrop(column.key)}
     >
-      <header className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
+      <header className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-2">
         {/* C3.3: lane eyebrow is a short section label (12/18). */}
         <h3 className="text-[12px] leading-[18px] font-semibold tracking-wide whitespace-nowrap text-muted-foreground uppercase">
           {column.label}

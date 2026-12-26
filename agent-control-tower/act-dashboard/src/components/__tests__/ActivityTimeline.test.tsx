@@ -33,8 +33,8 @@ function makeEvent(overrides: Partial<ActivityEvent> = {}): ActivityEvent {
   };
 }
 
-function renderTimeline() {
-  const queryClient = new QueryClient({
+function renderTimeline(qc?: QueryClient) {
+  const queryClient = qc ?? new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
@@ -223,6 +223,25 @@ describe('ActivityTimeline', () => {
     // A status that differs from the action is real information: keep it.
     expect(rows[1]).toHaveTextContent('Run · COMPLETE — status FAILED');
     expect(messageOf(rows[2])).toBe('Run · run completed');
+  });
+
+  it('resolves an agent UUID in details to its cached agent name before redaction', async () => {
+    const agentId = '3f2a1b4c-5d6e-4f70-8a91-b2c3d4e5f607';
+    getActivity.mockResolvedValue([
+      makeEvent({
+        resourceType: 'agent',
+        action: 'updated',
+        details: `Agent ${agentId} updated`,
+      }),
+    ]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(['agents'], [
+      { id: agentId, name: 'Atlas', healthStatus: 'HEALTHY', createdAt: '2026-01-01T00:00:00Z' },
+    ]);
+    renderTimeline(qc);
+
+    expect(await screen.findByText(/Agent Atlas updated/)).toBeInTheDocument();
+    expect(screen.queryByText(/3f2a1b4c/)).not.toBeInTheDocument();
   });
 
   it('keeps the conversation affordance title when an event carries a conversation id', async () => {

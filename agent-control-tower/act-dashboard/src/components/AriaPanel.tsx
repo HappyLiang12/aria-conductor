@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { streamMessage } from '../api/aria';
+import { safeRandomUuid } from '../api/client';
 import type { MemoryProposalSignal, StreamError } from '../api/aria';
 import { listApprovals, getApproval } from '../api/approvals';
 import { apiErrorMessage } from '../api/operatorSession';
-import { openConfigure } from '../api/errorPresentation';
+import { humanizeErrorText, openConfigure } from '../api/errorPresentation';
 import { cancelRun, getRun } from '../api/runs';
 import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
 import type { Approval } from '../types';
@@ -622,7 +623,7 @@ export function AriaPanel() {
           await reconcile(summary.conversationId);
           if (cancelled) return;
         } else {
-          const fresh = crypto.randomUUID();
+          const fresh = safeRandomUuid();
           adoptConversationId(fresh);
           dispatch({ type: 'restore', conversationId: fresh, timeline: [], approvals: [], proposals: [] });
           console.log(`[Aria] New conversation: ${fresh}`);
@@ -632,7 +633,7 @@ export function AriaPanel() {
         if (!cancelled) {
           setHistoryError(apiErrorMessage(err,
             'Conversation history unavailable — starting a new conversation.'));
-          adoptConversationId(crypto.randomUUID());
+          adoptConversationId(safeRandomUuid());
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -936,9 +937,27 @@ export function AriaPanel() {
   const togglePanel = useCallback(() => setOpen((v) => !v), []);
   const closePanel = useCallback(() => setOpen(false), []);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (document.querySelector('.modal-overlay, .modal.open')) return;
+      if (slash.open) return;
+      closePanel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, slash.open, closePanel]);
+
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const onMainChat = pathname === '/aria';
+  const previousPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (previousPathnameRef.current === pathname) return;
+    previousPathnameRef.current = pathname;
+    setOpen(false);
+  }, [pathname]);
   const openMainChat = useCallback(() => {
     setOpen(false);
     navigate(conversationId ? `/aria?conversationId=${encodeURIComponent(conversationId)}` : '/aria');
@@ -967,8 +986,8 @@ export function AriaPanel() {
       if (failureReason !== null) {
         dispatch({
           type: 'turnFailed',
-          id: crypto.randomUUID(),
-          content: `⚠ 上一回合失敗：${failureReason}`,
+          id: safeRandomUuid(),
+          content: `⚠ 上一回合失敗：${humanizeErrorText(failureReason)}`,
           // The turn is provably dead — a resend of its prompt is safe to offer.
           noRetry: false,
         });
@@ -988,8 +1007,8 @@ export function AriaPanel() {
             : failedEntry.content;
           dispatch({
             type: 'turnFailed',
-            id: crypto.randomUUID(),
-            content: `⚠ 上一回合失敗：${reason}`,
+            id: safeRandomUuid(),
+            content: `⚠ 上一回合失敗：${humanizeErrorText(reason)}`,
             // The failed turn is provably dead — Retry resends its own prompt.
             noRetry: false,
             retryText: failedEntry.retryPrompt,
@@ -1033,7 +1052,7 @@ export function AriaPanel() {
 
       dispatch({
         type: 'turnFailed',
-        id: crypto.randomUUID(),
+        id: safeRandomUuid(),
         content: `⚠ ${paragraphs.join('\n\n')}`,
         // A client timeout never proves the run died, and a pending ask proves
         // it is alive and waiting — neither may be answered with a resend.
@@ -1067,7 +1086,7 @@ export function AriaPanel() {
       const history = items.flatMap((item) => (item.kind === 'user' || item.kind === 'assistant'
         ? [{ role: item.kind, content: item.content }]
         : []));
-      const userId = crypto.randomUUID();
+      const userId = safeRandomUuid();
       // The optimistic bubble's thumbnails are the client's own object URLs; the
       // previews are carried over a reconcile (see `restore`) and are never
       // revoked at send time — a refusal puts the same images back below.
@@ -1113,7 +1132,7 @@ export function AriaPanel() {
       // replaced — never duplicated — by the durable rows after a reconcile.
       const turnId = (): string => {
         if (!turnIdRef.current) {
-          turnIdRef.current = activeRunIdRef.current ?? `turn:${crypto.randomUUID()}`;
+          turnIdRef.current = activeRunIdRef.current ?? `turn:${safeRandomUuid()}`;
         }
         return turnIdRef.current;
       };
@@ -1146,7 +1165,7 @@ export function AriaPanel() {
             if (staleTurn()) return;
             dispatch({
               type: 'assistantMessage',
-              id: crypto.randomUUID(),
+              id: safeRandomUuid(),
               content: content || 'No response received.',
               timestamp: new Date().toISOString(),
             });
@@ -1221,6 +1240,7 @@ export function AriaPanel() {
       // Client-side timeout: if no response in CLIENT_TIMEOUT_MS, abort the stream
       // but report the run as unverified (it may be waiting on an approval).
       timeoutRef.current = setTimeout(() => {
+        if (staleTurn()) return;
         ctrl.abort();
         setBusy(false);
         void reportRunUncertain(conversationId, 'timeout');
@@ -1235,6 +1255,7 @@ export function AriaPanel() {
   // message. Removing the listener on unmount keeps a stale panel from sending.
   useEffect(() => {
     const handler = (e: Event) => {
+      if (onMainChat) return;
       const prompt = (e as CustomEvent<{ prompt?: string }>).detail?.prompt;
       if (typeof prompt === 'string' && prompt.trim()) {
         // The 彙整 button lives outside the panel: make the panel visible before
@@ -1250,7 +1271,7 @@ export function AriaPanel() {
     };
     window.addEventListener('aria:compose', handler);
     return () => window.removeEventListener('aria:compose', handler);
-  }, [sendStreamed]);
+  }, [sendStreamed, onMainChat]);
 
   /**
    * Add picked, pasted or dropped files to the composer. The helper screens one
@@ -1382,7 +1403,7 @@ export function AriaPanel() {
       }).catch((err) => {
         dispatch({
           type: 'turnFailed',
-          id: crypto.randomUUID(),
+          id: safeRandomUuid(),
           content: 'The server-side cancel could not be confirmed: '
             + apiErrorMessage(err, 'unknown error'),
         });
@@ -1391,7 +1412,7 @@ export function AriaPanel() {
     setBusy(false);
     dispatch({
       type: 'assistantMessage',
-      id: crypto.randomUUID(),
+      id: safeRandomUuid(),
       content: 'Request cancelled.',
       timestamp: new Date().toISOString(),
     });
@@ -1431,7 +1452,7 @@ export function AriaPanel() {
         const sentence = reason.endsWith('.') ? reason : `${reason}.`;
         dispatch({
           type: 'turnFailed',
-          id: crypto.randomUUID(),
+          id: safeRandomUuid(),
           // No retry control: a Retry here would re-send a prompt, and the action
           // that retries is the Clear button this bubble points at.
           content: timedOut
@@ -1447,7 +1468,7 @@ export function AriaPanel() {
         setClearing(false);
       }
     }
-    const newConversationId = crypto.randomUUID();
+    const newConversationId = safeRandomUuid();
     // Clear is destructive: the route it calls cancels every RUNNING / PENDING /
     // WAITING_INPUT run of this conversation and then purges its tool calls,
     // trajectories and audit events (`AriaConversationController.java:193-235`).
@@ -1493,7 +1514,7 @@ export function AriaPanel() {
         }
         // Zero matches: fall through so Enter sends the raw text as a normal message (fix 2).
       }
-      if (e.key === 'Escape') { e.preventDefault(); slash.dismiss(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); slash.dismiss(); return; }
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();

@@ -39,6 +39,7 @@ import { PendingApprovalWatcher } from '../components/chat/PendingApprovalWatche
 import { StagedProgress } from '../components/aria/StagedProgress';
 import { DEFAULT_APPROVAL_MODE } from '../utils/approvalMode';
 import { sanitizeTechnicalText } from '../utils/reference';
+import { humanizeErrorText } from '../api/errorPresentation';
 
 const CLIENT_TIMEOUT_MS = 600_000; // Matches the backend SSE timeout (aria.sse.timeout.ms).
 
@@ -164,119 +165,6 @@ const GENERIC_FAILURE_CAUSES = new Set([
   'undefined',
 ]);
 const FAILED_TURN_EN_PREFIX = 'This turn failed:';
-
-interface ApiErrorPayload {
-  apiError: boolean;
-  message?: string;
-  statusCode?: number;
-}
-
-function scanApiErrorPayload(value: unknown, out: ApiErrorPayload, depth = 0): void {
-  if (depth > 5 || value === null || value === undefined) return;
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (/^[{[]/.test(trimmed)) {
-      try {
-        scanApiErrorPayload(JSON.parse(trimmed), out, depth + 1);
-      } catch {
-        // Not JSON: ignore nested text.
-      }
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) scanApiErrorPayload(item, out, depth + 1);
-    return;
-  }
-  if (typeof value !== 'object') return;
-  const record = value as Record<string, unknown>;
-  if (typeof record.name === 'string' && /api.?error/i.test(record.name)) {
-    out.apiError = true;
-  }
-  const status = typeof record.statusCode === 'number'
-    ? record.statusCode
-    : typeof record.status === 'number'
-      ? record.status
-      : undefined;
-  if (status !== undefined && out.statusCode === undefined) out.statusCode = status;
-  for (const key of ['message', 'errorMessage', 'reason', 'detail', 'description', 'title']) {
-    const candidate = record[key];
-    if (typeof candidate === 'string') {
-      const trimmed = candidate.trim();
-      if (!trimmed || /^[{[]/.test(trimmed)) {
-        scanApiErrorPayload(trimmed, out, depth + 1);
-      } else if (out.message === undefined) {
-        out.message = trimmed;
-      }
-    } else if (candidate && typeof candidate === 'object') {
-      scanApiErrorPayload(candidate, out, depth + 1);
-    }
-  }
-  for (const key of ['data', 'error', 'cause', 'response', 'body', 'details']) {
-    if (key in record) scanApiErrorPayload(record[key], out, depth + 1);
-  }
-}
-
-function decodeJsonStringFragment(raw: string): string {
-  try {
-    return JSON.parse(`"${raw}"`) as string;
-  } catch {
-    return raw.replace(/\\"/g, '"').replace(/\\n/g, ' ').trim();
-  }
-}
-
-/**
- * A provider failure can arrive as the raw APIError JSON blob (complete or
- * clipped mid-document). Paint plain-language copy instead of JSON syntax:
- * extract the human message and status, name the API-key fix for auth failures,
- * and keep any unknown plain text untouched.
- */
-export function humanizeErrorText(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return raw;
-  const looksJson = /^[{[]/.test(trimmed)
-    || /"name"\s*:\s*"/.test(trimmed)
-    || /"(?:message|error|data|statusCode)"\s*:/.test(trimmed);
-  if (!looksJson) return raw;
-
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  const jsonSlice = firstBrace >= 0
-    ? (lastBrace > firstBrace ? trimmed.slice(firstBrace, lastBrace + 1) : trimmed.slice(firstBrace))
-    : trimmed;
-  const payload: ApiErrorPayload = { apiError: false };
-  let parsed = false;
-  try {
-    scanApiErrorPayload(JSON.parse(jsonSlice), payload);
-    parsed = true;
-  } catch {
-    const messageMatch = /"(?:message|errorMessage|reason|detail|description|title)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(trimmed);
-    if (messageMatch) payload.message = decodeJsonStringFragment(messageMatch[1]);
-    const statusMatch = /"(?:statusCode|status)"\s*:\s*(\d{3})/.exec(trimmed);
-    if (statusMatch) payload.statusCode = Number(statusMatch[1]);
-    if (/api.?error/i.test(trimmed)) payload.apiError = true;
-  }
-  if (!parsed && !payload.apiError && payload.message === undefined && payload.statusCode === undefined) {
-    return raw;
-  }
-
-  const message = payload.message;
-  const status = payload.statusCode;
-  const lower = (message ?? '').toLowerCase();
-  const authFailure = status === 401 || status === 403
-    || /invalid api key|invalid_api_key|incorrect api key|unauthorized|authentication failed/.test(lower);
-  if (authFailure) {
-    return `The AI service rejected the API key (${status ?? 401}). Check Configure → LLM Providers.`;
-  }
-  if (message) {
-    if (/^the ai service /i.test(message)) return message;
-    return `The AI service returned an error: ${message}`;
-  }
-  if (payload.apiError || status !== undefined) {
-    return 'The AI service returned an error. Check Configure → LLM Providers.';
-  }
-  return raw;
-}
 
 function humanizeStreamError(errorDetail: unknown): StreamError {
   if (typeof errorDetail === 'string') return humanizeErrorText(errorDetail);
@@ -739,6 +627,7 @@ export default function MainChatPage() {
   const activeRunIdRef = useRef<string | null>(null);
   const pendingSkillIdRef = useRef<string | null>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const turnCleanupsRef = useRef<Set<() => void>>(new Set());
   const loadTokenRef = useRef(0);
   const lastSearchRef = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -799,14 +688,19 @@ export default function MainChatPage() {
   const reloadConversation = useCallback(async () => {
     const id = conversationIdRef.current;
     if (!id) return;
+    const token = loadTokenRef.current;
     try {
       const timeline = await getConversationTimeline(id);
+      if (token !== loadTokenRef.current || conversationIdRef.current !== id) return;
       setEntries(timeline);
       setHistoryError(null);
     } catch (err) {
+      if (token !== loadTokenRef.current || conversationIdRef.current !== id) return;
       setHistoryError(err instanceof Error ? err.message : String(err));
     } finally {
-      setHistoryEpoch((value) => value + 1);
+      if (token === loadTokenRef.current && conversationIdRef.current === id) {
+        setHistoryEpoch((value) => value + 1);
+      }
     }
   }, []);
 
@@ -872,7 +766,13 @@ export default function MainChatPage() {
   }, [replay, setSearchParams]);
 
   const startNewChat = useCallback(() => {
-    if (busy) return;
+    loadTokenRef.current += 1;
+    if (timeoutRef.current) {
+      clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    wasRunningRef.current = false;
+    setThreadRunning(false);
     conversationIdRef.current = null;
     activeRunIdRef.current = null;
     setConversationId(null);
@@ -897,7 +797,7 @@ export default function MainChatPage() {
     setMessageCount(0);
     setFinalReceived(false);
     historyRef.current = [];
-  }, [busy, setSearchParams]);
+  }, [setSearchParams]);
 
   useEffect(() => {
     let cancelled = false;
@@ -945,6 +845,8 @@ export default function MainChatPage() {
 
   useEffect(() => () => {
     if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    for (const cleanup of turnCleanupsRef.current) cleanup();
+    turnCleanupsRef.current.clear();
   }, []);
 
   /**
@@ -956,8 +858,9 @@ export default function MainChatPage() {
     (targetId, text, history, callbacks, signal, options) => {
       // A new turn is not a stopped one: the close-tail check must start clear.
       cancelledRef.current = false;
-      // Whether this turn produced any assistant reply yet. A failed run with
-      // empty output must still render its error inside the reply bubble.
+      // Whether this turn produced any assistant reply yet. A failed turn's
+      // humanized sentence is painted once by the error surface, not duplicated
+      // into the reply bubble as well.
       let sawReply = false;
       let sawError = false;
       let pendingDone: { runId: string; conversationId: string; intent: string } | null = null;
@@ -972,6 +875,13 @@ export default function MainChatPage() {
           doneTimer = null;
         }
       };
+      const cleanupTurn = () => {
+        clearDoneTimer();
+        signal?.removeEventListener('abort', cleanupTurn);
+        turnCleanupsRef.current.delete(cleanupTurn);
+      };
+      turnCleanupsRef.current.add(cleanupTurn);
+      signal?.addEventListener('abort', cleanupTurn);
 
       const flushDone = () => {
         clearDoneTimer();
@@ -983,17 +893,12 @@ export default function MainChatPage() {
       };
 
       const reportFailure = (errorDetail: unknown) => {
-        if (cancelledRef.current || signal?.aborted) return;
         clearDoneTimer();
         pendingDone = null;
-        if (sawError) return;
+        if (cancelledRef.current || signal?.aborted || sawError) return;
         sawError = true;
         const displayError = humanizeStreamError(errorDetail);
-        if (!sawReply) {
-          sawReply = true;
-          callbacks.onMessage?.(failedRunReplyText(displayError));
-        }
-        callbacks.onError?.(displayError);
+        callbacks.onError?.(displayError || FAILED_RUN_FALLBACK);
       };
 
       const stream = streamMessage(
@@ -1017,8 +922,8 @@ export default function MainChatPage() {
           onDone: (data) => {
             const done = data as (typeof data & { error?: unknown }) | undefined;
             if (!sawReply && typeof done?.error === 'string' && done.error.trim()) {
-              sawReply = true;
-              callbacks.onMessage?.(failedRunReplyText(done.error));
+              reportFailure(done.error);
+              return;
             }
             // The backend emits `done` before its terminal `error` frame when a
             // turn fails. Letting the adapter finish on `done` would close the
@@ -1045,8 +950,8 @@ export default function MainChatPage() {
         },
       );
       return stream.then(
-        () => { flushDone(); },
-        (error: unknown) => { reportFailure(error); },
+        () => { flushDone(); cleanupTurn(); },
+        (error: unknown) => { reportFailure(error); cleanupTurn(); },
       );
     },
     [],

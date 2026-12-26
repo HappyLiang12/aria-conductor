@@ -44,11 +44,11 @@ const emptyForm: CreateLlmProviderRequest = {
   maxTokens: 4096,
 };
 
-/** Toast tone as a token pair: the tint, the border and the reading colour. */
+/** Toast tone as a token pair: the opaque card surface carries the border and reading colour. */
 const toastTone = (type: ToastMessage['type']): string => {
-  if (type === 'success') return 'border-success/40 bg-success/10';
-  if (type === 'error') return 'border-destructive/40 bg-destructive/10';
-  return 'border-border bg-muted';
+  if (type === 'success') return 'border-success/40 text-success';
+  if (type === 'error') return 'border-destructive/40 text-destructive';
+  return 'border-border text-card-foreground';
 };
 
 // C table anatomy. `.data-table` remains a stable hook with no paint; the
@@ -72,7 +72,7 @@ export function SettingsPage() {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [form, setForm] = useState<CreateLlmProviderRequest>(emptyForm);
-  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testingIds, setTestingIds] = useState<Set<string>>(() => new Set());
   // A delete failure keeps the dialog open, so its text renders there: the toast
   // container (z-index 1000) is dimmed and blurred behind `.modal-overlay`
   // (z-index 2000), unreadable where it matters.
@@ -173,21 +173,25 @@ export function SettingsPage() {
       baseUrl: provider.baseUrl || '',
       apiKey: '',
       defaultModel: provider.defaultModel || '',
-      maxTokens: provider.defaultMaxTokens,
+      maxTokens: provider.defaultMaxTokens ?? 4096,
     });
     setFormErrors({});
     setEditState({ open: true, provider });
   };
 
   const handleTest = async (id: string) => {
-    setTestingId(id);
+    setTestingIds((prev) => new Set(prev).add(id));
     try {
       const result = await testProvider(id);
       addToast(result.message, result.success ? 'success' : 'error');
     } catch (err) {
       reportMutationError(err, 'Connection test failed');
     } finally {
-      setTestingId(null);
+      setTestingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -338,7 +342,7 @@ export function SettingsPage() {
                   <Input
                     {...control}
                     type="number"
-                    value={form.maxTokens}
+                    value={form.maxTokens ?? 4096}
                     title="Agent runs are not capped by this value."
                     onChange={(e) => setForm({ ...form, maxTokens: parseInt(e.target.value) || 4096 })}
                   />
@@ -370,7 +374,7 @@ export function SettingsPage() {
         <StateNotice
           kind="empty"
           title="No model providers configured"
-          message='Add a provider to replace the YAML fallback configuration — platform LLM calls keep using the server&apos;s llm.provider.* fallback until one is active.'
+          message="Add a provider to replace the YAML fallback configuration — platform LLM calls keep using the server's llm.provider.* fallback until one is active."
         />
       )}
 
@@ -400,8 +404,16 @@ export function SettingsPage() {
                   <td className={TD_CLASS}>
                     <Badge variant="secondary" className={`type-badge ${TYPE_BADGE}`}>{provider.type}</Badge>
                   </td>
-                  <td className={`${TD_CLASS} font-mono text-xs whitespace-nowrap`}>{provider.baseUrl}</td>
-                  <td className={TD_CLASS}>{provider.defaultModel}</td>
+                  <td className={`${TD_CLASS} font-mono text-xs`}>
+                    <span className="block max-w-[180px] truncate" title={provider.baseUrl}>
+                      {provider.baseUrl}
+                    </span>
+                  </td>
+                  <td className={TD_CLASS}>
+                    <span className="block max-w-[180px] truncate" title={provider.defaultModel}>
+                      {provider.defaultModel}
+                    </span>
+                  </td>
                   <td className={`${TD_CLASS} font-mono text-xs whitespace-nowrap`}>{provider.apiKeyMasked}</td>
                   <td className={TD_CLASS}>
                     {provider.active
@@ -426,8 +438,8 @@ export function SettingsPage() {
                           Activate
                         </Button>
                       )}
-                      <Button variant="outline" size="sm" onClick={() => handleTest(provider.id)} disabled={testingId === provider.id}>
-                        {testingId === provider.id ? 'Testing...' : 'Test'}
+                      <Button variant="outline" size="sm" onClick={() => handleTest(provider.id)} disabled={testingIds.has(provider.id)}>
+                        {testingIds.has(provider.id) ? 'Testing...' : 'Test'}
                       </Button>
                       <Button variant="outline" size="sm" onClick={() => handleEdit(provider)}>Edit</Button>
                       <Button variant="destructive" size="sm" onClick={() => { setConfirmDelete({ open: true, id: provider.id, name: provider.name }); setDeleteFailure(null); }}>
@@ -484,7 +496,7 @@ export function SettingsPage() {
             <div
               key={toast.id}
               role="status"
-              className={`toast-item rounded-md border px-4 py-2 text-sm leading-[22px] text-card-foreground shadow-lg ${toastTone(toast.type)}`}
+              className={`toast-item rounded-md border bg-card px-4 py-2 text-sm leading-[22px] text-card-foreground shadow-lg ${toastTone(toast.type)}`}
               style={{ marginBottom: '0.5rem' }}
             >
               {toast.message}

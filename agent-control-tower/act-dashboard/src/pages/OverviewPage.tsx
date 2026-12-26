@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ExecutiveSummary from '../components/ExecutiveSummary';
 import KanbanBoard from '../components/KanbanBoard';
@@ -123,6 +123,20 @@ export default function OverviewPage() {
   const queryClient = useQueryClient();
   const { state, openTaskDrawer, openReviewMode } = useDrawerContext();
   const reviewId = state.reviewTargetId;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const configureHandledRef = useRef(false);
+  useEffect(() => {
+    if (searchParams.get('configure') !== 'llm-providers') {
+      configureHandledRef.current = false;
+      return;
+    }
+    if (configureHandledRef.current) return;
+    configureHandledRef.current = true;
+    openConfigure('llm');
+    const next = new URLSearchParams(searchParams);
+    next.delete('configure');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   // Hover and focus are tracked separately: leaving with the pointer while an
   // inline answer still has focus must not let a poll re-sort the rows.
   const [queueHover, setQueueHover] = useState(false);
@@ -272,7 +286,7 @@ export default function OverviewPage() {
             // padding is spelled out without any important shorthand.
             reviewId
               ? 'overview-grid overview-grid--review grid grid-cols-1! items-start gap-4 px-0 pt-0 pb-20'
-              : 'overview-grid grid grid-cols-1! items-start gap-4 px-0 pt-0 pb-20 min-[1100px]:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
+              : 'overview-grid grid grid-cols-1! items-start gap-4 px-0 pt-0 pb-20 2xl:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]!'
           }
         >
         <div className="overview-main flex min-w-0 flex-col gap-4" data-overview-column>

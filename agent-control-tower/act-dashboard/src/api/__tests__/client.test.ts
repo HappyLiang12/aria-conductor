@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
-import client from '../client';
+import client, { safeRandomUuid } from '../client';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -81,5 +81,26 @@ describe('api client', () => {
 
     await expect(client.get('/api/v1/unreachable')).rejects.toThrow('Network Error');
     expect(console.error).toHaveBeenCalledWith('[API] No response received:', 'Network Error');
+  });
+
+  it('falls back to a v4 UUID when crypto.randomUUID is unavailable on an HTTP LAN origin', async () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes: Uint8Array) => {
+        for (let i = 0; i < bytes.length; i += 1) bytes[i] = i * 11;
+        return bytes;
+      },
+    });
+    try {
+      const id = safeRandomUuid();
+      expect(id).toMatch(UUID_RE);
+      expect(id[14]).toBe('4');
+      expect(id[19]).toMatch(/[89ab]/);
+
+      const seen = installAdapter();
+      await client.get('/api/v1/agents');
+      expect(String(seen[0].headers['X-Correlation-ID'])).toMatch(UUID_RE);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

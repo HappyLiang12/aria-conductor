@@ -133,6 +133,85 @@ function getNextCronRuns(expr: string, count = 3): Date[] | null {
   }
 }
 
+const DOW_LABELS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const MONTH_LABELS = [
+  '', 'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+
+function formatCronClock(hour: number, minute: number): string {
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
+/** Plain-language summary for the common recurring cron shapes; null when unknown. */
+export function describeCronSchedule(expression: string): string | null {
+  const trimmed = expression.trim();
+  if (!trimmed) return null;
+  const expanded = CRON_MACROS[trimmed.toLowerCase()] ?? trimmed;
+  const rawFields = expanded.split(/\s+/);
+  const fields = rawFields.length === 6 ? rawFields.slice(1) : rawFields;
+  if (fields.length !== 5) return null;
+  const [minField, hourField, domField, monField, dowField] = fields;
+
+  const everyMinuteMatch = /^\*\/(\d+)$/.exec(minField);
+  if (
+    everyMinuteMatch
+    && hourField === '*'
+    && domField === '*'
+    && monField === '*'
+    && dowField === '*'
+  ) {
+    const step = Number(everyMinuteMatch[1]);
+    if (step >= 1 && step <= 59) return `Every ${step} min`;
+  }
+
+  const minute = parseCronAtom(minField);
+  if (Number.isNaN(minute)) return null;
+
+  if (hourField === '*' && domField === '*' && monField === '*' && dowField === '*') {
+    return minute === 0
+      ? 'Every hour'
+      : `Every hour at :${String(minute).padStart(2, '0')}`;
+  }
+
+  const hour = parseCronAtom(hourField);
+  if (Number.isNaN(hour)) return null;
+  const clock = formatCronClock(hour, minute);
+
+  if (domField === '*' && monField === '*') {
+    if (dowField === '*') return `Daily at ${clock}`;
+    if (dowField.includes('-') || dowField.includes(',')) {
+      const dows = [...new Set(
+        parseCronField(dowField, 0, 7, DOW_NAMES).map((value) => (value === 7 ? 0 : value)),
+      )];
+      const labels = dows.map((dow) => DOW_LABELS[dow]).filter(Boolean);
+      if (labels.length > 0) return `Weekly on ${labels.join(', ')} at ${clock}`;
+    }
+    const dow = parseCronAtom(dowField, DOW_NAMES);
+    if (!Number.isNaN(dow)) {
+      const day = DOW_LABELS[dow === 7 ? 0 : dow];
+      if (day) return `Weekly on ${day} at ${clock}`;
+    }
+    return null;
+  }
+
+  if (monField === '*' && dowField === '*') {
+    const dom = parseCronAtom(domField);
+    if (!Number.isNaN(dom)) return `Monthly on day ${dom} at ${clock}`;
+  }
+
+  if (dowField === '*') {
+    const dom = parseCronAtom(domField);
+    const mon = parseCronAtom(monField, MONTH_NAMES);
+    if (!Number.isNaN(dom) && !Number.isNaN(mon)) {
+      const month = MONTH_LABELS[mon];
+      if (month) return `Yearly on ${month} ${dom} at ${clock}`;
+    }
+  }
+
+  return null;
+}
+
 type TabFilter = 'ALL' | JobCategory;
 
 /** Status tone carried by a dot so it survives the Badge variant's own colours. */
@@ -149,7 +228,7 @@ const FILTER_CONTROL = 'w-auto! min-w-[9.5rem]';
 // unlayered paint is retired, so the token utilities below are the dialog's
 // only surface (C card fill, 10px radius, 1px border, bounded height).
 const DIALOG_SHELL =
-  'modal-dialog z-50! max-h-[85vh]! gap-0 overflow-auto! rounded-[10px]! border border-border! bg-card! bg-none! p-0! text-card-foreground! shadow-lg!';
+  'modal-dialog z-50! max-h-[85vh] overflow-y-auto gap-0 rounded-[10px]! border border-border! bg-card! bg-none! p-0! text-card-foreground! shadow-lg!';
 const DIALOG_TITLE = 'm-0 text-base leading-[22px] font-semibold tracking-normal text-foreground';
 const DIALOG_FIELD_OVERRIDES =
   '[&_label]:mt-0 [&_label]:mb-0 [&_label]:text-[13px] [&_label]:leading-5'
@@ -393,7 +472,11 @@ export function ScheduledJobsPage() {
       )}
 
       <div className="job-grid">
-        {jobs.map(job => (
+        {jobs.map(job => {
+          const cronSummary = job.scheduleType === 'RECURRING'
+            ? describeCronSchedule(job.scheduleExpression)
+            : null;
+          return (
           <Card key={job.id} className="job-card">
             <div className="flex flex-col gap-2 px-(--card-spacing)">
               <div className="job-card-header flex items-center gap-2">
@@ -413,8 +496,19 @@ export function ScheduledJobsPage() {
                   {job.status}
                 </Badge>
               </div>
-              <div className="job-card-cron rounded-md bg-muted px-2.5 py-1 font-mono text-xs text-foreground">
-                {job.scheduleExpression}
+              <div className="job-card-cron flex flex-wrap items-center gap-1.5 rounded-md bg-muted px-2.5 py-1 font-mono text-xs text-foreground">
+                <span>{job.scheduleExpression}</span>
+                <span className="rounded-sm border border-border bg-background px-1 text-[10px] leading-[16px] text-muted-foreground">
+                  UTC
+                </span>
+                {cronSummary && (
+                  <span
+                    className="font-sans text-[11px] text-muted-foreground"
+                    data-testid={`job-cron-summary-${job.id}`}
+                  >
+                    {cronSummary}
+                  </span>
+                )}
               </div>
               <div className="job-card-target flex items-center gap-2">
                 <Badge variant="outline" className="job-target-badge border-border bg-muted text-muted-foreground">
@@ -455,7 +549,8 @@ export function ScheduledJobsPage() {
               </div>
             </div>
           </Card>
-        ))}
+          );
+        })}
       </div>
 
       {/* Create/Edit dialog. Conditionally mounted so a closed dialog leaves no

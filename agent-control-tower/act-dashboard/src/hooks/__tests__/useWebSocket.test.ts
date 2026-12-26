@@ -75,7 +75,7 @@ describe('useWebSocket', () => {
       ws.onopen?.();
     });
     expect(ws.sent).toHaveLength(1);
-    expect(ws.sent[0]).toBe('CONNECT\naccept-version:1.2\nhost:localhost\n\n\0');
+    expect(ws.sent[0]).toBe(`CONNECT\naccept-version:1.2\nhost:${window.location.host}\n\n\0`);
   });
 
   it('derives the default URL from window.location', () => {
@@ -342,6 +342,25 @@ describe('useWebSocket', () => {
         ws.onmessage?.({ data: frame('MESSAGE', {}, JSON.stringify({ type: 'run.completed', payload: {} })) });
       });
       expect(result.current.lastMessage?.type).toBe('run.completed');
+    });
+
+    it('iterates a snapshot so a handler unsubscribing mid-dispatch cannot drop another', () => {
+      const seen: string[] = [];
+      const { result } = renderHook(() => useWebSocket('ws://t/ws'));
+      const ws = lastSocket();
+      handshake(ws);
+
+      let subSecond: { unsubscribe: () => void } | undefined;
+      result.current.subscribe((e) => {
+        seen.push(`first:${e.type}`);
+        subSecond?.unsubscribe();
+      });
+      subSecond = result.current.subscribe((e) => seen.push(`second:${e.type}`));
+
+      act(() => {
+        ws.onmessage?.({ data: frame('MESSAGE', {}, JSON.stringify({ type: 'run.progress', payload: {} })) });
+      });
+      expect(seen).toEqual(['first:run.progress', 'second:run.progress']);
     });
   });
 

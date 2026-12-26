@@ -179,7 +179,7 @@ export function WorkflowsPage() {
       invalidateDefinitions();
     },
     onError: () => {
-      setDeleteTarget(null);
+      // Keep the confirmation open so the refusal is visible in context.
     },
   });
 
@@ -285,7 +285,7 @@ export function WorkflowsPage() {
     <PageFrame className="overflow-x-clip">
       <PageHeader
         title="Workflows"
-        description="Declarative, runnable workflows: author the YAML, launch a run, and recover it from a single page."
+        description="Declarative, runnable workflows: build steps visually or edit YAML, launch a run, and recover it from a single page."
         actions={(
           <Button type="button" onClick={openNewEditor}>
             <Plus aria-hidden="true" />

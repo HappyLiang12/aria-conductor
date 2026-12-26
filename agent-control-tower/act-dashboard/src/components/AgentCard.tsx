@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { listProviders } from '../api/llmProviders';
-import type { Agent, AgentHealthStatus, AgentTelemetry } from '../types';
-import { effectiveModelLabel } from '../utils/effectiveModel';
+import type { Agent, AgentTelemetry } from '../types';
+import { agentModelLabel, isOrcaBackedAgent } from '../utils/effectiveModel';
+import { agentHealthPresentation } from '../utils/agentHealth';
 import { effectiveRuntimeOf } from '../utils/runtimeComposition';
 import { displayAgentRole } from '../utils/agentRole';
 import { formatTimestamp } from '../utils/formatTime';
@@ -71,36 +72,6 @@ function initialsOf(name: string): string {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
-/**
- * Health is the stored lifecycle/health flag, presented honestly: an absent
- * flag is Unknown (never an optimistic "Active" or "Healthy"), and UNHEALTHY
- * is its own state rather than being folded into Retired (UX-3).
- */
-function healthPresentation(health: AgentHealthStatus | undefined, probed: boolean): {
-  label: string;
-  className: string;
-} {
-  switch (health) {
-    case 'HEALTHY':
-      // A HEALTHY flag with no recorded probe is not a measured healthy state:
-      // say "Not checked" instead of claiming Healthy beside "Never probed".
-      if (!probed) {
-        return { label: 'Not checked', className: 'border-border bg-muted text-muted-foreground' };
-      }
-      // CREW-F18: same word AgentTeam and the drawer's StatusBadge use
-      // ("Healthy") so one lifecycle value never reads two ways.
-      return { label: 'Healthy', className: 'border-success bg-success-surface text-success' };
-    case 'DEGRADED':
-      return { label: 'Degraded', className: 'border-warning bg-warning-surface text-warning' };
-    case 'UNHEALTHY':
-      return { label: 'Unhealthy', className: 'border-destructive bg-destructive-surface text-destructive' };
-    case 'RETIRED':
-      return { label: 'Retired', className: 'border-border bg-muted text-muted-foreground' };
-    default:
-      return { label: 'Unknown', className: 'border-border bg-muted text-muted-foreground' };
-  }
-}
-
 /** Quick number formatter — adds K / M suffixes for tokens. */
 function fmtTokens(n: number): string {
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + 'M';
@@ -125,7 +96,7 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
   const role = displayAgentRole(agent, 'Agent');
   const avatarKind = avatarClassFor(role);
   const hasProbe = Boolean(agent.lastProbedAt);
-  const health = healthPresentation(agent.healthStatus, hasProbe);
+  const health = agentHealthPresentation(agent.healthStatus, hasProbe);
 
   const runCount = telemetry?.runCountToday ?? 0;
   const tokensToday = telemetry?.totalTokensToday ?? 0;
@@ -160,7 +131,8 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
     staleTime: 60_000,
     retry: false,
   });
-  const modelLabel = effectiveModelLabel(agent.model, providers, '');
+  const modelLabel = agentModelLabel(agent, providers, '');
+  const orcaBacked = isOrcaBackedAgent(agent);
   const providerLabel = agent.provider?.trim();
   // L6 (live QA): the card had no model and no last-seen. The agent API serves
   // exactly two honest signals for that — the recorded model (or none) and the
@@ -315,9 +287,11 @@ export function AgentCard({ agent, telemetry, selected, onSelect }: AgentCardPro
           <span
             className="chip max-w-full truncate rounded-sm border border-primary/30 bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary"
             title={
-              recordedModel
-                ? `Model recorded on the agent: ${recordedModel}`
-                : `Active LLM provider default — the agent records no model: ${modelLabel}`
+              orcaBacked
+                ? `Orca routing — agent ${agent.orcaAgentId || 'orca'}, model ${agent.orcaModelId || 'default'}`
+                : recordedModel
+                  ? `Model recorded on the agent: ${recordedModel}`
+                  : `Active LLM provider default — the agent records no model: ${modelLabel}`
             }
           >
             {modelLabel}

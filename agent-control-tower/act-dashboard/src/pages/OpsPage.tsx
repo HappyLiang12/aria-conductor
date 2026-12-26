@@ -650,7 +650,7 @@ export default function OpsPage() {
 
                 {runs.length > 0 && (
                   <div className="min-w-0 overflow-x-auto">
-                    <div role="table" className="flex min-w-max flex-col text-xs">
+                    <div role="table" className="flex flex-col text-xs">
                     <div role="row" className="flex border-b border-border bg-muted/50">
                       <div role="columnheader" className="min-w-0 flex-[1.1] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Agent</div>
                       <div role="columnheader" className="min-w-0 flex-[2.4] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Prompt</div>
@@ -683,10 +683,12 @@ export default function OpsPage() {
                             </span>
                           </div>
                           <div
-                            className="min-w-0 flex-[2.4] px-3 py-2.5 leading-[22px] text-muted-foreground line-clamp-2 break-words"
+                            className="min-w-0 flex-[2.4] px-3 py-2.5 leading-[22px] text-muted-foreground"
                             title={r.promptSeed}
                           >
-                            {r.promptSeed || <span className="text-muted-foreground">—</span>}
+                            <span className="block truncate">
+                              {r.promptSeed || <span className="text-muted-foreground">—</span>}
+                            </span>
                           </div>
                           <div className="flex flex-[0_0_150px] items-center px-3 py-2.5">
                             {/* The track is fixed at 150px, so a long status label
@@ -819,7 +821,7 @@ export default function OpsPage() {
                 {briefing.failedToday !== null && briefing.failedToday > 0 && (
                   <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-2.5 py-2 text-[12px] leading-[18px] text-destructive">
                     <TriangleAlert className="size-4" aria-hidden />
-                    {briefing.failedToday} failed run{briefing.failedToday === 1 ? '' : 's'} need attention.
+                    {briefing.failedToday} failed run{briefing.failedToday === 1 ? '' : 's'} {briefing.failedToday === 1 ? 'needs' : 'need'} attention.
                   </div>
                 )}
               </CardContent>
@@ -832,12 +834,12 @@ export default function OpsPage() {
       {toast && (
         <div
           role="status"
-          className={`fixed right-6 bottom-6 z-[80] rounded-xl border px-3.5 py-2.5 text-xs font-semibold tracking-wide shadow-xl backdrop-blur ${
+          className={`fixed right-6 bottom-6 z-[80] rounded-xl border bg-card px-3.5 py-2.5 text-xs font-semibold tracking-wide shadow-xl ${
             toast.kind === 'ok'
-              ? 'border-success/40 bg-success/10 text-success'
+              ? 'border-success/40 text-success'
               : toast.kind === 'err'
-                ? 'border-destructive/40 bg-destructive/10 text-destructive'
-                : 'border-primary/40 bg-primary/10 text-primary'
+                ? 'border-destructive/40 text-destructive'
+                : 'border-primary/40 text-primary'
           }`}
         >
           {toast.msg}

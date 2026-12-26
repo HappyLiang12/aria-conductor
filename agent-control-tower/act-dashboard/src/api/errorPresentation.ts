@@ -153,6 +153,125 @@ export function errorActionFor(text: string): ErrorAction | undefined {
   return undefined;
 }
 
+interface ApiErrorPayload {
+  apiError: boolean;
+  message?: string;
+  statusCode?: number;
+}
+
+function scanApiErrorPayload(value: unknown, out: ApiErrorPayload, depth = 0): void {
+  if (depth > 5 || value === null || value === undefined) return;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^[{[]/.test(trimmed)) {
+      try {
+        scanApiErrorPayload(JSON.parse(trimmed), out, depth + 1);
+      } catch {
+        // Not JSON: ignore nested text.
+      }
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) scanApiErrorPayload(item, out, depth + 1);
+    return;
+  }
+  if (typeof value !== 'object') return;
+  const record = value as Record<string, unknown>;
+  if (typeof record.name === 'string' && /api.?error/i.test(record.name)) {
+    out.apiError = true;
+  }
+  const status = typeof record.statusCode === 'number'
+    ? record.statusCode
+    : typeof record.status === 'number'
+      ? record.status
+      : undefined;
+  if (status !== undefined && out.statusCode === undefined) out.statusCode = status;
+  for (const key of ['message', 'errorMessage', 'reason', 'detail', 'description', 'title']) {
+    const candidate = record[key];
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (!trimmed || /^[{[]/.test(trimmed)) {
+        scanApiErrorPayload(trimmed, out, depth + 1);
+      } else if (out.message === undefined) {
+        out.message = trimmed;
+      }
+    } else if (candidate && typeof candidate === 'object') {
+      scanApiErrorPayload(candidate, out, depth + 1);
+    }
+  }
+  for (const key of ['data', 'error', 'cause', 'response', 'body', 'details']) {
+    if (key in record) scanApiErrorPayload(record[key], out, depth + 1);
+  }
+}
+
+function decodeJsonStringFragment(raw: string): string {
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw.replace(/\\"/g, '"').replace(/\\n/g, ' ').trim();
+  }
+}
+
+/**
+ * Turn a raw failure blob (complete or clipped APIError JSON, HTTP status text,
+ * timeout or 5xx wording) into one plain-language sentence. Plain unknown text
+ * passes through unchanged so callers keep their own copy.
+ */
+export function humanizeErrorText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  const looksJson = /^[{[]/.test(trimmed)
+    || /"name"\s*:\s*"/.test(trimmed)
+    || /"(?:message|error|data|statusCode)"\s*:/.test(trimmed);
+
+  const payload: ApiErrorPayload = { apiError: false };
+  if (looksJson) {
+    const firstBrace = trimmed.indexOf('{');
+    const lastBrace = trimmed.lastIndexOf('}');
+    const jsonSlice = firstBrace >= 0
+      ? (lastBrace > firstBrace ? trimmed.slice(firstBrace, lastBrace + 1) : trimmed.slice(firstBrace))
+      : trimmed;
+    try {
+      scanApiErrorPayload(JSON.parse(jsonSlice), payload);
+    } catch {
+      const messageMatch = /"(?:message|errorMessage|reason|detail|description|title)"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(trimmed);
+      if (messageMatch) payload.message = decodeJsonStringFragment(messageMatch[1]);
+      const statusMatch = /"(?:statusCode|status)"\s*:\s*(\d{3})/.exec(trimmed);
+      if (statusMatch) payload.statusCode = Number(statusMatch[1]);
+      if (/api.?error/i.test(trimmed)) payload.apiError = true;
+    }
+  }
+
+  const message = payload.message;
+  const status = payload.statusCode;
+  const haystack = `${message ?? ''} ${status ?? ''} ${trimmed}`.toLowerCase();
+
+  if (status === 401 || status === 403
+    || /\b401\b|\b403\b|unauthorized|forbidden|invalid api key|invalid_api_key|incorrect api key|authentication failed/.test(haystack)) {
+    const detectedStatus = status
+      ?? (/\b403\b|forbidden/.test(haystack) ? 403 : /\b401\b|unauthorized/.test(haystack) ? 401 : undefined);
+    const code = detectedStatus === 403 ? 403 : 401;
+    return `The AI service rejected the API key (${code}). Check Configure → LLM Providers.`;
+  }
+  if (status === 408 || status === 504
+    || /\btimed?\s?out\b|\btimeout\b|\bdeadline exceeded\b|\betimedout\b|\beconnaborted\b/.test(haystack)) {
+    return 'The run timed out before it could finish.';
+  }
+  if ((status !== undefined && status >= 500 && status <= 599)
+    || /\bhttp\s*5\d{2}\b|\b5\d{2}\s+(?:bad gateway|service unavailable|gateway timeout|internal server error)\b|\bbad gateway\b|\bservice unavailable\b|\bgateway time-?out\b|\bupstream\b|\binternal server error\b|\btemporarily unavailable\b/.test(haystack)) {
+    return 'The AI service is temporarily unavailable. Try again shortly.';
+  }
+  if (message) {
+    if (/^the ai service /i.test(message)) return message;
+    return `The AI service returned an error: ${message}`;
+  }
+  if (payload.apiError || status !== undefined) {
+    return 'The AI service returned an error. Check Configure → LLM Providers.';
+  }
+  return raw;
+}
+
 /** A run's persisted failure (message + served surface) plus its next step, or null. */
 export function presentRunError(
   errorMessage: string | null | undefined,

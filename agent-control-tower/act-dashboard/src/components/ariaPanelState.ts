@@ -1,4 +1,5 @@
 import type { TimelineEntry } from '../api/ariaConversations';
+import { humanizeErrorText } from '../api/errorPresentation';
 import type { Approval } from '../types';
 
 /**
@@ -157,6 +158,20 @@ function withoutAttachmentSummary(content: string): string {
   return content.replace(ATTACHMENT_SUMMARY, '');
 }
 
+/**
+ * Humanize the failure reason while preserving the bubble's label prefix
+ * (`⚠ 上一回合失敗：` live, `回合執行失敗：` restored) the merge compares on.
+ */
+function humanizeFailureContent(content: string): string {
+  const separator = content.lastIndexOf(FAILURE_REASON_SEPARATOR);
+  if (separator < 0) return humanizeErrorText(content);
+  const prefix = content.slice(0, separator + FAILURE_REASON_SEPARATOR.length);
+  const reason = content.slice(separator + FAILURE_REASON_SEPARATOR.length).trim();
+  if (!reason) return content;
+  const humanized = humanizeErrorText(reason);
+  return humanized === reason ? content : `${prefix}${humanized}`;
+}
+
 export function emptyState(conversationId: string): PanelState {
   return { items: [], conversationId };
 }
@@ -197,7 +212,7 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       return appendMessage(state, {
         kind: 'assistant',
         id: event.id,
-        content: event.content,
+        content: humanizeFailureContent(event.content),
         timestamp: new Date(event.now ?? Date.now()).toISOString(),
         error: true,
         ...(event.retryText !== undefined ? { retryText: event.retryText } : {}),
@@ -888,7 +903,7 @@ function itemsFromTimeline(timeline: TimelineEntry[]): PanelItem[] {
       items.push({
         kind: 'assistant',
         id: `assistant:${entry.runId}:${index}`,
-        content: entry.content,
+        content: humanizeFailureContent(entry.content),
         timestamp,
         error: true,
         ...(entry.retryPrompt !== undefined ? { retryText: entry.retryPrompt } : {}),

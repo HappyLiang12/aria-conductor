@@ -204,6 +204,7 @@ describe('approval mode wire contracts', () => {
                 sent = true;
                 return { value: new TextEncoder().encode(sse), done: false };
               },
+              releaseLock: () => {},
             }),
           },
         } as unknown as Response;

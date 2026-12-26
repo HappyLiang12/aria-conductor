@@ -31,6 +31,8 @@ interface GroupMeta {
 
 /** Visible summary groups; the rest stay behind an explicit disclosure. */
 const MAX_VISIBLE_GROUPS = 3;
+/** Bound the delivered-notification id set so a long session cannot grow it without limit. */
+const MAX_SHOWN_IDS = 200;
 /** Unknown fine-grained notification kinds share one finite summary. */
 const OTHER_NOTIFICATIONS_KEY = 'other::';
 const OTHER_NOTIFICATIONS_TITLE = 'Other notifications';
@@ -290,6 +292,11 @@ export function Toast() {
           if (notifId) {
             if (shownIds.current.has(notifId)) return;
             shownIds.current.add(notifId);
+            while (shownIds.current.size > MAX_SHOWN_IDS) {
+              const oldest = shownIds.current.values().next().value;
+              if (oldest === undefined) break;
+              shownIds.current.delete(oldest);
+            }
           }
         }
         const { meta, detail } = groupForEvent(event.type, event.payload);
@@ -345,7 +352,8 @@ export function Toast() {
               </span>
             )}
           </div>
-          {group.detail !== undefined && group.detail !== group.title && (
+          {group.detail !== undefined
+            && group.detail.trim().toLowerCase() !== group.title.trim().toLowerCase() && (
             <div className="toast-detail mt-0.5 truncate text-xs text-muted-foreground">
               {group.detail}
             </div>
@@ -379,7 +387,7 @@ export function Toast() {
 
   return (
     <div
-      className="toast-container pointer-events-none fixed right-4 bottom-20 z-[9999] flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2 sm:right-6 sm:bottom-20"
+      className="toast-container pointer-events-none fixed top-14 left-1/2 z-[10050] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4"
       role="status"
       aria-live="polite"
       onFocusCapture={onFocusCapture}

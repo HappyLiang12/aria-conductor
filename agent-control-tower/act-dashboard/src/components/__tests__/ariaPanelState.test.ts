@@ -932,6 +932,26 @@ describe('panelReducer clarifications, proposals and queue', () => {
     expect(hasUnansweredCard(s)).toBe(false);
   });
 
+  it('humanizes a raw APIError failure reason while preserving its label prefix', () => {
+    const raw = '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401';
+    const humanized = 'The AI service rejected the API key (401). Check Configure → LLM Providers.';
+    const live = panelReducer(base, {
+      type: 'turnFailed', id: 'live-api-err', content: `⚠ 上一回合失敗：${raw}`,
+    });
+    expect(live.items[0]).toMatchObject({ content: `⚠ 上一回合失敗：${humanized}`, error: true });
+
+    const restored = panelReducer(base, {
+      type: 'restore', conversationId: 'conv-1',
+      timeline: [row({ role: 'assistant', content: `回合執行失敗：${raw}`, error: true })],
+      approvals: [], proposals: [],
+    });
+    expect(restored.items[0]).toMatchObject({
+      kind: 'assistant',
+      content: `回合執行失敗：${humanized}`,
+      error: true,
+    });
+  });
+
   it('records a live failed turn as an assistant bubble with a retry prompt', () => {
     const s = panelReducer(base, { type: 'turnFailed', id: 'm1', content: '回合執行失敗：boom', retryText: 'redo it' });
     expect(s.items).toHaveLength(1);

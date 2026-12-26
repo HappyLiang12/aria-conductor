@@ -94,6 +94,9 @@ describe('ShellTopBar mobile compactness (SHELL-F14)', () => {
     expect(statusRow.className).toContain('max-sm:order-last');
     expect(runtime.className).toContain('whitespace-nowrap');
     expect(screen.getByTestId('ws-indicator').className).toContain('whitespace-nowrap');
+    // The compact cores chip keeps the same 24px height as adjacent lint.
+    const coresChip = screen.getByRole('button', { name: /Agent cores healthy/i });
+    expect(coresChip).toHaveClass('min-h-0', 'h-6');
     // The Local subtitle stays in the DOM for desktop but is hidden on phones.
     expect(screen.getByText('Local').className).toContain('hidden');
   });

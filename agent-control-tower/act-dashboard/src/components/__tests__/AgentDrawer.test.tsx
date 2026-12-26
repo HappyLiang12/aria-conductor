@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { ReactElement } from 'react';
 import { render, screen, act, fireEvent, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { AgentDrawer } from '../AgentDrawer';
+import { retireAgent } from '../../api/agents';
 import { listRuns, getRunProgress, cancelRun } from '../../api/runs';
 import type { RunProgressEntry } from '../../api/runs';
 import type { Run, WsEvent } from '../../types';
@@ -21,6 +23,7 @@ const agentFixture = vi.hoisted(() => {
 });
 vi.mock('../../api/agents', () => ({
   getAgent: vi.fn(async (id: string) => agentFixture.byId[id] ?? agentFixture.fallback),
+  retireAgent: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../../api/runs', () => ({
   listRuns: vi.fn().mockResolvedValue([]),
@@ -677,11 +680,13 @@ describe('AgentDrawer C agent selection (Task 10)', () => {
     id: 'a-1', name: 'Atlas One', role: 'dev', agentType: 'ADK',
     healthStatus: 'HEALTHY', description: '', model: 'gpt-5', provider: 'opencode',
     adkProvider: 'opencode', executionMode: 'HOST', createdAt: '2026-01-01T00:00:00Z',
+    lastProbedAt: '2026-01-02T00:00:00Z',
   };
   const agentTwo = {
     id: 'a-2', name: 'Beacon Two', role: 'ba', agentType: 'ADK',
     healthStatus: 'DEGRADED', description: '', model: 'gpt-5', provider: 'opencode',
     adkProvider: 'opencode', executionMode: 'HOST', createdAt: '2026-01-01T00:00:00Z',
+    lastProbedAt: '2026-01-02T00:00:00Z',
   };
   const runA: Run = {
     id: 'run-alpha', agentId: 'a-1', status: 'RUNNING', promptSeed: 'Alpha mission',
@@ -798,6 +803,16 @@ describe('AgentDrawer C agent selection (Task 10)', () => {
       expect(screen.queryByText(status)).not.toBeInTheDocument();
     },
   );
+
+  it('shows Not checked in the drawer for a HEALTHY agent with no recorded probe', async () => {
+    agentFixture.byId = { 'a-1': { ...agentOne, lastProbedAt: null } };
+    const { container } = ui();
+    await screen.findByRole('heading', { name: 'Atlas One' });
+
+    const badge = container.querySelector('.agent-drawer header .status-badge') as HTMLElement;
+    expect(badge.textContent).toBe('Not checked');
+    expect(badge).toHaveAttribute('data-tone', 'neutral');
+  });
 
   it('labels an active run with the human fallback, never its internal id, when the prompt is empty', async () => {
     vi.mocked(listRuns).mockResolvedValue([{ ...runA, id: 'run-0badf00d-2', promptSeed: '' }]);
@@ -1028,6 +1043,29 @@ describe('AgentDrawer focus return and stop confirmation (Task 10)', () => {
     expect(cancelRun).not.toHaveBeenCalled();
     expect(await screen.findByText(/Stop not sent/)).toBeInTheDocument();
     expect(screen.getByText(/Nothing was cancelled/)).toBeInTheDocument();
+  });
+
+  it('retires a non-Aria agent only after confirmation', async () => {
+    const mockedRetire = vi.mocked(retireAgent);
+    const user = userEvent.setup();
+    ui();
+    await screen.findByRole('heading', { name: 'SDD DEV Agent' });
+
+    await user.click(screen.getByRole('button', { name: 'Retire agent' }));
+    expect(mockedRetire).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: /Retire agent/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(mockedRetire).toHaveBeenCalledWith('a-1'));
+    await waitFor(() => expect(drawerFns.closeAgentDrawer).toHaveBeenCalled());
+  });
+
+  it('does not offer Retire agent for the Aria agent', async () => {
+    agentFixture.byId = { 'a-1': { ...agentFixture.fallback, name: 'Aria' } };
+    ui();
+    await screen.findByRole('heading', { name: 'Aria' });
+
+    expect(screen.queryByRole('button', { name: 'Retire agent' })).not.toBeInTheDocument();
   });
 
   it('keeps the order draft when Escape is pressed inside the order textarea', async () => {

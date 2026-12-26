@@ -223,6 +223,17 @@ const MEMORY_SECTIONS: Array<{ value: MemorySection; label: string }> = [
   { value: 'lessons', label: 'Lessons Learned' },
 ];
 
+// Valid backend entity kinds for the operator create flow.
+const ENTITY_KINDS = [
+  'PERSON',
+  'PROJECT',
+  'SYSTEM',
+  'WORKFLOW',
+  'CONCEPT',
+  'TOOL',
+  'ORGANIZATION',
+] as const;
+
 // ---------- aria-modal containment (hand-rolled create dialog) ---------- //
 
 const FOCUSABLE_SELECTOR = [
@@ -553,7 +564,7 @@ export function MemoryPage() {
 
   // Escape closes the create dialog without submitting and without losing the
   // typed values; Cancel does the same. The kind input owns initial focus.
-  const createDialog = useDialogContainment<HTMLInputElement>(showCreate, () => {
+  const createDialog = useDialogContainment<HTMLElement>(showCreate, () => {
     setShowCreate(false);
   });
 
@@ -725,6 +736,7 @@ export function MemoryPage() {
                             {displayCanonicalKey(row.canonicalKey)}
                             {agentId && (
                               <CopyReferenceButton
+                                variant="outline"
                                 reference={agentRef(agentId, agentNameById.get(agentId))}
                               />
                             )}
@@ -1180,7 +1192,7 @@ export function MemoryPage() {
               {/* Provenance from the entity view: status, origin and sensitivity
                   are recorded facts, so they are labelled; a missing value reads
                   as unknown rather than being guessed. */}
-              <div className="ask-ctx mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-[18px] text-muted-foreground">
+              <div className="ask-ctx mb-3 flex flex-wrap items-center gap-1.5 text-xs leading-[18px] text-muted-foreground">
                 <span className={statusPill(detail.entity.status)}>
                   {detail.entity.status ?? 'UNKNOWN'}
                 </span>
@@ -1264,14 +1276,17 @@ export function MemoryPage() {
             <form onSubmit={submitCreate} className="mt-3 grid gap-3">
               <Field id="memory-kind" label="Kind">
                 {(props) => (
-                  <Input
+                  <Select
                     {...props}
                     aria-invalid={formError ? true : undefined}
                     aria-describedby={formError ? 'memory-form-error' : props['aria-describedby']}
-                    ref={createDialog.initialFocusRef}
                     value={form.kind}
                     onChange={(event) => setForm({ ...form, kind: event.target.value })}
-                  />
+                  >
+                    {ENTITY_KINDS.map((kind) => (
+                      <option key={kind} value={kind}>{kind}</option>
+                    ))}
+                  </Select>
                 )}
               </Field>
               <Field id="memory-canonical-key" label="Canonical key">
@@ -1418,7 +1433,7 @@ export function MemoryPage() {
 
       {toast && (
         <div
-          className="toast fixed right-6 bottom-6 z-[200] rounded-lg border border-primary/40 bg-primary/10 px-3.5 py-2.5 text-xs text-foreground shadow-lg backdrop-blur-md"
+          className="toast fixed right-6 bottom-6 z-[200] rounded-lg border border-primary/40 bg-card px-3.5 py-2.5 text-xs text-card-foreground shadow-lg"
           role="status"
         >
           {toast}

@@ -63,7 +63,6 @@ export function ConversationSidebar({
           size="sm"
           className="mc-new-chat justify-start"
           onClick={onNew}
-          disabled={disabled}
         >
           <span aria-hidden="true">＋</span> New chat
         </Button>

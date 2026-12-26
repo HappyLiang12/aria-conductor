@@ -353,6 +353,15 @@ describe('ConfigureModal honesty (Task 12)', () => {
     expect((await screen.findAllByTitle(/^Save /)).length).toBeGreaterThan(0);
     expect(screen.getAllByTitle('Reset to default').length).toBeGreaterThan(0);
   });
+
+  it('uses the wide desktop width and keeps the tab strip on one scrollable row', async () => {
+    await renderTab('runtime');
+
+    const dialog = screen.getByRole('dialog', { name: /configure/i });
+    expect(dialog).toHaveClass('w-[min(980px,94vw)]');
+    const tablist = screen.getByRole('tablist', { name: 'Configure sections' });
+    expect(tablist).toHaveClass('flex-nowrap', 'overflow-x-auto');
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -751,6 +760,21 @@ describe('ConfigureModal MCP Servers tab (W3-B)', () => {
       endpointUrl: 'https://mcp.linear.app/mcp',
       transport: 'STREAMABLE_HTTP',
     });
+  });
+
+  it('disables Add server until the endpoint is an http(s) URL', async () => {
+    const user = userEvent.setup();
+    await renderTab('mcp');
+    await screen.findByText('github');
+
+    await user.type(screen.getByLabelText('Name'), 'linear');
+    const add = screen.getByRole('button', { name: 'Add server' });
+    await user.type(screen.getByLabelText('Endpoint URL'), 'mcp.linear.app/mcp');
+    expect(add).toBeDisabled();
+
+    await user.clear(screen.getByLabelText('Endpoint URL'));
+    await user.type(screen.getByLabelText('Endpoint URL'), 'http://mcp.linear.app/mcp');
+    expect(add).toBeEnabled();
   });
 
   it('deletes a server after confirmation', async () => {

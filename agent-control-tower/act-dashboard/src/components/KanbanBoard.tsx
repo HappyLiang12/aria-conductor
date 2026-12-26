@@ -189,6 +189,22 @@ export default function KanbanBoard() {
   const phase = queryPhase({ data: items, isPending, isError, isSuccess });
   const narrow = useMediaQuery('(max-width: 900px)');
   const [selectedLane, setSelectedLane] = useState<KanbanStatus>('TODO');
+  const selectedTemplate = (templates ?? []).find((t) => t.id === draft.agentTemplateId);
+  const activeAgents = (agents ?? []).filter((a) => a.healthStatus !== 'RETIRED');
+  const selectedTemplateHasLiveAgent = selectedTemplate === undefined
+    || activeAgents.some((agent) => {
+      const role = selectedTemplate.role?.trim().toLowerCase();
+      const label = selectedTemplate.label?.trim().toLowerCase();
+      const id = selectedTemplate.id?.trim().toLowerCase();
+      const name = agent.name?.trim().toLowerCase();
+      const agentRole = agent.role?.trim().toLowerCase();
+      return (role !== undefined && role !== '' && agentRole === role)
+        || (label !== undefined && label !== '' && name === label)
+        || (id !== undefined && id !== '' && (name === id || agentRole === id));
+    });
+  const assignHint = selectedTemplate && !selectedTemplateHasLiveAgent
+    ? 'No active live agent matches this catalog role — Aria will fall back to an available agent.'
+    : undefined;
 
   // React instantly to kanban or run lifecycle events from WebSocket.
   // S1 whitelist: high-frequency streaming events (run.progress) must NOT
@@ -687,7 +703,7 @@ export default function KanbanBoard() {
                 </div>
               </fieldset>
               <div className="kanban-form-row">
-                <Field label="Assign to">
+                <Field label="Assign to" description={assignHint}>
                   {(control) => (
                     <Select
                       {...control}
@@ -709,15 +725,13 @@ export default function KanbanBoard() {
                           ))}
                         </optgroup>
                       )}
-                      {(agents ?? []).filter((a) => a.healthStatus !== 'RETIRED').length > 0 && (
+                      {activeAgents.length > 0 && (
                         <optgroup label="Live agents">
-                          {(agents ?? [])
-                            .filter((a) => a.healthStatus !== 'RETIRED')
-                            .map((a) => (
-                              <option key={a.id} value={a.name}>
-                                {a.name}
-                              </option>
-                            ))}
+                          {activeAgents.map((a) => (
+                            <option key={a.id} value={a.name}>
+                              {a.name}
+                            </option>
+                          ))}
                         </optgroup>
                       )}
                     </Select>

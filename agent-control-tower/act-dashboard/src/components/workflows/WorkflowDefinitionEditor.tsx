@@ -59,6 +59,59 @@ export interface WorkflowDefinitionEditorProps {
 const CATEGORIES: WorkflowCategory[] = ['PA', 'FACTORY', 'DEV', 'HOMELAB', 'CUSTOM'];
 const GATE_MODE_OPTIONS = GATE_MODES;
 
+function parseCommaList(text: string): string[] {
+  return text.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
+function CommaListInput({
+  label,
+  ariaLabel,
+  value,
+  readOnly,
+  placeholder,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  value: string[];
+  readOnly: boolean;
+  placeholder: string;
+  onChange: (next: string[]) => void;
+}) {
+  const [text, setText] = useState(() => value.join(', '));
+  const textRef = useRef(text);
+  textRef.current = text;
+
+  useEffect(() => {
+    const parsed = parseCommaList(textRef.current);
+    if (value.join('\u0000') !== parsed.join('\u0000')) {
+      const joined = value.join(', ');
+      textRef.current = joined;
+      setText(joined);
+    }
+  }, [value]);
+
+  return (
+    <Field label={label}>
+      {(control) => (
+        <Input
+          {...control}
+          aria-label={ariaLabel}
+          value={text}
+          readOnly={readOnly}
+          placeholder={placeholder}
+          onChange={(event) => {
+            const next = event.target.value;
+            textRef.current = next;
+            setText(next);
+            onChange(parseCommaList(next));
+          }}
+        />
+      )}
+    </Field>
+  );
+}
+
 /**
  * Authoring drawer for one YAML revision: validate the pasted document against
  * the engine parser, then save a draft, publish it, or archive the definition.
@@ -489,6 +542,30 @@ export function WorkflowDefinitionEditor({
                         </Select>
                       )}
                     </Field>
+                    {modeValue === 'SELECT_OPTION' && (
+                      <div className="sm:col-span-2">
+                        <CommaListInput
+                          label="Options"
+                          ariaLabel={`Step ${index + 1} options`}
+                          value={step.options ?? []}
+                          readOnly={readOnly}
+                          placeholder="Approve, Request changes"
+                          onChange={(nextOptions) => updateStep(index, { options: nextOptions })}
+                        />
+                      </div>
+                    )}
+                    {modeValue === 'INPUT_FORM' && (
+                      <div className="sm:col-span-2">
+                        <CommaListInput
+                          label="Form fields"
+                          ariaLabel={`Step ${index + 1} form fields`}
+                          value={step.fields ?? []}
+                          readOnly={readOnly}
+                          placeholder="notes"
+                          onChange={(nextFields) => updateStep(index, { fields: nextFields })}
+                        />
+                      </div>
+                    )}
                   </>
                 )}
 

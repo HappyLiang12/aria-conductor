@@ -297,6 +297,27 @@ describe('AgentCard identity facts (L6)', () => {
     expect(screen.queryByText('model not set')).not.toBeInTheDocument();
   });
 
+  it('shows the Orca agent and model instead of the platform host LLM for Orca-backed agents', () => {
+    render(
+      <AgentCard
+        agent={{
+          ...baseAgent,
+          provider: 'orca',
+          adkProvider: 'orca',
+          model: 'gpt-4o-mini',
+          orcaAgentId: 'qoder',
+          orcaModelId: 'qoder-efficient',
+        }}
+        {...cardProps}
+      />,
+      testClient([ACTIVE_PROVIDER]),
+    );
+
+    expect(screen.getByText('qoder · qoder-efficient')).toBeInTheDocument();
+    expect(screen.queryByText('gpt-4o-mini')).not.toBeInTheDocument();
+    expect(screen.queryByText('gpt-5 (active)')).not.toBeInTheDocument();
+  });
+
   it('shows the last recorded probe as the last-seen signal', () => {
     render(
       <AgentCard

@@ -307,6 +307,19 @@ describe('KanbanBoard live move feedback (S6)', () => {
     expect(card!.textContent).toContain('DEV Agent');
   });
 
+  it('does not repeat the assignee badge when the linked agent badge already names it', async () => {
+    kanbanData = [
+      { id: 'k-3', title: 'Deduped task', priority: 'HIGH', status: 'IN_PROGRESS', linkedAgentId: 'a-1', assignee: 'DEV Agent', labels: null },
+    ];
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = ui(qc);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+
+    const card = container.querySelector('[data-card="k-3"]');
+    expect(card!.textContent).toContain('DEV Agent');
+    expect(card!.textContent).not.toContain('@DEV Agent');
+  });
+
   it('flashes the moved card on kanban.transitioned and clears after ~1.2s', async () => {
     vi.useFakeTimers();
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -976,6 +989,18 @@ describe('KanbanBoard Assign-to picker (UX-7)', () => {
     // A group label per source keeps roles and agents distinguishable.
     const groups = [...select.querySelectorAll('optgroup')].map((g) => g.label);
     expect(groups).toEqual(['Catalog roles', 'Live agents']);
+  });
+
+  it('shows an inline hint when the selected catalog role has no matching live agent', async () => {
+    const select = await openPicker();
+    await screen.findByRole('option', { name: 'BA Agent' });
+    expect(screen.queryByText(/no active live agent matches/i)).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(select, 'ba-agent');
+    expect(screen.getByText(/no active live agent matches this catalog role/i)).toBeInTheDocument();
+
+    await userEvent.selectOptions(select, 'DEV Agent');
+    expect(screen.queryByText(/no active live agent matches/i)).not.toBeInTheDocument();
   });
 
   it('submits an agent pick as agentTemplateId=<agent name> for exact-name dispatch', async () => {

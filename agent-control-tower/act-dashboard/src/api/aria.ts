@@ -236,6 +236,8 @@ export async function streamMessage(
     const msg = err instanceof Error ? err.message : String(err);
     wrappedCallbacks.onError?.(msg);
     return;
+  } finally {
+    reader.releaseLock();
   }
 
   if (!resolved) {

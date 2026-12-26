@@ -130,6 +130,32 @@ function main() {
       process.exit(1);
     }
     if (FLAGS.FAKE_NATIVE === '1') {
+      if (FLAGS.FAKE_TERMINAL_ENTRY === '1') {
+        const count = nextCount('agent-list-count');
+        const messageAfter = Number(FLAGS.FAKE_TERMINAL_MESSAGE_AFTER || '1');
+        const lastAssistantMessage = count >= messageAfter && FLAGS.FAKE_TERMINAL_LAST_MESSAGE !== undefined
+          ? FLAGS.FAKE_TERMINAL_LAST_MESSAGE
+          : null;
+        let launchWorkspace = null;
+        try {
+          launchWorkspace = fs.readFileSync(path.join(__FAKE_STATE__, 'launch-workspace'), 'utf8');
+        } catch {}
+        print({
+          ok: true,
+          result: {
+            agents: [{
+              orcaSessionId: FLAGS.FAKE_TERMINAL_SESSION_ID || 'uuid-999',
+              kind: 'terminal',
+              agent: FLAGS.FAKE_TERMINAL_AGENT || 'qoder',
+              state: FLAGS.FAKE_TERMINAL_STATE || 'done',
+              worktreeId: FLAGS.FAKE_TERMINAL_WORKTREE_ID || (launchWorkspace ? 'host::' + launchWorkspace : undefined),
+              workspace: FLAGS.FAKE_TERMINAL_WORKSPACE || (launchWorkspace ? path.basename(launchWorkspace) : undefined),
+              lastAssistantMessage,
+              updatedAt: Number(FLAGS.FAKE_TERMINAL_UPDATED_AT || Date.now()),
+            }],
+          },
+        });
+      }
       const sessionId = FLAGS.FAKE_SESSION_ID || 'orca-sess-1';
       const completeAfter = Number(FLAGS.FAKE_NATIVE_COMPLETE_AFTER || '2');
       const count = nextCount('agent-list-count');
@@ -153,6 +179,9 @@ function main() {
     const worktree = valueAfter('--worktree');
     if (!validWorktreeSelector(worktree)) {
       failJson('invalid_argument', 'worktree requires a selector prefix');
+    }
+    if (worktree && worktree.startsWith('path:')) {
+      fs.writeFileSync(path.join(__FAKE_STATE__, 'launch-workspace'), worktree.slice('path:'.length));
     }
     if (args.includes('--effort') && !args.includes('--model')) {
       failJson('invalid_argument', '--effort requires --model');
@@ -1147,6 +1176,35 @@ const QODER_MULTI_STEP_DONE_TRANSCRIPT = [
   '*   Type your message or @path/to/file',
 ].join('\n');
 
+const QODER_SCROLLED_RESPONSE_TRANSCRIPT = [
+  '> Write a long report with several sections.',
+  ...Array.from({ length: 28 }, (_, index) => `  Section ${index + 1}: detailed narrative line for the long answer.`),
+  '                                                                                                       ? for shortcuts',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  'YOLO Shift+Tab to Auto Mode                                                                                  23 skills',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  '*   Type your message or @path/to/file',
+  '────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────',
+  'DeepSeek-Flash (DeepSeek) Model · Max · 1M context · ctx ░░░░░░░░░░ 2% · /orca-workspaces/runs/qoder-long',
+].join('\n');
+
+const QODER_THINKING_TRANSCRIPT = [
+  '> Write a long report with several sections.',
+  'Thinking...',
+  '  ⠋ Working…',
+  '  esc to interrupt',
+].join('\n');
+
+function makeLongQoderReply() {
+  const paragraphs = [];
+  let index = 1;
+  while (paragraphs.join('\n\n').length < 3000) {
+    paragraphs.push(`Section ${index}. ${'Long Qoder response content. '.repeat(4).trim()}`);
+    index += 1;
+  }
+  return paragraphs.join('\n\n').slice(0, 3000);
+}
+
 function opencodeInterimFrame(thoughtMs) {
   return [
     '  ┃',
@@ -1490,6 +1548,94 @@ test('native qoder TUI does not complete on an active tool step and completes on
   assert.ok(terminalReads.length >= 4, `expected polling past active frames, got ${terminalReads.length}`);
 });
 
+test('native qoder terminal session matches agent list by workspace, returns full lastAssistantMessage and closes terminal', async (t) => {
+  const longReply = makeLongQoderReply();
+  assert.equal(longReply.length, 3000);
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'term_qoder_long_1',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_SCROLLED_RESPONSE_TRANSCRIPT]),
+      FAKE_TERMINAL_ENTRY: '1',
+      FAKE_TERMINAL_SESSION_ID: 'uuid-999',
+      FAKE_TERMINAL_LAST_MESSAGE: longReply,
+      ORCA_TURN_TIMEOUT_MS: '3000',
+    },
+  });
+  const runId = 'run-qoder-terminal-long';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'write a long report',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'term_qoder_long_1');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'long qoder terminal finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.equal(finished.outputText, longReply);
+  assert.equal(finished.outputText.length, 3000);
+
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'term_qoder_long_1', '--json']);
+});
+
+test('workspace-matched done entry without lastAssistantMessage waits while qoder is still thinking', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'term_qoder_guard_1',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_THINKING_TRANSCRIPT]),
+      FAKE_TERMINAL_ENTRY: '1',
+      FAKE_TERMINAL_SESSION_ID: 'uuid-guard',
+      FAKE_TERMINAL_LAST_MESSAGE: 'Delayed qoder answer',
+      FAKE_TERMINAL_MESSAGE_AFTER: '8',
+      ORCA_NATIVE_POLL_MS: '60',
+      ORCA_TURN_TIMEOUT_MS: '4000',
+    },
+  });
+  const runId = 'run-qoder-premature-guard';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'write a long report',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read').length >= 3,
+    4000,
+    'several qoder polls without message',
+  );
+  const midway = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(
+    midway.json.status,
+    'RUNNING',
+    'workspace-matched done entry must not complete while qoder is still thinking',
+  );
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'delayed qoder message finish');
+  assert.equal(finished.status, 'COMPLETED', `unexpected failure: ${finished.errorMessage}`);
+  assert.equal(finished.outputText, 'Delayed qoder answer');
+  const listCalls = runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'list');
+  assert.ok(listCalls.length >= 8, `expected polling until lastAssistantMessage arrived, got ${listCalls.length}`);
+});
+
 test('detectQoderTrustPrompt recognizes the qoder folder trust prompt and ignores other agents', async () => {
   const { detectQoderTrustPrompt } = await import('./native-detection.mjs');
   assert.equal(typeof detectQoderTrustPrompt, 'function');
@@ -1528,6 +1674,45 @@ test('detectQoderTurnComplete matches the live --screen transcript with Thinking
   assert.equal(detectQoderTurnComplete(QODER_MULTI_STEP_ACTIVE_TRANSCRIPT, 'qoder'), false);
   assert.equal(detectQoderTurnComplete(`${QODER_SCREEN_TRANSCRIPT}\n⠋ Generating…`, 'qoder'), false);
   assert.equal(detectQoderTurnComplete(`${QODER_SCREEN_TRANSCRIPT}\nesc to interrupt`, 'qoder'), false);
+});
+
+test('detectQoderTurnComplete uses previous response evidence when the response marker scrolled off-screen', async () => {
+  const { detectQoderResponseStarted, detectQoderTurnComplete } = await import('./native-detection.mjs');
+  assert.equal(typeof detectQoderResponseStarted, 'function');
+  assert.equal(detectQoderResponseStarted(QODER_SCREEN_TRANSCRIPT, 'qoder'), true);
+  assert.equal(detectQoderResponseStarted(QODER_SCROLLED_RESPONSE_TRANSCRIPT, 'qoder'), false);
+  assert.equal(detectQoderResponseStarted(QODER_SCREEN_TRANSCRIPT, 'opencode'), false);
+  assert.equal(detectQoderResponseStarted(`${QODER_SCREEN_TRANSCRIPT}\nNot Login Please Auth`, 'qoder'), false);
+
+  assert.equal(detectQoderTurnComplete(QODER_SCROLLED_RESPONSE_TRANSCRIPT, 'qoder'), false);
+  assert.equal(
+    detectQoderTurnComplete(QODER_SCROLLED_RESPONSE_TRANSCRIPT, 'qoder', { previouslySawResponse: true }),
+    true,
+  );
+  assert.equal(
+    detectQoderTurnComplete(
+      `${QODER_SCROLLED_RESPONSE_TRANSCRIPT}\n  esc to interrupt`,
+      'qoder',
+      { previouslySawResponse: true },
+    ),
+    false,
+  );
+  assert.equal(
+    detectQoderTurnComplete(
+      `${QODER_SCROLLED_RESPONSE_TRANSCRIPT}\n  ⠋ Working…`,
+      'qoder',
+      { previouslySawResponse: true },
+    ),
+    false,
+  );
+  assert.equal(
+    detectQoderTurnComplete('idle text without composer or status', 'qoder', { previouslySawResponse: true }),
+    false,
+  );
+  assert.equal(
+    detectQoderTurnComplete(QODER_SCROLLED_RESPONSE_TRANSCRIPT, 'opencode', { previouslySawResponse: true }),
+    false,
+  );
 });
 
 test('detectTerminalAuthFailure recognizes the qoder banner case-insensitively and ignores healthy output', async () => {

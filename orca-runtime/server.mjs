@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { detectOpenCodeTurnComplete, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
+import { detectOpenCodeTurnComplete, detectQoderResponseStarted, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
 import { discoverQoderModels, parseQoderPatEnvFile, resolveQoderSettingsModelId } from './qoder-models.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
@@ -1192,33 +1192,88 @@ function extractOrcaLaunchOutcome(data) {
   return { sessionId, terminal };
 }
 
-function findNativeEntry(data, sessionId) {
+function nativeEntryMatchesSessionId(obj, sessionId) {
+  return [obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.id, obj.agentId, obj.terminalId]
+    .some((value) => value === sessionId);
+}
+
+function matchesNativeWorkspace(obj, options) {
+  if (!options || !options.workspace) return false;
+  const resolvedWorkspace = path.resolve(options.workspace);
+  const workspaceName = path.basename(resolvedWorkspace);
+  const optionAgent = String(options.agentId || '').trim().toLowerCase();
+  const entryAgent = String(obj.agent || '').trim().toLowerCase();
+  if (optionAgent && entryAgent && entryAgent !== optionAgent) return false;
+  const worktreeMatches = typeof obj.worktreeId === 'string'
+    && (obj.worktreeId === resolvedWorkspace || obj.worktreeId.endsWith('::' + resolvedWorkspace));
+  const workspaceMatches = typeof obj.workspace === 'string'
+    && (obj.workspace === resolvedWorkspace || obj.workspace === workspaceName);
+  if (!worktreeMatches && !workspaceMatches) return false;
+  if (typeof options.startedAtMs === 'number' && Number.isFinite(options.startedAtMs)
+      && typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)) {
+    if (obj.updatedAt < options.startedAtMs - 5000) return false;
+  }
+  return true;
+}
+
+function findNativeEntryMatch(data, sessionId, options = {}) {
   const list = extractArray(data, ['agents', 'sessions', 'items', 'list']);
   if (list) {
     for (const item of list) {
       const obj = asObject(item);
       if (!obj) continue;
-      const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.id, obj.agentId]);
-      if (id === sessionId) return obj;
+      if (nativeEntryMatchesSessionId(obj, sessionId)) {
+        return { entry: obj, matchedBy: 'id' };
+      }
     }
   }
   const obj = asObject(data);
-  if (obj) {
-    const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.id]);
-    if (id === sessionId) return obj;
+  if (obj && nativeEntryMatchesSessionId(obj, sessionId)) {
+    return { entry: obj, matchedBy: 'id' };
   }
-  return null;
+  if (options && options.workspace && list) {
+    let best = null;
+    let bestHasMessage = false;
+    let bestUpdatedAt = -Infinity;
+    for (const item of list) {
+      const candidate = asObject(item);
+      if (!candidate || !matchesNativeWorkspace(candidate, options)) continue;
+      const hasMessage = typeof candidate.lastAssistantMessage === 'string'
+        && candidate.lastAssistantMessage.trim().length > 0;
+      const updatedAt = typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)
+        ? candidate.updatedAt
+        : -Infinity;
+      if (!best
+          || (hasMessage && !bestHasMessage)
+          || (hasMessage === bestHasMessage && updatedAt > bestUpdatedAt)) {
+        best = candidate;
+        bestHasMessage = hasMessage;
+        bestUpdatedAt = updatedAt;
+      }
+    }
+    if (best) return { entry: best, matchedBy: 'workspace' };
+  }
+  return { entry: null, matchedBy: null };
 }
 
-async function fetchNativeEntry(sessionId, workspace, agentEnv) {
+function findNativeEntry(data, sessionId, options = {}) {
+  return findNativeEntryMatch(data, sessionId, options).entry;
+}
+
+async function fetchNativeEntry(sessionId, workspace, agentEnv, options = {}) {
+  const matchOptions = {
+    workspace,
+    agentId: options.agentId,
+    startedAtMs: options.startedAtMs,
+  };
   const list = await runOrcaIde(['agent', 'list', '--json'], {
     cwd: workspace,
     env: agentEnv,
     timeout: 10000,
   });
   if (list.ok) {
-    const entry = findNativeEntry(list.data, sessionId);
-    if (entry) return entry;
+    const match = findNativeEntryMatch(list.data, sessionId, matchOptions);
+    if (match.entry) return match;
   }
   for (const showArgs of [
     ['agent', 'show', '--id', sessionId, '--json'],
@@ -1226,12 +1281,14 @@ async function fetchNativeEntry(sessionId, workspace, agentEnv) {
   ]) {
     const shown = await runOrcaIde(showArgs, { cwd: workspace, env: agentEnv, timeout: 10000 });
     if (!shown.ok) continue;
-    const entry = findNativeEntry(shown.data, sessionId);
-    if (entry) return entry;
+    const match = findNativeEntryMatch(shown.data, sessionId, matchOptions);
+    if (match.entry) return match;
     const obj = asObject(shown.data);
-    if (obj && (obj.status !== undefined || obj.state !== undefined || obj.exitCode !== undefined)) return obj;
+    if (obj && (obj.status !== undefined || obj.state !== undefined || obj.exitCode !== undefined)) {
+      return { entry: obj, matchedBy: 'id' };
+    }
   }
-  return null;
+  return { entry: null, matchedBy: null };
 }
 
 const TERMINAL_ONLY_AGENTS = new Set(['qoder']);
@@ -1418,10 +1475,12 @@ function applyNativeRead(session, state, readData) {
   const text = extractNativeReadText(readData);
   if (text) {
     session.rawOutputText = text;
-    session.outputText = redactSecrets(
-      extractAssistantOutputForAgent(session.agentId, text),
-      state.secrets || [],
-    );
+    if (!session.nativeAssistantMessage) {
+      session.outputText = redactSecrets(
+        extractAssistantOutputForAgent(session.agentId, text),
+        state.secrets || [],
+      );
+    }
   }
   for (const entry of collectNativeToolEntries(readData)) {
     recordToolCall(state, session, {
@@ -1737,12 +1796,14 @@ async function pollNativeSession(session, state, context) {
   const {
     orcaSessionId, agentId, workspace, agentEnv, terminalMode,
   } = context;
+  const sessionStartedAtMs = Date.parse(session.createdAt) || Date.now();
   const deadline = Date.now() + TURN_TIMEOUT_MS;
   let seenEntry = false;
   let missingPolls = 0;
   let lastOutputSnapshot = null;
   let stablePolls = 0;
   let trustAccepted = false;
+  let sawQoderResponse = false;
   try {
     while (!session.finished && !session.cancelled) {
       if (Date.now() >= deadline) {
@@ -1750,7 +1811,15 @@ async function pollNativeSession(session, state, context) {
         finishNativeSession(session, state, 'FAILED', `turn exceeded ${TURN_TIMEOUT_MS}ms without completing`);
         return;
       }
-      const entry = await fetchNativeEntry(orcaSessionId, workspace, agentEnv);
+      const { entry, matchedBy } = await fetchNativeEntry(
+        orcaSessionId, workspace, agentEnv,
+        { agentId, startedAtMs: sessionStartedAtMs },
+      );
+      if (entry && typeof entry.lastAssistantMessage === 'string'
+          && entry.lastAssistantMessage.trim().length > 0) {
+        session.nativeAssistantMessage = redactSecrets(entry.lastAssistantMessage.trim(), state.secrets || []);
+        session.outputText = session.nativeAssistantMessage;
+      }
       const terminalOnly = Boolean(terminalMode) || Boolean(session.terminalMode)
         || isTerminalOnlyAgent(agentId, entry);
       const readData = await readNativeOutput(
@@ -1789,8 +1858,11 @@ async function pollNativeSession(session, state, context) {
             console.warn(`[session] qoder trust auto-accept failed runId=${session.runId}`);
           }
         }
+        if (detectQoderResponseStarted(currentOutput, agentId)) {
+          sawQoderResponse = true;
+        }
         const turnComplete = detectOpenCodeTurnComplete(currentOutput, agentId)
-          || detectQoderTurnComplete(currentOutput, agentId);
+          || detectQoderTurnComplete(currentOutput, agentId, { previouslySawResponse: sawQoderResponse });
         if (turnComplete) {
           if (currentOutput === lastOutputSnapshot) {
             stablePolls += 1;
@@ -1799,6 +1871,35 @@ async function pollNativeSession(session, state, context) {
             lastOutputSnapshot = currentOutput;
           }
           if (stablePolls >= 1) {
+            if (isQoderAgent(agentId)
+                && !session.nativeAssistantMessage
+                && !detectQoderResponseStarted(currentOutput, agentId)) {
+              const refreshed = await fetchNativeEntry(
+                orcaSessionId, workspace, agentEnv,
+                { agentId, startedAtMs: sessionStartedAtMs },
+              );
+              const refreshedMessage = refreshed.entry
+                && typeof refreshed.entry.lastAssistantMessage === 'string'
+                ? refreshed.entry.lastAssistantMessage.trim()
+                : '';
+              if (refreshedMessage.length > 0) {
+                session.nativeAssistantMessage = redactSecrets(refreshedMessage, state.secrets || []);
+                session.outputText = session.nativeAssistantMessage;
+              }
+              if (!session.nativeAssistantMessage) {
+                const fullRead = await runOrcaIde(
+                  ['terminal', 'read', '--terminal', orcaSessionId, '--json'],
+                  { cwd: workspace, env: agentEnv, timeout: 10000, secrets: state.secrets || [] },
+                );
+                if (fullRead.ok) {
+                  const cleaned = extractQoderAssistantOutput(extractNativeReadText(fullRead.data));
+                  if (cleaned && cleaned.trim().length > 0) {
+                    session.nativeAssistantMessage = redactSecrets(cleaned.trim(), state.secrets || []);
+                    session.outputText = session.nativeAssistantMessage;
+                  }
+                }
+              }
+            }
             await closeNativeTerminal(session);
             finishNativeSession(session, state, 'COMPLETED', null);
             return;
@@ -1812,11 +1913,22 @@ async function pollNativeSession(session, state, context) {
       const { raw, exitCode } = nativeStatusFromObjects(entry, readData);
       const status = normalizeNativeStatus(raw, exitCode);
       if (status !== 'RUNNING') {
-        const errorMessage = status === 'FAILED'
-          ? (extractNativeError(entry, readData, state) || 'orca agent session failed')
-          : null;
-        finishNativeSession(session, state, status, errorMessage);
-        return;
+        const prematureWorkspaceCompletion = status === 'COMPLETED'
+          && matchedBy === 'workspace'
+          && (terminalOnly || isOpenCode)
+          && !session.nativeAssistantMessage
+          && !sawQoderResponse
+          && !detectOpenCodeTurnComplete(currentOutput, agentId);
+        if (!prematureWorkspaceCompletion) {
+          const errorMessage = status === 'FAILED'
+            ? (extractNativeError(entry, readData, state) || 'orca agent session failed')
+            : null;
+          if (status === 'COMPLETED') {
+            await closeNativeTerminal(session);
+          }
+          finishNativeSession(session, state, status, errorMessage);
+          return;
+        }
       }
       if (!entry && missingPolls >= MISSING_ENTRY_POLLS) {
         if (seenEntry) {

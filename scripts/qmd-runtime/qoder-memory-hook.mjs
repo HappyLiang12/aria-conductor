@@ -52,7 +52,13 @@ async function bodyOf(file) {
       ? path.join(VAULT_DIR, "knowledge", "verified")
       : null;
   if (!root) return "";
-  const abs = path.resolve(root, decodeURIComponent(rest.join("/")));
+  let decoded;
+  try {
+    decoded = decodeURIComponent(rest.join("/"));
+  } catch {
+    return "";
+  }
+  const abs = path.resolve(root, decoded);
   if (abs !== root && !abs.startsWith(`${path.resolve(root)}${path.sep}`)) return "";
   try {
     return compact(stripFrontmatter(await readFile(abs, "utf8")), 300);
@@ -61,7 +67,14 @@ async function bodyOf(file) {
   }
 }
 
-const event = JSON.parse((await readStdin()) || "{}");
+let event = {};
+try {
+  const parsed = JSON.parse((await readStdin()) || "{}");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) process.exit(0);
+  event = parsed;
+} catch {
+  process.exit(0);
+}
 if (event.hook_event_name === "SessionEnd") process.exit(0);
 
 const project = projectOf(event.cwd);
@@ -69,8 +82,8 @@ const prompt = compact(event.prompt ?? "", MAX_QUERY);
 const query = prompt || `${project} project architecture conventions decisions`;
 if (!query) process.exit(0);
 
-const filterOperands = [{ field: "scope", operator: "eq", value: "user" }];
-if (project) filterOperands.push({ field: "scope", operator: "eq", value: `project:${project}` });
+const scopeOperands = [{ field: "scope", operator: "eq", value: "user" }];
+if (project) scopeOperands.push({ field: "scope", operator: "eq", value: `project:${project}` });
 
 const body = {
   searches: [
@@ -81,7 +94,13 @@ const body = {
   limit: 4,
   minScore: 0.15,
   rerank: false,
-  filter: { operator: "or", operands: filterOperands },
+  filter: {
+    operator: "and",
+    operands: [
+      { field: "sensitivity", operator: "in", value: ["PUBLIC", "INTERNAL"] },
+      { operator: "or", operands: scopeOperands },
+    ],
+  },
 };
 
 try {

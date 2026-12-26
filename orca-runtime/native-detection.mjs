@@ -11,6 +11,8 @@ const OPENCODE_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯
 const QODER_TRUST_PROMPT_QUESTION_RE = /^\s*do you trust the files in this folder\?/i;
 const QODER_TRUST_FOLDER_RE = /^(?:[^\p{L}\p{N}"'`>]*\s*)?(?:\d+\.\s*)?trust folder\b/iu;
 const QODER_RESPONSE_LINE_RE = /^\s*▪\s+\S/;
+const QODER_TOOL_CALL_LINE_RE = /^\s*▪\s+(?:Bash|Read|Write|Edit|MultiEdit|Glob|Grep|LS|WebFetch|WebSearch|TodoRead|TodoWrite|NotebookRead|NotebookEdit|Task)\s*\(/;
+const QODER_TOOL_OUTPUT_LINE_RE = /^\s*[└├│⎿]\s*/u;
 const QODER_ACTIVE_RE = /[◐◓◑◒◔◕⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⋯]|\besc\s+to\s+interrupt\b|^\s*(?:thinking|working|generating|running)\b|\b(?:thinking|working|generating|running)\s*(?:…|\.\.\.)/i;
 
 const ANSI_ESCAPE_RE = /(?:\u001b\][^\u0007]*(?:\u0007|\u001b\\))|(?:\u001b\[[0-?]*[ -/]*[@-~])/g;
@@ -100,11 +102,40 @@ function isQoderChromeLine(line) {
     || QODER_THINKING_RE.test(trimmed);
 }
 
+function stripQoderNoise(text) {
+  const cleaned = text.replace(ANSI_ESCAPE_RE, '');
+  const kept = [];
+  let inToolBlock = false;
+  for (const rawLine of cleaned.split(/\r?\n/)) {
+    const line = rawLine.replace(/\s+$/, '');
+    if (QODER_TOOL_CALL_LINE_RE.test(line)) {
+      inToolBlock = true;
+      continue;
+    }
+    if (QODER_TOOL_OUTPUT_LINE_RE.test(line)) continue;
+    if (inToolBlock) {
+      if (!line.trim()) {
+        inToolBlock = false;
+        continue;
+      }
+      if (QODER_RESPONSE_LINE_RE.test(line)) {
+        inToolBlock = false;
+      } else {
+        continue;
+      }
+    }
+    if (isQoderChromeLine(line)) continue;
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+}
+
 export function extractQoderAssistantOutput(text) {
   if (typeof text !== 'string' || text.length === 0) return '';
   const cleaned = text.replace(ANSI_ESCAPE_RE, '');
   const replies = [];
   let current = null;
+  let inToolBlock = false;
   const flush = () => {
     if (current) {
       replies.push(current.join('\n'));
@@ -113,6 +144,23 @@ export function extractQoderAssistantOutput(text) {
   };
   for (const rawLine of cleaned.split(/\r?\n/)) {
     const line = rawLine.replace(/\s+$/, '');
+    if (QODER_TOOL_CALL_LINE_RE.test(line)) {
+      flush();
+      inToolBlock = true;
+      continue;
+    }
+    if (QODER_TOOL_OUTPUT_LINE_RE.test(line)) continue;
+    if (inToolBlock) {
+      if (!line.trim()) {
+        inToolBlock = false;
+        continue;
+      }
+      if (QODER_RESPONSE_LINE_RE.test(line)) {
+        inToolBlock = false;
+      } else {
+        continue;
+      }
+    }
     if (current) {
       if (!line.trim()) {
         flush();
@@ -135,6 +183,40 @@ export function extractQoderAssistantOutput(text) {
     }
   }
   flush();
-  if (replies.length === 0) return text;
+  if (replies.length === 0) return stripQoderNoise(cleaned);
   return replies.join('\n\n');
+}
+
+export function sanitizeQoderAssistantMessage(text) {
+  if (typeof text !== 'string' || text.length === 0) return '';
+  const cleaned = text.replace(ANSI_ESCAPE_RE, '');
+  const lines = cleaned.split(/\r?\n/);
+  if (!lines.some((line) => QODER_RESPONSE_LINE_RE.test(line))) return cleaned;
+  const output = [];
+  let inToolBlock = false;
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\s+$/, '');
+    if (QODER_TOOL_CALL_LINE_RE.test(line)) {
+      inToolBlock = true;
+      continue;
+    }
+    if (QODER_TOOL_OUTPUT_LINE_RE.test(line)) continue;
+    if (inToolBlock) {
+      if (!line.trim()) {
+        inToolBlock = false;
+        continue;
+      }
+      if (QODER_RESPONSE_LINE_RE.test(line)) {
+        inToolBlock = false;
+      } else {
+        continue;
+      }
+    }
+    if (QODER_RESPONSE_LINE_RE.test(line)) {
+      output.push(line.replace(/^\s*▪\s+/u, '').trim());
+      continue;
+    }
+    output.push(line);
+  }
+  return output.join('\n').trim();
 }

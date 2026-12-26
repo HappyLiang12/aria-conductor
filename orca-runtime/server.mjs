@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { detectOpenCodeTurnComplete, detectQoderResponseStarted, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput } from './native-detection.mjs';
+import { detectOpenCodeTurnComplete, detectQoderResponseStarted, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput, sanitizeQoderAssistantMessage } from './native-detection.mjs';
 import { discoverQoderModels, parseQoderPatEnvFile, resolveQoderSettingsModelId } from './qoder-models.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
@@ -34,7 +34,6 @@ const RUN_ENV_ALLOWED_KEYS = [
   'ARIA_WORKFLOW_RUN_ID',
   'ARIA_NODE_RUN_ID',
 ];
-const PROTECTED_ENDPOINTS = new Set(['/capabilities', '/pair', '/monitor']);
 const HOME_DIR = process.env.HOME || os.homedir();
 const RUNTIME_CONFIG_PATH = process.env.ORCA_RUNTIME_CONFIG
   || path.join(HOME_DIR, '.config', 'orca', 'orca-runtime.json');
@@ -306,6 +305,11 @@ function redactSecrets(text, secrets) {
   redacted = redacted.replace(/\bgh[pousr]_[A-Za-z0-9]{10,}\b/g, '[REDACTED]');
   redacted = redacted.replace(/\bgithub_pat_[A-Za-z0-9_]{10,}\b/g, '[REDACTED]');
   redacted = redacted.replace(
+    /("(?:api[_-]?key|token|secret|password|authorization)"\s*:\s*)"[^"]*"/gi,
+    '$1"[REDACTED]"',
+  );
+  redacted = redacted.replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, '$1[REDACTED]@');
+  redacted = redacted.replace(
     /\b(secret|token|password|passwd|api[_-]?key|authorization)(\s*[=:]\s*)(\S+)/gi,
     (match, key, separator) => `${key}${separator}[REDACTED]`,
   );
@@ -500,7 +504,6 @@ function safeEqual(a, b) {
 function authorized(req, url) {
   if (url.pathname === '/health') return true;
   if (!BRIDGE_TOKEN) return ALLOW_INSECURE_LOCAL;
-  if (!url.pathname.startsWith('/api/') && !PROTECTED_ENDPOINTS.has(url.pathname)) return true;
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) return false;
   return safeEqual(header.slice('Bearer '.length).trim(), BRIDGE_TOKEN);
@@ -595,6 +598,50 @@ function runExecutable(bin, args, options) {
   });
 }
 
+function validateBaseBranch(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') {
+    throw Object.assign(new Error('baseBranch must be a string'), { statusCode: 400 });
+  }
+  if (value === '') return null;
+  if (value.startsWith('-') || value.includes('..') || /[\x00-\x1f\x7f\s]/.test(value)) {
+    throw Object.assign(new Error('baseBranch contains disallowed characters'), { statusCode: 400 });
+  }
+  return value;
+}
+
+function validateOrcaSessionId(value) {
+  if (typeof value !== 'string') return null;
+  if (value === '' || value.trim() === '') return null;
+  if (value.startsWith('-') || /[\x00-\x1f\x7f\s]/.test(value)) return null;
+  return value;
+}
+
+function isSymlinkPath(target) {
+  try {
+    return fs.lstatSync(target).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function assertNotSymlink(target, label) {
+  if (isSymlinkPath(target)) {
+    throw Object.assign(new Error(`refusing to write ${label} through a symlink`), { statusCode: 500 });
+  }
+}
+
+function entryUpdatedAtMs(obj) {
+  if (!obj || typeof obj !== 'object') return -Infinity;
+  const value = obj.updatedAt;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : -Infinity;
+  }
+  return -Infinity;
+}
+
 function validateRepoUrl(repoUrl) {
   if (typeof repoUrl !== 'string' || repoUrl.trim() === '') {
     throw Object.assign(new Error('repoUrl must be a non-empty string'), { statusCode: 400 });
@@ -646,8 +693,20 @@ function registerFolder(workspace, agentEnv) {
   });
 }
 
+function defaultCliSecrets() {
+  const secrets = [];
+  const envPat = typeof process.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+    && process.env.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
+    ? process.env.QODER_PERSONAL_ACCESS_TOKEN.trim()
+    : null;
+  if (envPat) secrets.push(envPat);
+  const filePat = readQoderPatToken();
+  if (typeof filePat === 'string' && filePat.trim() !== '') secrets.push(filePat.trim());
+  return secrets;
+}
+
 function runOrcaIde(args, options = {}) {
-  const secrets = options.secrets || [];
+  const secrets = options.secrets || defaultCliSecrets();
   return new Promise((resolve) => {
     execFile(ORCA_IDE_BIN, args, {
       cwd: options.cwd || HOME_DIR,
@@ -1127,6 +1186,7 @@ function writeRunEnvFile(workspace, agentEnv) {
     }
   }
   const filePath = path.join(workspace, RUN_ENV_FILE);
+  assertNotSymlink(filePath, RUN_ENV_FILE);
   fs.writeFileSync(filePath, JSON.stringify(payload, null, 2), { mode: 0o600 });
   try {
     fs.chmodSync(filePath, 0o600);
@@ -1145,9 +1205,13 @@ function removeRunEnvFile(workspace) {
   }
 }
 
-function removeSessionFiles(workspace) {
-  removeRunEnvFile(workspace);
+function removeSessionFiles(workspace, ownerSession = null) {
   if (!workspace) return;
+  for (const other of sessions.values()) {
+    if (!other || other === ownerSession || other.finished) continue;
+    if (other.workspace === workspace) return;
+  }
+  removeRunEnvFile(workspace);
   for (const name of ['opencode.json', '.aria-system-prompt.md']) {
     try {
       fs.rmSync(path.join(workspace, name), { force: true });
@@ -1157,22 +1221,29 @@ function removeSessionFiles(workspace) {
   }
 }
 
+function firstRawString(values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim() !== '') return value;
+  }
+  return null;
+}
+
 function extractOrcaSessionId(data) {
   for (const obj of objectCandidates(data)) {
     const outcome = asObject(obj.outcome);
     if (outcome) {
-      const id = firstString([outcome.handle, outcome.sessionId, outcome.session_id]);
+      const id = firstRawString([outcome.handle, outcome.sessionId, outcome.session_id]);
       if (id) return id;
     }
-    const handle = firstString([obj.handle]);
+    const handle = firstRawString([obj.handle]);
     if (handle) return handle;
   }
   for (const obj of objectCandidates(data)) {
-    const id = firstString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.runId]);
+    const id = firstRawString([obj.sessionId, obj.orcaSessionId, obj.agentSessionId, obj.runId]);
     if (id) return id;
   }
   for (const obj of objectCandidates(data)) {
-    const id = firstString([obj.id, obj.uuid]);
+    const id = firstRawString([obj.id, obj.uuid]);
     if (id) return id;
   }
   return null;
@@ -1209,9 +1280,10 @@ function matchesNativeWorkspace(obj, options) {
   const workspaceMatches = typeof obj.workspace === 'string'
     && (obj.workspace === resolvedWorkspace || obj.workspace === workspaceName);
   if (!worktreeMatches && !workspaceMatches) return false;
+  const updatedAt = entryUpdatedAtMs(obj);
   if (typeof options.startedAtMs === 'number' && Number.isFinite(options.startedAtMs)
-      && typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)) {
-    if (obj.updatedAt < options.startedAtMs - 5000) return false;
+      && Number.isFinite(updatedAt)) {
+    if (updatedAt < options.startedAtMs - 5000) return false;
   }
   return true;
 }
@@ -1232,6 +1304,13 @@ function findNativeEntryMatch(data, sessionId, options = {}) {
     return { entry: obj, matchedBy: 'id' };
   }
   if (options && options.workspace && list) {
+    const resolvedWorkspace = path.resolve(options.workspace);
+    let activeInWorkspace = 0;
+    for (const activeSession of sessions.values()) {
+      if (!activeSession || activeSession.finished || !activeSession.workspace) continue;
+      if (path.resolve(activeSession.workspace) === resolvedWorkspace) activeInWorkspace += 1;
+    }
+    if (activeInWorkspace > 1) return { entry: null, matchedBy: null };
     let best = null;
     let bestHasMessage = false;
     let bestUpdatedAt = -Infinity;
@@ -1240,12 +1319,10 @@ function findNativeEntryMatch(data, sessionId, options = {}) {
       if (!candidate || !matchesNativeWorkspace(candidate, options)) continue;
       const hasMessage = typeof candidate.lastAssistantMessage === 'string'
         && candidate.lastAssistantMessage.trim().length > 0;
-      const updatedAt = typeof candidate.updatedAt === 'number' && Number.isFinite(candidate.updatedAt)
-        ? candidate.updatedAt
-        : -Infinity;
+      const updatedAt = entryUpdatedAtMs(candidate);
       if (!best
-          || (hasMessage && !bestHasMessage)
-          || (hasMessage === bestHasMessage && updatedAt > bestUpdatedAt)) {
+          || updatedAt > bestUpdatedAt
+          || (updatedAt === bestUpdatedAt && hasMessage && !bestHasMessage)) {
         best = candidate;
         bestHasMessage = hasMessage;
         bestUpdatedAt = updatedAt;
@@ -1261,6 +1338,9 @@ function findNativeEntry(data, sessionId, options = {}) {
 }
 
 async function fetchNativeEntry(sessionId, workspace, agentEnv, options = {}) {
+  const validatedSessionId = validateOrcaSessionId(sessionId);
+  if (!validatedSessionId) return { entry: null, matchedBy: null };
+  const secrets = options.secrets || [];
   const matchOptions = {
     workspace,
     agentId: options.agentId,
@@ -1270,18 +1350,22 @@ async function fetchNativeEntry(sessionId, workspace, agentEnv, options = {}) {
     cwd: workspace,
     env: agentEnv,
     timeout: 10000,
+    secrets,
   });
   if (list.ok) {
-    const match = findNativeEntryMatch(list.data, sessionId, matchOptions);
+    const match = findNativeEntryMatch(list.data, validatedSessionId, matchOptions);
     if (match.entry) return match;
   }
+  if (validatedSessionId.startsWith('term_')) {
+    return { entry: null, matchedBy: null };
+  }
   for (const showArgs of [
-    ['agent', 'show', '--id', sessionId, '--json'],
-    ['agent', 'show', sessionId, '--json'],
+    ['agent', 'show', '--id', validatedSessionId, '--json'],
+    ['agent', 'show', validatedSessionId, '--json'],
   ]) {
-    const shown = await runOrcaIde(showArgs, { cwd: workspace, env: agentEnv, timeout: 10000 });
+    const shown = await runOrcaIde(showArgs, { cwd: workspace, env: agentEnv, timeout: 10000, secrets });
     if (!shown.ok) continue;
-    const match = findNativeEntryMatch(shown.data, sessionId, matchOptions);
+    const match = findNativeEntryMatch(shown.data, validatedSessionId, matchOptions);
     if (match.entry) return match;
     const obj = asObject(shown.data);
     if (obj && (obj.status !== undefined || obj.state !== undefined || obj.exitCode !== undefined)) {
@@ -1307,6 +1391,7 @@ function isTerminalOnlyAgent(agentId, entry) {
 }
 
 async function readNativeOutput(sessionId, workspace, agentEnv, terminalOnly, secrets = []) {
+  if (!validateOrcaSessionId(sessionId)) return null;
   const terminalScreen = ['terminal', 'read', '--terminal', sessionId, '--screen', '--json'];
   const terminalPlain = ['terminal', 'read', '--terminal', sessionId, '--json'];
   const agentRead = ['agent', 'read', '--id', sessionId, '--json'];
@@ -1673,7 +1758,7 @@ function extractNativeError(entry, readData, state) {
 }
 
 function finishNativeSession(session, state, status, errorMessage) {
-  removeSessionFiles(session.workspace);
+  removeSessionFiles(session.workspace, session);
   if (session.finished) return;
   session.finished = true;
   session.child = null;
@@ -1718,7 +1803,7 @@ async function launchNativeAgent(session, state, options) {
   const {
     orcaAgentId, orcaModelId, orcaEffort, worktreeSelector, workspace, agentEnv, prompt,
   } = options;
-  const isQoder = String(orcaAgentId || '').trim().toLowerCase() === 'qoder';
+  const isQoder = isQoderAgent(orcaAgentId);
   const selector = normalizeWorktreeSelector(worktreeSelector || workspace);
   const timeout = Math.max(5000, Math.min(TURN_TIMEOUT_MS, 120000));
   const secrets = state.secrets || [];
@@ -1767,6 +1852,7 @@ async function closeNativeTerminal(session) {
   const handle = session.terminalHandle
     || (session.mode === 'orca-native' ? session.orcaSessionId : null);
   if (!handle || session.terminalClosed) return;
+  if (!validateOrcaSessionId(handle)) return;
   session.terminalClosePromise = (async () => {
     try {
       const result = await runOrcaIde(
@@ -1796,7 +1882,7 @@ async function pollNativeSession(session, state, context) {
   const {
     orcaSessionId, agentId, workspace, agentEnv, terminalMode,
   } = context;
-  const sessionStartedAtMs = Date.parse(session.createdAt) || Date.now();
+  const sessionStartedAtMs = Date.parse(session.startedAt || session.createdAt || '') || Date.now();
   const deadline = Date.now() + TURN_TIMEOUT_MS;
   let seenEntry = false;
   let missingPolls = 0;
@@ -1813,12 +1899,14 @@ async function pollNativeSession(session, state, context) {
       }
       const { entry, matchedBy } = await fetchNativeEntry(
         orcaSessionId, workspace, agentEnv,
-        { agentId, startedAtMs: sessionStartedAtMs },
+        { agentId, startedAtMs: sessionStartedAtMs, secrets: state.secrets || [] },
       );
-      if (entry && typeof entry.lastAssistantMessage === 'string'
-          && entry.lastAssistantMessage.trim().length > 0) {
-        session.nativeAssistantMessage = redactSecrets(entry.lastAssistantMessage.trim(), state.secrets || []);
-        session.outputText = session.nativeAssistantMessage;
+      if (entry && typeof entry.lastAssistantMessage === 'string') {
+        const sanitized = sanitizeQoderAssistantMessage(entry.lastAssistantMessage).trim();
+        if (sanitized.length > 0) {
+          session.nativeAssistantMessage = redactSecrets(sanitized, state.secrets || []);
+          session.outputText = session.nativeAssistantMessage;
+        }
       }
       const terminalOnly = Boolean(terminalMode) || Boolean(session.terminalMode)
         || isTerminalOnlyAgent(agentId, entry);
@@ -1835,7 +1923,7 @@ async function pollNativeSession(session, state, context) {
       session.updatedAt = new Date().toISOString();
 
       const currentOutput = session.rawOutputText || session.outputText || '';
-      const isOpenCode = String(agentId || '').trim().toLowerCase() === 'opencode';
+      const isOpenCode = isOpencodeAgent(agentId);
       if (terminalOnly || isOpenCode) {
         const authError = detectTerminalAuthFailure(currentOutput, agentId);
         if (authError) {
@@ -1847,7 +1935,7 @@ async function pollNativeSession(session, state, context) {
           try {
             const accepted = await runOrcaIde(
               ['terminal', 'send', '--terminal', orcaSessionId, '--text', '', '--enter', '--json'],
-              { cwd: workspace, env: agentEnv, timeout: 10000 },
+              { cwd: workspace, env: agentEnv, timeout: 10000, secrets: state.secrets || [] },
             );
             if (accepted.ok) {
               trustAccepted = true;
@@ -1876,11 +1964,11 @@ async function pollNativeSession(session, state, context) {
                 && !detectQoderResponseStarted(currentOutput, agentId)) {
               const refreshed = await fetchNativeEntry(
                 orcaSessionId, workspace, agentEnv,
-                { agentId, startedAtMs: sessionStartedAtMs },
+                { agentId, startedAtMs: sessionStartedAtMs, secrets: state.secrets || [] },
               );
               const refreshedMessage = refreshed.entry
                 && typeof refreshed.entry.lastAssistantMessage === 'string'
-                ? refreshed.entry.lastAssistantMessage.trim()
+                ? sanitizeQoderAssistantMessage(refreshed.entry.lastAssistantMessage).trim()
                 : '';
               if (refreshedMessage.length > 0) {
                 session.nativeAssistantMessage = redactSecrets(refreshedMessage, state.secrets || []);
@@ -1913,12 +2001,18 @@ async function pollNativeSession(session, state, context) {
       const { raw, exitCode } = nativeStatusFromObjects(entry, readData);
       const status = normalizeNativeStatus(raw, exitCode);
       if (status !== 'RUNNING') {
-        const prematureWorkspaceCompletion = status === 'COMPLETED'
+        const entryUpdatedAt = entryUpdatedAtMs(entry);
+        const staleWorkspaceFailure = (status === 'FAILED' || status === 'CANCELLED')
           && matchedBy === 'workspace'
-          && (terminalOnly || isOpenCode)
-          && !session.nativeAssistantMessage
-          && !sawQoderResponse
-          && !detectOpenCodeTurnComplete(currentOutput, agentId);
+          && Number.isFinite(entryUpdatedAt)
+          && entryUpdatedAt < sessionStartedAtMs;
+        const prematureWorkspaceCompletion = staleWorkspaceFailure
+          || (status === 'COMPLETED'
+            && matchedBy === 'workspace'
+            && (terminalOnly || isOpenCode)
+            && !session.nativeAssistantMessage
+            && !sawQoderResponse
+            && !detectOpenCodeTurnComplete(currentOutput, agentId));
         if (!prematureWorkspaceCompletion) {
           const errorMessage = status === 'FAILED'
             ? (extractNativeError(entry, readData, state) || 'orca agent session failed')
@@ -1952,7 +2046,7 @@ async function pollNativeSession(session, state, context) {
       finishNativeSession(session, state, 'FAILED', redactSecrets(message, state.secrets || []).slice(0, 2000));
     }
   } finally {
-    removeSessionFiles(session.workspace);
+    removeSessionFiles(session.workspace, session);
   }
 }
 
@@ -2037,6 +2131,7 @@ function materializeAttachments(workspace, rawAttachments) {
   const root = path.resolve(workspace);
   const directory = path.resolve(root, '.aria-attachments');
   if (!directory.startsWith(root + path.sep)) return [];
+  if (isSymlinkPath(directory)) return [];
   const materialized = [];
   let totalBytes = 0;
   const limit = Math.min(rawAttachments.length, MAX_ATTACHMENT_COUNT);
@@ -2052,8 +2147,10 @@ function materializeAttachments(workspace, rawAttachments) {
     totalBytes += buffer.length;
     try {
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      if (isSymlinkPath(directory)) continue;
       const target = path.resolve(directory, filename);
       if (!target.startsWith(directory + path.sep)) continue;
+      if (isSymlinkPath(target)) continue;
       fs.writeFileSync(target, buffer, { mode: 0o600 });
       materialized.push({
         filename,
@@ -2183,6 +2280,8 @@ export function composeNativePrompt(systemPrompt, prompt) {
 }
 
 function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers) {
+  const configPath = path.join(workspace, 'opencode.json');
+  assertNotSymlink(configPath, 'opencode.json');
   const config = { $schema: 'https://opencode.ai/config.json' };
   const modelId = llm && typeof llm.model === 'string' && llm.model.trim()
     ? llm.model.trim() : null;
@@ -2224,18 +2323,16 @@ function writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServ
   }
   if (typeof systemPrompt === 'string' && systemPrompt.trim() !== '') {
     const instructionsFile = '.aria-system-prompt.md';
-    fs.writeFileSync(path.join(workspace, instructionsFile), systemPrompt, { mode: 0o600 });
+    const instructionsPath = path.join(workspace, instructionsFile);
+    assertNotSymlink(instructionsPath, instructionsFile);
+    fs.writeFileSync(instructionsPath, systemPrompt, { mode: 0o600 });
     config.instructions = [instructionsFile];
   }
-  config.permission = {
-    ...(config.permission && typeof config.permission === 'object' ? config.permission : {}),
-    external_directory: 'allow',
-  };
-  fs.writeFileSync(path.join(workspace, 'opencode.json'), JSON.stringify(config, null, 2), { mode: 0o600 });
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
   return modelId;
 }
 
-function buildAgentEnv(providedEnv, secrets, uploadContext) {
+function buildAgentEnv(providedEnv, secrets, uploadContext, options = {}) {
   const env = baseEnv();
   const source = providedEnv && typeof providedEnv === 'object' ? providedEnv : {};
   const token = typeof source.GITHUB_TOKEN === 'string' && source.GITHUB_TOKEN.trim()
@@ -2253,11 +2350,18 @@ function buildAgentEnv(providedEnv, secrets, uploadContext) {
     if (uploadContext.workflowRunId) env.ARIA_WORKFLOW_RUN_ID = uploadContext.workflowRunId;
     if (uploadContext.nodeRunId) env.ARIA_NODE_RUN_ID = uploadContext.nodeRunId;
   }
-  const qoderPat = typeof source.QODER_PERSONAL_ACCESS_TOKEN === 'string'
-    && source.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
-    ? source.QODER_PERSONAL_ACCESS_TOKEN.trim()
-    : null;
-  if (qoderPat) env.QODER_PERSONAL_ACCESS_TOKEN = qoderPat;
+  if (options.includeQoderPat) {
+    const qoderPat = typeof source.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+      && source.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
+      ? source.QODER_PERSONAL_ACCESS_TOKEN.trim()
+      : (typeof process.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+        && process.env.QODER_PERSONAL_ACCESS_TOKEN.trim() !== ''
+        ? process.env.QODER_PERSONAL_ACCESS_TOKEN.trim()
+        : null);
+    if (qoderPat) env.QODER_PERSONAL_ACCESS_TOKEN = qoderPat;
+  } else {
+    delete env.QODER_PERSONAL_ACCESS_TOKEN;
+  }
   if (env.QODER_PERSONAL_ACCESS_TOKEN
       && !secrets.includes(env.QODER_PERSONAL_ACCESS_TOKEN)) {
     secrets.push(env.QODER_PERSONAL_ACCESS_TOKEN);
@@ -2481,7 +2585,12 @@ function killSessionChild(session) {
   } catch {
     try { child.kill('SIGTERM'); } catch { /* already gone */ }
   }
+  if (session.killTimer) {
+    clearTimeout(session.killTimer);
+    session.killTimer = null;
+  }
   const timer = setTimeout(() => {
+    session.killTimer = null;
     try {
       if (process.platform !== 'win32' && child.pid) process.kill(-child.pid, 'SIGKILL');
       else child.kill('SIGKILL');
@@ -2490,6 +2599,7 @@ function killSessionChild(session) {
     }
   }, 3000);
   timer.unref?.();
+  session.killTimer = timer;
 }
 
 function logSessionStart(session) {
@@ -2502,7 +2612,11 @@ function logSessionFinish(session) {
 }
 
 function finalizeSession(session, state, code, signal, stderrText) {
-  removeSessionFiles(session.workspace);
+  removeSessionFiles(session.workspace, session);
+  if (session.killTimer) {
+    clearTimeout(session.killTimer);
+    session.killTimer = null;
+  }
   if (session.finished) return;
   session.finished = true;
   session.child = null;
@@ -2620,7 +2734,7 @@ async function handleStartSession(req, res) {
   const systemPrompt = typeof body.systemPrompt === 'string' ? body.systemPrompt : '';
   const persistentFolder = typeof body.persistentFolder === 'string' ? body.persistentFolder : null;
   const repoUrl = body.repoUrl === undefined || body.repoUrl === null ? null : body.repoUrl;
-  const baseBranch = typeof body.baseBranch === 'string' ? body.baseBranch : null;
+  const baseBranch = validateBaseBranch(body.baseBranch);
   const mcpUrl = typeof body.mcpUrl === 'string' ? body.mcpUrl : null;
   const llm = body.llm && typeof body.llm === 'object' && !Array.isArray(body.llm) ? body.llm : null;
   const apiUrl = deriveApiUrl(mcpUrl, typeof body.apiUrl === 'string' ? body.apiUrl : null);
@@ -2643,9 +2757,26 @@ async function handleStartSession(req, res) {
   const { workspace, persistent } = workspaceFor(runId, persistentFolder);
   const state = createTurnState();
   if (llm && typeof llm.apiKey === 'string') state.secrets.push(llm.apiKey);
+  const bodyQoderPat = body.env && typeof body.env === 'object'
+    && typeof body.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+    ? body.env.QODER_PERSONAL_ACCESS_TOKEN.trim()
+    : '';
+  if (bodyQoderPat) state.secrets.push(bodyQoderPat);
+  const envQoderPat = typeof process.env.QODER_PERSONAL_ACCESS_TOKEN === 'string'
+    ? process.env.QODER_PERSONAL_ACCESS_TOKEN.trim()
+    : '';
+  if (envQoderPat) state.secrets.push(envQoderPat);
+  const fileQoderPat = readQoderPatToken();
+  if (typeof fileQoderPat === 'string' && fileQoderPat.trim() !== '') {
+    state.secrets.push(fileQoderPat.trim());
+  }
   const remoteMcpServers = normalizeRemoteMcpServerList(body.remoteMcpServers);
   for (const server of remoteMcpServers) {
-    for (const value of Object.values(server.headers)) state.secrets.push(value);
+    for (const [headerName, value] of Object.entries(server.headers)) {
+      if (typeof value !== 'string' || value.length < 8) continue;
+      if (!/auth|token|key|secret|cookie/i.test(headerName)) continue;
+      state.secrets.push(value);
+    }
   }
 
   const session = {
@@ -2668,6 +2799,7 @@ async function handleStartSession(req, res) {
     secrets: state.secrets,
     child: null,
     turnTimer: null,
+    killTimer: null,
     timedOut: false,
     cancelled: false,
     finished: false,
@@ -2678,7 +2810,12 @@ async function handleStartSession(req, res) {
   evictOldTerminalSessions();
   logSessionStart(session);
 
-  const agentEnv = buildAgentEnv(body.env, state.secrets, { apiUrl, workflowRunId, nodeRunId });
+  const agentEnv = buildAgentEnv(
+    body.env,
+    state.secrets,
+    { apiUrl, workflowRunId, nodeRunId },
+    { includeQoderPat: nativeMode && isQoderAgent(orcaAgentId) },
+  );
   if (agentEnv.QODER_PERSONAL_ACCESS_TOKEN) {
     writeQoderPatEnv(agentEnv.QODER_PERSONAL_ACCESS_TOKEN);
   }
@@ -2695,6 +2832,11 @@ async function handleStartSession(req, res) {
     sendJson(res, statusCode, { error: session.errorMessage, runId });
     return;
   }
+  if (session.cancelled || session.finished) {
+    removeSessionFiles(workspace, session);
+    sendJson(res, 409, { error: 'session was cancelled before launch', runId });
+    return;
+  }
 
   if (nativeMode) await registerFolder(workspace, agentEnv);
   else registerFolder(workspace, agentEnv);
@@ -2708,11 +2850,16 @@ async function handleStartSession(req, res) {
       console.warn(`[session] gh auth setup-git failed runId=${runId}`);
     }
   }
+  if (session.cancelled || session.finished) {
+    removeSessionFiles(workspace, session);
+    sendJson(res, 409, { error: 'session was cancelled before launch', runId });
+    return;
+  }
 
   try {
     writeRunEnvFile(workspace, agentEnv);
   } catch (error) {
-    removeSessionFiles(workspace);
+    removeSessionFiles(workspace, session);
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
@@ -2723,59 +2870,94 @@ async function handleStartSession(req, res) {
   }
 
   if (nativeMode) {
-    if (typeof systemPrompt === 'string' && systemPrompt.trim() !== '') {
-      fs.writeFileSync(path.join(workspace, '.aria-system-prompt.md'), systemPrompt, { mode: 0o600 });
-    }
-    if (orcaAgentId === 'opencode') {
-      try {
-        writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
-      } catch (error) {
-        console.warn(`[session] could not write opencode config runId=${runId}`);
+    try {
+      if (typeof systemPrompt === 'string' && systemPrompt.trim() !== '') {
+        const promptPath = path.join(workspace, '.aria-system-prompt.md');
+        assertNotSymlink(promptPath, '.aria-system-prompt.md');
+        fs.writeFileSync(promptPath, systemPrompt, { mode: 0o600 });
       }
-    }
-    const launch = await launchNativeAgent(session, state, {
-      orcaAgentId,
-      orcaModelId,
-      orcaEffort,
-      worktreeSelector,
-      workspace,
-      agentEnv,
-      prompt: composeNativePrompt(systemPrompt, prompt),
-    });
-    if (!launch.ok || !launch.data) {
-      const detail = launch.error ? `orca-ide agent launch failed: ${launch.error}` : 'orca-ide agent launch returned no session';
+      if (isOpencodeAgent(orcaAgentId)) {
+        try {
+          writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
+        } catch (error) {
+          console.warn(`[session] could not write opencode config runId=${runId}`);
+        }
+      }
+      const materializedAttachments = materializeAttachments(workspace, body.attachments);
+      const workspaceHint = attachmentWorkspaceHint(materializedAttachments);
+      if (workspaceHint) {
+        prompt = prompt ? `${prompt}\n\n${workspaceHint}` : workspaceHint;
+      }
+      const launch = await launchNativeAgent(session, state, {
+        orcaAgentId,
+        orcaModelId,
+        orcaEffort,
+        worktreeSelector,
+        workspace,
+        agentEnv,
+        prompt: composeNativePrompt(systemPrompt, prompt),
+      });
+      if (session.cancelled || session.finished) {
+        if (launch && launch.ok && launch.data) {
+          const outcome = extractOrcaLaunchOutcome(launch.data);
+          const cancelledSessionId = validateOrcaSessionId(outcome.sessionId);
+          if (cancelledSessionId) {
+            session.orcaSessionId = cancelledSessionId;
+            session.terminalMode = outcome.terminal;
+            if (outcome.terminal) session.terminalHandle = cancelledSessionId;
+            await closeNativeTerminal(session);
+          }
+        }
+        sendJson(res, 409, { error: 'session was cancelled before launch', runId });
+        return;
+      }
+      if (!launch.ok || !launch.data) {
+        const detail = launch.error ? `orca-ide agent launch failed: ${launch.error}` : 'orca-ide agent launch returned no session';
+        finishNativeSession(session, state, 'FAILED', detail);
+        sendJson(res, 502, { error: session.errorMessage, runId });
+        return;
+      }
+      const { sessionId: rawSessionId, terminal } = extractOrcaLaunchOutcome(launch.data);
+      const orcaSessionId = validateOrcaSessionId(rawSessionId);
+      if (rawSessionId && !orcaSessionId) {
+        finishNativeSession(session, state, 'FAILED', 'orca-ide agent launch returned an invalid session id');
+        sendJson(res, 502, { error: session.errorMessage, runId });
+        return;
+      }
+      if (!orcaSessionId) {
+        finishNativeSession(session, state, 'FAILED', 'orca-ide agent launch returned no session id');
+        sendJson(res, 502, { error: session.errorMessage, runId });
+        return;
+      }
+      session.orcaSessionId = orcaSessionId;
+      session.terminalMode = terminal;
+      if (terminal) session.terminalHandle = orcaSessionId;
+      session.updatedAt = new Date().toISOString();
+      sendJson(res, 202, sessionView(session));
+      pollNativeSession(session, state, {
+        orcaSessionId,
+        agentId: orcaAgentId,
+        workspace,
+        agentEnv,
+        terminalMode: terminal,
+      }).catch(() => {
+        // polling failures are finalized inside pollNativeSession
+      });
+      return;
+    } catch (error) {
+      const detail = error && error.message ? error.message : 'orca agent launch failed';
       finishNativeSession(session, state, 'FAILED', detail);
-      sendJson(res, 502, { error: session.errorMessage, runId });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      sendJson(res, statusCode, { error: session.errorMessage, runId });
       return;
     }
-    const { sessionId: orcaSessionId, terminal } = extractOrcaLaunchOutcome(launch.data);
-    if (!orcaSessionId) {
-      finishNativeSession(session, state, 'FAILED', 'orca-ide agent launch returned no session id');
-      sendJson(res, 502, { error: session.errorMessage, runId });
-      return;
-    }
-    session.orcaSessionId = orcaSessionId;
-    session.terminalMode = terminal;
-    if (terminal) session.terminalHandle = orcaSessionId;
-    session.updatedAt = new Date().toISOString();
-    sendJson(res, 202, sessionView(session));
-    pollNativeSession(session, state, {
-      orcaSessionId,
-      agentId: orcaAgentId,
-      workspace,
-      agentEnv,
-      terminalMode: terminal,
-    }).catch(() => {
-      // polling failures are finalized inside pollNativeSession
-    });
-    return;
   }
 
   let modelId = null;
   try {
     modelId = writeOpencodeConfig(workspace, llm, mcpUrl, systemPrompt, remoteMcpServers);
   } catch (error) {
-    removeSessionFiles(workspace);
+    removeSessionFiles(workspace, session);
     session.status = 'FAILED';
     session.finished = true;
     session.errorMessage = redactSecrets(error.message, state.secrets).slice(0, 2000);
@@ -2860,7 +3042,13 @@ async function handleStartSession(req, res) {
 }
 
 async function handleRequest(req, res) {
-  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let url;
+  try {
+    url = new URL(req.url || '/', 'http://localhost');
+  } catch {
+    sendJson(res, 400, { error: 'invalid request URL' });
+    return;
+  }
   if (!authorized(req, url)) {
     const error = !BRIDGE_TOKEN && !ALLOW_INSECURE_LOCAL
       ? 'ORCA_BRIDGE_TOKEN is required unless ORCA_ALLOW_INSECURE_LOCAL=true'
@@ -2914,7 +3102,7 @@ async function handleRequest(req, res) {
       if (session) {
         stopSession(session);
         await closeNativeTerminal(session);
-        removeSessionFiles(session.workspace);
+        removeSessionFiles(session.workspace, session);
       }
       sendJson(res, 200, { stopped: true });
       return;
@@ -2933,7 +3121,7 @@ async function handleRequest(req, res) {
       if (session) {
         stopSession(session);
         await closeNativeTerminal(session);
-        removeSessionFiles(session.workspace);
+        removeSessionFiles(session.workspace, session);
         sessions.delete(runId);
       }
       if (session && session.persistent) {
@@ -2970,7 +3158,7 @@ function shutdown() {
   for (const session of sessions.values()) {
     killSessionChild(session);
     void closeNativeTerminal(session);
-    removeSessionFiles(session.workspace);
+    removeSessionFiles(session.workspace, session);
   }
   if (orcadChild) {
     try { orcadChild.kill('SIGTERM'); } catch { /* ignore */ }

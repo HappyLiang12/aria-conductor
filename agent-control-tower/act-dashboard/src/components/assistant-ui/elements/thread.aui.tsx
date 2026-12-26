@@ -797,12 +797,12 @@ const UserMessage: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
-      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
+      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-1 content-start gap-y-2 px-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
       data-role="user"
     >
       <UserMessageAttachments />
 
-      <div className="aui-user-message-content-wrapper relative col-start-2 ml-auto min-w-0 max-w-[80%]">
+      <div className="aui-user-message-content-wrapper relative col-start-1 ml-auto flex w-fit min-w-0 max-w-[80%] flex-col items-end">
         <div
           data-slot="aui_user-message-label"
           className="mb-1 flex items-center justify-end gap-1.5 text-xs leading-[18px] text-muted-foreground"
@@ -816,7 +816,7 @@ const UserMessage: FC = () => {
             Y
           </span>
         </div>
-        <div className="aui-user-message-content peer rounded-(--composer-radius) border border-border bg-muted px-4 py-2 text-foreground wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer w-fit max-w-full rounded-(--composer-radius) border border-border bg-muted px-4 py-2 text-foreground wrap-break-word empty:hidden">
           <MessagePrimitive.Parts
             components={{ File: UserFilePart, Image: UserImagePart }}
           />

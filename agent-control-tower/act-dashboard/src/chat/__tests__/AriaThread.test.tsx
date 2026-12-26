@@ -160,7 +160,8 @@ describe('AriaThread message identity and inline HTML (W3-B)', () => {
     expect(userRoot).not.toBeNull();
     expect(within(userRoot).getByText('You')).toBeInTheDocument();
     const userBubble = userRoot.querySelector('.aui-user-message-content-wrapper') as HTMLElement;
-    expect(userBubble).toHaveClass('ml-auto', 'max-w-[80%]');
+    expect(userRoot).toHaveClass('grid-cols-1');
+    expect(userBubble).toHaveClass('ml-auto', 'max-w-[80%]', 'w-fit');
     expect(within(userRoot).getByText('What needs my decision?')).toBeInTheDocument();
 
     const assistantRoot = document.querySelector('[data-role="assistant"]') as HTMLElement;

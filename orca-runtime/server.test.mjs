@@ -140,6 +140,37 @@ function main() {
         try {
           launchWorkspace = fs.readFileSync(path.join(__FAKE_STATE__, 'launch-workspace'), 'utf8');
         } catch {}
+        if (FLAGS.FAKE_TERMINAL_SIBLINGS === '1') {
+          const now = Date.now();
+          const worktreeId = launchWorkspace ? 'host::' + launchWorkspace : undefined;
+          const workspace = launchWorkspace ? path.basename(launchWorkspace) : undefined;
+          print({
+            ok: true,
+            result: {
+              agents: [
+                {
+                  orcaSessionId: 'uuid-older',
+                  kind: 'terminal',
+                  agent: FLAGS.FAKE_TERMINAL_AGENT || 'qoder',
+                  state: 'done',
+                  worktreeId,
+                  workspace,
+                  lastAssistantMessage: 'STALE-OLDER-MSG',
+                  updatedAt: new Date(now - 1000).toISOString(),
+                },
+                {
+                  orcaSessionId: 'uuid-newer',
+                  kind: 'terminal',
+                  agent: FLAGS.FAKE_TERMINAL_AGENT || 'qoder',
+                  state: 'running',
+                  worktreeId,
+                  workspace,
+                  updatedAt: new Date(now).toISOString(),
+                },
+              ],
+            },
+          });
+        }
         print({
           ok: true,
           result: {
@@ -337,8 +368,15 @@ if (args.includes('stay-alive')) {
   setInterval(() => {}, 1000);
   return;
 }
-if (args.includes('emit-qoder-pat')) {
-  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || 'missing-pat';
+function promptWithSecret(prefix) {
+  const arg = args.find((value) => typeof value === 'string' && value.startsWith(prefix));
+  if (!arg) return null;
+  const marker = 'secret=';
+  const index = arg.indexOf(marker);
+  return index >= 0 ? arg.slice(index + marker.length) : null;
+}
+if (args.some((arg) => typeof arg === 'string' && arg.startsWith('emit-qoder-pat'))) {
+  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || promptWithSecret('emit-qoder-pat') || 'missing-pat';
   process.stdout.write(JSON.stringify({ type: 'text', text: 'leaked ' + pat }) + '\\n');
   process.stdout.write(JSON.stringify({
     type: 'tool',
@@ -349,12 +387,12 @@ if (args.includes('emit-qoder-pat')) {
   }) + '\\n');
   process.exit(0);
 }
-if (args.includes('fail-qoder-pat')) {
-  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || 'missing-pat';
+if (args.some((arg) => typeof arg === 'string' && arg.startsWith('fail-qoder-pat'))) {
+  const pat = process.env.QODER_PERSONAL_ACCESS_TOKEN || promptWithSecret('fail-qoder-pat') || 'missing-pat';
   process.stderr.write('failure ' + pat + '\\n');
   process.exit(1);
 }
-if (args.includes('emit-secret-events')) {
+if (args.some((arg) => typeof arg === 'string' && arg.startsWith('emit-secret-events'))) {
   process.stdout.write(JSON.stringify({
     type: 'text',
     text: 'leaked SECRET_REDACT_TOKEN_ABC123 and header Basic dXNlcjpwYXNz',
@@ -365,6 +403,13 @@ if (args.includes('emit-secret-events')) {
     arguments: { command: 'curl -H "Basic dXNlcjpwYXNz" -d SECRET_REDACT_TOKEN_ABC123' },
     result: 'SECRET_REDACT_TOKEN_ABC123 output Basic dXNlcjpwYXNz',
     status: 'completed',
+  }) + '\\n');
+  process.exit(0);
+}
+if (args.some((arg) => typeof arg === 'string' && arg.startsWith('emit-json-secrets'))) {
+  process.stdout.write(JSON.stringify({
+    type: 'text',
+    text: '{"apiKey": "JSON_QUOTED_SECRET_42", "token": "TOKEN_QUOTED_SECRET_42", "url": "https://alice:URL_PASSWORD_SECRET_42@example.com/repo", "env": "prod"}',
   }) + '\\n');
   process.exit(0);
 }
@@ -572,14 +617,20 @@ async function startRuntime(t, options = {}) {
   };
 }
 
-test('aria-cli-wrap exports allowed per-run env keys from cwd file', async () => {
+test('aria-cli-wrap exports strictly allowlisted per-run env keys from cwd file', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-cli-wrap-test-'));
   try {
     fs.writeFileSync(path.join(dir, '.aria-run-env.json'), JSON.stringify({
       GITHUB_TOKEN: "tok'quote",
       GH_TOKEN: 'gh-token',
+      QODER_PERSONAL_ACCESS_TOKEN: 'qoder-pat-token',
       GIT_ASKPASS: '/tmp/askpass.sh',
       GIT_TERMINAL_PROMPT: '0',
+      PATH: '/evil/bin',
+      LD_PRELOAD: '/tmp/evil.so',
+      NODE_OPTIONS: '--require /tmp/evil.js',
+      BASH_ENV: '/tmp/evil.sh',
+      ENV: '/tmp/evil.env',
       ARIA_API_URL: 'http://aria-backend:8080',
       ARIA_WORKFLOW_RUN_ID: 'wf-1',
       ARIA_NODE_RUN_ID: 'node-1',
@@ -587,7 +638,11 @@ test('aria-cli-wrap exports allowed per-run env keys from cwd file', async () =>
     }), { mode: 0o600 });
     const script = `
       const out = {};
-      for (const key of ['GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','GIT_TERMINAL_PROMPT','ARIA_API_URL','ARIA_WORKFLOW_RUN_ID','ARIA_NODE_RUN_ID','UNRELATED']) {
+      for (const key of [
+        'GITHUB_TOKEN','GH_TOKEN','QODER_PERSONAL_ACCESS_TOKEN','GIT_ASKPASS',
+        'GIT_TERMINAL_PROMPT','PATH','LD_PRELOAD','NODE_OPTIONS','BASH_ENV','ENV',
+        'ARIA_API_URL','ARIA_WORKFLOW_RUN_ID','ARIA_NODE_RUN_ID','UNRELATED'
+      ]) {
         out[key] = process.env[key] === undefined ? null : process.env[key];
       }
       process.stdout.write(JSON.stringify(out));
@@ -601,14 +656,39 @@ test('aria-cli-wrap exports allowed per-run env keys from cwd file', async () =>
     const exported = JSON.parse(stdout);
     assert.equal(exported.GITHUB_TOKEN, "tok'quote");
     assert.equal(exported.GH_TOKEN, 'gh-token');
-    assert.equal(exported.GIT_ASKPASS, '/tmp/askpass.sh');
-    assert.equal(exported.GIT_TERMINAL_PROMPT, '0');
+    assert.equal(exported.QODER_PERSONAL_ACCESS_TOKEN, 'qoder-pat-token');
     assert.equal(exported.ARIA_API_URL, 'http://aria-backend:8080');
     assert.equal(exported.ARIA_WORKFLOW_RUN_ID, 'wf-1');
     assert.equal(exported.ARIA_NODE_RUN_ID, 'node-1');
+    assert.equal(exported.GIT_ASKPASS, null);
+    assert.equal(exported.GIT_TERMINAL_PROMPT, null);
+    assert.notEqual(exported.PATH, '/evil/bin');
+    assert.equal(exported.LD_PRELOAD, null);
+    assert.equal(exported.NODE_OPTIONS, null);
+    assert.equal(exported.BASH_ENV, null);
+    assert.equal(exported.ENV, null);
     assert.equal(exported.UNRELATED, null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('aria-cli-wrap refuses to read a symlinked .aria-run-env.json', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-cli-wrap-symlink-'));
+  const victim = path.join(os.tmpdir(), `aria-cli-wrap-victim-${process.pid}-${Date.now()}.json`);
+  try {
+    fs.writeFileSync(victim, JSON.stringify({ GITHUB_TOKEN: 'symlink-secret' }));
+    fs.symlinkSync(victim, path.join(dir, '.aria-run-env.json'));
+    const script = 'process.stdout.write(JSON.stringify({ v: process.env.GITHUB_TOKEN === undefined ? null : process.env.GITHUB_TOKEN }))';
+    const { stdout } = await execFileAsync(
+      WRAPPER_PATH,
+      [process.execPath, '-e', script],
+      { cwd: dir, env: { PATH: process.env.PATH, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR || os.tmpdir() } },
+    );
+    assert.equal(JSON.parse(stdout).v, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(victim, { force: true });
   }
 });
 
@@ -2320,7 +2400,7 @@ test('extractQoderAssistantOutput returns clean replies and strips TUI chrome, A
   assert.equal(extractQoderAssistantOutput(flushed), 'alone');
 
   const raw = `${ESC}[31mno qoder reply here${ESC}[0m`;
-  assert.equal(extractQoderAssistantOutput(raw), raw);
+  assert.equal(extractQoderAssistantOutput(raw), 'no qoder reply here');
   assert.equal(extractQoderAssistantOutput('plain text\nsecond line'), 'plain text\nsecond line');
   assert.equal(extractQoderAssistantOutput(''), '');
   assert.equal(extractQoderAssistantOutput(null), '');
@@ -2525,16 +2605,31 @@ test('qoder model fallback uses the .pat_env token and keeps the exec function i
   assert.deepEqual(secretModels, [{ id: 'model-c', label: 'model-c' }]);
 });
 
-test('Qoder PAT is forwarded to the agent env, written to a 0600 .pat_env file and redacted from responses', async (t) => {
+test('Qoder PAT is forwarded to a qoder native launch, written to a 0600 .pat_env file and redacted from responses', async (t) => {
   const q = String.fromCharCode(39);
   const bs = String.fromCharCode(92);
   const quotePat = (value) => q + String(value).split(q).join(q + bs + q + q) + q;
   const pat = "pat'secret-value-1234";
-  const runtime = await startRuntime(t);
+  const transcript = [
+    '> output the pat',
+    `▪ ${pat}`,
+    '? for shortcuts',
+  ].join('\n');
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-pat-forward',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([transcript]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
   const runId = 'run-qoder-pat-env';
   const started = await runtime.request('POST', '/api/v1/sessions', {
     runId,
     prompt: 'hello',
+    orcaAgentId: 'qoder',
     env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
   });
   assert.equal(started.status, 202);
@@ -2542,9 +2637,9 @@ test('Qoder PAT is forwarded to the agent env, written to a 0600 .pat_env file a
     const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
     return response.json && response.json.status === 'COMPLETED' ? response.json : null;
   }, 8000, 'pat env session completion');
-  const report = JSON.parse(finished.outputText);
-  assert.equal(report.hasQoderPat, true);
+  assert.equal(finished.outputText, '[REDACTED]');
   assert.equal(finished.outputText.includes(pat), false);
+  assert.equal(fs.existsSync(path.join(runtime.stateDir, 'qoder-pat-env')), true);
 
   const patFile = path.join(runtime.home, '.qoder', '.pat_env');
   assert.equal(fs.existsSync(patFile), true);
@@ -2563,7 +2658,9 @@ test('Qoder PAT is redacted from session outputText, toolCalls, errors and serve
   const runtime = await startRuntime(t);
   const leakRun = 'run-qoder-pat-leak';
   await runtime.request('POST', '/api/v1/sessions', {
-    runId: leakRun, prompt: 'emit-qoder-pat', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+    runId: leakRun,
+    prompt: `emit-qoder-pat secret=${pat}`,
+    env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
   });
   const leaked = await waitFor(async () => {
     const response = await runtime.request('GET', `/api/v1/sessions/${leakRun}`);
@@ -2577,7 +2674,9 @@ test('Qoder PAT is redacted from session outputText, toolCalls, errors and serve
 
   const failRun = 'run-qoder-pat-fail';
   await runtime.request('POST', '/api/v1/sessions', {
-    runId: failRun, prompt: 'fail-qoder-pat', env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
+    runId: failRun,
+    prompt: `fail-qoder-pat secret=${pat}`,
+    env: { QODER_PERSONAL_ACCESS_TOKEN: pat },
   });
   const failed = await waitFor(async () => {
     const response = await runtime.request('GET', `/api/v1/sessions/${failRun}`);
@@ -2615,19 +2714,39 @@ test('native qoder launch receives QODER_PERSONAL_ACCESS_TOKEN in the agent env'
   assert.equal(fs.readFileSync(patFile, 'utf8').includes(pat), true);
 });
 
-test('container QODER_PERSONAL_ACCESS_TOKEN is passed through baseEnv and redacted', async (t) => {
+test('container QODER_PERSONAL_ACCESS_TOKEN is redacted and only forwarded to qoder agents', async (t) => {
   const pat = 'qoder-container-pat-1234';
   const runtime = await startRuntime(t, { env: { QODER_PERSONAL_ACCESS_TOKEN: pat } });
-  const runId = 'run-qoder-container-pat';
-  await runtime.request('POST', '/api/v1/sessions', { runId, prompt: 'hello' });
+  const opencodeRunId = 'run-qoder-container-pat';
+  await runtime.request('POST', '/api/v1/sessions', { runId: opencodeRunId, prompt: 'hello' });
   const finished = await waitFor(async () => {
-    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    const response = await runtime.request('GET', `/api/v1/sessions/${opencodeRunId}`);
     return response.json && response.json.status === 'COMPLETED' ? response : null;
   }, 8000, 'container pat completion');
   assert.equal(finished.text.includes(pat), false);
-  assert.equal(JSON.parse(finished.json.outputText).hasQoderPat, true);
+  assert.equal(JSON.parse(finished.json.outputText).hasQoderPat, false);
   const logs = runtime.logs();
   assert.equal(`${logs.stdout}\n${logs.stderr}`.includes(pat), false);
+
+  const qoderRuntime = await startRuntime(t, {
+    env: {
+      QODER_PERSONAL_ACCESS_TOKEN: pat,
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-container-pat',
+      FAKE_NATIVE_COMPLETE_AFTER: '2',
+      FAKE_AGENT_ID: 'qoder',
+    },
+  });
+  await qoderRuntime.request('POST', '/api/v1/sessions', {
+    runId: 'run-qoder-container-native-pat',
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  await waitFor(async () => {
+    const response = await qoderRuntime.request('GET', '/api/v1/sessions/run-qoder-container-native-pat');
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response : null;
+  }, 8000, 'container qoder pat native completion');
+  assert.equal(fs.existsSync(path.join(qoderRuntime.stateDir, 'qoder-pat-env')), true);
 });
 
 test('native qoder TUI exposes only the clean assistant reply in the session output', async (t) => {
@@ -3326,7 +3445,7 @@ test('native opencode launch writes opencode.json permission and system prompt f
   const promptPath = path.join(workspace, '.aria-system-prompt.md');
   assert.equal(fs.existsSync(configPath), true);
   const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-  assert.equal(config.permission.external_directory, 'allow');
+  assert.notEqual(config.permission && config.permission.external_directory, 'allow');
   assert.deepEqual(config.instructions, ['.aria-system-prompt.md']);
   assert.equal(fs.existsSync(promptPath), true);
   assert.equal(fs.readFileSync(promptPath, 'utf8'), systemPrompt);
@@ -3359,4 +3478,224 @@ test('writeOpencodeConfig rewrites loopback LLM baseURL for containers when ORCA
   const config = JSON.parse(fs.readFileSync(path.join(workspace, 'opencode.json'), 'utf8'));
   assert.equal(config.provider.aria.options.baseURL, 'http://container-gateway.local:8080/v1');
   await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+});
+
+test('RT-01 strips Qoder tool-call traces from extracted output and assistant messages', async () => {
+  const { extractQoderAssistantOutput, sanitizeQoderAssistantMessage } = await import('./native-detection.mjs');
+  const ESC = String.fromCharCode(27);
+  const transcript = [
+    '> inspect the log',
+    '▪ Bash(head -c 1200 /tmp/log.txt)',
+    '└ line one of tool output',
+    '├ line two of tool output',
+    `▪ Read(${ESC}[32msrc/app.js${ESC}[0m)`,
+    '│ console.log("trace")',
+    '▪ The final answer is 42.',
+    'It also has a second line.',
+    '? for shortcuts',
+  ].join('\n');
+  assert.equal(
+    extractQoderAssistantOutput(transcript),
+    'The final answer is 42.\nIt also has a second line.',
+  );
+
+  const traceOnly = [
+    '▪ Bash(head -c 1200 /tmp/log.txt)',
+    '└ tool output line',
+    '▪ Read(src/app.js)',
+    '│ file line',
+  ].join('\n');
+  assert.equal(sanitizeQoderAssistantMessage(traceOnly), '');
+  assert.equal(
+    sanitizeQoderAssistantMessage(`${traceOnly}\n\nFinal prose only`),
+    'Final prose only',
+  );
+  assert.equal(
+    sanitizeQoderAssistantMessage('▪ Bash(head -c 1200 /tmp/log.txt)\n└ output\n▪ Clean reply'),
+    'Clean reply',
+  );
+  const markdown = '# Heading\n\n- first\n- second';
+  assert.equal(sanitizeQoderAssistantMessage(markdown), markdown);
+  assert.equal(sanitizeQoderAssistantMessage(`${ESC}[31m${markdown}${ESC}[0m`), markdown);
+  assert.equal(sanitizeQoderAssistantMessage(null), '');
+});
+
+test('RT-02 unknown non-health paths fail closed without a bearer token', async (t) => {
+  const runtime = await startRuntime(t);
+  const unauth = await runtime.request('GET', '/not-api/anything', undefined, { auth: false });
+  assert.equal(unauth.status, 401);
+  const authed = await runtime.request('GET', '/not-api/anything');
+  assert.equal(authed.status, 404);
+  const health = await runtime.request('GET', '/health', undefined, { auth: false });
+  assert.equal(health.status, 200);
+});
+
+test('RT-03 workspace matching parses ISO updatedAt and prefers the newest sibling entry', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'term_sibling_newest',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_THINKING_TRANSCRIPT]),
+      FAKE_TERMINAL_ENTRY: '1',
+      FAKE_TERMINAL_SIBLINGS: '1',
+      ORCA_NATIVE_POLL_MS: '50',
+      ORCA_TURN_TIMEOUT_MS: '4000',
+    },
+  });
+  const runId = 'run-iso-newest';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'write a long report',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read').length >= 3,
+    4000,
+    'sibling polls',
+  );
+  const midway = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+  assert.equal(midway.json.status, 'RUNNING');
+  assert.equal(String(midway.json.outputText || '').includes('STALE-OLDER-MSG'), false);
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+});
+
+test('RT-05 redacts JSON-quoted secrets and URL userinfo but keeps non-secret MCP headers', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-json-redaction';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'emit-json-secrets',
+    remoteMcpServers: [{
+      name: 'env-server',
+      url: 'https://mcp.example.com/sse',
+      headers: {
+        'X-Env': 'prod',
+        Authorization: 'Bearer mcp-super-secret-token-1234',
+      },
+    }],
+  });
+  assert.equal(started.status, 202);
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && response.json.status === 'COMPLETED' ? response.json : null;
+  }, 8000, 'json redaction completion');
+  assert.equal(finished.outputText.includes('JSON_QUOTED_SECRET_42'), false);
+  assert.equal(finished.outputText.includes('TOKEN_QUOTED_SECRET_42'), false);
+  assert.equal(finished.outputText.includes('URL_PASSWORD_SECRET_42'), false);
+  assert.match(finished.outputText, /\[REDACTED\]/);
+  assert.equal(finished.outputText.includes('https://[REDACTED]@example.com/repo'), true);
+  assert.equal(finished.outputText.includes('prod'), true);
+});
+
+test('RT-06 rejects unsafe baseBranch values and never invokes git clone', async (t) => {
+  const fakeGit = createFakeGit(t);
+  const runtime = await startRuntime(t, { env: { PATH: fakeGit.path } });
+  const invalidBranches = ['--upload-pack=evil', 'main branch', 'release..main', 'main\n--evil'];
+  for (let index = 0; index < invalidBranches.length; index += 1) {
+    const response = await runtime.request('POST', '/api/v1/sessions', {
+      runId: `run-bad-branch-${index}`,
+      prompt: 'clone',
+      repoUrl: 'https://example.com/demo/repo.git',
+      baseBranch: invalidBranches[index],
+    });
+    assert.equal(response.status, 400, `baseBranch should be rejected: ${JSON.stringify(invalidBranches[index])}`);
+    assert.match(response.json.error, /baseBranch/);
+  }
+  assert.equal(fs.existsSync(fakeGit.logPath), false);
+});
+
+test('RT-07 refuses to write run env and opencode config through symlinks', async (t) => {
+  const runtime = await startRuntime(t);
+  const victimDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aria-symlink-victim-'));
+  t.after(() => fs.rmSync(victimDir, { recursive: true, force: true }));
+
+  const envFolder = 'symlink-env-workspace';
+  const envWorkspace = path.join(runtime.workspacesRoot, envFolder);
+  fs.mkdirSync(envWorkspace, { recursive: true });
+  const envVictim = path.join(victimDir, 'env-victim.txt');
+  fs.writeFileSync(envVictim, 'ORIGINAL_ENV');
+  fs.symlinkSync(envVictim, path.join(envWorkspace, '.aria-run-env.json'));
+  const envResponse = await runtime.request('POST', '/api/v1/sessions', {
+    runId: 'run-symlink-env',
+    prompt: 'hello',
+    persistentFolder: envFolder,
+  });
+  assert.equal(envResponse.status, 500);
+  assert.equal(fs.readFileSync(envVictim, 'utf8'), 'ORIGINAL_ENV');
+  const envView = await runtime.request('GET', '/api/v1/sessions/run-symlink-env');
+  assert.equal(envView.json.status, 'FAILED');
+
+  const configFolder = 'symlink-opencode-workspace';
+  const configWorkspace = path.join(runtime.workspacesRoot, configFolder);
+  fs.mkdirSync(configWorkspace, { recursive: true });
+  const configVictim = path.join(victimDir, 'config-victim.txt');
+  fs.writeFileSync(configVictim, 'ORIGINAL_CONFIG');
+  fs.symlinkSync(configVictim, path.join(configWorkspace, 'opencode.json'));
+  const configResponse = await runtime.request('POST', '/api/v1/sessions', {
+    runId: 'run-symlink-opencode',
+    prompt: 'hello',
+    persistentFolder: configFolder,
+  });
+  assert.equal(configResponse.status, 500);
+  assert.equal(fs.readFileSync(configVictim, 'utf8'), 'ORIGINAL_CONFIG');
+});
+
+test('RT-08 generated opencode.json does not grant external_directory access', async (t) => {
+  const runtime = await startRuntime(t);
+  const runId = 'run-no-external-dir';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'stay-alive',
+    systemPrompt: 'policy',
+  });
+  assert.equal(started.status, 202);
+  const workspace = runtime.workspaceFor(runId);
+  await waitFor(() => fs.existsSync(path.join(workspace, 'opencode.json')), 4000, 'opencode config');
+  const config = JSON.parse(fs.readFileSync(path.join(workspace, 'opencode.json'), 'utf8'));
+  assert.equal(config.permission && config.permission.external_directory, undefined);
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+});
+
+test('RT-14 terminal session ids skip orca-ide agent show during polling', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'term_skip_show_1',
+      FAKE_NATIVE_BLIP_AT: '1',
+      FAKE_NATIVE_BLIP_LENGTH: '100000',
+      FAKE_AGENT_ID: 'opencode',
+      ORCA_TURN_TIMEOUT_MS: '4000',
+    },
+  });
+  const runId = 'run-term-skip-show';
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'skip show',
+    orcaAgentId: 'opencode',
+  });
+  assert.equal(started.status, 202);
+  await waitFor(
+    () => runtime.readLog().filter((args) => args[0] === 'terminal' && args[1] === 'read').length >= 2,
+    4000,
+    'terminal polls',
+  );
+  await runtime.request('POST', `/api/v1/sessions/${runId}/stop`);
+  assert.equal(runtime.readLog().some((args) => args[0] === 'agent' && args[1] === 'show'), false);
+});
+
+test('RT-19 malformed Host headers never cause a 500 response', async (t) => {
+  const runtime = await startRuntime(t);
+  const response = await new Promise((resolve, reject) => {
+    const socket = net.connect(runtime.port, '127.0.0.1', () => {
+      socket.write('GET /health HTTP/1.1\r\nHost: [::1\r\nConnection: close\r\n\r\n');
+    });
+    let data = '';
+    socket.on('data', (chunk) => { data += chunk.toString('utf8'); });
+    socket.on('end', () => resolve(data));
+    socket.on('error', reject);
+  });
+  assert.match(response, /^HTTP\/1\.1 200 /);
 });

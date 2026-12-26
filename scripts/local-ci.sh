@@ -114,7 +114,7 @@ changed_files() {
 }
 
 run_affected() {
-  local changed frontend_changed java_changed e2e_changed
+  local changed frontend_changed java_changed e2e_changed orca_changed
   changed=$(changed_files)
   if [[ -z "$changed" ]]; then
     echo "local-ci: no changes against $BASE; nothing to run"
@@ -122,8 +122,16 @@ run_affected() {
   fi
   frontend_changed=$(grep -E '^agent-control-tower/act-dashboard/' <<<"$changed" || true)
   e2e_changed=$(grep -E '^agent-control-tower/act-dashboard/e2e/' <<<"$changed" || true)
+  orca_changed=$(grep -E '^orca-runtime/' <<<"$changed" || true)
   java_changed=$(grep -E '^(agent-control-tower/|packages/qoder-acp-bridge/|e2e/|scripts/|\.github/)' <<<"$changed" | grep -vE '^agent-control-tower/act-dashboard/' || true)
 
+  if [[ -n "$orca_changed" ]]; then
+    need node
+    step "Orca runtime: node --test orca-runtime/server.test.mjs"
+    (cd "$ROOT" && node --test orca-runtime/server.test.mjs)
+  else
+    not_run "orca-runtime (no orca-runtime change)"
+  fi
   if [[ -n "$frontend_changed" ]]; then
     run_frontend
   else

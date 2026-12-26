@@ -116,11 +116,23 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$FILE" ] || fail "file path is required (usage: aria-upload <file-path> [options])"
+NEWLINE='
+'
+CR=$(printf '\r')
+case "$FILE" in
+  *';'*|*','*|*'"'*|*"$NEWLINE"*|*"$CR"*)
+    fail "file path contains disallowed characters"
+    ;;
+esac
 [ -f "$FILE" ] || fail "file not found: $FILE"
 [ -r "$FILE" ] || fail "file is not readable: $FILE"
 [ -n "$RUN_ID" ] || fail "run id is required (set ARIA_WORKFLOW_RUN_ID or pass --run-id <id>)"
 printf '%s' "$RUN_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' \
   || fail "run id must be a UUID"
+if [ -n "$NODE_RUN_ID" ]; then
+  printf '%s' "$NODE_RUN_ID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' \
+    || fail "node run id must be a UUID"
+fi
 [ -n "$API_URL" ] || fail "API URL is required (set ARIA_API_URL or pass --api-url <url>)"
 command -v curl >/dev/null 2>&1 || fail "curl is required but was not found on PATH"
 
@@ -131,6 +143,9 @@ done
 case "$API_URL" in
   http://*|https://*) ;;
   *) fail "API URL must start with http:// or https://" ;;
+esac
+case "$API_URL" in
+  *'@'*|*'?'*|*'#'*) fail "API URL contains disallowed characters" ;;
 esac
 if printf '%s' "$API_URL" | grep -Eq '[[:space:][:cntrl:]]'; then
   fail "API URL contains disallowed characters"
@@ -162,7 +177,7 @@ case "$HTTP_CODE" in
     printf '\n'
     ;;
   *)
-    DETAIL="$(cat "$BODY_TMP" 2>/dev/null || true)"
+    DETAIL="$(head -c 512 "$BODY_TMP" 2>/dev/null || true)"
     fail "upload failed (HTTP ${HTTP_CODE})${DETAIL:+: ${DETAIL}}"
     ;;
 esac

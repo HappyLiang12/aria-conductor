@@ -56,7 +56,16 @@ export function detectQoderTrustPrompt(text, agentId) {
   );
 }
 
-export function detectQoderTurnComplete(text, agentId) {
+export function detectQoderResponseStarted(text, agentId) {
+  const value = typeof text === 'string' ? text : '';
+  if (!value) return false;
+  const agent = String(agentId || '').trim().toLowerCase();
+  if (agent && agent !== 'qoder') return false;
+  if (hasTerminalAuthBanner(value)) return false;
+  return value.split(/\r?\n/).some((line) => QODER_RESPONSE_LINE_RE.test(line));
+}
+
+export function detectQoderTurnComplete(text, agentId, options = {}) {
   const value = typeof text === 'string' ? text : '';
   if (!value) return false;
   const agent = String(agentId || '').trim().toLowerCase();
@@ -70,7 +79,11 @@ export function detectQoderTurnComplete(text, agentId) {
       break;
     }
   }
-  if (responseIndex < 0) return false;
+  if (responseIndex < 0) {
+    if (!(options && options.previouslySawResponse === true)) return false;
+    if (lines.some((line) => QODER_ACTIVE_RE.test(line))) return false;
+    return lines.some((line) => QODER_COMPOSER_RE.test(line) || QODER_STATUS_RE.test(line));
+  }
   for (let i = responseIndex + 1; i < lines.length; i += 1) {
     if (QODER_ACTIVE_RE.test(lines[i])) return false;
   }

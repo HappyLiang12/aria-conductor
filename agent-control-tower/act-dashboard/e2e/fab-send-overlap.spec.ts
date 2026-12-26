@@ -46,7 +46,7 @@ test('inject Send button receives clicks (Aria panel state unchanged)', async ({
   await thread.click();
 
   const send = page.getByRole('button', { name: 'Send ▶' }).first();
-  const compose = page.getByLabel('Inject message');
+  const compose = page.getByLabel('Send message');
   // The click that matters is on the button's right edge; the composer must accept
   // the text first (it enables once the selected thread is active).
   await expect(compose).toBeEnabled({ timeout: 20_000 });

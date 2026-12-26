@@ -78,7 +78,7 @@ test.describe('Memory surface — deterministic track', () => {
     try {
       await page.goto('/memory');
       await page.getByRole('button', { name: '+ New Entity' }).click();
-      await page.getByLabel('Kind').fill('PERSON');
+      await page.getByLabel('Kind').selectOption('PERSON');
       await page.getByLabel('Canonical key').fill(canonicalKey);
       await page.getByLabel('Display name').fill('E2E Memory Entity');
 

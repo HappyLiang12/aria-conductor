@@ -663,6 +663,27 @@ describe('panelReducer restore merge', () => {
     ]);
   });
 
+  it('deduplicates turnFailed when restore already delivered the same failed turn first', () => {
+    let s = panelReducer(base, {
+      type: 'restore', conversationId: 'conv-1',
+      timeline: [
+        row({ role: 'user', content: 'do it' }),
+        row({ role: 'assistant', content: '回合執行失敗：relay dead', error: true, retryPrompt: 'do it' }),
+      ],
+      approvals: [], proposals: [],
+    });
+    s = panelReducer(s, {
+      type: 'turnFailed', id: 'live-fail', content: '⚠ 上一回合失敗：relay dead',
+    });
+    const failures = s.items.filter((i) => i.kind === 'assistant' && i.error === true);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({
+      content: '回合執行失敗：relay dead',
+      retryText: 'do it',
+      noRetry: false,
+    });
+  });
+
   it('keeps a live run-uncertain notice that offers no retry', () => {
     // AriaPanel's stream-error fallback with zero pending asks: a notice with
     // `noRetry: false` that the snapshot never holds (there is no failed-turn entry

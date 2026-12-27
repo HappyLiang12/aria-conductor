@@ -488,7 +488,7 @@ export function TaskDrawer() {
                 <DecisionPanel key={item.id} item={item} pendingAsks={pendingAsks} />
               )}
               {item.status === 'REVIEW' && asksQuery.isSuccess && pendingAsks.length === 0 && (
-                <ReviewResultView item={item} runOutcome={runOutcome} />
+                <ReviewResultView item={item} runOutcome={runOutcome} agentName={linkedAgent?.name} />
               )}
 
               {/* Status row */}

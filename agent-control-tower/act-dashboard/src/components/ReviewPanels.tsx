@@ -420,6 +420,7 @@ export function ShortApprovalView({
 export function ReviewResultView({
   item,
   runOutcome,
+  agentName,
 }: {
   item: KanbanItem;
   /**
@@ -428,6 +429,7 @@ export function ReviewResultView({
    * the listing's). Absent, the item's own runOutcome is used.
    */
   runOutcome?: KanbanItem['runOutcome'];
+  agentName?: string | null;
 }) {
   // Task 7: the linked run's outcome drives both the chip and the copy — a
   // FAILED/CANCELLED/ACTIVE run must never read as "Run completed".
@@ -436,6 +438,7 @@ export function ReviewResultView({
   // D3: a result with no linked run has no agent claim to make and no sign-off
   // step to name (manual sign-off is gone). It reads as the neutral facts.
   const hasLinkedRun = Boolean(item.linkedRunId);
+  const resolvedAgent = item.assignee?.trim() || agentName?.trim() || 'Unknown agent';
 
   return (
     <div
@@ -453,7 +456,7 @@ export function ReviewResultView({
         <CardContent className="space-y-3 pt-3">
           <div className="text-xs leading-[18px] break-words text-muted-foreground">
             {hasLinkedRun
-              ? `agent ${item.assignee ?? 'Unknown agent'}`
+              ? `agent ${resolvedAgent}`
               : 'No linked run'}
             {hasLinkedRun && outcome ? ` · run: ${outcome.toLowerCase()}` : ''}
             {` · ${formatTimestamp(item.updatedAt)}`}

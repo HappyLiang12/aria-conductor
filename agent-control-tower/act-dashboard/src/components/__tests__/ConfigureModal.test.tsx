@@ -332,6 +332,28 @@ describe('ConfigureModal honesty (Task 12)', () => {
     expect(screen.queryByRole('tab', { name: /skills/i })).not.toBeInTheDocument();
   });
 
+  it('opens on the LLM Providers tab from the ?configure=llm-providers deep link and strips the param', async () => {
+    window.history.replaceState({}, '', '/?configure=llm-providers');
+    try {
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <ConfigureModal />
+        </QueryClientProvider>,
+      );
+
+      const dialog = await screen.findByRole('dialog', { name: /configure/i });
+      expect(dialog).toBeVisible();
+      expect(screen.getByRole('tab', { name: 'LLM Providers' })).toHaveAttribute(
+        'aria-selected',
+        'true',
+      );
+      expect(window.location.search).not.toContain('configure=');
+    } finally {
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
   it('redirects a stale skills tab request to Runtime', async () => {
     await renderTab('skills');
 

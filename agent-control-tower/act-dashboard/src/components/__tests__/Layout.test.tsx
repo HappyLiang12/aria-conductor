@@ -18,7 +18,25 @@ vi.mock('@/api/adk', () => ({
 // The overlays are mounted by the shell but belong to their own suites; this
 // test only proves the shell composes them alongside a page.
 vi.mock('../AriaPanel', () => ({ AriaPanel: () => null }));
-vi.mock('../ConfigureModal', () => ({ ConfigureModal: () => null }));
+vi.mock('../ConfigureModal', () => ({
+  ConfigureModal: () => null,
+  resolveConfigureQueryParam: (value: string | null) => {
+    switch (value) {
+      case 'llm-providers':
+      case 'llm':
+        return 'llm';
+      case 'runtime':
+        return 'runtime';
+      case 'system':
+        return 'system';
+      case 'mcp':
+      case 'mcp-servers':
+        return 'mcp';
+      default:
+        return null;
+    }
+  },
+}));
 vi.mock('../TaskDrawer', () => ({ TaskDrawer: () => null }));
 vi.mock('../AgentDrawer', () => ({ AgentDrawer: () => null }));
 vi.mock('../Toast', () => ({ Toast: () => null }));

@@ -302,6 +302,28 @@ describe('humanizeErrorText', () => {
       .toBe('The AI service returned an error: Provider quota exceeded');
     expect(humanizeErrorText('relay dead')).toBe('relay dead');
   });
+
+  it('names the Qoder model inference quota failure instead of a generic API-key error', () => {
+    expect(
+      humanizeErrorText(
+        'ModelInferenceError: inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}',
+      ),
+    ).toBe(
+      'Qoder CLI model inference failed (403 quota or plan limit). Switch model or check your Qoder subscription.',
+    );
+  });
+
+  it('humanizes a persisted run failure blob and preserves the raw text for copy', () => {
+    const raw = 'Run 2a33ee39-ed29-400e-be52-0ba4b2cb3e68 failed: '
+      + '{"name":"APIError","data":{"message":"Invalid API key","statusCode":401}}';
+    const presented = presentRunError(raw);
+
+    expect(presented).not.toBeNull();
+    expect(presented!.text).toBe(
+      'The AI service rejected the API key (401). Check Configure → LLM Providers.',
+    );
+    expect(presented!.rawText).toBe(raw);
+  });
 });
 
 describe('openConfigure', () => {

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import ExecutiveSummary from '../components/ExecutiveSummary';
 import KanbanBoard from '../components/KanbanBoard';
@@ -123,20 +123,6 @@ export default function OverviewPage() {
   const queryClient = useQueryClient();
   const { state, openTaskDrawer, openReviewMode } = useDrawerContext();
   const reviewId = state.reviewTargetId;
-  const [searchParams, setSearchParams] = useSearchParams();
-  const configureHandledRef = useRef(false);
-  useEffect(() => {
-    if (searchParams.get('configure') !== 'llm-providers') {
-      configureHandledRef.current = false;
-      return;
-    }
-    if (configureHandledRef.current) return;
-    configureHandledRef.current = true;
-    openConfigure('llm');
-    const next = new URLSearchParams(searchParams);
-    next.delete('configure');
-    setSearchParams(next, { replace: true });
-  }, [searchParams, setSearchParams]);
   // Hover and focus are tracked separately: leaving with the pointer while an
   // inline answer still has focus must not let a poll re-sort the rows.
   const [queueHover, setQueueHover] = useState(false);

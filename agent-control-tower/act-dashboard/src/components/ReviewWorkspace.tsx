@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Activity, ChevronLeft, ChevronRight, Minimize2 } from 'lucide-react';
 import { getKanbanItem } from '../api/kanban';
+import { listAgents } from '../api/agents';
 import { listAsksByKanbanItem } from '../api/approvals';
 import { getRun } from '../api/runs';
 import { MarkdownViewer } from './MarkdownViewer';
@@ -50,6 +51,13 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
     retry: false,
   });
   const linkedRun = runQuery.data;
+
+  const agentsQuery = useQuery({
+    queryKey: ['agents'],
+    queryFn: listAgents,
+    enabled: Boolean(item?.linkedAgentId),
+  });
+  const linkedAgent = (agentsQuery.data ?? []).find((agent) => agent.id === item?.linkedAgentId);
 
   // Task 7: the single-item payload carries no runOutcome (the T1 enrichment is
   // listing-only), so the outcome chip derives from the run this rail already
@@ -311,7 +319,7 @@ export function ReviewWorkspace({ itemId }: { itemId: string }) {
               // While the asks query is in flight an empty pendingAsks array is
               // NOT evidence that the card has no asks, so the rail stays empty
               // instead of flashing the result view.
-              <ReviewResultView item={item} runOutcome={runOutcome} />
+              <ReviewResultView item={item} runOutcome={runOutcome} agentName={linkedAgent?.name} />
             ) : null}
           </div>
         </div>

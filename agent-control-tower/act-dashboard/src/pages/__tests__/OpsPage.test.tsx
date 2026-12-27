@@ -738,7 +738,7 @@ describe('OpsPage C dense operations (Task 08)', () => {
     const cell = await screen.findByText(prompt);
     expect(cell).toHaveClass('block', 'truncate');
     expect(cell).not.toHaveClass('line-clamp-2');
-    expect(cell.parentElement).toHaveClass('min-w-0', 'flex-[2.4]', 'px-3');
+    expect(cell.parentElement).toHaveClass('min-w-0', 'flex-1', 'px-3');
   });
 
   // -------------------------------------------------------------------------
@@ -813,8 +813,8 @@ describe('OpsPage C dense operations (Task 08)', () => {
     // The badge may grow past the 20px chip height so the wrapped label fits.
     expect(badge).toHaveClass('h-auto!');
     expect(badge).toHaveClass('max-w-full');
-    // The status column itself keeps its fixed 150px track.
-    expect(badge.parentElement).toHaveClass('flex-[0_0_150px]');
+    // The status column itself keeps its fixed 112px track.
+    expect(badge.parentElement).toHaveClass('flex-[0_0_112px]');
   });
 });
 

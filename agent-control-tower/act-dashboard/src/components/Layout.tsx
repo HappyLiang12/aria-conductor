@@ -1,4 +1,4 @@
-import { Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation, useSearchParams } from 'react-router-dom';
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SidebarInset, SidebarProvider } from './ui/sidebar';
 import { AppSidebar } from './layout/AppSidebar';
@@ -6,11 +6,12 @@ import { ShellTopBar } from './layout/ShellTopBar';
 import { MobileNav } from './layout/MobileNav';
 import { AmbientInvalidation } from './layout/AmbientInvalidation';
 import { AriaPanel } from './AriaPanel';
-import { ConfigureModal } from './ConfigureModal';
+import { ConfigureModal, resolveConfigureQueryParam } from './ConfigureModal';
 import { Toast } from './Toast';
 import { DrawerProvider } from './DrawerContext';
 import { TaskDrawer } from './TaskDrawer';
 import { AgentDrawer } from './AgentDrawer';
+import { openConfigure, type ConfigureTab } from '../api/errorPresentation';
 import { useWebSocket, type WsSubscription } from '../hooks/useWebSocket';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import type { WsEvent } from '../types';
@@ -129,6 +130,15 @@ export function Layout() {
   useTopStackHeight(stackRef);
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen();
   const { pathname } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    const tab = resolveConfigureQueryParam(searchParams.get('configure'));
+    if (!tab) return;
+    openConfigure(tab as ConfigureTab);
+    const next = new URLSearchParams(searchParams);
+    next.delete('configure');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
   // Full-height chat surfaces own their internal scroll; every other page gets
   // a safe bottom inset so the fixed Aria orb never sits over the last row's
   // timestamps or actions when scrolled to the bottom.

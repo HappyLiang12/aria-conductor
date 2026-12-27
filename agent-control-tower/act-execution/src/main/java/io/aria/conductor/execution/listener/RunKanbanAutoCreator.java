@@ -23,7 +23,10 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.Executor;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Automatically manages Kanban items in response to run lifecycle events:
@@ -70,6 +73,10 @@ import java.util.concurrent.Executor;
 public class RunKanbanAutoCreator {
 
     private static final int MAX_LAST_ERROR_CHARS = 500;
+    private static final Pattern API_ERROR_STATUS =
+            Pattern.compile("\"statusCode\"\\s*:\\s*(\\d{3})");
+    private static final Pattern API_ERROR_MESSAGE =
+            Pattern.compile("\"message\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
 
     private final KanbanService kanbanService;
     private final KanbanRepository kanbanRepository;
@@ -261,7 +268,52 @@ public class RunKanbanAutoCreator {
             return null;
         }
         String redacted = CredentialRedactor.redact(message);
-        return redacted.length() > MAX_LAST_ERROR_CHARS
-                ? redacted.substring(0, MAX_LAST_ERROR_CHARS) : redacted;
+        String summarized = summarizeCardError(redacted);
+        return summarized.length() > MAX_LAST_ERROR_CHARS
+                ? summarized.substring(0, MAX_LAST_ERROR_CHARS) : summarized;
+    }
+
+    static String summarizeCardError(String redacted) {
+        boolean looksLikeApiError = redacted.contains("\"name\":\"APIError\"")
+                || redacted.contains("\"responseHeaders\":")
+                || redacted.contains("\"responseBody\":");
+        if (!looksLikeApiError) {
+            return redacted;
+        }
+        Integer status = null;
+        Matcher statusMatcher = API_ERROR_STATUS.matcher(redacted);
+        if (statusMatcher.find()) {
+            status = Integer.parseInt(statusMatcher.group(1));
+        }
+        String extractedMessage = null;
+        Matcher messageMatcher = API_ERROR_MESSAGE.matcher(redacted);
+        if (messageMatcher.find()) {
+            extractedMessage = messageMatcher.group(1)
+                    .replace("\\\"", "\"")
+                    .replace("\\n", " ");
+        }
+        String lower = redacted.toLowerCase(Locale.ROOT);
+        String result;
+        if ((status != null && (status == 401 || status == 403))
+                || lower.contains("invalid api key")
+                || lower.contains("unauthorized")
+                || lower.contains("forbidden")) {
+            result = "The AI service rejected the API key ("
+                    + (status != null ? status : 401)
+                    + "). Check Configure → LLM Providers.";
+        } else if (status != null && (status == 408 || status == 504)) {
+            result = "The run timed out before it could finish.";
+        } else if (status != null && status >= 500 && status <= 599) {
+            result = "The AI service is temporarily unavailable ("
+                    + status + "). Try again shortly.";
+        } else if (extractedMessage != null && !extractedMessage.isBlank()) {
+            result = "The AI service returned an error"
+                    + (status != null ? " (" + status + ")" : "")
+                    + ": " + extractedMessage;
+        } else {
+            result = "The AI service returned an error. Check Configure → LLM Providers.";
+        }
+        return result.length() > MAX_LAST_ERROR_CHARS
+                ? result.substring(0, MAX_LAST_ERROR_CHARS) : result;
     }
 }

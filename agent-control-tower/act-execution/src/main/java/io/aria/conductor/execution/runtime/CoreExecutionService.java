@@ -31,6 +31,7 @@ import io.aria.conductor.execution.llm.LlmMessage;
 import io.aria.conductor.execution.llm.LlmToolCall;
 import io.aria.conductor.execution.repository.RunExecutionBindingRepository;
 import io.aria.conductor.execution.repository.SessionTrajectoryRepository;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import io.aria.conductor.execution.telemetry.CoreEventTelemetry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -673,7 +674,7 @@ RunExecutionBindingRepository bindings,
     public static String failureText(UUID runId, String detail, String coreLog) {
         String prefix = "Run " + runId + " failed: ";
         String suffix = coreLog == null ? "" : coreLog;
-        String text = detail == null ? "" : detail;
+        String text = detail == null ? "" : CredentialRedactor.redact(detail);
         int room = RunErrorText.MAX_PERSISTED_LENGTH - prefix.length() - suffix.length();
         if (text.length() > room) {
             String marker = "... [truncated to keep the core-log path]";

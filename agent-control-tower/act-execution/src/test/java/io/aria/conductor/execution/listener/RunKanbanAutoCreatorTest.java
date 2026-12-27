@@ -341,6 +341,23 @@ class RunKanbanAutoCreatorTest {
     }
 
     @Test
+    void onRunCompleted_failedRunSummarizesApiErrorJsonForCard() {
+        KanbanItem activeItem = kanbanItem("item-active", KanbanStatus.IN_PROGRESS);
+        when(kanbanRepository.findByLinkedRunId(runId.toString())).thenReturn(List.of(activeItem));
+
+        String error = "Run " + runId + " failed: {\"name\":\"APIError\",\"data\":{\"message\":"
+                + "\"Country, region, or territory not supported\",\"statusCode\":403,"
+                + "\"responseHeaders\":{\"set-cookie\":\"__cf_bm=secret\"}}}";
+        creator.onRunCompleted(new RunCompletedEvent(this, runId, agentId, RunStatus.FAILED, null, error));
+
+        assertThat(activeItem.getLastError())
+                .isEqualTo("The AI service rejected the API key (403). Check Configure → LLM Providers.")
+                .doesNotContain("{")
+                .doesNotContain("__cf_bm");
+        verify(kanbanService).transition("item-active", KanbanStatus.REVIEW);
+    }
+
+    @Test
     void onRunCompleted_completedRunClearsLastError() {
         KanbanItem activeItem = kanbanItem("item-active", KanbanStatus.IN_PROGRESS);
         activeItem.setLastError("previous failure");

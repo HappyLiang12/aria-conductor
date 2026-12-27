@@ -37,7 +37,10 @@ public final class CredentialRedactor {
      * not mistaken for the end of it.
      */
     private static final Pattern NAMED_SECRET_JSON_VALUE = Pattern.compile(
-            "(?i)(\\\\?\"(?:token|access[_-]?token|api[_-]?key|secret|password|authorization)\\\\?\"\\s*:\\s*)(\\\\?\")((?:[^\"\\\\]|\\\\.)*?)\\2(?=[\\s,}\\]]|$)");
+            "(?i)(\\\\?\"(?:token|access[_-]?token|refresh[_-]?token|api[_-]?key|x-api-key|secret|password|authorization|set-cookie|cookie)\\\\?\"\\s*:\\s*)(\\\\?\")((?:[^\"\\\\]|\\\\.)*?)\\2(?=[\\s,}\\]]|$)");
+
+    private static final Pattern HTTP_SECRET_HEADER =
+            Pattern.compile("(?im)^(\\s*(?:set-cookie|cookie|x-api-key)\\s*:\\s*)[^\\r\\n]+");
 
     private CredentialRedactor() {
     }
@@ -54,6 +57,7 @@ public final class CredentialRedactor {
         redacted = AWS_ACCESS_KEY.matcher(redacted).replaceAll(MASK);
         redacted = BEARER.matcher(redacted).replaceAll("$1" + MASK);
         redacted = NAMED_SECRET_JSON_VALUE.matcher(redacted).replaceAll("$1$2" + MASK + "$2");
+        redacted = HTTP_SECRET_HEADER.matcher(redacted).replaceAll("$1" + MASK);
         return redacted;
     }
 }

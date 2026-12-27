@@ -70,6 +70,39 @@ class CredentialRedactorTest {
     }
 
     @Test
+    void masksSetCookieAndApiKeyJsonValues() {
+        String arguments = "{\"responseHeaders\":{\"set-cookie\":\"__cf_bm=secret_cookie_123\","
+                + "\"x-api-key\":\"k123\"}}";
+        String redacted = CredentialRedactor.redact(arguments);
+        assertThat(redacted)
+                .doesNotContain("secret_cookie_123")
+                .doesNotContain("k123")
+                .contains("\"set-cookie\":\"[REDACTED]\"")
+                .contains("\"x-api-key\":\"[REDACTED]\"");
+    }
+
+    @Test
+    void masksRawSetCookieHeaderAndLeavesOtherHeadersIntact() {
+        String headers = "Set-Cookie: __cf_bm=secret_cookie_123\nContent-Type: application/json";
+        String redacted = CredentialRedactor.redact(headers);
+        assertThat(redacted)
+                .doesNotContain("secret_cookie_123")
+                .contains("Set-Cookie: [REDACTED]")
+                .contains("Content-Type: application/json");
+    }
+
+    @Test
+    void masksCookieAndRefreshTokenJsonKeys() {
+        String arguments = "{\"cookie\":\"sid=abc123\",\"refresh_token\":\"rt-secret-999\"}";
+        String redacted = CredentialRedactor.redact(arguments);
+        assertThat(redacted)
+                .doesNotContain("abc123")
+                .doesNotContain("rt-secret-999")
+                .contains("\"cookie\":\"[REDACTED]\"")
+                .contains("\"refresh_token\":\"[REDACTED]\"");
+    }
+
+    @Test
     void masksNamedSecretValuesInsideAnEscapedJsonString() {
         // A tool can pass a JSON document as a string argument; its inner quotes
         // are escaped. The named-secret rule must still reach the value.

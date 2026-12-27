@@ -32,6 +32,7 @@ import io.aria.conductor.execution.runtime.RunAdmissionQueue;
 import io.aria.conductor.execution.runtime.RunRuntimeRegistry;
 import io.aria.conductor.execution.runtime.RunTerminatedDuringLaunchException;
 import io.aria.conductor.execution.runtime.UsageSnapshot;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import io.aria.conductor.execution.approval.ApprovalGate;
 import io.aria.conductor.execution.approval.PermissionCoordinator;
 import io.aria.conductor.execution.kanban.KanbanItem;
@@ -1300,15 +1301,16 @@ public class AgentLoopEngine {
     }
 
     private void handleRunFailure(UUID runId, String errorMessage) {
+        String redacted = CredentialRedactor.redact(errorMessage);
         RunContext ctx = activeContexts.remove(runId);
         if (ctx != null) {
-            ctx.addError(errorMessage);
+            ctx.addError(redacted);
             completeRun(ctx, RunStatus.FAILED);
         } else {
             // No context — try to update run directly
             runRepository.findById(runId).ifPresent(run -> {
                 run.setStatus(RunStatus.FAILED);
-                run.setErrorMessage(RunErrorText.bound(errorMessage));
+                run.setErrorMessage(RunErrorText.bound(redacted));
                 run.setCompletedAt(Instant.now());
                 runRepository.save(run);
             });

@@ -138,6 +138,14 @@ describe('presentRunError', () => {
     expect(presentRunError('Worktree workspace requires a git repository: /tmp/x.', 'CREW')?.action)
       .toEqual({ path: '/crew', label: 'Open Crew' });
   });
+
+  it('routes a humanized LLM provider failure to Configure → LLM Providers', () => {
+    expect(
+      presentRunError(
+        'Run 6e4213b3-5ab4-4988-9072-1b85cd65ce0d failed: {"name":"APIError","data":{"message":"Country, region, or territory not supported","statusCode":403}}',
+      )?.action,
+    ).toEqual({ tab: 'llm', label: 'Open Configure → LLM Providers' });
+  });
 });
 
 // T54 F3, against the T53 backend contract: the failed run's message starts

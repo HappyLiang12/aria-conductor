@@ -588,6 +588,24 @@ const ComposerAction: FC = () => {
 };
 
 const MessageError: FC = () => {
+  const suppressRedundantError = useAuiState((s) => {
+    if (s.message.status?.type !== 'incomplete' || s.message.status.reason !== 'error') {
+      return false;
+    }
+    const err = s.message.status.error;
+    const errText = typeof err === 'string'
+      ? err.trim()
+      : err instanceof Error
+        ? err.message.trim()
+        : '';
+    const bodyText = s.message.content
+      .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+      .map((part) => part.text.trim())
+      .filter(Boolean)
+      .join('\n');
+    return bodyText.length > 0 && (errText === '' || bodyText.includes(errText) || errText.includes(bodyText));
+  });
+  if (suppressRedundantError) return null;
   return (
     <MessagePrimitive.Error>
       <ErrorPrimitive.Root className="aui-message-error-root group/error border-destructive bg-destructive-surface text-destructive data-[run-state=in-progress]:border-border data-[run-state=in-progress]:bg-muted data-[run-state=in-progress]:text-muted-foreground data-[run-state=stale]:border-warning data-[run-state=stale]:bg-warning-surface data-[run-state=stale]:text-warning mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-sm border p-3 text-sm leading-[22px]">

@@ -54,8 +54,8 @@ const toastTone = (type: ToastMessage['type']): string => {
 // C table anatomy. `.data-table` remains a stable hook with no paint; the
 // header/border/typography live in these token utilities.
 const TH_CLASS =
-  'border-b border-border bg-muted/40 px-3.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
-const TD_CLASS = 'border-b border-border px-3.5 py-2.5 text-sm leading-[22px] align-middle';
+  'border-b border-border bg-muted/40 px-2.5 py-2.5 text-left text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
+const TD_CLASS = 'border-b border-border px-2.5 py-2.5 text-sm leading-[22px] align-middle';
 // `.type-badge` stays a hook; the shared Badge paints these token utilities.
 const TYPE_BADGE =
   'rounded-sm border border-border bg-muted px-2 py-0.5 text-xs leading-[18px] font-medium tracking-normal normal-case text-muted-foreground';
@@ -400,22 +400,24 @@ export function SettingsPage() {
             <tbody>
               {providers.map((provider) => (
                 <tr key={provider.id} className={provider.active ? 'row-active bg-primary/10' : ''}>
-                  <td className={`${TD_CLASS} font-semibold text-card-foreground`}>{provider.name}</td>
+                  <td className={`${TD_CLASS} font-semibold text-card-foreground`}>
+                    <span className="block max-w-[125px] truncate" title={provider.name}>{provider.name}</span>
+                  </td>
                   <td className={TD_CLASS}>
                     <Badge variant="secondary" className={`type-badge ${TYPE_BADGE}`}>{provider.type}</Badge>
                   </td>
                   <td className={`${TD_CLASS} font-mono text-xs`}>
-                    <span className="block max-w-[180px] truncate" title={provider.baseUrl}>
+                    <span className="block max-w-[145px] truncate lg:max-w-[180px]" title={provider.baseUrl}>
                       {provider.baseUrl}
                     </span>
                   </td>
                   <td className={TD_CLASS}>
-                    <span className="block max-w-[180px] truncate" title={provider.defaultModel}>
+                    <span className="block max-w-[120px] truncate lg:max-w-[160px]" title={provider.defaultModel}>
                       {provider.defaultModel}
                     </span>
                   </td>
                   <td className={`${TD_CLASS} font-mono text-xs whitespace-nowrap`}>{provider.apiKeyMasked}</td>
-                  <td className={TD_CLASS}>
+                  <td className={`${TD_CLASS} whitespace-nowrap`}>
                     {provider.active
                       ? (
                         <span className="inline-flex items-center gap-1.5 font-semibold text-success">
@@ -432,7 +434,7 @@ export function SettingsPage() {
                     }
                   </td>
                   <td className={TD_CLASS}>
-                    <div className="flex flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                    <div className="flex flex-nowrap items-center gap-1 whitespace-nowrap">
                       {!provider.active && (
                         <Button size="sm" onClick={() => activateMutation.mutate(provider.id)} disabled={activateMutation.isPending}>
                           Activate

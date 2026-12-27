@@ -133,7 +133,9 @@ export function errorActionFor(text: string): ErrorAction | undefined {
   // phrase the classification keeps ("Qoder runtime credential", T53 F3). This
   // is the ONE router: `credentialRejectionRemedy` only renders copy.
   if (normalized.includes('qoder runtime credential')
-      || normalized.includes('credential is not configured')) {
+      || normalized.includes('credential is not configured')
+      || normalized.includes('configure → llm providers')
+      || normalized.includes('configure -> llm providers')) {
     return LLM_ACTION;
   }
   if (normalized.includes('fleet runtime is mixed')
@@ -292,7 +294,7 @@ export function presentRunError(
   return {
     text: humanized,
     ...(humanized !== text ? { rawText: text } : {}),
-    action: errorActionForSurface(surface) ?? errorActionFor(text),
+    action: errorActionForSurface(surface) ?? errorActionFor(text) ?? errorActionFor(humanized),
     code: code ?? undefined,
     ...(remedy !== null ? { remedy } : {}),
   };

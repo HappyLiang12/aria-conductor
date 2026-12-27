@@ -7,7 +7,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { detectOpenCodeTurnComplete, detectQoderResponseStarted, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput, sanitizeQoderAssistantMessage } from './native-detection.mjs';
+import { detectOpenCodeTurnComplete, detectQoderInferenceFailure, detectQoderResponseStarted, detectQoderTrustPrompt, detectQoderTurnComplete, detectTerminalAuthFailure, extractQoderAssistantOutput, sanitizeQoderAssistantMessage } from './native-detection.mjs';
 import { discoverQoderModels, parseQoderPatEnvFile, resolveQoderSettingsModelId } from './qoder-models.mjs';
 
 const PORT = Number(process.env.ORCA_RUNTIME_PORT || 19478);
@@ -1902,6 +1902,14 @@ async function pollNativeSession(session, state, context) {
         { agentId, startedAtMs: sessionStartedAtMs, secrets: state.secrets || [] },
       );
       if (entry && typeof entry.lastAssistantMessage === 'string') {
+        const entryInferenceError = detectQoderInferenceFailure(entry.lastAssistantMessage, agentId);
+        if (entryInferenceError) {
+          session.nativeAssistantMessage = null;
+          session.outputText = '';
+          await closeNativeTerminal(session);
+          finishNativeSession(session, state, 'FAILED', entryInferenceError);
+          return;
+        }
         const sanitized = sanitizeQoderAssistantMessage(entry.lastAssistantMessage).trim();
         if (sanitized.length > 0) {
           session.nativeAssistantMessage = redactSecrets(sanitized, state.secrets || []);
@@ -1929,6 +1937,14 @@ async function pollNativeSession(session, state, context) {
         if (authError) {
           await closeNativeTerminal(session);
           finishNativeSession(session, state, 'FAILED', authError);
+          return;
+        }
+        const inferenceError = detectQoderInferenceFailure(currentOutput, agentId);
+        if (inferenceError) {
+          session.nativeAssistantMessage = null;
+          session.outputText = '';
+          await closeNativeTerminal(session);
+          finishNativeSession(session, state, 'FAILED', inferenceError);
           return;
         }
         if (!trustAccepted && detectQoderTrustPrompt(currentOutput, agentId)) {
@@ -1966,9 +1982,20 @@ async function pollNativeSession(session, state, context) {
                 orcaSessionId, workspace, agentEnv,
                 { agentId, startedAtMs: sessionStartedAtMs, secrets: state.secrets || [] },
               );
-              const refreshedMessage = refreshed.entry
+              const refreshedEntryMessage = refreshed.entry
                 && typeof refreshed.entry.lastAssistantMessage === 'string'
-                ? sanitizeQoderAssistantMessage(refreshed.entry.lastAssistantMessage).trim()
+                ? refreshed.entry.lastAssistantMessage
+                : '';
+              const refreshedInferenceError = detectQoderInferenceFailure(refreshedEntryMessage, agentId);
+              if (refreshedInferenceError) {
+                session.nativeAssistantMessage = null;
+                session.outputText = '';
+                await closeNativeTerminal(session);
+                finishNativeSession(session, state, 'FAILED', refreshedInferenceError);
+                return;
+              }
+              const refreshedMessage = refreshedEntryMessage
+                ? sanitizeQoderAssistantMessage(refreshedEntryMessage).trim()
                 : '';
               if (refreshedMessage.length > 0) {
                 session.nativeAssistantMessage = redactSecrets(refreshedMessage, state.secrets || []);
@@ -1980,7 +2007,16 @@ async function pollNativeSession(session, state, context) {
                   { cwd: workspace, env: agentEnv, timeout: 10000, secrets: state.secrets || [] },
                 );
                 if (fullRead.ok) {
-                  const cleaned = extractQoderAssistantOutput(extractNativeReadText(fullRead.data));
+                  const rawReadText = extractNativeReadText(fullRead.data);
+                  const readInferenceError = detectQoderInferenceFailure(rawReadText, agentId);
+                  if (readInferenceError) {
+                    session.nativeAssistantMessage = null;
+                    session.outputText = '';
+                    await closeNativeTerminal(session);
+                    finishNativeSession(session, state, 'FAILED', readInferenceError);
+                    return;
+                  }
+                  const cleaned = extractQoderAssistantOutput(rawReadText);
                   if (cleaned && cleaned.trim().length > 0) {
                     session.nativeAssistantMessage = redactSecrets(cleaned.trim(), state.secrets || []);
                     session.outputText = session.nativeAssistantMessage;

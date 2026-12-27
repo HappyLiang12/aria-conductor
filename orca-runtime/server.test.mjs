@@ -1275,6 +1275,12 @@ const QODER_THINKING_TRANSCRIPT = [
   '  esc to interrupt',
 ].join('\n');
 
+const QODER_INFERENCE_403_TRANSCRIPT = [
+  '> Fix the failing test',
+  'ModelInferenceError: inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}',
+  '    at async streamRemoteChat (file:///opt/qodercli/dist/index.js:1234:5)',
+].join('\n');
+
 function makeLongQoderReply() {
   const paragraphs = [];
   let index = 1;
@@ -1420,6 +1426,51 @@ test('native qoder unauthenticated TUI fails fast with an actionable auth error 
   );
   const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
   assert.deepEqual(closeCall, ['terminal', 'close', '--terminal', 'orca-sess-qoder-auth', '--json']);
+});
+
+test('native qoder 403 model inference failure fails fast with the quota error and clears output', async (t) => {
+  const runtime = await startRuntime(t, {
+    env: {
+      FAKE_NATIVE: '1',
+      FAKE_SESSION_ID: 'orca-sess-qoder-inference-403',
+      FAKE_NATIVE_COMPLETE_AFTER: '100000',
+      FAKE_AGENT_ID: 'qoder',
+      FAKE_TERMINAL_SCRIPT: JSON.stringify([QODER_INFERENCE_403_TRANSCRIPT]),
+      ORCA_TURN_TIMEOUT_MS: '5000',
+    },
+  });
+  const runId = 'run-qoder-inference-403';
+  const startedAt = Date.now();
+  const started = await runtime.request('POST', '/api/v1/sessions', {
+    runId,
+    prompt: 'qoder task',
+    orcaAgentId: 'qoder',
+  });
+  assert.equal(started.status, 202);
+  assert.equal(started.json.orcaSessionId, 'orca-sess-qoder-inference-403');
+
+  const finished = await waitFor(async () => {
+    const response = await runtime.request('GET', `/api/v1/sessions/${runId}`);
+    return response.json && ['COMPLETED', 'FAILED'].includes(response.json.status) ? response.json : null;
+  }, 8000, 'qoder inference failure');
+  assert.equal(finished.status, 'FAILED');
+  assert.ok(Date.now() - startedAt < 3000, 'inference failure should fail fast');
+  assert.equal(finished.outputText, '');
+  assert.equal(
+    finished.errorMessage,
+    'Qoder CLI model inference failed (403 quota or plan limit). Switch model or check your Qoder subscription.',
+  );
+
+  await waitFor(
+    () => runtime.readLog().some((args) => args[0] === 'terminal' && args[1] === 'close'),
+    4000,
+    'terminal close call',
+  );
+  const closeCall = runtime.readLog().find((args) => args[0] === 'terminal' && args[1] === 'close');
+  assert.deepEqual(
+    closeCall,
+    ['terminal', 'close', '--terminal', 'orca-sess-qoder-inference-403', '--json'],
+  );
 });
 
 test('native qoder authenticated TUI auto-accepts the folder trust prompt and completes after two identical polls', async (t) => {
@@ -1811,6 +1862,44 @@ test('detectTerminalAuthFailure recognizes the qoder banner case-insensitively a
   assert.equal(detectTerminalAuthFailure(OPENCODE_TUI_TRANSCRIPT, 'opencode'), null);
   assert.equal(detectTerminalAuthFailure('', 'qoder'), null);
   assert.equal(detectTerminalAuthFailure('all good here', 'qoder'), null);
+});
+
+test('detectQoderInferenceFailure flags 403/401 errors and ignores normal prose', async () => {
+  const {
+    detectQoderInferenceFailure,
+    detectQoderResponseStarted,
+    detectQoderTurnComplete,
+  } = await import('./native-detection.mjs');
+  assert.equal(typeof detectQoderInferenceFailure, 'function');
+
+  const quota = 'ModelInferenceError: inference.remoteChat.stream failed (403): {"pricingUrl":"https://qoder.com/pricing?client=qoder"}';
+  const quotaMessage = 'Qoder CLI model inference failed (403 quota or plan limit). Switch model or check your Qoder subscription.';
+  assert.equal(detectQoderInferenceFailure(quota, 'qoder'), quotaMessage);
+  assert.equal(detectQoderResponseStarted(quota, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(quota, 'qoder'), false);
+  const quotaAfterResponse = `▪ partial answer\n${quota}`;
+  assert.equal(detectQoderResponseStarted(quotaAfterResponse, 'qoder'), false);
+  assert.equal(detectQoderTurnComplete(quotaAfterResponse, 'qoder'), false);
+
+  const auth = 'ModelInferenceError: inference.remoteChat.stream failed (401): Invalid API key';
+  assert.equal(
+    detectQoderInferenceFailure(auth, 'qoder'),
+    'Qoder CLI model inference failed (401 authentication rejected). Check your Qoder credential or custom model API key.',
+  );
+
+  assert.equal(
+    detectQoderInferenceFailure('ModelInferenceError: upstream timeout', 'qoder'),
+    'Qoder CLI model inference failed: upstream timeout',
+  );
+
+  const prose = '▪ We fixed ModelInferenceError handling in the runtime.';
+  assert.equal(detectQoderInferenceFailure(prose, 'qoder'), null);
+  assert.equal(detectQoderTurnComplete(prose, 'qoder'), true);
+
+  assert.equal(detectQoderInferenceFailure(quota, 'opencode'), null);
+
+  const ansi = `\u001b[31m▪ ${quota}\u001b[0m`;
+  assert.equal(detectQoderInferenceFailure(ansi, 'qoder'), quotaMessage);
 });
 
 test('detectOpenCodeTurnComplete recognizes settled summaries for ms, s and m s durations', async () => {

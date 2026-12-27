@@ -589,7 +589,7 @@ describe('Toast summaries (UX-01)', () => {
     expect(screen.queryByText('Knowledge Approved')).not.toBeInTheDocument();
   });
 
-  it('anchors the stack top-center below the shell top bar', () => {
+  it('anchors the stack bottom-left clear of the Aria panel and above the fold', () => {
     const { container } = renderToast();
     emit({ type: 'run.completed', payload: {}, timestamp: 't1' });
 
@@ -597,13 +597,24 @@ describe('Toast summaries (UX-01)', () => {
     expect(stack).toHaveClass(
       'pointer-events-none',
       'fixed',
-      'top-14',
-      'left-1/2',
-      'z-[10050]',
+      'bottom-24',
+      'left-3',
+      'z-40',
+      'w-[calc(100vw-1.5rem)]',
+      'max-w-sm',
+      'flex-col',
+      'items-start',
+      'md:bottom-5',
+      'md:left-[17rem]',
+    );
+    const card = container.querySelector('.toast-item') as HTMLElement;
+    expect(card).toHaveClass(
       'w-full',
-      'max-w-md',
-      '-translate-x-1/2',
-      'items-center',
+      'bg-card',
+      'text-card-foreground',
+      'border',
+      'border-border',
+      'shadow-lg',
     );
   });
 

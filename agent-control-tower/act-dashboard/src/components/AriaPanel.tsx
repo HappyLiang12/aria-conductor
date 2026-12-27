@@ -202,6 +202,13 @@ async function readAskOutcome(approvalId: string): Promise<AskOutcome | null> {
   return { state: 'expired', reason: approval.reason || 'this ask can no longer be decided' };
 }
 
+export function formatAssistantBubbleMarkdown(item: Extract<PanelItem, { kind: 'assistant' }>): string {
+  if (item.error !== true) return item.content;
+  return item.content
+    .replace(/^⚠\s*上一回合失敗：\s*/u, 'Turn failed: ')
+    .replace(/^回合執行失敗：\s*/u, 'Turn failed: ');
+}
+
 function loadOpenState(): boolean {
   try {
     return localStorage.getItem(PANEL_OPEN_KEY) === '1';
@@ -1532,7 +1539,7 @@ export function AriaPanel() {
   const assistantHtml = useMemo(() => {
     const rendered = new Map<string, string>();
     for (const item of items) {
-      if (item.kind === 'assistant') rendered.set(item.id, renderMarkdown(item.content));
+      if (item.kind === 'assistant') rendered.set(item.id, renderMarkdown(formatAssistantBubbleMarkdown(item)));
     }
     return rendered;
   }, [items]);

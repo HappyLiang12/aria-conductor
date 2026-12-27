@@ -334,7 +334,7 @@ export function Toast() {
     <Card
       key={group.key}
       size="sm"
-      className="toast-item pointer-events-auto min-w-[300px] max-w-[calc(100vw-2rem)] shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
+      className="toast-item pointer-events-auto w-full min-w-[300px] max-w-full border border-border bg-card text-card-foreground shadow-lg ring-foreground/15 focus-within:ring-2 focus-within:ring-ring"
       data-toast-id={group.key}
       data-toast-group={group.key}
       data-toast-count={group.count}
@@ -387,7 +387,7 @@ export function Toast() {
 
   return (
     <div
-      className="toast-container pointer-events-none fixed top-14 left-1/2 z-[10050] flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4"
+      className="toast-container pointer-events-none fixed bottom-24 left-3 z-40 flex w-[calc(100vw-1.5rem)] max-w-sm flex-col items-start gap-2 md:bottom-5 md:left-[17rem]"
       role="status"
       aria-live="polite"
       onFocusCapture={onFocusCapture}

@@ -271,6 +271,17 @@ describe('ReviewResultView', () => {
     expect(screen.getByRole('region', { name: 'Result summary' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Decision panel' })).not.toBeInTheDocument();
   });
+
+  it('falls back to the linked agent name when the assignee is absent', () => {
+    renderPanel(
+      <ReviewResultView
+        item={{ ...item, assignee: null, linkedRunId: 'run-abc' } as KanbanItem}
+        agentName="Aria"
+      />,
+    );
+    expect(screen.getByText(/agent Aria/)).toBeInTheDocument();
+    expect(screen.queryByText(/Unknown agent/)).not.toBeInTheDocument();
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -41,7 +41,26 @@ import type { ExecutionMode } from '../types';
 // editable or enforced permission, so it was removed rather than kept as a
 // dead tab. Stale callers that still pass 'skills' land on Runtime.
 function resolveConfigureTab(tab: string): string {
-  return tab === 'skills' ? 'runtime' : tab;
+  if (tab === 'skills') return 'runtime';
+  if (tab === 'system') return 'config';
+  return tab;
+}
+
+export function resolveConfigureQueryParam(value: string | null): string | null {
+  switch (value) {
+    case 'llm-providers':
+    case 'llm':
+      return 'llm';
+    case 'runtime':
+      return 'runtime';
+    case 'system':
+      return 'system';
+    case 'mcp':
+    case 'mcp-servers':
+      return 'mcp';
+    default:
+      return null;
+  }
 }
 
 export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string } = {}) {
@@ -72,6 +91,21 @@ export function ConfigureModal({ initialTab = 'runtime' }: { initialTab?: string
       if (tab) setActiveTab(resolveConfigureTab(tab));
     };
     window.addEventListener('act:open-configure', handler);
+    const params = new URLSearchParams(window.location.search);
+    const queryTab = resolveConfigureQueryParam(params.get('configure'));
+    if (queryTab) {
+      setOpen(true);
+      setActiveTab(resolveConfigureTab(queryTab));
+      params.delete('configure');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        window.history.state,
+        '',
+        nextSearch
+          ? `${window.location.pathname}?${nextSearch}${window.location.hash}`
+          : `${window.location.pathname}${window.location.hash}`,
+      );
+    }
     return () => window.removeEventListener('act:open-configure', handler);
   }, []);
 

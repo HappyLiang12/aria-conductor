@@ -164,7 +164,17 @@ function withoutAttachmentSummary(content: string): string {
  */
 function humanizeFailureContent(content: string): string {
   const separator = content.lastIndexOf(FAILURE_REASON_SEPARATOR);
-  if (separator < 0) return humanizeErrorText(content);
+  if (separator < 0) {
+    const english = /^(⚠\s*Previous turn failed:\s*|Turn failed:\s*)/u.exec(content);
+    if (english) {
+      const prefix = english[0];
+      const reason = content.slice(prefix.length).trim();
+      if (!reason) return content;
+      const humanized = humanizeErrorText(reason);
+      return humanized === reason ? content : `${prefix}${humanized}`;
+    }
+    return humanizeErrorText(content);
+  }
   const prefix = content.slice(0, separator + FAILURE_REASON_SEPARATOR.length);
   const reason = content.slice(separator + FAILURE_REASON_SEPARATOR.length).trim();
   if (!reason) return content;
@@ -208,16 +218,38 @@ export function panelReducer(state: PanelState, event: PanelEvent): PanelState {
       return { items: state.items.filter((item) => item.id !== event.id), conversationId: state.conversationId };
     case 'assistantMessage':
       return appendMessage(state, { kind: 'assistant', id: event.id, content: event.content, timestamp: event.timestamp });
-    case 'turnFailed':
+    case 'turnFailed': {
+      const nextContent = humanizeFailureContent(event.content);
+      const nextReason = event.noRetry === true ? null : failureReasonText(nextContent);
+      if (nextReason !== null) {
+        for (let i = state.items.length - 1; i >= 0; i -= 1) {
+          const existing = state.items[i];
+          if (existing.kind === 'user') break;
+          if (
+            existing.kind === 'assistant'
+            && existing.error === true
+            && existing.noRetry !== true
+            && failureReasonText(existing.content) === nextReason
+          ) {
+            const retryText = existing.retryText ?? event.retryText;
+            return replaceItem(state, i, {
+              ...existing,
+              ...(retryText !== undefined ? { retryText } : {}),
+              noRetry: false,
+            });
+          }
+        }
+      }
       return appendMessage(state, {
         kind: 'assistant',
         id: event.id,
-        content: humanizeFailureContent(event.content),
+        content: nextContent,
         timestamp: new Date(event.now ?? Date.now()).toISOString(),
         error: true,
         ...(event.retryText !== undefined ? { retryText: event.retryText } : {}),
         noRetry: event.noRetry === true,
       });
+    }
     case 'toolCall':
       return applyToolCall(state, event);
     case 'toolResult':
@@ -772,9 +804,16 @@ function messageKey(item: Extract<PanelItem, { kind: 'user' | 'assistant' }>): s
  */
 function failureReasonText(content: string): string | null {
   const at = content.lastIndexOf(FAILURE_REASON_SEPARATOR);
-  if (at < 0) return null;
-  const reason = content.slice(at + FAILURE_REASON_SEPARATOR.length).trim();
-  return reason ? reason : null;
+  if (at >= 0) {
+    const reason = content.slice(at + FAILURE_REASON_SEPARATOR.length).trim();
+    if (reason) return reason;
+  }
+  const english = /^(?:⚠\s*Previous turn failed:\s*|Turn failed:\s*)/u.exec(content);
+  if (english) {
+    const reason = content.slice(english[0].length).trim();
+    return reason ? reason : null;
+  }
+  return null;
 }
 
 /**

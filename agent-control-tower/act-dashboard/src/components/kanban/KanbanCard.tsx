@@ -2,6 +2,7 @@ import type { DragEvent, ReactElement } from 'react';
 import { Check, CornerDownRight, Maximize2, Pencil, X } from 'lucide-react';
 import type { KanbanItem, KanbanPriority } from '../../types';
 import { reviewNeedsHuman } from '../../utils/reviewState';
+import { humanizeErrorText } from '../../api/errorPresentation';
 import { sanitizeTechnicalText } from '../../utils/reference';
 import { RunOutcomeChip } from '../ReviewPanels';
 import { Badge } from '../ui/badge';
@@ -103,6 +104,7 @@ export function KanbanCard({
   const assignee = item.assignee?.trim();
   const showAssignee = Boolean(assignee)
     && assignee?.toLowerCase() !== agentName?.trim().toLowerCase();
+  const hasCancelButton = item.status !== 'DONE' && item.status !== 'CANCELLED';
 
   return (
     <Card
@@ -129,7 +131,7 @@ export function KanbanCard({
         }}
       >
         {/* C3.3: card title is the object title (14/22); long names wrap. */}
-        <div className="t mt-1 mb-1.5 text-sm leading-[22px] font-semibold break-words text-card-foreground">
+        <div className={`t mt-1 mb-1.5 text-sm leading-[22px] font-semibold break-words text-card-foreground${hasCancelButton ? ' pr-6' : ''}`}>
           {item.title}
         </div>
         {/* F24: REVIEW is a badge only while an ask is open; a finished card in
@@ -165,7 +167,9 @@ export function KanbanCard({
           <span className="text-[12px] leading-[18px] text-warning">Aria assigning…</span>
         )}
         {item.lastError && (
-          <div className="text-[12px] leading-[18px] break-words text-destructive">{sanitizeTechnicalText(item.lastError)}</div>
+          <div className="line-clamp-3 text-[12px] leading-[18px] break-words text-destructive">
+            {humanizeErrorText(sanitizeTechnicalText(item.lastError))}
+          </div>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <Badge variant={priority.variant} className={priority.className}>
@@ -283,7 +287,7 @@ export function KanbanCard({
           )}
         </div>
       )}
-      {item.status !== 'DONE' && item.status !== 'CANCELLED' && (
+      {hasCancelButton && (
         <Button
           variant="ghost"
           size="icon-sm"

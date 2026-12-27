@@ -652,11 +652,11 @@ export default function OpsPage() {
                   <div className="min-w-0 overflow-x-auto">
                     <div role="table" className="flex flex-col text-xs">
                     <div role="row" className="flex border-b border-border bg-muted/50">
-                      <div role="columnheader" className="min-w-0 flex-[1.1] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Agent</div>
-                      <div role="columnheader" className="min-w-0 flex-[2.4] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Prompt</div>
-                      <div role="columnheader" className="flex-[0_0_150px] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Status</div>
-                      <div role="columnheader" className="flex-[0_0_80px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Duration</div>
-                      <div role="columnheader" className="flex-[0_0_90px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">When</div>
+                      <div role="columnheader" className="min-w-0 flex-[0_0_116px] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase sm:flex-[0_0_128px]">Agent</div>
+                      <div role="columnheader" className="min-w-0 flex-1 px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Prompt</div>
+                      <div role="columnheader" className="flex-[0_0_112px] px-3 py-2.5 text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Status</div>
+                      <div role="columnheader" className="flex-[0_0_60px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">Duration</div>
+                      <div role="columnheader" className="flex-[0_0_76px] px-3 py-2.5 text-right text-[12px] leading-[18px] font-medium tracking-[1px] text-muted-foreground uppercase">When</div>
                     </div>
                     {runs.map((r) => {
                       const agent = agentMap.get(r.agentId);
@@ -671,27 +671,30 @@ export default function OpsPage() {
                             isSel ? 'bg-primary/10' : ''
                           }`}
                         >
-                          <div className="flex min-w-0 flex-[1.1] items-center gap-2 px-3 py-2.5">
+                          <div className="flex min-w-0 flex-[0_0_116px] items-center gap-2 px-3 py-2.5 sm:flex-[0_0_128px]">
                             <span
                               className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 text-[10px] font-bold text-primary"
                               aria-hidden
                             >
                               {avatarInitials(agent?.name ?? 'AG')}
                             </span>
-                            <span className="line-clamp-2 min-w-0 break-words">
+                            <span
+                              className="min-w-0 truncate whitespace-nowrap"
+                              title={agent?.name ?? 'Unknown agent'}
+                            >
                               {agent?.name ?? 'Unknown agent'}
                             </span>
                           </div>
                           <div
-                            className="min-w-0 flex-[2.4] px-3 py-2.5 leading-[22px] text-muted-foreground"
+                            className="min-w-0 flex-1 px-3 py-2.5 leading-[22px] text-muted-foreground"
                             title={r.promptSeed}
                           >
                             <span className="block truncate">
                               {r.promptSeed || <span className="text-muted-foreground">—</span>}
                             </span>
                           </div>
-                          <div className="flex flex-[0_0_150px] items-center px-3 py-2.5">
-                            {/* The track is fixed at 150px, so a long status label
+                          <div className="flex flex-[0_0_112px] items-center px-3 py-2.5">
+                            {/* The track is fixed at 112px, so a long status label
                                 wraps (up to its readable height) instead of being
                                 silently ellipsized; the full text stays in the DOM. */}
                             <Badge
@@ -708,11 +711,11 @@ export default function OpsPage() {
                               </span>
                             </Badge>
                           </div>
-                          <div className="flex flex-[0_0_80px] items-center justify-end px-3 py-2.5 text-muted-foreground tabular-nums">
+                          <div className="flex flex-[0_0_60px] items-center justify-end px-3 py-2.5 text-muted-foreground tabular-nums">
                             {durationOf(r)}
                           </div>
                           <div
-                            className="flex flex-[0_0_90px] items-center justify-end px-3 py-2.5 text-[12px] leading-[18px] text-muted-foreground"
+                            className="flex flex-[0_0_76px] items-center justify-end px-3 py-2.5 text-[12px] leading-[18px] text-muted-foreground"
                             title={formatTimestamp(r.createdAt)}
                           >
                             {relativeTime(r.createdAt)}

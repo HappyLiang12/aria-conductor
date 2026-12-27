@@ -561,12 +561,12 @@ export function ScheduledJobsPage() {
         <Dialog open onOpenChange={(next) => { if (!next) setModalOpen(false); }}>
           <DialogContent
             showCloseButton={false}
-            className={DIALOG_SHELL}
+            className={`${DIALOG_SHELL} flex flex-col overflow-hidden p-0!`}
             aria-modal="true"
             aria-labelledby="job-dialog-title"
-            style={{ width: 'min(520px, 94vw)', maxHeight: '85vh', maxWidth: 'calc(100vw - 2rem)' }}
+            style={{ width: 'min(540px, 94vw)', maxHeight: '85vh', maxWidth: 'calc(100vw - 2rem)' }}
           >
-            <div className="relative space-y-1 border-b border-border px-5 py-4">
+            <div className="relative shrink-0 space-y-1 border-b border-border px-5 py-3.5">
               <DialogTitle id="job-dialog-title" render={<h3 />} className={DIALOG_TITLE}>
                 {editingJob ? 'Edit Job' : 'New Job'}
               </DialogTitle>
@@ -582,8 +582,8 @@ export function ScheduledJobsPage() {
                 ✕
               </DialogClose>
             </div>
-          <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }}>
-            <div className={`flex flex-col gap-3 px-5 py-4 ${DIALOG_FIELD_OVERRIDES}`}>
+          <form onSubmit={(e) => { e.preventDefault(); handleSubmit(); }} className="flex min-h-0 flex-1 flex-col">
+            <div className={`flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-5 py-3 ${DIALOG_FIELD_OVERRIDES}`}>
               <Field id="job-title" label="Title">
                 {(control) => (
                   <Input {...control} required className={DIALOG_CONTROL_CLASS}
@@ -591,29 +591,31 @@ export function ScheduledJobsPage() {
                     placeholder="Daily summary brief" />
                 )}
               </Field>
-              <Field id="job-category" label="Category">
-                {(control) => (
-                  <Select {...control} className={DIALOG_CONTROL_CLASS}
-                    value={form.category}
-                    onChange={e => updateForm('category', e.target.value as JobCategory)}
-                  >
-                    <option value="REMINDER">🔔 Reminder</option>
-                    <option value="MONITOR">📊 Monitor</option>
-                    <option value="BRIEF">📋 Brief</option>
-                  </Select>
-                )}
-              </Field>
-              <Field id="job-target-type" label="Target Type">
-                {(control) => (
-                  <Select {...control} className={DIALOG_CONTROL_CLASS}
-                    value={form.targetType ?? 'NOTIFICATION'}
-                    onChange={e => updateForm('targetType', e.target.value as JobTargetType)}
-                  >
-                    <option value="NOTIFICATION">Notification</option>
-                    <option value="WORKFLOW">Workflow</option>
-                  </Select>
-                )}
-              </Field>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <Field id="job-category" label="Category">
+                  {(control) => (
+                    <Select {...control} className={DIALOG_CONTROL_CLASS}
+                      value={form.category}
+                      onChange={e => updateForm('category', e.target.value as JobCategory)}
+                    >
+                      <option value="REMINDER">🔔 Reminder</option>
+                      <option value="MONITOR">📊 Monitor</option>
+                      <option value="BRIEF">📋 Brief</option>
+                    </Select>
+                  )}
+                </Field>
+                <Field id="job-target-type" label="Target Type">
+                  {(control) => (
+                    <Select {...control} className={DIALOG_CONTROL_CLASS}
+                      value={form.targetType ?? 'NOTIFICATION'}
+                      onChange={e => updateForm('targetType', e.target.value as JobTargetType)}
+                    >
+                      <option value="NOTIFICATION">Notification</option>
+                      <option value="WORKFLOW">Workflow</option>
+                    </Select>
+                  )}
+                </Field>
+              </div>
               {form.targetType === 'WORKFLOW' && (
                 <>
                   <Field
@@ -654,13 +656,13 @@ export function ScheduledJobsPage() {
               )}
               <fieldset className="m-0 flex flex-wrap gap-4 border-0 p-0">
                 <legend className="mb-1 text-[13px] leading-5 font-medium text-foreground">Schedule Type</legend>
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
                   <ChoiceControl type="radio" name="scheduleType" value="ONE_SHOT"
                     checked={form.scheduleType === 'ONE_SHOT'}
                     onChange={() => updateForm('scheduleType', 'ONE_SHOT')} />
                   One-Shot
                 </label>
-                <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+                <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-sm text-muted-foreground">
                   <ChoiceControl type="radio" name="scheduleType" value="RECURRING"
                     checked={form.scheduleType === 'RECURRING'}
                     onChange={() => updateForm('scheduleType', 'RECURRING')} />
@@ -685,6 +687,11 @@ export function ScheduledJobsPage() {
               {/* Cron Preview */}
               {form.scheduleType === 'RECURRING' && form.scheduleExpression && (
                 <div className="cron-preview rounded-md border border-border bg-muted/40 px-3 py-2 text-xs">
+                  {describeCronSchedule(form.scheduleExpression) && (
+                    <div className="cron-preview-description mb-1 font-medium text-foreground">
+                      {describeCronSchedule(form.scheduleExpression)}
+                    </div>
+                  )}
                   <div className="cron-preview-label mb-1 font-medium text-muted-foreground">Next 3 runs (UTC cron · local time):</div>
                   {cronPreview === null ? (
                     <div className="cron-preview-item text-destructive">Invalid expression</div>
@@ -705,7 +712,7 @@ export function ScheduledJobsPage() {
               </Field>
               <Field id="job-notification-body" label="Notification Body" description="Optional">
                 {(control) => (
-                  <Textarea {...control} rows={3} className={DIALOG_CONTROL_CLASS}
+                  <Textarea {...control} rows={2} className={DIALOG_CONTROL_CLASS}
                     value={form.notificationBody}
                     onChange={e => updateForm('notificationBody', e.target.value)}
                     placeholder="Your daily summary is ready for review." />
@@ -717,7 +724,7 @@ export function ScheduledJobsPage() {
                 {formError}
               </div>
             )}
-            <div className="flex justify-end gap-2 border-t border-border px-5 py-3">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-border bg-card px-5 py-3">
               <Button variant="outline" size="sm" type="button" onClick={() => setModalOpen(false)}>Cancel</Button>
               <Button size="sm" type="submit"
                 disabled={createMut.isPending || updateMut.isPending

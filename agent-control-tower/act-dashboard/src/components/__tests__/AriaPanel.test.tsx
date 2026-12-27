@@ -659,7 +659,8 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
     await act(async () => {});
 
     expect(screen.getByText(/relay dead/)).toBeInTheDocument();
-    expect(screen.getByText(/上一回合失敗/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn failed:/)).toBeInTheDocument();
+    expect(screen.queryByText(/上一回合失敗|回合執行失敗/)).not.toBeInTheDocument();
     expect(screen.queryByText(/pending ask/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
@@ -810,7 +811,8 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
     await act(async () => {});
 
     expect(await screen.findByText(/relay dead/)).toBeInTheDocument();
-    expect(screen.getByText(/上一回合失敗/)).toBeInTheDocument();
+    expect(screen.getByText(/Turn failed:/)).toBeInTheDocument();
+    expect(screen.queryByText(/上一回合失敗|回合執行失敗/)).not.toBeInTheDocument();
     expect(screen.queryByText(/pending ask/i)).not.toBeInTheDocument();
     // The truthful timeline entry replaces the approvals probe entirely.
     expect(mockListApprovals).not.toHaveBeenCalled();
@@ -840,8 +842,51 @@ describe('AriaPanel failed-turn reporting (timeline + stream)', () => {
       await screen.findByText(/1 pending ask in the Review Queue/, undefined, { timeout: 3000 }),
     ).toBeInTheDocument();
     expect(mockGetTimeline).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText(/上一回合失敗/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Turn failed:/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/上一回合失敗|回合執行失敗/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('renders one English failure bubble when restore lands before the stream error', async () => {
+    mockListApprovals.mockResolvedValue([]);
+    let failStream: (() => void) | null = null;
+    mockGetLatest.mockResolvedValue(summary());
+    mockGetTimeline.mockResolvedValueOnce([]);
+    mockStream.mockImplementation(async (...args: StreamArgs) => {
+      args[3]?.onThinking?.('r1');
+      failStream = () => args[3]?.onError?.({ turnFailed: true, reason: 'relay dead' });
+    });
+    renderPanel();
+    await openPanelForTest();
+    fireEvent.click(screen.getByRole('button', { name: 'My schedule today' }));
+    await act(async () => {});
+
+    // The restore delivers the failed turn first (WebSocket/REST plane).
+    mockGetTimeline.mockResolvedValue([
+      { role: 'user', content: 'My schedule today', timestamp: '2026-11-11T09:00:01Z', runId: 'r1' },
+      {
+        role: 'assistant',
+        content: '回合執行失敗：relay dead',
+        timestamp: '2026-11-11T09:00:02Z',
+        runId: 'r1',
+        error: true,
+        retryPrompt: 'My schedule today',
+      },
+    ]);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await act(async () => {});
+
+    // …then the SSE onError dispatches the same failed turn.
+    await act(async () => { failStream?.(); });
+    await act(async () => {});
+
+    const bubbles = document.querySelectorAll('.ai-msg-bubble-error');
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0].textContent).toMatch(/Turn failed:/);
+    expect(bubbles[0].textContent).not.toMatch(/[\u4e00-\u9fff]/);
+    expect(document.body.textContent ?? '').not.toMatch(/[\u4e00-\u9fff]/);
   });
 });
 

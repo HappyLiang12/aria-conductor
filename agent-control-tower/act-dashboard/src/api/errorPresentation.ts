@@ -247,6 +247,10 @@ export function humanizeErrorText(raw: string): string {
   const status = payload.statusCode;
   const haystack = `${message ?? ''} ${status ?? ''} ${trimmed}`.toLowerCase();
 
+  if (/modelinferenceerror|inference\.remotechat\.stream|qoder\.com\/pricing|quota\s*(?:or|\/)\s*plan\s*limit/i.test(haystack)) {
+    return 'Qoder CLI model inference failed (403 quota or plan limit). Switch model or check your Qoder subscription.';
+  }
+
   if (status === 401 || status === 403
     || /\b401\b|\b403\b|unauthorized|forbidden|invalid api key|invalid_api_key|incorrect api key|authentication failed/.test(haystack)) {
     const detectedStatus = status
@@ -284,9 +288,10 @@ export function presentRunError(
   const text = errorMessage.trim();
   const remedy = credentialRejectionRemedy(text);
   const safe = sanitizeTechnicalText(text);
+  const humanized = humanizeErrorText(safe);
   return {
-    text: safe,
-    ...(safe !== text ? { rawText: text } : {}),
+    text: humanized,
+    ...(humanized !== text ? { rawText: text } : {}),
     action: errorActionForSurface(surface) ?? errorActionFor(text),
     code: code ?? undefined,
     ...(remedy !== null ? { remedy } : {}),

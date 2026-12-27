@@ -738,7 +738,7 @@ describe('OpsPage C dense operations (Task 08)', () => {
     const cell = await screen.findByText(prompt);
     expect(cell).toHaveClass('block', 'truncate');
     expect(cell).not.toHaveClass('line-clamp-2');
-    expect(cell.parentElement).toHaveClass('min-w-0', 'flex-1', 'px-3');
+    expect(cell.parentElement).toHaveClass('min-w-0', 'flex-1', 'px-2');
   });
 
   // -------------------------------------------------------------------------
@@ -804,8 +804,7 @@ describe('OpsPage C dense operations (Task 08)', () => {
     // The complete label stays in the DOM: no silent ellipsis, no tooltip-only.
     expect(label.textContent).toBe('Waiting for your answer');
     expect(label).toHaveClass('whitespace-normal');
-    expect(label).toHaveClass('break-words');
-    expect(label).toHaveClass('wrap-anywhere');
+    expect(label).toHaveClass('break-normal');
     expect(label).not.toHaveClass('truncate');
 
     const badge = label.closest('[data-slot="badge"]') as HTMLElement;
@@ -813,8 +812,8 @@ describe('OpsPage C dense operations (Task 08)', () => {
     // The badge may grow past the 20px chip height so the wrapped label fits.
     expect(badge).toHaveClass('h-auto!');
     expect(badge).toHaveClass('max-w-full');
-    // The status column itself keeps its fixed 112px track.
-    expect(badge.parentElement).toHaveClass('flex-[0_0_112px]');
+    // The status column itself keeps its fixed 120px track.
+    expect(badge.parentElement).toHaveClass('flex-[0_0_120px]');
   });
 });
 

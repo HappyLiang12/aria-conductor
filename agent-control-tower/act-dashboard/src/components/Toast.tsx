@@ -397,12 +397,12 @@ export function Toast() {
       {hiddenGroups.length > 0 && (
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
           // The stack is click-through (pointer-events-none); the disclosure is
           // a top-level control like the cards and Clear all, so it must opt
           // back in or it can never be clicked.
-          className="toast-more pointer-events-auto"
+          className="toast-more pointer-events-auto border-border bg-card text-card-foreground shadow-md hover:bg-muted"
           aria-expanded={expanded}
           aria-controls={expanded ? moreId : undefined}
           onClick={() => setExpanded((value) => !value)}
@@ -418,9 +418,9 @@ export function Toast() {
       {groups.length > 0 && (
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
-          className="toast-clear-all pointer-events-auto"
+          className="toast-clear-all pointer-events-auto border-border bg-card text-card-foreground shadow-md hover:bg-muted"
           onClick={clearAll}
         >
           Clear all

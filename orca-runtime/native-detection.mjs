@@ -28,6 +28,41 @@ export function detectTerminalAuthFailure(text) {
   return 'Qoder CLI is not authenticated (Not Login Please Auth). Sign in to qodercli inside the Orca runtime before launching.';
 }
 
+const QODER_INFERENCE_ERROR_RE = /^\s*(?:[▪⏺•⚠!✕✖✗]\s*)?ModelInferenceError:\s*(.+)/u;
+const QODER_INFERENCE_STREAM_ERROR_RE = /^\s*(?:[▪⏺•⚠!✕✖✗]\s*)?inference\.remoteChat\.stream\s+failed\b/iu;
+const QODER_INFERENCE_QUOTA_RE = /\b403\b|qoder\.com\/pricing/i;
+const QODER_INFERENCE_AUTH_RE = /\b401\b|unauthorized|invalid[_\s-]?api[_\s-]?key/i;
+
+export function detectQoderInferenceFailure(text, agentId) {
+  if (typeof text !== 'string' || !text) return null;
+  const agent = String(agentId || '').trim().toLowerCase();
+  if (agent && agent !== 'qoder') return null;
+  const cleaned = text.replace(ANSI_ESCAPE_RE, '');
+  let detail = '';
+  let matched = false;
+  for (const line of cleaned.split(/\r?\n/)) {
+    const modelMatch = line.match(QODER_INFERENCE_ERROR_RE);
+    if (modelMatch) {
+      detail = modelMatch[1].trim();
+      matched = true;
+      break;
+    }
+    if (QODER_INFERENCE_STREAM_ERROR_RE.test(line)) {
+      detail = line.trim();
+      matched = true;
+      break;
+    }
+  }
+  if (!matched) return null;
+  if (QODER_INFERENCE_QUOTA_RE.test(cleaned)) {
+    return 'Qoder CLI model inference failed (403 quota or plan limit). Switch model or check your Qoder subscription.';
+  }
+  if (QODER_INFERENCE_AUTH_RE.test(cleaned)) {
+    return 'Qoder CLI model inference failed (401 authentication rejected). Check your Qoder credential or custom model API key.';
+  }
+  return `Qoder CLI model inference failed: ${detail.slice(0, 240)}`;
+}
+
 export function detectOpenCodeTurnComplete(text, agentId) {
   const value = typeof text === 'string' ? text : '';
   if (!value) return false;
@@ -64,6 +99,7 @@ export function detectQoderResponseStarted(text, agentId) {
   const agent = String(agentId || '').trim().toLowerCase();
   if (agent && agent !== 'qoder') return false;
   if (hasTerminalAuthBanner(value)) return false;
+  if (detectQoderInferenceFailure(value, agentId)) return false;
   return value.split(/\r?\n/).some((line) => QODER_RESPONSE_LINE_RE.test(line));
 }
 
@@ -73,6 +109,7 @@ export function detectQoderTurnComplete(text, agentId, options = {}) {
   const agent = String(agentId || '').trim().toLowerCase();
   if (agent && agent !== 'qoder') return false;
   if (hasTerminalAuthBanner(value)) return false;
+  if (detectQoderInferenceFailure(value, agentId)) return false;
   const lines = value.split(/\r?\n/);
   let responseIndex = -1;
   for (let i = lines.length - 1; i >= 0; i -= 1) {

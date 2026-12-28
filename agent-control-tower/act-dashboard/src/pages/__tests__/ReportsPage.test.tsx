@@ -338,6 +338,7 @@ describe('ReportsPage C migration (Task 15)', () => {
     ui();
 
     const box = await screen.findByLabelText('Ask the agent to amend this report');
+    await waitFor(() => expect(box).toBeEnabled());
     await userEvent.type(box, 'add a risk section');
     await userEvent.click(screen.getByRole('button', { name: 'Ask Agent' }));
 

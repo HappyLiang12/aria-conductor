@@ -29,8 +29,6 @@ import {
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
-import { Field } from './ui/field';
-import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { StatusBadge } from './StatusBadge';
 import { StateNotice } from './StateNotice';
@@ -1110,17 +1108,6 @@ export function AgentDrawer() {
                     model={editModel}
                     onModelChange={setEditModel}
                   />
-                  <Field id={`edit-agent-model-${agent.id}`} label="Model (optional)">
-                    {(control) => (
-                      <Input
-                        {...control}
-                        value={editModel}
-                        maxLength={120}
-                        placeholder="e.g. gpt-4o-mini"
-                        onChange={(e) => setEditModel(e.target.value)}
-                      />
-                    )}
-                  </Field>
                   {routingError != null && (
                     <ErrorNotice
                       presented={presentError(routingError, 'The agent routing could not be saved.')}

@@ -23,6 +23,7 @@ import SlashCommandMenu from '../components/SlashCommandMenu';
 import { ApprovalModeControl } from '../components/approval/ApprovalModeControl';
 import { WebLiveBar } from '../components/aria/WebLiveBar';
 import { AriaProposalCard } from '../components/AriaProposalCard';
+import { AriaModelPicker } from '../components/aria/AriaModelPicker';
 import type { PanelItem } from '../components/ariaPanelState';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { StateNotice } from '../components/StateNotice';
@@ -1242,7 +1243,7 @@ export default function MainChatPage() {
         className="mc-main flex min-h-0 min-w-0 flex-col overflow-hidden pb-32 max-[900px]:pb-1 [&_.mc-stack]:flex [&_.mc-stack]:min-h-0 [&_.mc-stack]:flex-1 [&_.mc-stack]:flex-col [&_.mc-stack]:gap-3.5 [&_.mc-stack]:overflow-y-auto [&_.mc-stack]:px-4 [&_.mc-stack]:pt-4 [&_.mc-stack]:pb-2 [&_.mc-stack_.ai-msg]:mx-auto [&_.mc-stack_.ai-msg]:w-full [&_.mc-stack_.ai-msg]:max-w-[860px]"
         aria-label="Aria chat"
       >
-        <header className="mc-header flex items-center gap-3 border-b border-border px-4 py-1.5">
+        <header className="mc-header flex flex-wrap items-center gap-3 border-b border-border px-4 py-1.5">
           <button
             type="button"
             className="mc-sidebar-toggle flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-transparent text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -1268,6 +1269,9 @@ export default function MainChatPage() {
                 </span>
               )}
             </div>
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            <AriaModelPicker disabled={busy} />
           </div>
         </header>
 

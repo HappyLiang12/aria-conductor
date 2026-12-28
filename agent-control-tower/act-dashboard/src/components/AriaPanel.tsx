@@ -1599,6 +1599,7 @@ export function AriaPanel() {
               copied={copied}
               clearing={clearing}
               loading={loading}
+              busy={busy}
               onCopyConversationId={handleCopyConversationId}
               onClear={handleNewConversation}
               onOpenMainChat={openMainChat}

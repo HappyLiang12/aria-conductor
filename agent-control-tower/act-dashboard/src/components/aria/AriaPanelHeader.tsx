@@ -1,4 +1,5 @@
 import { Check, Copy } from 'lucide-react';
+import { AriaModelPicker } from './AriaModelPicker';
 
 /**
  * The panel header: identity, the conversation id with its copy control, Clear,
@@ -14,6 +15,7 @@ export function AriaPanelHeader({
   copied,
   clearing,
   loading,
+  busy,
   onCopyConversationId,
   onClear,
   onOpenMainChat,
@@ -23,6 +25,7 @@ export function AriaPanelHeader({
   copied: boolean;
   clearing: boolean;
   loading: boolean;
+  busy?: boolean;
   onCopyConversationId: () => void;
   onClear: () => void;
   onOpenMainChat: () => void;
@@ -92,6 +95,10 @@ export function AriaPanelHeader({
       >
         ×
       </button>
+      <div className="flex w-full items-center gap-2 border-t border-border/50 pt-1.5">
+        <span className="shrink-0 text-[11px] text-muted-foreground">Model</span>
+        <AriaModelPicker disabled={busy} compact className="min-w-0 flex-1" />
+      </div>
     </header>
   );
 }

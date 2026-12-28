@@ -126,6 +126,15 @@ describe('Toast', () => {
     expect(message.closest('[data-slot="card"]')).not.toBeNull();
   });
 
+  it('pads the toast content row so the title clears the card border', () => {
+    renderToast();
+    emit({ type: 'run.completed', payload: { status: 'FAILED' }, timestamp: 't1' });
+
+    const card = screen.getByText('Run Failed').closest('.toast-item') as HTMLElement;
+    const row = card.firstElementChild as HTMLElement;
+    expect(row).toHaveClass('px-3.5', 'items-center', 'justify-between');
+  });
+
   it('shows a human-readable label without the raw event type for noteworthy events', () => {
     renderToast();
     emit({ type: 'run.completed', payload: { status: 'FAILED' }, timestamp: 't1' });

@@ -119,6 +119,7 @@ describe('AgentDrawer Orca routing editor', () => {
 
     const form = await screen.findByTestId('agent-orca-edit-form');
     await within(form).findByRole('option', { name: 'Qoder (qoder)' });
+    expect(within(form).queryByLabelText('Model (optional)')).not.toBeInTheDocument();
     expect(within(form).queryByTestId('edit-agent-a-1-orca-qoder-hint')).not.toBeInTheDocument();
 
     await user.selectOptions(within(form).getByLabelText('Orca CLI'), 'qoder');

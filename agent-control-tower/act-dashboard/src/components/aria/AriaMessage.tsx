@@ -34,22 +34,25 @@ export function AriaMessage({
   onRetry: () => void;
   onOpenConfigure: () => void;
 }) {
+  const isUser = item.kind === 'user';
   const remedy = item.kind === 'assistant' && item.error === true
     ? credentialRejectionRemedy(item.content)
     : null;
 
+  const bubbleClass = isUser
+    ? 'w-fit max-w-[85%] min-w-0 rounded-2xl rounded-tr-sm border border-primary/25 bg-primary/15 px-3 py-2 text-sm leading-[22px] break-words text-card-foreground'
+    : `max-w-[88%] min-w-0 rounded-2xl border px-3 py-2 text-sm leading-[22px] break-words text-card-foreground ${item.kind === 'assistant' && item.error ? 'ai-msg-bubble-error border-destructive/45 bg-destructive/10' : 'border-border bg-none bg-muted'}`;
+
   return (
-    <div className={`ai-msg ai-msg-${item.kind} flex min-w-0 items-start gap-2`}>
+    <div className={`ai-msg ai-msg-${item.kind} flex min-w-0 items-start gap-2${isUser ? ' flex-row-reverse' : ''}`}>
       <div
         className="ai-msg-avatar mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-border bg-none bg-muted text-[10px] text-muted-foreground font-sans not-italic"
         aria-hidden="true"
       >
         {item.kind === 'user' ? 'You' : 'A'}
       </div>
-      <div className="ai-msg-body flex min-w-0 flex-1 flex-col gap-1">
-        <div
-          className={`ai-msg-bubble max-w-[88%] min-w-0 rounded-2xl border px-3 py-2 text-sm leading-[22px] break-words text-card-foreground ${item.kind === 'assistant' && item.error ? 'ai-msg-bubble-error border-destructive/45 bg-destructive/10' : 'border-border bg-none bg-muted'}`}
-        >
+      <div className={`ai-msg-body flex min-w-0 flex-1 flex-col gap-1${isUser ? ' items-end' : ''}`}>
+        <div className={`ai-msg-bubble ${bubbleClass}`}>
           {item.kind === 'user' && item.attachments && item.attachments.length > 0 && (
             // The turn's files, drawn from the client's own object URLs: nothing
             // about the bytes is ever persisted or restored, so a re-read
@@ -106,7 +109,7 @@ export function AriaMessage({
             <div className="ai-msg-text whitespace-pre-wrap break-words">{item.content}</div>
           )}
         </div>
-        <div className="ai-msg-meta flex items-center gap-2 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground">
+        <div className={`ai-msg-meta flex items-center gap-2 text-xs leading-[18px] font-sans tracking-normal normal-case text-muted-foreground${isUser ? ' justify-end' : ''}`}>
           {item.kind === 'user' ? 'You' : 'Aria'} ·{' '}
           {formatTimestamp(item.timestamp)}
           {item.kind === 'assistant' && item.error === true && canRetry && isTail && (

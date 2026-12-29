@@ -10,6 +10,11 @@ import {
 } from '../../api/orcaRuntime';
 import { listProviders } from '../../api/llmProviders';
 import type { LlmProvider } from '../../types';
+import {
+  ORCA_CAPABILITIES_UPDATED_EVENT,
+  isOrcaAgentHidden,
+  useHiddenOrcaAgents,
+} from '../../utils/hiddenOrcaAgents';
 
 export const ARIA_AGENT_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -69,6 +74,7 @@ export function AriaModelPicker({
   className?: string;
 }) {
   const queryClient = useContext(QueryClientContext);
+  const [hiddenAgents] = useHiddenOrcaAgents();
   const [routing, setRouting] = useState<AriaRouting>(EMPTY_ROUTING);
   const [capabilities, setCapabilities] = useState<OrcaCapabilities | null>(null);
   const [providers, setProviders] = useState<LlmProvider[]>([]);
@@ -123,6 +129,30 @@ export function AriaModelPicker({
     return () => window.removeEventListener('aria:model-updated', onModelUpdated);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const onCapabilitiesUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+        setCapabilities(detail as OrcaCapabilities);
+        return;
+      }
+      void (async () => {
+        try {
+          const next = await getOrcaCapabilities(true);
+          if (!cancelled) setCapabilities(next);
+        } catch {
+          // Silent fallback: keep the last known capabilities.
+        }
+      })();
+    };
+    window.addEventListener(ORCA_CAPABILITIES_UPDATED_EVENT, onCapabilitiesUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(ORCA_CAPABILITIES_UPDATED_EVENT, onCapabilitiesUpdated);
+    };
+  }, []);
+
   const discoveredAgents: Array<{ id: string; label: string }> = [];
   const labelById = new Map<string, string>();
   for (const entry of capabilities?.agents ?? []) {
@@ -145,6 +175,9 @@ export function AriaModelPicker({
 
   const orcaOptions: Array<{ value: string; label: string }> = [];
   for (const discovered of discoveredAgents) {
+    const isActiveSelection = routing.orcaAgentId.trim().toLowerCase()
+      === discovered.id.trim().toLowerCase();
+    if (!isActiveSelection && isOrcaAgentHidden(discovered.id, hiddenAgents)) continue;
     const models = orcaModelsFor(capabilities, discovered.id);
     if (models.length === 0) {
       orcaOptions.push({

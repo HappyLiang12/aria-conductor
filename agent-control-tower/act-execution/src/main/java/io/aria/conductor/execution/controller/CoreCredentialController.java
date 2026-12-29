@@ -3,6 +3,8 @@ package io.aria.conductor.execution.controller;
 import io.aria.conductor.execution.credential.CoreCredentialService;
 import io.aria.conductor.execution.credential.CredentialProbe;
 import io.aria.conductor.execution.runtime.SecretBundle;
+import io.aria.conductor.execution.runtime.core.OrcaHttpClient;
+import io.aria.conductor.execution.security.CredentialRedactor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +56,8 @@ public class CoreCredentialController {
      */
     public record CoreCredentialView(String credentialRef, String coreId, String environmentVariable,
             boolean configured, String maskedSecret, Instant updatedAt, boolean testSupported,
-            String testUnavailableReason) {
+            String testUnavailableReason, Boolean runtimeSynced, Integer discoveredModelCount,
+            String runtimeSyncError) {
 
         /**
          * Why a real save-time test is unavailable without the run-owned core runtime. Evidence:
@@ -69,29 +72,45 @@ public class CoreCredentialController {
                 + " with the marker " + CoreCredentialService.CREDENTIAL_REJECTED_MARKER + ".";
 
         static CoreCredentialView of(CoreCredentialService.MaskedMetadata metadata, boolean testSupported) {
+            return of(metadata, testSupported, null, null, null);
+        }
+
+        static CoreCredentialView of(CoreCredentialService.MaskedMetadata metadata, boolean testSupported,
+                Boolean runtimeSynced, Integer discoveredModelCount, String runtimeSyncError) {
             return new CoreCredentialView(metadata.credentialRef(), metadata.coreId(),
                     metadata.environmentVariable(), metadata.configured(), metadata.maskedSecret(),
-                    metadata.updatedAt(), testSupported, testSupported ? null : NO_PROBE_REASON);
+                    metadata.updatedAt(), testSupported, testSupported ? null : NO_PROBE_REASON,
+                    runtimeSynced, discoveredModelCount, runtimeSyncError);
         }
     }
 
     private final CoreCredentialService credentials;
     private final CredentialProbe probe;
     private final Duration testTimeout;
+    private final OrcaHttpClient orcaClient;
 
     /** Production wiring: no probe exists until the Orca runtime supplies one. */
     @Autowired
     public CoreCredentialController(CoreCredentialService credentials,
-            ObjectProvider<CredentialProbe> credentialProbe) {
-        this(credentials, credentialProbe.getIfAvailable(), TEST_TIMEOUT);
+            ObjectProvider<CredentialProbe> credentialProbe,
+            ObjectProvider<OrcaHttpClient> orcaClientProvider) {
+        this(credentials, credentialProbe.getIfAvailable(), TEST_TIMEOUT,
+                orcaClientProvider == null ? null : orcaClientProvider.getIfAvailable());
     }
 
     /** Test/override seam: explicit probe and test timeout. */
     public CoreCredentialController(CoreCredentialService credentials,
             CredentialProbe probe, Duration testTimeout) {
+        this(credentials, probe, testTimeout, null);
+    }
+
+    /** Test/override seam: explicit probe, test timeout and runtime client. */
+    public CoreCredentialController(CoreCredentialService credentials,
+            CredentialProbe probe, Duration testTimeout, OrcaHttpClient orcaClient) {
         this.credentials = credentials;
         this.probe = probe;
         this.testTimeout = testTimeout;
+        this.orcaClient = orcaClient;
     }
 
     @GetMapping
@@ -114,12 +133,37 @@ public class CoreCredentialController {
         // the logs. The secret is intentionally absent from this log line and
         // from the response.
         try {
-            CoreCredentialService.MaskedMetadata masked = credentials.put(coreId, rawBody.trim());
+            String trimmed = rawBody.trim();
+            CoreCredentialService.MaskedMetadata masked = credentials.put(coreId, trimmed);
             log.info("Core credential for {} replaced", coreId);
+            if (orcaClient != null && CoreCredentialService.QODER_CORE_ID.equals(coreId)) {
+                try {
+                    OrcaHttpClient.QoderSyncResult result = orcaClient.syncQoderCredential(trimmed);
+                    return ResponseEntity.ok(CoreCredentialView.of(masked, probe != null,
+                            result.synced(), result.modelCount(), result.error()));
+                } catch (RuntimeException e) {
+                    String safeError = safeSyncError(e, trimmed);
+                    log.warn("Core credential for {} saved but runtime sync failed: {}",
+                            coreId, safeError);
+                    return ResponseEntity.ok(CoreCredentialView.of(masked, probe != null,
+                            false, null, safeError));
+                }
+            }
             return ResponseEntity.ok(CoreCredentialView.of(masked, probe != null));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
+    }
+
+    private static String safeSyncError(RuntimeException error, String token) {
+        String redacted = CredentialRedactor.redact(error.getMessage());
+        if (redacted == null) {
+            redacted = "";
+        }
+        if (token != null && !token.isEmpty()) {
+            redacted = redacted.replace(token, CredentialRedactor.MASK);
+        }
+        return redacted.isBlank() ? "runtime credential sync failed" : redacted;
     }
 
     @DeleteMapping
@@ -128,6 +172,14 @@ public class CoreCredentialController {
             credentials.delete(coreId);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+        if (orcaClient != null && CoreCredentialService.QODER_CORE_ID.equals(coreId)) {
+            try {
+                orcaClient.deleteQoderCredential();
+            } catch (RuntimeException e) {
+                log.warn("Core credential for {} deleted but runtime cleanup failed: {}",
+                        coreId, CredentialRedactor.redact(e.getMessage()));
+            }
         }
         return ResponseEntity.noContent().build();
     }

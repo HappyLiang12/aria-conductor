@@ -2803,6 +2803,107 @@ test('native qoder launch receives QODER_PERSONAL_ACCESS_TOKEN in the agent env'
   assert.equal(fs.readFileSync(patFile, 'utf8').includes(pat), true);
 });
 
+test('PUT /api/v1/qoder/credential persists the PAT env file, clears the model cache and runs discovery', async (t) => {
+  const pat = 'qoder-pat-sync-1234';
+  const rawPat = 'qoder-pat-raw-5678';
+  const runtime = await startRuntime(t);
+  const patFile = path.join(runtime.home, '.qoder', '.pat_env');
+  const modelsCalls = () => runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'models');
+
+  const unauth = await runtime.request('PUT', '/api/v1/qoder/credential', { token: pat }, { auth: false });
+  assert.equal(unauth.status, 401);
+
+  const blank = await runtime.request('PUT', '/api/v1/qoder/credential', { token: '   ' });
+  assert.equal(blank.status, 400);
+  assert.equal(blank.json.error, 'token is required');
+  assert.equal(fs.existsSync(patFile), false);
+
+  const invalidJson = await fetch(`${runtime.baseUrl}/api/v1/qoder/credential`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${runtime.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: '{"token":"LEAK_SECRET_BODY_VALUE',
+  });
+  const invalidText = await invalidJson.text();
+  assert.equal(invalidJson.status, 400);
+  assert.equal(invalidText.includes('LEAK_SECRET_BODY_VALUE'), false);
+
+  const first = await runtime.request('GET', '/capabilities');
+  assert.equal(first.status, 200);
+  assert.equal(modelsCalls().length, 3);
+
+  const synced = await runtime.request('PUT', '/api/v1/qoder/credential', { token: pat });
+  assert.equal(synced.status, 200);
+  assert.equal(synced.json.ok, true);
+  assert.equal(synced.json.synced, true);
+  assert.equal(synced.json.modelCount, 2);
+  assert.equal(synced.json.models.length, 2);
+  assert.equal(synced.text.includes(pat), false);
+  assert.equal(fs.existsSync(patFile), true);
+  assert.equal(
+    fs.readFileSync(patFile, 'utf8'),
+    `export QODER_PERSONAL_ACCESS_TOKEN='${pat}'\n`,
+  );
+  assert.equal(fs.statSync(patFile).mode & 0o777, 0o600);
+
+  const qoderCliCalls = runtime.readQoderCliLog();
+  assert.ok(qoderCliCalls.length >= 1);
+  assert.deepEqual(qoderCliCalls[qoderCliCalls.length - 1].args, ['--list-models']);
+  assert.equal(qoderCliCalls[qoderCliCalls.length - 1].hasPat, true);
+
+  const second = await runtime.request('GET', '/capabilities');
+  assert.equal(second.status, 200);
+  assert.equal(modelsCalls().length, 6);
+
+  const rawResponse = await fetch(`${runtime.baseUrl}/api/v1/qoder/credential`, {
+    method: 'PUT',
+    headers: {
+      Authorization: `Bearer ${runtime.token}`,
+      'Content-Type': 'text/plain',
+    },
+    body: `  ${rawPat}  `,
+  });
+  const rawJson = await rawResponse.json();
+  assert.equal(rawResponse.status, 200);
+  assert.equal(rawJson.synced, true);
+  assert.equal(fs.readFileSync(patFile, 'utf8').includes(rawPat), true);
+  assert.equal(JSON.stringify(rawJson).includes(rawPat), false);
+
+  const logs = runtime.logs();
+  const combinedLogs = `${logs.stdout}\n${logs.stderr}`;
+  assert.equal(combinedLogs.includes(pat), false);
+  assert.equal(combinedLogs.includes(rawPat), false);
+});
+
+test('DELETE /api/v1/qoder/credential removes the PAT env file and clears the model cache', async (t) => {
+  const pat = 'qoder-pat-delete-1234';
+  const runtime = await startRuntime(t);
+  const patFile = path.join(runtime.home, '.qoder', '.pat_env');
+  const modelsCalls = () => runtime.readLog().filter((args) => args[0] === 'agent' && args[1] === 'models');
+
+  const synced = await runtime.request('PUT', '/api/v1/qoder/credential', { token: pat });
+  assert.equal(synced.status, 200);
+  assert.equal(fs.existsSync(patFile), true);
+
+  const first = await runtime.request('GET', '/capabilities');
+  assert.equal(first.status, 200);
+  assert.equal(modelsCalls().length, 3);
+
+  const unauth = await runtime.request('DELETE', '/api/v1/qoder/credential', undefined, { auth: false });
+  assert.equal(unauth.status, 401);
+
+  const deleted = await runtime.request('DELETE', '/api/v1/qoder/credential');
+  assert.equal(deleted.status, 200);
+  assert.deepEqual(deleted.json, { ok: true, deleted: true });
+  assert.equal(fs.existsSync(patFile), false);
+
+  const second = await runtime.request('GET', '/capabilities');
+  assert.equal(second.status, 200);
+  assert.equal(modelsCalls().length, 6);
+});
+
 test('container QODER_PERSONAL_ACCESS_TOKEN is redacted and only forwarded to qoder agents', async (t) => {
   const pat = 'qoder-container-pat-1234';
   const runtime = await startRuntime(t, { env: { QODER_PERSONAL_ACCESS_TOKEN: pat } });

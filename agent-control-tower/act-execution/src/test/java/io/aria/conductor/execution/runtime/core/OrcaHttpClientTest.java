@@ -302,6 +302,73 @@ class OrcaHttpClientTest {
     }
 
     @Test
+    void syncQoderCredentialSendsTokenAndParsesResult(WireMockRuntimeInfo wm) {
+        stubFor(put(urlEqualTo("/api/v1/qoder/credential")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"synced\":true,\"modelCount\":2,"
+                        + "\"models\":[{\"id\":\"m1\"},{\"id\":\"m2\"}]}")));
+
+        OrcaHttpClient.QoderSyncResult result = client(wm, "bridge-secret")
+                .syncQoderCredential("pat-qoder-secret-1234");
+
+        assertThat(result.synced()).isTrue();
+        assertThat(result.modelCount()).isEqualTo(2);
+        assertThat(result.error()).isNull();
+        verify(putRequestedFor(urlEqualTo("/api/v1/qoder/credential"))
+                .withHeader("Authorization", equalTo("Bearer bridge-secret"))
+                .withRequestBody(matchingJsonPath("$.token", equalTo("pat-qoder-secret-1234"))));
+    }
+
+    @Test
+    void syncQoderCredentialDefaultsMissingFields(WireMockRuntimeInfo wm) {
+        stubFor(put(urlEqualTo("/api/v1/qoder/credential")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true}")));
+
+        OrcaHttpClient.QoderSyncResult result = client(wm, "").syncQoderCredential("pat-defaults");
+
+        assertThat(result.synced()).isTrue();
+        assertThat(result.modelCount()).isZero();
+        assertThat(result.error()).isNull();
+    }
+
+    @Test
+    void syncQoderCredentialMapsFailuresWithoutLeakingToken(WireMockRuntimeInfo wm) {
+        String token = "pat-qoder-secret-9876543210";
+        stubFor(put(urlEqualTo("/api/v1/qoder/credential")).willReturn(aResponse()
+                .withStatus(500).withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":\"could not persist token " + token + "\"}")));
+
+        assertThatThrownBy(() -> client(wm, "").syncQoderCredential(token))
+                .isInstanceOf(TaskExecutionException.class)
+                .hasMessageContaining("HTTP 500")
+                .hasMessageNotContaining(token);
+    }
+
+    @Test
+    void deleteQoderCredentialCallsTheRuntimeEndpoint(WireMockRuntimeInfo wm) {
+        stubFor(delete(urlEqualTo("/api/v1/qoder/credential")).willReturn(aResponse()
+                .withStatus(200).withHeader("Content-Type", "application/json")
+                .withBody("{\"ok\":true,\"deleted\":true}")));
+
+        client(wm, "bridge-secret").deleteQoderCredential();
+
+        verify(deleteRequestedFor(urlEqualTo("/api/v1/qoder/credential"))
+                .withHeader("Authorization", equalTo("Bearer bridge-secret")));
+    }
+
+    @Test
+    void deleteQoderCredentialToleratesNotFound(WireMockRuntimeInfo wm) {
+        stubFor(delete(urlEqualTo("/api/v1/qoder/credential")).willReturn(aResponse()
+                .withStatus(404).withHeader("Content-Type", "application/json")
+                .withBody("{\"error\":\"not found\"}")));
+
+        client(wm, "").deleteQoderCredential();
+
+        verify(deleteRequestedFor(urlEqualTo("/api/v1/qoder/credential")));
+    }
+
+    @Test
     void unreachableRuntimeMapsToProviderError(WireMockRuntimeInfo wm) {
         int port = wm.getHttpPort();
         OrcaHttpClient client = new OrcaHttpClient("http://localhost:" + (port + 1), "",

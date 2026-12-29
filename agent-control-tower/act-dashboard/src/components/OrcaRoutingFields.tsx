@@ -7,6 +7,7 @@ import {
   type OrcaCapabilities,
 } from '../api/orcaRuntime';
 import type { LlmProvider, OrcaEffort, WorktreeMode } from '../types';
+import { isOrcaAgentHidden, useHiddenOrcaAgents } from '../utils/hiddenOrcaAgents';
 import { Field } from './ui/field';
 import { Input } from './ui/input';
 import { Select } from './ui/select';
@@ -74,11 +75,18 @@ export function OrcaRoutingFields({
   onModelChange,
 }: OrcaRoutingFieldsProps) {
   const [customRequested, setCustomRequested] = useState(false);
+  const [hiddenAgents] = useHiddenOrcaAgents();
 
   const agents = (capabilities?.agents ?? []).map((agent) => ({
     id: orcaAgentIdOf(agent),
     label: orcaAgentLabelOf(agent),
-  })).filter((agent): agent is { id: string; label: string } => Boolean(agent.id));
+  }))
+    .filter((agent): agent is { id: string; label: string } => Boolean(agent.id))
+    .filter((agent) => {
+      const isActiveSelection = value.orcaAgentId.trim().toLowerCase()
+        === agent.id.trim().toLowerCase();
+      return isActiveSelection || !isOrcaAgentHidden(agent.id, hiddenAgents);
+    });
   const knownAgentIds = new Set(agents.map((agent) => agent.id));
 
   const nativeModels = orcaModelsFor(capabilities, value.orcaAgentId);

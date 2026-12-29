@@ -6,6 +6,7 @@ import io.aria.conductor.execution.credential.CredentialProbe;
 import io.aria.conductor.execution.repository.CoreCredentialRepository;
 import io.aria.conductor.execution.runtime.SecretBundle;
 import io.aria.conductor.execution.runtime.UsageSnapshot;
+import io.aria.conductor.execution.runtime.core.OrcaHttpClient;
 import io.aria.conductor.test.WebMvcTestBase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -162,6 +164,89 @@ class CoreCredentialControllerTest extends WebMvcTestBase {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error").value("Unsupported core credential: other"));
         verify(repository, never()).deleteById("other");
+    }
+
+    // ------------------------------------------------------- runtime sync
+
+    @Test
+    void putSyncsQoderCredentialToRuntimeAndReportsDiscoveredModels() throws Exception {
+        OrcaHttpClient orca = mock(OrcaHttpClient.class);
+        when(orca.syncQoderCredential(SECRET))
+                .thenReturn(new OrcaHttpClient.QoderSyncResult(true, 3, null));
+        MockMvc syncedMvc = mockMvcFor(new CoreCredentialController(credentials, probe,
+                CoreCredentialController.TEST_TIMEOUT, orca));
+
+        syncedMvc.perform(put("/api/v1/cores/qoder/credential").with(loopback())
+                        .contentType("application/json")
+                        .content(SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
+                .andExpect(jsonPath("$.runtimeSynced").value(true))
+                .andExpect(jsonPath("$.discoveredModelCount").value(3))
+                .andExpect(jsonPath("$.runtimeSyncError").value(nullValue()))
+                .andExpect(content().string(not(containsString(SECRET))));
+        verify(orca).syncQoderCredential(SECRET);
+    }
+
+    @Test
+    void putSucceedsWithRedactedRuntimeSyncErrorWhenOrcaIsUnreachable() throws Exception {
+        OrcaHttpClient orca = mock(OrcaHttpClient.class);
+        when(orca.syncQoderCredential(anyString()))
+                .thenThrow(new RuntimeException("connection refused token=" + SECRET));
+        MockMvc failingMvc = mockMvcFor(new CoreCredentialController(credentials, probe,
+                CoreCredentialController.TEST_TIMEOUT, orca));
+
+        failingMvc.perform(put("/api/v1/cores/qoder/credential").with(loopback())
+                        .contentType("application/json")
+                        .content(SECRET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
+                .andExpect(jsonPath("$.runtimeSynced").value(false))
+                .andExpect(jsonPath("$.discoveredModelCount").value(nullValue()))
+                .andExpect(jsonPath("$.runtimeSyncError").isNotEmpty())
+                .andExpect(jsonPath("$.runtimeSyncError").value(not(containsString(SECRET))))
+                .andExpect(content().string(not(containsString(SECRET))));
+        assertThat(credentials.metadata("qoder").configured()).isTrue();
+    }
+
+    @Test
+    void getDoesNotReportRuntimeSyncFields() throws Exception {
+        credentials.put("qoder", SECRET);
+
+        mvc.perform(get("/api/v1/cores/qoder/credential").with(loopback()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.runtimeSynced").value(nullValue()))
+                .andExpect(jsonPath("$.discoveredModelCount").value(nullValue()))
+                .andExpect(jsonPath("$.runtimeSyncError").value(nullValue()));
+    }
+
+    @Test
+    void deleteAlsoDeletesQoderCredentialFromRuntime() throws Exception {
+        OrcaHttpClient orca = mock(OrcaHttpClient.class);
+        MockMvc orcaMvc = mockMvcFor(new CoreCredentialController(credentials, probe,
+                CoreCredentialController.TEST_TIMEOUT, orca));
+        credentials.put("qoder", SECRET);
+
+        orcaMvc.perform(delete("/api/v1/cores/qoder/credential").with(loopback()))
+                .andExpect(status().isNoContent());
+
+        verify(orca).deleteQoderCredential();
+        assertThat(credentials.metadata("qoder").configured()).isFalse();
+    }
+
+    @Test
+    void deleteSucceedsWhenRuntimeCleanupFails() throws Exception {
+        OrcaHttpClient orca = mock(OrcaHttpClient.class);
+        doThrow(new RuntimeException("runtime unavailable")).when(orca).deleteQoderCredential();
+        MockMvc orcaMvc = mockMvcFor(new CoreCredentialController(credentials, probe,
+                CoreCredentialController.TEST_TIMEOUT, orca));
+        credentials.put("qoder", SECRET);
+
+        orcaMvc.perform(delete("/api/v1/cores/qoder/credential").with(loopback()))
+                .andExpect(status().isNoContent());
+
+        verify(orca).deleteQoderCredential();
+        assertThat(credentials.metadata("qoder").configured()).isFalse();
     }
 
     // ------------------------------------------------------- bounded test call

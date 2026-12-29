@@ -102,10 +102,12 @@ RUN sed -i 's/\r$//' /app/server.mjs /app/native-detection.mjs /app/qoder-models
 RUN chmod 0755 /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap && \
     chown root:root /usr/local/bin/aria-upload /usr/local/bin/aria-cli-wrap
 
-RUN touch /home/orca/.profile && \
-    (grep -qxF '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' /home/orca/.profile \
-        || printf '%s\n' '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' >> /home/orca/.profile) && \
-    chown orca:orca /home/orca/.profile
+RUN touch /home/orca/.profile /home/orca/.bashrc && \
+    for rc in /home/orca/.profile /home/orca/.bashrc; do \
+        grep -qxF '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' "$rc" \
+            || printf '%s\n' '[ -f "$HOME/.qoder/.pat_env" ] && . "$HOME/.qoder/.pat_env"' >> "$rc"; \
+    done && \
+    chown orca:orca /home/orca/.profile /home/orca/.bashrc
 
 USER orca
 WORKDIR /app

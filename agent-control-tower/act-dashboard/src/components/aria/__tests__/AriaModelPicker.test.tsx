@@ -5,6 +5,10 @@ import { ARIA_AGENT_ID, AriaModelPicker } from '../AriaModelPicker';
 import { getAgent, updateAgent } from '../../../api/agents';
 import { getOrcaCapabilities } from '../../../api/orcaRuntime';
 import { listProviders } from '../../../api/llmProviders';
+import {
+  ORCA_CAPABILITIES_UPDATED_EVENT,
+  setOrcaAgentHidden,
+} from '../../../utils/hiddenOrcaAgents';
 
 vi.mock('../../../api/agents', () => ({
   getAgent: vi.fn(),
@@ -71,6 +75,7 @@ const providersFixture = [
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mockedGetAgent.mockResolvedValue(agentFixture());
   mockedCapabilities.mockResolvedValue(capabilitiesFixture);
   mockedListProviders.mockResolvedValue(providersFixture as never);
@@ -231,5 +236,45 @@ describe('AriaModelPicker', () => {
     const event = listener.mock.calls[0][0] as CustomEvent;
     expect(event.detail).toMatchObject({ model: 'deepseek-flash' });
     window.removeEventListener('aria:model-updated', listener);
+  });
+
+  it('removes hidden agents from the picker while keeping visible ones', async () => {
+    setOrcaAgentHidden('opencode', true);
+    await renderPicker();
+
+    expect(screen.queryByRole('option', { name: 'OpenCode · OpenCode Model 1' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Qoder · Qoder Efficient' })).toBeInTheDocument();
+  });
+
+  it('updates models immediately when ORCA_CAPABILITIES_UPDATED_EVENT fires', async () => {
+    await renderPicker();
+    expect(screen.getByRole('option', { name: 'Qoder · Qoder Efficient' })).toBeInTheDocument();
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent(ORCA_CAPABILITIES_UPDATED_EVENT, {
+        detail: {
+          ok: true,
+          agents: [{ id: 'qoder', name: 'Qoder' }],
+          modelsByAgent: { qoder: [{ id: 'qoder-pro', label: 'Qoder Pro' }] },
+        },
+      }));
+    });
+
+    expect(await screen.findByRole('option', { name: 'Qoder · Qoder Pro' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Qoder · Qoder Efficient' })).not.toBeInTheDocument();
+    expect(mockedCapabilities).not.toHaveBeenCalledWith(true);
+  });
+
+  it('keeps the currently selected agent visible even when hidden', async () => {
+    setOrcaAgentHidden('opencode', true);
+    mockedGetAgent.mockResolvedValue(agentFixture({
+      orcaAgentId: 'opencode',
+      orcaModelId: 'oc-model-1',
+    }));
+    const select = await renderPicker();
+    await waitFor(() => expect(select).toHaveValue('orca:opencode:oc-model-1'));
+
+    expect(screen.getByRole('option', { name: 'OpenCode · OpenCode Model 1' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Qoder · Qoder Efficient' })).toBeInTheDocument();
   });
 });

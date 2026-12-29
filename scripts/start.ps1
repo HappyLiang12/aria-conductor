@@ -19,6 +19,7 @@ param(
     [switch]$NonInteractive,
     [switch]$WithMemoryHub,
     [switch]$WithWeKnora,
+    [switch]$RebuildOrca,
     # Test seam: defaults to the repository root.
     [string]$ProjectRoot = (Split-Path -Parent $PSScriptRoot)
 )
@@ -43,6 +44,37 @@ function Get-EnvValue([string]$Name, [string]$Default) {
     $value = [Environment]::GetEnvironmentVariable($Name)
     if ([string]::IsNullOrWhiteSpace($value)) { return $Default }
     return $value
+}
+
+function Get-OrcaRuntimeSourceHash([string]$Root) {
+    $relativePaths = @(
+        'orca-runtime/Dockerfile',
+        'orca-runtime/server.mjs',
+        'orca-runtime/native-detection.mjs',
+        'orca-runtime/qoder-models.mjs',
+        'orca-runtime/aria-upload',
+        'orca-runtime/aria-cli-wrap'
+    )
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = New-Object System.IO.MemoryStream
+        try {
+            foreach ($rel in $relativePaths) {
+                $full = Join-Path $Root $rel
+                if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+                $bytes = [System.IO.File]::ReadAllBytes($full)
+                $header = [System.Text.Encoding]::UTF8.GetBytes("$rel`n$($bytes.Length)`n")
+                $stream.Write($header, 0, $header.Length)
+                $stream.Write($bytes, 0, $bytes.Length)
+            }
+            $hashBytes = $sha.ComputeHash($stream.ToArray())
+            return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Write-ModeSummary([string]$Topology, [string]$Provider, [string]$RuntimeLine,
@@ -188,6 +220,7 @@ if ($DryRun) {
 Write-Phase 3 $phaseTotal "Preparing orca-runtime"
 # orca-runtime is the Aria 3.2 execution plane (opencode + qoder + Playwright). It is
 # multi-arch (linux/amd64 + linux/arm64) and isolated from the control plane.
+$currentHash = Get-OrcaRuntimeSourceHash -Root $ProjectRoot
 Push-Location $ProjectRoot
 try {
     $isWindowsHost = $IsWindows -or $env:OS -eq 'Windows_NT'
@@ -199,18 +232,29 @@ try {
         $podmanCompose = Get-Command podman-compose -ErrorAction SilentlyContinue
         if ($podmanCompose) { $env:PODMAN_COMPOSE_PROVIDER = $podmanCompose.Source }
     }
-    & $runtime compose up -d orca-runtime | Out-Null
+    $hashFile = Join-Path $RunDir "orca-runtime.hash"
+    $hashChanged = (Test-Path -LiteralPath $hashFile -PathType Leaf) -and ((Get-Content -LiteralPath $hashFile -Raw).Trim() -ne $currentHash)
+    $shouldBuild = $RebuildOrca.IsPresent -or $hashChanged
+    if ($shouldBuild) {
+        Write-Host "      orca-runtime sources changed or -RebuildOrca set; rebuilding image..." -ForegroundColor Yellow
+    }
+    $composeUpArgs = @('compose', 'up', '-d')
+    if ($shouldBuild) { $composeUpArgs += '--build' }
+    $composeUpArgs += 'orca-runtime'
+    & $runtime @composeUpArgs | Out-Null
     $composeExit = $LASTEXITCODE
     if ($composeExit -ne 0 -and $runtime -eq 'podman' -and $isWindowsHost -and (Test-RuntimeCli 'docker')) {
         Write-Host "      podman compose failed on Windows; falling back to running Docker Desktop. Set CONTAINER_RUNTIME=docker in .env to pin Docker." -ForegroundColor Yellow
         $runtime = 'docker'
         $runtimeInfo = @{ Runtime = 'docker'; Mode = 'fallback' }
-        & docker compose up -d orca-runtime | Out-Null
+        & docker @composeUpArgs | Out-Null
         $composeExit = $LASTEXITCODE
     }
     if ($composeExit -ne 0) {
         throw "Failed to start orca-runtime ($runtime compose up -d orca-runtime, exit $composeExit)"
     }
+    New-Item -ItemType Directory -Path $RunDir -Force | Out-Null
+    Set-Content -LiteralPath $hashFile -Value $currentHash
 } finally {
     Pop-Location
 }

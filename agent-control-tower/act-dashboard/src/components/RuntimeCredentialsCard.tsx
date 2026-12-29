@@ -18,6 +18,7 @@ import { Field } from './ui/field';
 import { Input } from './ui/input';
 import { formatTimestamp } from '../utils/formatTime';
 import { getOrcaCapabilities, orcaAgentIdOf, type OrcaCapabilities } from '../api/orcaRuntime';
+import { ORCA_CAPABILITIES_UPDATED_EVENT } from '../utils/hiddenOrcaAgents';
 
 /**
  * Managed Qoder runtime credential (plain core credential surface) — masked
@@ -89,6 +90,16 @@ function testUnavailableReason(metadata: QoderCredentialMetadata): string | null
  * read as "working".
  */
 function saveNotice(metadata: QoderCredentialMetadata): string {
+  if (metadata.runtimeSynced === true) {
+    const discoveredModelCount = metadata.discoveredModelCount ?? 0;
+    if (discoveredModelCount > 0) {
+      return `Qoder runtime credential saved and synced to Orca runtime (${discoveredModelCount} model${discoveredModelCount === 1 ? '' : 's'} discovered).`;
+    }
+    return 'Qoder runtime credential saved and synced to Orca runtime, but 0 models were discovered. Verify the PAT or network access, then refresh Runtime discovery.';
+  }
+  if (metadata.runtimeSynced === false) {
+    return `Qoder runtime credential saved, but syncing to Orca runtime failed (${metadata.runtimeSyncError ?? 'runtime unreachable'}). Rebuild or start orca-runtime, then refresh Runtime discovery.`;
+  }
   const base = `Credential stored — mask ${MASKED_CREDENTIAL_DISPLAY}, variable ${metadata.environmentVariable}. `
     + 'It was not validated';
   const reason = testUnavailableReason(metadata);
@@ -186,12 +197,25 @@ export function RuntimeCredentialsCard() {
     queryFn: getQoderCredential,
   });
 
+  const refreshOrcaCapabilities = async () => {
+    try {
+      const data = await getOrcaCapabilities(true);
+      queryClient.setQueryData(['orca-capabilities'], data);
+      window.dispatchEvent(
+        new CustomEvent(ORCA_CAPABILITIES_UPDATED_EVENT, { detail: data }),
+      );
+    } catch {
+      // Discovery refresh is best-effort; the save/delete outcome stands.
+    }
+  };
+
   const save = useMutation({
     mutationFn: (value: string) => putQoderCredential(value),
     onSuccess: (metadata: QoderCredentialMetadata) => {
       setError(null);
       setNotice(saveNotice(metadata));
       queryClient.invalidateQueries({ queryKey: CREDENTIAL_QUERY_KEY });
+      void refreshOrcaCapabilities();
     },
     onError: (err: unknown) => {
       setNotice(null);
@@ -215,6 +239,7 @@ export function RuntimeCredentialsCard() {
       setError(null);
       setNotice('Credential removed — future launches can no longer resolve it.');
       queryClient.invalidateQueries({ queryKey: CREDENTIAL_QUERY_KEY });
+      void refreshOrcaCapabilities();
     },
     onError: (err: unknown) => {
       setNotice(null);

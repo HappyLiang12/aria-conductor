@@ -6,6 +6,7 @@ import { ConfigureModal } from '../ConfigureModal';
 import { listAgents, applyFleetRuntime } from '../../api/agents';
 import { listAdkProviders } from '../../api/adk';
 import { createOrcaPairing, getOrcaCapabilities, type OrcaCapabilities } from '../../api/orcaRuntime';
+import { HIDDEN_ORCA_AGENTS_KEY } from '../../utils/hiddenOrcaAgents';
 
 vi.mock('../../api/agents', async () => ({
   ...(await vi.importActual<typeof import('../../api/agents')>('../../api/agents')),
@@ -88,6 +89,27 @@ describe('ConfigureModal Orca runtime card and discovery catalog', () => {
     expect(within(within(list).getByTestId('orca-agent-opencode')).getByText('1 model')).toBeInTheDocument();
     expect(within(list).getByTestId('orca-agent-qoder')).toHaveTextContent('Qoder (qoder)');
     expect(within(list).getByText('qoder-efficient')).toBeInTheDocument();
+  });
+
+  it('toggles a discovered agent hidden state, persists it, and reflects it on the card', async () => {
+    await renderOpenedModal();
+    const toggle = await screen.findByTestId('orca-agent-toggle-opencode');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toHaveTextContent('Shown');
+
+    await userEvent.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
+    expect(toggle).toHaveTextContent('Hidden');
+    expect(screen.getByTestId('orca-agent-opencode')).toHaveClass('opacity-60');
+    expect(JSON.parse(localStorage.getItem(HIDDEN_ORCA_AGENTS_KEY) ?? '[]')).toEqual(['opencode']);
+
+    await userEvent.click(toggle);
+
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'true'));
+    expect(toggle).toHaveTextContent('Shown');
+    expect(screen.getByTestId('orca-agent-opencode')).not.toHaveClass('opacity-60');
+    expect(JSON.parse(localStorage.getItem(HIDDEN_ORCA_AGENTS_KEY) ?? '[]')).toEqual([]);
   });
 
   it('generates desktop pairing ephemerally, never persists it, and clears it on demand', async () => {

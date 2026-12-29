@@ -16,6 +16,7 @@ import { listProviders } from '../api/llmProviders';
 import { presentError, type PresentedError } from '../api/errorPresentation';
 import { apiErrorMessage } from '../api/operatorSession';
 import { sanitizeTechnicalText } from '../utils/reference';
+import { isOrcaAgentHidden, useHiddenOrcaAgents } from '../utils/hiddenOrcaAgents';
 import { TOKEN_COUNT_NOT_REPORTED } from '../utils/tokenUsage';
 import type {
   Agent,
@@ -232,6 +233,7 @@ function ExecutionModePicker({
 
 export default function CrewPage() {
   const queryClient = useQueryClient();
+  const [hiddenAgents] = useHiddenOrcaAgents();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setForm] = useState<AddAgentForm>(EMPTY_FORM);
   const [error, setError] = useState<PresentedError | null>(null);
@@ -339,6 +341,9 @@ export default function CrewPage() {
       label: string;
     }> = [];
     for (const agentId of agentIds) {
+      const isActiveSelection = form.orca.orcaAgentId.trim().toLowerCase()
+        === agentId.trim().toLowerCase();
+      if (!isActiveSelection && isOrcaAgentHidden(agentId, hiddenAgents)) continue;
       for (const model of orcaModelsFor(orcaCapabilities, agentId)) {
         if (found.some((o) => o.agentId === agentId && o.modelId === model.id)) continue;
         found.push({
@@ -350,7 +355,7 @@ export default function CrewPage() {
       }
     }
     return found;
-  }, [orcaCapabilities]);
+  }, [orcaCapabilities, hiddenAgents, form.orca.orcaAgentId]);
 
   const llmModelOptions = useMemo(() => {
     const options: Array<{ model: string; label: string }> = [];

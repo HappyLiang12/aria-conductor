@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RuntimeCredentialsCard } from '../RuntimeCredentialsCard';
 import type { QoderCredentialMetadata } from '../../api/runtimeCredentials';
+import { ORCA_CAPABILITIES_UPDATED_EVENT } from '../../utils/hiddenOrcaAgents';
 
 vi.mock('../../api/runtimeCredentials', () => ({
   getQoderCredential: vi.fn(),
@@ -467,6 +468,92 @@ describe('RuntimeCredentialsCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(mockedDelete).toHaveBeenCalledTimes(1));
     expect(await screen.findByText('Not configured')).toBeInTheDocument();
+  });
+});
+
+describe('RuntimeCredentialsCard runtime sync feedback', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockedGet.mockResolvedValue(CONFIGURED);
+    mockedCapabilities.mockResolvedValue({ ok: true, agents: [] });
+  });
+
+  async function saveCredential() {
+    ui();
+    await screen.findByText('••••••••');
+    await userEvent.type(screen.getByLabelText('Runtime credential'), 'fixture-secret-value');
+    await userEvent.click(screen.getByRole('button', { name: 'Save credential' }));
+  }
+
+  it('reports a synced credential with the discovered model count', async () => {
+    mockedPut.mockResolvedValue({ ...CONFIGURED, runtimeSynced: true, discoveredModelCount: 3 });
+    await saveCredential();
+
+    const notice = await screen.findByTestId('credential-save-notice');
+    expect(notice).toHaveTextContent(
+      'Qoder runtime credential saved and synced to Orca runtime (3 models discovered).',
+    );
+    expect(notice.textContent).not.toContain('fixture-secret-value');
+  });
+
+  it('warns when the synced credential discovers zero models', async () => {
+    mockedPut.mockResolvedValue({ ...CONFIGURED, runtimeSynced: true, discoveredModelCount: 0 });
+    await saveCredential();
+
+    const notice = await screen.findByTestId('credential-save-notice');
+    expect(notice).toHaveTextContent(
+      'Qoder runtime credential saved and synced to Orca runtime, but 0 models were discovered. '
+        + 'Verify the PAT or network access, then refresh Runtime discovery.',
+    );
+  });
+
+  it('reports a runtime sync failure with the backend reason and recovery hint', async () => {
+    mockedPut.mockResolvedValue({
+      ...CONFIGURED,
+      runtimeSynced: false,
+      discoveredModelCount: null,
+      runtimeSyncError: 'orca runtime unreachable',
+    });
+    await saveCredential();
+
+    const notice = await screen.findByTestId('credential-save-notice');
+    expect(notice).toHaveTextContent(
+      'Qoder runtime credential saved, but syncing to Orca runtime failed (orca runtime unreachable). '
+        + 'Rebuild or start orca-runtime, then refresh Runtime discovery.',
+    );
+  });
+
+  it('falls back to runtime unreachable when a failed sync carries no error text', async () => {
+    mockedPut.mockResolvedValue({
+      ...CONFIGURED,
+      runtimeSynced: false,
+      discoveredModelCount: null,
+      runtimeSyncError: null,
+    });
+    await saveCredential();
+
+    const notice = await screen.findByTestId('credential-save-notice');
+    expect(notice).toHaveTextContent(
+      'Qoder runtime credential saved, but syncing to Orca runtime failed (runtime unreachable). '
+        + 'Rebuild or start orca-runtime, then refresh Runtime discovery.',
+    );
+  });
+
+  it('refreshes Orca capabilities after save and broadcasts the updated catalog', async () => {
+    const refreshed = { ok: true, agents: [{ id: 'qoder', name: 'Qoder' }] };
+    mockedPut.mockResolvedValue({ ...CONFIGURED, runtimeSynced: true, discoveredModelCount: 1 });
+    mockedCapabilities.mockResolvedValue(refreshed);
+    const listener = vi.fn();
+    window.addEventListener(ORCA_CAPABILITIES_UPDATED_EVENT, listener);
+    try {
+      await saveCredential();
+
+      await waitFor(() => expect(mockedCapabilities).toHaveBeenCalledWith(true));
+      await waitFor(() => expect(listener).toHaveBeenCalled());
+      expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual(refreshed);
+    } finally {
+      window.removeEventListener(ORCA_CAPABILITIES_UPDATED_EVENT, listener);
+    }
   });
 });
 

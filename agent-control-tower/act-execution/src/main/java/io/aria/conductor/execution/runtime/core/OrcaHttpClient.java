@@ -149,6 +149,30 @@ public class OrcaHttpClient implements AutoCloseable {
         requireSuccess("DELETE", "/api/v1/sessions/{runId}", response);
     }
 
+    public QoderSyncResult syncQoderCredential(String token) {
+        String secret = token == null ? "" : token;
+        ObjectNode body = MAPPER.createObjectNode();
+        body.put("token", secret);
+        HttpResponse<String> response = send("PUT", "/api/v1/qoder/credential",
+                toJson(body), requestTimeout);
+        requireSuccessRedacting("PUT", "/api/v1/qoder/credential", response, secret);
+        JsonNode node = parseBody(response.body(), "PUT", "/api/v1/qoder/credential");
+        return new QoderSyncResult(
+                node.path("synced").asBoolean(true),
+                node.path("modelCount").asInt(0),
+                textOrNull(node, "error"));
+    }
+
+    public void deleteQoderCredential() {
+        HttpResponse<String> response = send("DELETE", "/api/v1/qoder/credential",
+                null, requestTimeout);
+        int status = response.statusCode();
+        if (status == 404 || status / 100 == 2) {
+            return;
+        }
+        requireSuccess("DELETE", "/api/v1/qoder/credential", response);
+    }
+
     // ------------------------------------------------------------------ request encoding
 
     private ObjectNode buildSessionBody(SessionRequest request) {
@@ -455,6 +479,21 @@ public class OrcaHttpClient implements AutoCloseable {
                         + (detail.isEmpty() ? "" : ": " + detail));
     }
 
+    private static void requireSuccessRedacting(String method, String path,
+            HttpResponse<String> response, String secret) {
+        try {
+            requireSuccess(method, path, response);
+        } catch (TaskExecutionException e) {
+            String message = e.getMessage();
+            if (message != null && secret != null && !secret.isEmpty()
+                    && message.contains(secret)) {
+                message = message.replace(secret, CredentialRedactor.MASK);
+                throw new TaskExecutionException(e.cause(), message);
+            }
+            throw e;
+        }
+    }
+
     private static String encodeSegment(String value) {
         return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8)
                 .replace("+", "%20");
@@ -464,6 +503,9 @@ public class OrcaHttpClient implements AutoCloseable {
 
     public record Health(boolean ok, boolean orcadReachable, String opencodeVersion,
             boolean playwrightAvailable) {
+    }
+
+    public record QoderSyncResult(boolean synced, int modelCount, String error) {
     }
 
     public record LlmConfig(String baseUrl, String apiKey, String model) {

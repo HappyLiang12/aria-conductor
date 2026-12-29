@@ -187,6 +187,21 @@ function writeQoderPatEnv(token) {
   }
 }
 
+function deleteQoderPatEnv() {
+  try {
+    const target = path.resolve(QODER_PAT_ENV_FILE);
+    if (target === WORKSPACES_ROOT || target.startsWith(WORKSPACES_ROOT + path.sep)) {
+      console.warn('[qoder] refusing to delete the PAT env file inside a workspace');
+      return false;
+    }
+    fs.rmSync(target, { force: true });
+    return true;
+  } catch (error) {
+    console.warn(`[qoder] could not delete PAT env file: ${error && error.code ? error.code : 'error'}`);
+    return false;
+  }
+}
+
 function readQoderPatToken() {
   try {
     const target = path.resolve(QODER_PAT_ENV_FILE);
@@ -549,6 +564,75 @@ function readJson(req) {
       }
     });
   });
+}
+
+function readBodyText(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        reject(Object.assign(new Error('request body too large'), { statusCode: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', reject);
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+  });
+}
+
+async function readQoderCredentialToken(req) {
+  const raw = await readBodyText(req);
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+  if (contentType.includes('text/plain')) {
+    return trimmed;
+  }
+  if (!contentType.includes('application/json') && !trimmed.startsWith('{')) {
+    return trimmed;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (typeof parsed === 'string') return parsed.trim();
+    const obj = asObject(parsed);
+    if (obj) {
+      return typeof obj.token === 'string' ? obj.token.trim() : '';
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+async function handlePutQoderCredential(req, res) {
+  const token = await readQoderCredentialToken(req);
+  if (!token) {
+    sendJson(res, 400, { error: 'token is required' });
+    return;
+  }
+  if (!writeQoderPatEnv(token)) {
+    sendJson(res, 500, { ok: false, synced: false, error: 'could not persist Qoder credential' });
+    return;
+  }
+  modelsCache = { data: null, at: 0 };
+  let models = [];
+  try {
+    models = await discoverQoderModelsFallback();
+  } catch {
+    models = [];
+  }
+  const list = Array.isArray(models) ? models : [];
+  sendJson(res, 200, { ok: true, synced: true, modelCount: list.length, models: list });
+}
+
+function handleDeleteQoderCredential(req, res) {
+  deleteQoderPatEnv();
+  modelsCache = { data: null, at: 0 };
+  sendJson(res, 200, { ok: true, deleted: true });
 }
 
 function validateId(value, field) {
@@ -2854,6 +2938,9 @@ async function handleStartSession(req, res) {
   );
   if (agentEnv.QODER_PERSONAL_ACCESS_TOKEN) {
     writeQoderPatEnv(agentEnv.QODER_PERSONAL_ACCESS_TOKEN);
+    if (!modelsCache.data || !agentHasModels(modelsCache.data, 'qoder')) {
+      modelsCache = { data: null, at: 0 };
+    }
   }
   session.agentEnv = agentEnv;
   try {
@@ -3116,6 +3203,16 @@ async function handleRequest(req, res) {
 
   if (req.method === 'GET' && url.pathname === '/monitor') {
     await handleMonitor(req, res);
+    return;
+  }
+
+  if (req.method === 'PUT' && url.pathname === '/api/v1/qoder/credential') {
+    await handlePutQoderCredential(req, res);
+    return;
+  }
+
+  if (req.method === 'DELETE' && url.pathname === '/api/v1/qoder/credential') {
+    handleDeleteQoderCredential(req, res);
     return;
   }
 

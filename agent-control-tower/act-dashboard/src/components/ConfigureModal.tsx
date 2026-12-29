@@ -29,6 +29,7 @@ import {
 import { presentError } from '../api/errorPresentation';
 import { ErrorNotice } from './ErrorNotice';
 import { composeRuntimes } from '../utils/runtimeComposition';
+import { ORCA_CAPABILITIES_UPDATED_EVENT, useHiddenOrcaAgents } from '../utils/hiddenOrcaAgents';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Field } from './ui/field';
@@ -674,6 +675,7 @@ function PairingPayloadView({
 function OrcaRuntimeSection({ open }: { open: boolean }) {
   const queryClient = useQueryClient();
   const [pairing, setPairing] = useState<OrcaPairingResponse | null>(null);
+  const [hiddenAgents, setAgentHidden] = useHiddenOrcaAgents();
 
   const capabilitiesQuery = useQuery({
     queryKey: ['orca-capabilities'],
@@ -691,7 +693,10 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
   });
   const refreshMutation = useMutation({
     mutationFn: () => getOrcaCapabilities(true),
-    onSuccess: (data) => queryClient.setQueryData(['orca-capabilities'], data),
+    onSuccess: (data) => {
+      queryClient.setQueryData(['orca-capabilities'], data);
+      window.dispatchEvent(new CustomEvent(ORCA_CAPABILITIES_UPDATED_EVENT, { detail: data }));
+    },
   });
 
   // Leaving the modal discards any pairing payload still on screen.
@@ -843,29 +848,47 @@ function OrcaRuntimeSection({ open }: { open: boolean }) {
             className="m-0 mt-2 flex list-none flex-col gap-2 p-0"
             data-testid="orca-agent-list"
           >
-            {discoveredAgents.map((agent) => (
-              <li
-                key={agent.id}
-                className="rounded-sm border border-border bg-muted/20 px-2.5 py-2"
-                data-testid={`orca-agent-${agent.id}`}
-              >
-                <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px]">
-                  <span className="font-semibold text-foreground">{agent.label}</span>
-                  <Badge variant="outline" className="ml-auto">
-                    {agent.models.length} model{agent.models.length === 1 ? '' : 's'}
-                  </Badge>
-                </div>
-                {agent.models.length > 0 && (
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {agent.models.map((option) => (
-                      <Badge key={option.id} variant="ghost" className="font-mono">
-                        {option.label}
-                      </Badge>
-                    ))}
+            {discoveredAgents.map((agent) => {
+              const hidden = hiddenAgents.has(agent.id.trim().toLowerCase());
+              return (
+                <li
+                  key={agent.id}
+                  className={`rounded-sm border border-border bg-muted/20 px-2.5 py-2${hidden ? ' opacity-60' : ''}`}
+                  data-testid={`orca-agent-${agent.id}`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs leading-[18px]">
+                    <span className="font-semibold text-foreground">{agent.label}</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!hidden}
+                      aria-label={`Show ${agent.label} in model pickers`}
+                      data-testid={`orca-agent-toggle-${agent.id}`}
+                      onClick={() => setAgentHidden(agent.id, !hidden)}
+                      className={`inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[10px] leading-none font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        hidden
+                          ? 'border-border bg-muted text-muted-foreground hover:bg-muted/80'
+                          : 'border-primary/40 bg-primary/10 text-primary hover:bg-primary/15'
+                      }`}
+                    >
+                      {hidden ? 'Hidden' : 'Shown'}
+                    </button>
+                    <Badge variant="outline" className="ml-auto">
+                      {agent.models.length} model{agent.models.length === 1 ? '' : 's'}
+                    </Badge>
                   </div>
-                )}
-              </li>
-            ))}
+                  {agent.models.length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {agent.models.map((option) => (
+                        <Badge key={option.id} variant="ghost" className="font-mono">
+                          {option.label}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

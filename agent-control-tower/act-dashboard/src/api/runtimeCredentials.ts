@@ -46,6 +46,9 @@ export interface QoderCredentialMetadata {
    * local explanation rather than pretending the capability is unknown.
    */
   testUnavailableReason?: string | null;
+  runtimeSynced?: boolean | null;
+  discoveredModelCount?: number | null;
+  runtimeSyncError?: string | null;
 }
 
 /**
